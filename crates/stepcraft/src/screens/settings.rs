@@ -21,7 +21,7 @@ use stepcraft_config::bindings::{
 };
 use stepcraft_config::{
     assets, AccuracyPosition, LightsDriver, MenuStyle, OptimizerVideo, Quality, Resolution,
-    SongBackground, SpinAxis, SpinDevice, ThemeColors,
+    SongBackground, SpinAxis, SpinDevice, ThemeColors, VisualizerKind, VisualizerPresets,
 };
 use stepcraft_input::{control_name, known_device};
 use stepcraft_pack_optimizer::job::{self, Phase};
@@ -130,6 +130,11 @@ enum RowId {
     Resolution,
     Quality,
     SongBackground,
+    /// `video.visualizer` and the projectM preset rotation.
+    Visualizer,
+    VisualizerPresets,
+    VisualizerShuffle,
+    VisualizerSeconds,
     AccuracyPosition,
     /// CoinOps export (logos and attract videos for every preset).
     CoinOps,
@@ -461,6 +466,34 @@ impl SettingsScreen {
                     RowId::SongBackground,
                     "Song background",
                     v(song_background_label(s.video.song_background).into()),
+                ),
+                row(
+                    RowId::Visualizer,
+                    "Visualizer",
+                    v(match s.video.visualizer {
+                        VisualizerKind::Projectm => {
+                            "projectM (MilkDrop presets, if installed)".into()
+                        }
+                        VisualizerKind::BuiltIn => "Built-in lines".into(),
+                    }),
+                ),
+                row(
+                    RowId::VisualizerPresets,
+                    "Visualizer presets",
+                    v(match s.video.visualizer_presets {
+                        VisualizerPresets::Curated => "Curated (lighter)".into(),
+                        VisualizerPresets::All => "All installed".into(),
+                    }),
+                ),
+                row(
+                    RowId::VisualizerShuffle,
+                    "Shuffle presets",
+                    v(on_off(s.video.visualizer_shuffle)),
+                ),
+                row(
+                    RowId::VisualizerSeconds,
+                    "Preset length",
+                    v(format!("{} s", s.video.visualizer_preset_seconds)),
                 ),
                 row(
                     RowId::AccuracyPosition,
@@ -1421,6 +1454,28 @@ impl SettingsScreen {
                 };
                 let next = ALL[(i + dir).rem_euclid(3) as usize];
                 self.set(ctx, "settings.video.song_background", json!(next));
+            }
+            RowId::Visualizer => {
+                let next = match s.video.visualizer {
+                    VisualizerKind::Projectm => "built_in",
+                    VisualizerKind::BuiltIn => "projectm",
+                };
+                self.set(ctx, "settings.video.visualizer", json!(next));
+            }
+            RowId::VisualizerPresets => {
+                let next = match s.video.visualizer_presets {
+                    VisualizerPresets::Curated => "all",
+                    VisualizerPresets::All => "curated",
+                };
+                self.set(ctx, "settings.video.visualizer_presets", json!(next));
+            }
+            RowId::VisualizerShuffle => {
+                let on = !s.video.visualizer_shuffle;
+                self.set(ctx, "settings.video.visualizer_shuffle", json!(on));
+            }
+            RowId::VisualizerSeconds => {
+                let secs = (s.video.visualizer_preset_seconds as i32 + 5 * dir).clamp(5, 600);
+                self.set(ctx, "settings.video.visualizer_preset_seconds", json!(secs));
             }
             RowId::MenuStyle => {
                 let next = match s.launcher.menu_style {

@@ -1,0 +1,455 @@
+//! The music visualizer behind the song wheel and songs (docs/SPEC.md
+//! "Backgrounds and visualizer").
+//!
+//! On the High tier, with `settings.video.visualizer = "projectm"`, the
+//! projectM library installed next to the executable and MilkDrop presets
+//! installed, projectM renders on its own thread ([`worker`]) and its
+//! frames are uploaded into a texture here. Anything missing or failing
+//! (Low tier, no library, no presets, the renderer itself on OpenGL, a
+//! driver error) leaves [`Visualizer::texture`] at `None` and the screens
+//! draw the built-in line backdrop instead; each reason is logged once.
+//!
+//! Either way the backdrop goes through the renderer's tone layer
+//! ([`stepcraft_render::Frame::begin_tone_layer`]): computed darkening
+//! driven by the preset's background brightness.
+
+pub mod presets;
+mod projectm;
+mod worker;
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use sdl3::sys::video as sv;
+use stepcraft_audio::{AudioEngine, PcmTap};
+use stepcraft_config::{ConfigStore, Quality, VisualizerKind};
+use stepcraft_render::{Color, Frame, Image, Renderer, Sprite, TextureId, ToneMap, UvRect};
+
+use worker::{Config, GlTarget, Msg, Shared, Status};
+
+/// Frames older than this count as stale (the visualizer was paused).
+const FRESH_S: f64 = 0.5;
+/// How often a missing preset folder or library is looked for again.
+const RETRY_S: f64 = 10.0;
+/// projectM frames are darkened more than song backgrounds.
+const PROJECTM_GAIN: f32 = 0.7;
+/// Background brightness at which the stand-in lines show as designed.
+const STAND_IN_NOMINAL: f32 = 0.5;
+
+/// The folder holding the executable.
+pub fn exe_dir() -> Option<PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        std::env::current_exe()
+            .ok()?
+            .parent()
+            .map(Path::to_path_buf)
+    })
+    .clone()
+}
+
+/// What the settings ask of the visualizer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Want {
+    pub quality: Quality,
+    pub kind: VisualizerKind,
+    config: Config,
+}
+
+impl Want {
+    pub fn from_store(store: &ConfigStore) -> Self {
+        let v = &store.settings().video;
+        Want {
+            quality: store.machine().video.quality,
+            kind: v.visualizer,
+            config: Config {
+                dirs: presets::preset_dirs(store.dir()),
+                mode: v.visualizer_presets,
+                shuffle: v.visualizer_shuffle,
+                preset_seconds: v.visualizer_preset_seconds,
+            },
+        }
+    }
+
+    /// projectM is asked for (High tier, "projectm").
+    pub fn projectm(&self) -> bool {
+        self.quality == Quality::High && self.kind == VisualizerKind::Projectm
+    }
+}
+
+/// A running projectM thread and its hidden OpenGL window.
+struct Live {
+    shared: Arc<Shared>,
+    tx: Sender<Msg>,
+    thread: Option<JoinHandle<()>>,
+    context: sv::SDL_GLContext,
+    config: Config,
+    tap: PcmTap,
+    // Dropped after the context (fields drop after `Drop::drop`).
+    _window: sdl3::video::Window,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.shared
+            .stop
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            t.thread().unpark();
+            let _ = t.join();
+        }
+        // SAFETY: the worker released the context before exiting.
+        unsafe { sv::SDL_GL_DestroyContext(self.context) };
+    }
+}
+
+enum State {
+    /// Not started (or waiting to look for the library / presets again).
+    Idle {
+        retry_at: f64,
+    },
+    /// Given up for this run.
+    Off,
+    Live(Box<Live>),
+}
+
+/// The visualizer (one per game, in [`crate::app::Ctx`]).
+pub struct Visualizer {
+    video: Option<sdl3::VideoSubsystem>,
+    state: State,
+    texture: Option<(TextureId, [u32; 2])>,
+    seq: u64,
+    last_frame: f64,
+    wanted: bool,
+    image: Image,
+    logged: Vec<&'static str>,
+}
+
+impl Visualizer {
+    /// `video` is None where no window exists (tests): only the stand-in.
+    pub fn new(video: Option<sdl3::VideoSubsystem>) -> Self {
+        Visualizer {
+            video,
+            state: State::Idle { retry_at: 0.0 },
+            texture: None,
+            seq: 0,
+            last_frame: f64::NEG_INFINITY,
+            wanted: false,
+            image: Image::new(1, 1),
+            logged: Vec::new(),
+        }
+    }
+
+    fn log_once(&mut self, key: &'static str, msg: impl FnOnce() -> String) {
+        if !self.logged.contains(&key) {
+            self.logged.push(key);
+            log::info!("visualizer: {}", msg());
+        }
+    }
+
+    /// Call every frame a screen shows the visualizer: starts projectM when
+    /// it can and uploads its newest frame.
+    pub fn update(&mut self, want: &Want, renderer: &mut Renderer, audio: &AudioEngine, now: f64) {
+        self.wanted = true;
+        if !want.projectm() {
+            self.set_active(false);
+            return;
+        }
+        match &self.state {
+            State::Off => return,
+            State::Idle { retry_at } => {
+                if now < *retry_at {
+                    return;
+                }
+                self.state = match self.start(want, renderer, audio) {
+                    Ok(live) => State::Live(Box::new(live)),
+                    Err(Some(why)) => {
+                        log::warn!(
+                            "visualizer: projectM unavailable, using the built-in one: {why}"
+                        );
+                        State::Off
+                    }
+                    Err(None) => State::Idle {
+                        retry_at: now + RETRY_S,
+                    },
+                };
+            }
+            State::Live(_) => {}
+        }
+        let State::Live(live) = &mut self.state else {
+            return;
+        };
+        match live.shared.status() {
+            Status::Failed | Status::Stopped => {
+                let why = live
+                    .shared
+                    .error
+                    .lock()
+                    .map(|e| e.clone())
+                    .unwrap_or_default();
+                log::warn!("visualizer: projectM stopped, using the built-in one: {why}");
+                self.state = State::Off;
+                if let Some((t, _)) = self.texture.take() {
+                    renderer.free_texture(t);
+                }
+                return;
+            }
+            Status::NoPresets => {
+                let dirs = live.config.dirs.clone();
+                self.log_once("no-presets", || {
+                    format!(
+                        "no usable MilkDrop presets; put .milk files in {}",
+                        dirs.iter()
+                            .map(|d| d.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join(" or ")
+                    )
+                });
+            }
+            Status::Starting | Status::Running => {}
+        }
+        let State::Live(live) = &mut self.state else {
+            return;
+        };
+        live.shared
+            .active
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(t) = &live.thread {
+            t.thread().unpark();
+        }
+        if live.config != want.config {
+            live.config = want.config.clone();
+            let _ = live.tx.send(Msg::Config(want.config.clone()));
+        }
+        let tap = audio.pcm_tap();
+        if !tap.same_engine(&live.tap) {
+            live.tap = tap.clone();
+            let _ = live.tx.send(Msg::Audio(tap));
+        }
+        if live.shared.status() != Status::Running {
+            return;
+        }
+        let got = match live.shared.frame.lock() {
+            Ok(mut slot) if slot.seq != self.seq && !slot.data.is_empty() => {
+                self.seq = slot.seq;
+                std::mem::swap(&mut slot.data, &mut self.image.data);
+                self.image.width = slot.size[0];
+                self.image.height = slot.size[1];
+                true
+            }
+            _ => false,
+        };
+        if !got {
+            return;
+        }
+        let size = [self.image.width, self.image.height];
+        match self.texture {
+            Some((t, _)) if renderer.update_texture(t, &self.image) => {
+                self.texture = Some((t, size));
+            }
+            _ => self.texture = Some((renderer.create_texture(&self.image), size)),
+        }
+        self.last_frame = now;
+    }
+
+    /// Call once per frame after the screen's update: pauses projectM when
+    /// no screen asked for it this frame.
+    pub fn after_frame(&mut self) {
+        if !std::mem::take(&mut self.wanted) {
+            self.set_active(false);
+        }
+    }
+
+    fn set_active(&mut self, on: bool) {
+        if let State::Live(live) = &self.state {
+            live.shared
+                .active
+                .store(on, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// The newest projectM frame (bottom row first: draw it with
+    /// [`draw_frame`]), or None for the stand-in.
+    pub fn texture(&self, now: f64) -> Option<(TextureId, [u32; 2])> {
+        if !matches!(self.state, State::Live(_)) || now - self.last_frame > FRESH_S {
+            return None;
+        }
+        self.texture
+    }
+
+    /// Opens the hidden OpenGL window and starts the projectM thread.
+    /// `Err(None)`: not installed yet (look again later);
+    /// `Err(Some(why))`: won't work this run.
+    fn start(
+        &mut self,
+        want: &Want,
+        renderer: &Renderer,
+        audio: &AudioEngine,
+    ) -> Result<Live, Option<String>> {
+        let backend = renderer.adapter_info().backend;
+        if backend == stepcraft_render::wgpu::Backend::Gl {
+            return Err(Some(
+                "the renderer itself runs on OpenGL; projectM needs DX12, Vulkan or Metal beside it"
+                    .into(),
+            ));
+        }
+        let Some(lib) = projectm::find_library() else {
+            self.log_once("no-lib", || {
+                format!(
+                    "projectM is not installed ({}); using the built-in visualizer",
+                    projectm::search_description()
+                )
+            });
+            return Err(None);
+        };
+        if !want.config.dirs.iter().any(|d| d.is_dir()) {
+            let dirs = want.config.dirs.clone();
+            self.log_once("no-preset-dir", || {
+                format!(
+                    "no preset folder; put MilkDrop .milk presets in {}",
+                    dirs.iter()
+                        .map(|d| d.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(" or ")
+                )
+            });
+            return Err(None);
+        }
+        let Some(video) = &self.video else {
+            return Err(Some("no video subsystem".into()));
+        };
+        let size = worker::RENDER_SIZE;
+        // SAFETY: plain SDL calls on the main thread. The attributes are
+        // reset once the context exists, so nothing else is affected.
+        let window = unsafe {
+            use sv::SDL_GLAttr as A;
+            sv::SDL_GL_ResetAttributes();
+            sv::SDL_GL_SetAttribute(A::CONTEXT_MAJOR_VERSION, 3);
+            sv::SDL_GL_SetAttribute(A::CONTEXT_MINOR_VERSION, 3);
+            sv::SDL_GL_SetAttribute(A::CONTEXT_PROFILE_MASK, sv::SDL_GL_CONTEXT_PROFILE_CORE.0);
+            sv::SDL_GL_SetAttribute(A::DOUBLEBUFFER, 1);
+            sv::SDL_GL_SetAttribute(A::ALPHA_SIZE, 8);
+            let w = video
+                .window("STEPcraft visualizer", size[0], size[1])
+                .opengl()
+                .hidden()
+                .build();
+            if w.is_err() {
+                sv::SDL_GL_ResetAttributes();
+            }
+            w.map_err(|e| Some(format!("hidden OpenGL window: {e}")))?
+        };
+        // SAFETY: valid window; on success the context is current here and
+        // is released right away for the worker thread.
+        let context = unsafe {
+            let c = sv::SDL_GL_CreateContext(window.raw());
+            sv::SDL_GL_ResetAttributes();
+            c
+        };
+        if context.is_null() {
+            return Err(Some(format!(
+                "OpenGL 3.3 core context: {}",
+                sdl3::get_error()
+            )));
+        }
+        // SAFETY: as above.
+        unsafe { sv::SDL_GL_MakeCurrent(window.raw(), std::ptr::null_mut()) };
+
+        let shared = Arc::new(Shared::new());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let target = GlTarget {
+            window: window.raw(),
+            context,
+        };
+        let tap = audio.pcm_tap();
+        let (s2, c2, t2) = (shared.clone(), want.config.clone(), tap.clone());
+        let thread = std::thread::Builder::new()
+            .name("projectM".into())
+            .spawn(move || worker::run(lib, target, s2, rx, c2, t2));
+        let thread = match thread {
+            Ok(t) => t,
+            Err(e) => {
+                // SAFETY: nothing uses the context.
+                unsafe { sv::SDL_GL_DestroyContext(context) };
+                return Err(Some(format!("starting the thread: {e}")));
+            }
+        };
+        Ok(Live {
+            shared,
+            tx,
+            thread: Some(thread),
+            context,
+            config: want.config.clone(),
+            tap,
+            _window: window,
+        })
+    }
+}
+
+/// Draws a projectM frame covering the canvas (cropped to its aspect,
+/// flipped: OpenGL rows run bottom-up).
+pub fn draw_frame(frame: &mut Frame<'_>, tex: TextureId, size: [u32; 2], alpha: f32) {
+    let canvas = frame.canvas_size();
+    let mut s = Sprite::new(tex, [canvas[0] * 0.5, canvas[1] * 0.5], canvas);
+    let uv = UvRect::cover(size, canvas);
+    s.uv = UvRect {
+        v0: uv.v1,
+        v1: uv.v0,
+        ..uv
+    };
+    s.color = Color::WHITE.with_alpha(alpha);
+    frame.sprite(&s);
+}
+
+/// The tone map for a projectM frame at background brightness `b`
+/// (MilkDrop presets run brighter and more saturated than song art).
+pub fn projectm_tone(b: f32) -> ToneMap {
+    ToneMap::for_brightness(PROJECTM_GAIN * b)
+}
+
+/// The tone map for the built-in line backdrop: as designed at the default
+/// background brightness and above, darker below it.
+pub fn stand_in_tone(b: f32) -> ToneMap {
+    ToneMap::for_brightness((b / STAND_IN_NOMINAL).min(1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stand_in_is_untouched_at_default_brightness() {
+        assert!(stand_in_tone(0.5).is_identity());
+        assert!(stand_in_tone(1.0).is_identity());
+        assert!(!stand_in_tone(0.2).is_identity());
+        assert!(projectm_tone(0.5).exposure < 1.0);
+    }
+
+    #[test]
+    fn without_a_window_the_visualizer_is_the_stand_in() {
+        let v = Visualizer::new(None);
+        assert_eq!(v.texture(0.0), None);
+    }
+
+    #[test]
+    fn want_follows_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ConfigStore::open(dir.path()).unwrap();
+        let w = Want::from_store(&store);
+        assert!(w.projectm(), "default: projectM on the High tier");
+        assert_eq!(w.config.dirs[0], dir.path().join(presets::DIR_NAME));
+        store
+            .set("settings.video.visualizer", serde_json::json!("built_in"))
+            .unwrap();
+        assert!(!Want::from_store(&store).projectm());
+        store
+            .set("settings.video.visualizer", serde_json::json!("projectm"))
+            .unwrap();
+        store
+            .set("settings.video.quality", serde_json::json!("low"))
+            .unwrap();
+        assert!(!Want::from_store(&store).projectm());
+    }
+}

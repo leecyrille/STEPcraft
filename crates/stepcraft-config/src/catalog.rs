@@ -231,6 +231,30 @@ pub(crate) const SHARED: &[Desc] = &[
         "Song background: \"videos_or_visualizer\" (the song's video, else the visualizer; default), \"videos_or_images\" (the video, else the background image; the visualizer only when a song has neither) or \"visualizer_only\". Video playback is not implemented yet: songs with a video show their image (videos_or_images) or the visualizer.",
     ),
     d(
+        "video.visualizer",
+        || ValueKind::Choice {
+            values: vec!["projectm".into(), "built_in".into()],
+        },
+        "Visualizer on the High tier: \"projectm\" (MilkDrop presets through projectM when projectM-4.dll / libprojectM-4.so and presets are installed, else the built-in lines; default) or \"built_in\" (always the built-in lines). The Low tier always uses still images.",
+    ),
+    d(
+        "video.visualizer_presets",
+        || ValueKind::Choice {
+            values: vec!["curated".into(), "all".into()],
+        },
+        "projectM presets to use: \"curated\" (the names listed in the presets folder's curated.txt, or without one the lighter half of the presets; default) or \"all\".",
+    ),
+    d(
+        "video.visualizer_shuffle",
+        bool_k,
+        "projectM: pick the next preset at random (true, default) or go through them in name order.",
+    ),
+    d(
+        "video.visualizer_preset_seconds",
+        || ValueKind::Integer { min: 5, max: 600 },
+        "projectM: seconds each preset shows before the next (default 30).",
+    ),
+    d(
         "gameplay.judge_windows.marvelous_ms",
         judge_k,
         "Marvelous window in ms (null = default 22.5).",

@@ -34,8 +34,8 @@ parser, TOML config with JSON schema, MCP server, Tauri launcher GUI (later).
 Platform code sits behind small traits (input, audio, window).
 Timing: notes are positioned from the audio clock, not frame time; input events
 are timestamped at poll time. Global offset and visual offset are separate.
-Quality tiers: High (1080p, animated visualizer, video backgrounds and effects), Low
-(720p, still backgrounds; never plays video).
+Quality tiers: High (1080p, animated visualizer, projectM where installed, video
+backgrounds and effects), Low (720p, still backgrounds; never plays video).
 
 ## Crates
 | crate | role |
@@ -160,8 +160,10 @@ The wheel shows a footer built from live bindings, e.g.
   - Score: percent × 1,000,000 in steps of 10.
 - `video.song_background`: `videos_or_visualizer` (default), `videos_or_images`
   (the visualizer only when the song has neither), `visualizer_only`. Videos play
-  as described in "Backgrounds and visualizer"; projectM is not implemented yet
-  (TODO in `screens/gameplay.rs`), so "visualizer" is the built-in line visualizer.
+  as described in "Backgrounds and visualizer"; "visualizer" is projectM where
+  installed, else the built-in lines. On the Low tier there is no video or
+  visualizer: `videos_or_visualizer` shows the image too, and `visualizer_only` the
+  built-in lines.
 
 ## Song wheel look
 Clean, sharp, flat layout in the spirit of the logo (hard edges, few or no gradients),
@@ -453,10 +455,8 @@ replaces a pack); its own data (cache, scores) lives in the config dir.
 
 ## Backgrounds and visualizer
 Song background image/video, or a projectM visualizer (MilkDrop-compatible, C++,
-LGPL-2.1) via the projectm-rs bindings, dynamically linked and optional so
-STEPcraft stays MIT. PC (High tier) only; Pi and Fire TV use static images.
-Default to a curated set of lighter presets.
-
+LGPL-2.1), dynamically loaded and optional so STEPcraft stays MIT. PC (High tier)
+only; Pi and Fire TV use static images. Default to a curated set of lighter presets.
 Video backgrounds (High tier, unless `video.song_background = visualizer_only`):
 - The song's video is the first `#BGCHANGES` entry naming a video file in the song
   folder (starting at its beat, played at its rate), else a `#BACKGROUND` that is a
@@ -476,9 +476,73 @@ Video backgrounds (High tier, unless `video.song_background = visualizer_only`):
   or a video that won't decode (logged per song) shows the fallback: the
   visualizer, or the image in `videos_or_images`.
 - `#BACKGROUND` videos are not used as the wheel's backdrop image.
+
 Darkening is computed, not a flat dim: backgrounds go through a tone-map post pass
 (lower exposure/gamma, saturation kept, blacks crushed) so they read dark and rich
 instead of faded. The background brightness setting drives that pass.
+
+How it works (`crates/stepcraft/src/visualizer/`):
+- projectM 4's C API is opened at run time with `libloading` (never linked, no
+  projectm-rs build dependency): `projectM-4.dll` (or `libprojectM-4.dll`) next to
+  `stepcraft.exe` on Windows, `libprojectM-4.so` / `.so.4` next to the binary on
+  Linux; `STEPCRAFT_PROJECTM=<file>` overrides the path. On Windows the DLL reaches
+  OpenGL through GLEW, so `glew32.dll` sits beside it and STEPcraft calls its
+  `glewInit` on the render thread.
+- projectM draws with OpenGL; the renderer is wgpu. A hidden SDL OpenGL 3.3 core
+  window and context are made on the main thread and handed to a `projectM` thread
+  that renders at 960x540 into the window's back buffer, reads it back
+  asynchronously (a ring of pixel buffer objects with fences, so no thread waits on
+  the GPU) and publishes the newest frame; the main thread uploads it into a wgpu
+  texture (`Renderer::update_texture`) and draws it covering the canvas. Preset
+  loads (shader compiles) happen on that thread, so they never hitch a song.
+- Audio: the mixer copies each output block (before the master volume) into a
+  lock-free ring (`stepcraft-audio` `PcmTap`); the projectM thread feeds what
+  arrived since its last frame to `projectm_pcm_add_float`. On the wheel that is the
+  song preview, in a song the song (plus menu sounds and assist ticks).
+- Fallback to the built-in line stand-in, logged once, never a crash: Low tier,
+  `video.visualizer = "built_in"`, no library, no preset folder or no loadable
+  preset (folders are looked at again every 10 s), the renderer itself on OpenGL
+  (two GL users on one thread), no OpenGL 3.3, a failed `glewInit`, the thread
+  failing or panicking, or 15 s of only black frames (a driver that won't draw
+  into hidden windows). Nothing shows until the first lit frame arrives.
+- Wheel: the visualizer replaces the song's dark background (darker than in a
+  song, so the list reads). Song: behind the notefields per `video.song_background`.
+  It runs only while a screen shows it (paused elsewhere).
+- Tone map: `stepcraft_render::ToneMap` (exposure b^1.5, gamma 1 + 0.6(1 - b),
+  black point 0.03(1 - b), saturation 1 + 0.35(1 - b), in linear light). Still
+  images get it once on the CPU at load. The live backdrop is drawn between
+  `Frame::begin_tone_layer(tone)` and `end_tone_layer()`: into an offscreen canvas
+  composited through the same curve in a shader (`fs_tone`), so projectM frames
+  and the line stand-in are darkened per pixel every frame. Brightness b: the
+  preset's background brightness; projectM uses 0.7 b in songs and 0.75 x 0.7 b on
+  the wheel (presets are brighter than song art); the stand-in lines are as
+  designed at the default 0.5 and above and darker below.
+
+Presets: MilkDrop `.milk` files are user-installed (their licences are unclear,
+so none ship): anywhere under `<config>/Visualizer/` or a `Visualizer` folder next
+to the executable (textures from those folders and their `textures/` subfolders).
+"Curated" (default) uses the names in a `curated.txt` at either folder's root (one
+per line: a file name with or without `.milk`, a path below the folder, or
+`Folder/` for a whole folder; `#` lines are comments), or without one the lighter
+half (smallest files: fewer custom shapes, waves and shaders, so cheaper to
+render). The projectM "Cream of the Crop" pack drops straight in. Settings (Settings
+> Display, and MCP via the config API):
+- `settings.video.visualizer`: `projectm` (default) or `built_in`.
+- `settings.video.visualizer_presets`: `curated` (default) or `all`.
+- `settings.video.visualizer_shuffle`: random order without repeats (default) or
+  name order.
+- `settings.video.visualizer_preset_seconds`: 5-600, default 30 (2.5 s blends).
+
+Shipping (Windows): `projectM-4.dll` (projectM 4.1.8, LGPL-2.1, built with
+mingw-w64, libgcc / libstdc++ / winpthread linked statically, so it needs only
+`glew32.dll`, `opengl32.dll`, `kernel32.dll` and `msvcrt.dll`) and `glew32.dll`
+(GLEW 2.2.0, Modified BSD / MIT) go next to `stepcraft.exe` as separate files,
+with `LICENSE-projectM.txt` (the LGPL-2.1 text), the GLEW licence and a note on
+where the projectM source is (https://github.com/projectM-visualizer/projectm, tag
+v4.1.8, unmodified). Users may replace the DLL with their own projectM 4 build
+(the LGPL's relinking right: STEPcraft only uses the public C API). The exe never
+links it, so STEPcraft stays MIT; leaving the DLLs out just gives the built-in
+visualizer. See `NOTICE`.
 
 ## Menu sounds
 

@@ -127,6 +127,21 @@ pub struct Batch {
     pub start: u32,
     /// One past the last instance.
     pub end: u32,
+    /// Where the run is drawn.
+    pub kind: BatchKind,
+}
+
+/// Where a [`Batch`] is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BatchKind {
+    /// Straight onto the frame.
+    #[default]
+    Main,
+    /// Into the tone layer (an offscreen canvas composited later).
+    Layer,
+    /// The tone layer composited onto the frame through the tone map
+    /// (one canvas-sized quad; `texture` is unused).
+    Composite,
 }
 
 /// Instances in painter's order, split into batches when the texture changes.
@@ -137,6 +152,8 @@ pub struct DrawList {
     pub instances: Vec<Instance>,
     /// Draw calls.
     pub batches: Vec<Batch>,
+    /// Instances pushed now go into the tone layer.
+    in_layer: bool,
 }
 
 impl DrawList {
@@ -144,6 +161,7 @@ impl DrawList {
     pub fn clear(&mut self) {
         self.instances.clear();
         self.batches.clear();
+        self.in_layer = false;
     }
 
     /// Append one instance.
@@ -151,14 +169,46 @@ impl DrawList {
     pub fn push(&mut self, texture: TextureId, inst: Instance) {
         let i = self.instances.len() as u32;
         self.instances.push(inst);
+        let kind = if self.in_layer {
+            BatchKind::Layer
+        } else {
+            BatchKind::Main
+        };
         match self.batches.last_mut() {
-            Some(b) if b.texture == texture && b.end == i => b.end = i + 1,
+            Some(b) if b.texture == texture && b.end == i && b.kind == kind => b.end = i + 1,
             _ => self.batches.push(Batch {
                 texture,
                 start: i,
                 end: i + 1,
+                kind,
             }),
         }
+    }
+
+    /// Following instances go into the tone layer, until [`end_layer`](Self::end_layer).
+    pub fn begin_layer(&mut self) {
+        self.in_layer = true;
+    }
+
+    /// Back to the frame: composites the layer here as `quad` (a canvas-sized
+    /// instance). Does nothing unless a layer was begun.
+    pub fn end_layer(&mut self, quad: Instance) {
+        if !std::mem::take(&mut self.in_layer) {
+            return;
+        }
+        let i = self.instances.len() as u32;
+        self.instances.push(quad);
+        self.batches.push(Batch {
+            texture: TextureId::ATLAS,
+            start: i,
+            end: i + 1,
+            kind: BatchKind::Composite,
+        });
+    }
+
+    /// True while instances go into the tone layer.
+    pub fn in_layer(&self) -> bool {
+        self.in_layer
     }
 
     /// Append a sprite.
@@ -191,7 +241,8 @@ mod tests {
             Batch {
                 texture: a,
                 start: 0,
-                end: 100
+                end: 100,
+                kind: BatchKind::Main,
             }
         );
         assert_eq!(
@@ -199,12 +250,45 @@ mod tests {
             Batch {
                 texture: a,
                 start: 101,
-                end: 102
+                end: 102,
+                kind: BatchKind::Main,
             }
         );
         let cap = dl.instances.capacity();
         dl.clear();
         assert!(dl.instances.is_empty() && dl.instances.capacity() == cap);
+    }
+
+    #[test]
+    fn layer_batches_split_and_composite() {
+        let mut dl = DrawList::default();
+        let a = TextureId::ATLAS;
+        dl.push(a, Instance::default());
+        dl.begin_layer();
+        dl.push(a, Instance::default());
+        dl.push(a, Instance::default());
+        dl.end_layer(Instance::default());
+        dl.push(a, Instance::default());
+        let kinds: Vec<_> = dl
+            .batches
+            .iter()
+            .map(|b| (b.kind, b.end - b.start))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (BatchKind::Main, 1),
+                (BatchKind::Layer, 2),
+                (BatchKind::Composite, 1),
+                (BatchKind::Main, 1),
+            ]
+        );
+        // end_layer without begin_layer adds nothing.
+        dl.end_layer(Instance::default());
+        assert_eq!(dl.batches.len(), 4);
+        dl.begin_layer();
+        dl.clear();
+        assert!(!dl.in_layer());
     }
 
     #[test]

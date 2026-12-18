@@ -42,3 +42,45 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return textureSample(tex, samp, in.uv) * in.color;
 }
+
+// ---- tone layer composite --------------------------------------------------
+// The background layer (premultiplied, sRGB-encoded like everything else)
+// through the tone map of tonemap.rs: black crush + gamma in linear light,
+// saturation around luminance, then exposure.
+
+struct Tone {
+    // x: exposure, y: gamma, z: black, w: saturation.
+    params: vec4<f32>,
+};
+
+@group(2) @binding(0) var<uniform> tone: Tone;
+
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let x = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    let lo = x * 12.92;
+    let hi = 1.055 * pow(x, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
+    return select(hi, lo, x <= vec3<f32>(0.0031308));
+}
+
+@fragment
+fn fs_tone(in: VsOut) -> @location(0) vec4<f32> {
+    let s = textureSample(tex, samp, in.uv);
+    if (s.a <= 0.0001) {
+        return vec4<f32>(0.0);
+    }
+    let exposure = tone.params.x;
+    let gamma = tone.params.y;
+    let black = tone.params.z;
+    let sat = tone.params.w;
+    var lin = srgb_to_linear(s.rgb / s.a);
+    lin = pow(max(lin - vec3<f32>(black), vec3<f32>(0.0)) / (1.0 - black), vec3<f32>(gamma));
+    let l = dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722));
+    lin = max(vec3<f32>(l) + (lin - vec3<f32>(l)) * sat, vec3<f32>(0.0)) * exposure;
+    return vec4<f32>(linear_to_srgb(lin) * s.a, s.a) * in.color;
+}

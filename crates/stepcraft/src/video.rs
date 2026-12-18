@@ -442,7 +442,7 @@ impl VideoPlayer {
         if let Some((i, buf)) = latest {
             match self.texture {
                 Some(tex) => {
-                    renderer.update_texture(tex, &buf);
+                    renderer.write_texture_pixels(tex, &buf);
                 }
                 None => {
                     self.texture = Some(renderer.create_texture(&Image {

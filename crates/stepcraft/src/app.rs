@@ -307,6 +307,8 @@ pub struct Ctx {
     /// Song pack optimizer jobs (Settings > Optimize packs), running on a
     /// worker thread.
     pub optimizer: stepcraft_pack_optimizer::job::Manager,
+    /// The projectM visualizer (or None from `texture()`: the stand-in).
+    pub visualizer: crate::visualizer::Visualizer,
     seed: u64,
 }
 
@@ -361,6 +363,7 @@ impl Ctx {
             ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
             player_options: Default::default(),
             optimizer: stepcraft_pack_optimizer::job::Manager::new(),
+            visualizer: crate::visualizer::Visualizer::new(None),
             skins: crate::skins::Skins::default(),
             lights: stepcraft_lights::Lights::new(),
             seed: 0x2545_F491_4F6C_DD1D
@@ -375,6 +378,14 @@ impl Ctx {
     pub fn ui_sound(&mut self, sound: crate::uisound::UiSound) {
         let vol = self.store.machine().audio.menu_sound_volume;
         self.ui_sounds.play(&self.audio, sound, vol, self.now);
+    }
+
+    /// Keeps the visualizer running this frame and uploads its newest
+    /// frame (screens that show it call this from their update).
+    pub fn update_visualizer(&mut self, renderer: &mut Renderer) {
+        let want = crate::visualizer::Want::from_store(&self.store);
+        self.visualizer
+            .update(&want, renderer, &self.audio, self.now);
     }
 
     /// A pseudo-random number (wheel Random entry).
@@ -912,6 +923,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     crate::theme::apply(&store.settings().theme);
     let mut ctx = Ctx::new(store, audio, library, fonts, args, session);
     ctx.footer = footer;
+    ctx.visualizer = crate::visualizer::Visualizer::new(Some(video.clone()));
 
     ctx.unlocked = ctx.args.unlocked;
     ctx.has_launcher = ctx.session.is_none();
@@ -1249,6 +1261,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
             menu_sounds(&mut ctx, &inputs);
         }
         let next = screen.update(&mut ctx, &inputs, &mut renderer);
+        ctx.visualizer.after_frame();
         match next {
             Next::Stay => {}
             Next::Quit => break 'main,

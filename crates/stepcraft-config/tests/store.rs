@@ -662,6 +662,63 @@ fn display_settings_accuracy_and_background() {
 }
 
 #[test]
+fn visualizer_settings() {
+    use stepcraft_config::{VisualizerKind, VisualizerPresets};
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    assert_eq!(
+        store.get("settings.video.visualizer").unwrap(),
+        json!("projectm")
+    );
+    assert_eq!(
+        store.get("settings.video.visualizer_presets").unwrap(),
+        json!("curated")
+    );
+    assert_eq!(
+        store.get("settings.video.visualizer_shuffle").unwrap(),
+        json!(true)
+    );
+    assert_eq!(
+        store
+            .get("settings.video.visualizer_preset_seconds")
+            .unwrap(),
+        json!(30)
+    );
+    store
+        .set("settings.video.visualizer", json!("built_in"))
+        .unwrap();
+    store
+        .set("settings.video.visualizer_presets", json!("all"))
+        .unwrap();
+    store
+        .set("settings.video.visualizer_shuffle", json!(false))
+        .unwrap();
+    store
+        .set("settings.video.visualizer_preset_seconds", json!(45))
+        .unwrap();
+    let v = &store.settings().video;
+    assert_eq!(v.visualizer, VisualizerKind::BuiltIn);
+    assert_eq!(v.visualizer_presets, VisualizerPresets::All);
+    assert!(!v.visualizer_shuffle);
+    assert_eq!(v.visualizer_preset_seconds, 45);
+    assert!(store
+        .set("settings.video.visualizer", json!("milkdrop"))
+        .is_err());
+    assert!(store
+        .set("settings.video.visualizer_preset_seconds", json!(1))
+        .is_err());
+    let list = store.list();
+    for p in [
+        "settings.video.visualizer",
+        "settings.video.visualizer_presets",
+        "settings.video.visualizer_shuffle",
+        "settings.video.visualizer_preset_seconds",
+    ] {
+        assert!(list.iter().any(|i| i.path == p), "{p} listed");
+    }
+}
+
+#[test]
 fn theme_hand_edit_is_reloaded() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open(dir.path());

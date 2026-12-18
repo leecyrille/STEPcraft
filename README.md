@@ -284,7 +284,7 @@ colours are the player colours (pads), the theme accent (marquee) and accent 2 (
 MCP: `lights_status`, `lights_test`.
 
 Song background: "Videos or visualizer" (default) plays the song's video, else the
-built-in visualizer; "Videos or images" plays the video, else shows the background
+visualizer; "Videos or images" plays the video, else shows the background
 image (the visualizer when it has neither); "Visualizer only" never plays video. The
 video is the first `#BGCHANGES` entry naming a video file in the song folder (from its
 beat, at its rate), else a `#BACKGROUND` video, else the first video file in the
@@ -292,8 +292,18 @@ folder (mp4, avi, mpg, mkv, webm, mov, wmv, flv, ogv...). It is decoded by FFmpe
 (found like the pack optimizer finds it) to 1280x720 at 30 fps, darkened like the
 images, kept in sync with the music (late frames are dropped, early ones held) and
 looped if shorter than the song. Low quality tier never plays video; without FFmpeg,
-or for a video that won't decode, the fallback is shown (logged once). projectM is
-not implemented yet.
+or for a video that won't decode, the fallback is shown (logged once).
+
+Visualizer: on the High tier STEPcraft uses projectM (MilkDrop presets) when it is
+installed, else its built-in lines. projectM is optional and LGPL, so it is a
+separate download: put `projectM-4.dll` and `glew32.dll` next to `stepcraft.exe`
+(Linux: `libprojectM-4.so` next to the binary, or set `STEPCRAFT_PROJECTM`), and
+`.milk` presets (e.g. projectM's "Cream of the Crop" pack) in
+`<config>/Visualizer/`. A `curated.txt` there picks which presets play; without
+one the lighter half is used. Settings > Display: Visualizer, Visualizer presets
+(curated / all), Shuffle presets, Preset length. Both the visualizer and song
+backgrounds are darkened by a tone map driven by the preset's background
+brightness. Details: docs/SPEC.md "Backgrounds and visualizer".
 
 Song art: banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and
 lossless), GIF (first frame) and BMP; `*banner*` / `*bn*` images are picked up when

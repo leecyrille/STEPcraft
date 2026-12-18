@@ -64,6 +64,14 @@ pub struct VideoSettings {
     pub accuracy_position: AccuracyPosition,
     /// What plays behind the notefields during a song.
     pub song_background: SongBackground,
+    /// Which visualizer draws song and wheel backdrops (High tier).
+    pub visualizer: VisualizerKind,
+    /// Which installed MilkDrop presets projectM rotates through.
+    pub visualizer_presets: VisualizerPresets,
+    /// Pick the next preset at random (else in name order).
+    pub visualizer_shuffle: bool,
+    /// Seconds each preset shows before the next.
+    pub visualizer_preset_seconds: u32,
 }
 
 impl Default for VideoSettings {
@@ -73,6 +81,10 @@ impl Default for VideoSettings {
             vsync: true,
             accuracy_position: AccuracyPosition::Above,
             song_background: SongBackground::VideosOrVisualizer,
+            visualizer: VisualizerKind::Projectm,
+            visualizer_presets: VisualizerPresets::Curated,
+            visualizer_shuffle: true,
+            visualizer_preset_seconds: 30,
         }
     }
 }
@@ -102,6 +114,30 @@ pub enum SongBackground {
     VideosOrImages,
     /// Always the visualizer.
     VisualizerOnly,
+}
+
+/// The visualizer (Settings > Display "Visualizer").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerKind {
+    /// projectM (MilkDrop presets) when its library and presets are
+    /// installed, else the built-in line backdrop (default).
+    #[default]
+    Projectm,
+    /// Always the built-in line backdrop.
+    BuiltIn,
+}
+
+/// Which MilkDrop presets projectM uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerPresets {
+    /// The names in the presets folder's `curated.txt`, or without one the
+    /// lighter half of the presets (default).
+    #[default]
+    Curated,
+    /// Every preset found.
+    All,
 }
 
 /// Gameplay tuning shared by every machine.
