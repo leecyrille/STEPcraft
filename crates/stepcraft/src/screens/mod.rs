@@ -82,7 +82,7 @@ impl Screen {
                     Self::wheel(ctx)
                 }
             },
-            Next::Results(data) => Screen::Results(Box::new(ResultsScreen::new(ctx, *data))),
+            Next::Results(data) => Screen::Results(Box::new(ResultsScreen::new(ctx, renderer, *data))),
         }
     }
 
@@ -133,7 +133,8 @@ impl Screen {
             Screen::Wheel(s) => s.leave(ctx, renderer),
             Screen::Gameplay(s) => s.leave(ctx, renderer),
             Screen::Offset(s) => s.leave(ctx),
-            Screen::Results(_) | Screen::Menu(_) | Screen::Preset(_) | Screen::Settings(_) => {}
+            Screen::Results(s) => s.leave(renderer),
+            Screen::Menu(_) | Screen::Preset(_) | Screen::Settings(_) => {}
         }
     }
 }

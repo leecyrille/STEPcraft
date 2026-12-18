@@ -1,19 +1,36 @@
-//! Results: grade, percent, judgment counts, max combo, FAILED tag.
+//! Results, laid out like the designer's "Results" board: the song header
+//! (banner, RESULTS · STAGE n, title, artist, BPM and pack, the play mode),
+//! then one panel per player, P1 on the left: their tag, preset, speed mod,
+//! difficulty and level; the grade and percent score with NEW BEST +N% /
+//! NEW RECORD (and TOP SCORE in multiplayer); every judgment with its count
+//! and percentage; holds and max combo; a judgment bar running Miss (left)
+//! to Marvelous (right), so a better run fills more white from the right;
+//! and the life graph. Start goes on to the wheel, Back to the launcher,
+//! and the wheel comes back by itself after [`AUTO_RETURN`] seconds.
 
 use stepcraft_chart::Difficulty;
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::ScoreOutcome;
 use stepcraft_gameplay::{Grade, JudgmentCounts, TapJudgment};
-use stepcraft_render::{Align, Color, Frame, Rect};
+use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
 
 use super::gameplay::PlayRequest;
+use super::wheel::pct;
 use super::Next;
 use crate::app::{Ctx, Input};
+use crate::images::{decode_file, Decode};
 use crate::library::SongMeta;
-use crate::theme::{self, difficulty_color, grade_color, judgment_color, pal, plain, style, H, W};
+use crate::theme::{self, judgment_color, pal, player_color, H, W};
+use crate::ui;
 
 /// Autoplay returns to the wheel after this long.
 const AUTOPLAY_RETURN: f64 = 6.0;
+/// Otherwise the wheel comes back by itself after this long.
+pub const AUTO_RETURN: f64 = 20.0;
+/// Panels: between the 64 px margins, at most this wide, 24 apart.
+const PANEL_MAX_W: f32 = 640.0;
+const PANEL_TOP: f32 = 184.0;
+const PANEL_BOTTOM: f32 = H - 104.0;
 
 #[derive(Debug, Clone)]
 pub struct PlayerResult {
@@ -48,14 +65,59 @@ pub struct ResultsScreen {
     entered: f64,
     /// Start must be pressed on this screen (not still held from gameplay).
     start_down: bool,
+    banner: Option<(TextureId, [u32; 2])>,
+    stage: u32,
 }
 
 impl ResultsScreen {
-    pub fn new(ctx: &mut Ctx, data: ResultsData) -> Self {
+    pub fn new(ctx: &mut Ctx, renderer: &mut Renderer, data: ResultsData) -> Self {
+        let banner = data.meta.banner.as_deref().and_then(|p| {
+            match decode_file(
+                p,
+                Decode::Fit {
+                    max_w: 768,
+                    max_h: 240,
+                },
+            ) {
+                Ok(img) => {
+                    let size = [img.width, img.height];
+                    Some((renderer.create_texture(&img), size))
+                }
+                Err(e) => {
+                    log::debug!("results banner: {e:#}");
+                    None
+                }
+            }
+        });
         ResultsScreen {
             data,
             entered: ctx.now,
             start_down: false,
+            banner,
+            stage: ctx.stage.max(1),
+        }
+    }
+
+    /// Frees the banner texture.
+    pub fn leave(&mut self, renderer: &mut Renderer) {
+        if let Some((t, _)) = self.banner.take() {
+            renderer.free_texture(t);
+        }
+    }
+
+    fn back(ctx: &Ctx) -> Next {
+        if ctx.has_launcher {
+            Next::Menu
+        } else {
+            Next::Wheel
+        }
+    }
+
+    fn return_after(&self) -> f64 {
+        if self.data.autoplay {
+            AUTOPLAY_RETURN
+        } else {
+            AUTO_RETURN
         }
     }
 
@@ -66,155 +128,404 @@ impl ResultsScreen {
             match (i.action, i.pressed) {
                 (Action::Start, true) => self.start_down = ready,
                 (Action::Start, false) if self.start_down => return Next::Wheel,
-                (Action::Back, true) if ready => return Next::Wheel,
+                (Action::Back, true) if ready => return Self::back(ctx),
                 _ => {}
             }
         }
-        if self.data.autoplay && ctx.now - self.entered >= AUTOPLAY_RETURN {
+        if ready {
+            if let Some(c) = ctx.pointer.take_click() {
+                let (start, back) = self.footer_buttons();
+                if back.contains(c) {
+                    return Self::back(ctx);
+                }
+                let _ = start;
+                return Next::Wheel;
+            }
+            if ctx.pointer.take_right_click() {
+                return Self::back(ctx);
+            }
+        }
+        if ctx.now - self.entered >= self.return_after() {
             return Next::Wheel;
         }
         Next::Stay
     }
 
-    pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
-        let f = ctx.fonts;
-        let d = &self.data;
-        theme::backdrop(frame);
-        frame.text(
-            f.heading,
-            "RESULTS",
-            [W * 0.5, 24.0],
-            &style(84.0, pal().accent, Align::Center),
-        );
-        frame.text(
-            f.heading,
-            &theme::ellipsize(&d.meta.summary.title, 40),
-            [W * 0.5, 130.0],
-            &style(52.0, pal().text, Align::Center),
-        );
-        let sub = match d.players.as_slice() {
-            [p] => format!(
-                "{}  -  {} {}  -  {}  {}",
-                d.meta.summary.artist,
-                p.difficulty.as_str(),
-                p.meter,
-                p.speed_mod,
-                d.mode.label()
-            ),
-            _ => format!("{}  -  {}", d.meta.summary.artist, d.mode.label()),
-        };
-        let dc = d
-            .players
-            .first()
-            .map_or(pal().text, |p| difficulty_color(p.difficulty));
-        frame.text(
-            f.body,
-            &sub,
-            [W * 0.5, 200.0],
-            &plain(
-                32.0,
-                if d.players.len() == 1 {
-                    dc.lerp(pal().text, 0.4)
-                } else {
-                    pal().text_dim
-                },
-                Align::Center,
-            ),
-        );
+    /// START / BACK hints (clickable), measured for the canvas.
+    fn footer_buttons(&self) -> (Rect, Rect) {
+        let cy = H - 48.0;
+        (
+            Rect::new(64.0, cy - 16.0, 190.0, 32.0),
+            Rect::new(294.0, cy - 16.0, 180.0, 32.0),
+        )
+    }
 
-        let n = d.players.len().max(1);
-        let slot = W / n as f32;
-        let pw = (slot - 60.0).min(760.0);
-        for (i, p) in d.players.iter().enumerate() {
-            let cx = (i as f32 + 0.5) * slot;
-            let x = cx - pw * 0.5;
-            let y = 270.0;
-            frame.rect(Rect::new(x, y, pw, 690.0), pal().panel);
-            if n > 1 {
-                frame.text(
-                    f.heading,
-                    &format!("P{}", i + 1),
-                    [x + 24.0, y + 16.0],
-                    &style(40.0, theme::player_color(i + 1), Align::Left),
-                );
-                frame.text(
-                    f.body,
-                    &format!("{} {}   {}", p.difficulty.as_str(), p.meter, p.speed_mod),
-                    [x + 100.0, y + 24.0],
-                    &plain(28.0, difficulty_color(p.difficulty), Align::Left),
-                );
-            }
-            // Multiplayer panels carry a P tag and chart line on top.
-            let (gy, big) = match n {
-                1 => (y + 10.0, 200.0),
-                2 => (y + 96.0, 150.0),
-                _ => (y + 96.0, 120.0),
-            };
-            frame.text(
-                f.heading,
-                p.grade.label(),
-                [cx, gy],
-                &style(big, grade_color(p.grade), Align::Center).shadow(Color::BLACK, [6.0, 6.0]),
+    pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        theme::backdrop(frame);
+        ui::visualizer_lines(frame, [960.0, 560.0], 1.46, [900.0, 210.0]);
+        self.draw_header(ctx, frame);
+        let n = self.data.players.len().max(1);
+        let gap = 24.0;
+        let pw = ((1792.0 - gap * (n as f32 - 1.0)) / n as f32)
+            .floor()
+            .min(PANEL_MAX_W);
+        let total = pw * n as f32 + gap * (n as f32 - 1.0);
+        let x0 = (W - total) * 0.5;
+        let top_pct = self
+            .data
+            .players
+            .iter()
+            .map(|p| p.percent)
+            .fold(f64::NEG_INFINITY, f64::max);
+        for (i, p) in self.data.players.iter().enumerate() {
+            let r = Rect::new(
+                x0 + i as f32 * (pw + gap),
+                PANEL_TOP,
+                pw,
+                PANEL_BOTTOM - PANEL_TOP,
             );
-            frame.text(
-                f.heading,
-                &format!("{:.2}%", p.percent * 100.0),
-                [cx, gy + big + 10.0],
-                &style(72.0, pal().text, Align::Center),
-            );
-            if p.failed {
-                frame.text(
-                    f.heading,
-                    "FAILED",
-                    [x + pw - 24.0, y + 20.0],
-                    &style(44.0, pal().judgment_miss, Align::Right),
-                );
+            let top = n > 1 && p.percent >= top_pct && !p.failed;
+            self.draw_panel(ctx, frame, r, i, p, top, n >= 4);
+        }
+        self.draw_footer(ctx, frame);
+    }
+
+    fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = &ctx.fonts;
+        let d = &self.data;
+        let br = Rect::new(64.0, 36.0, 384.0, 120.0);
+        frame.round_rect(br, 12.0, d.meta.row_color.map_or(pal().card, theme::rgb8));
+        match self.banner {
+            Some((t, size)) => {
+                let mut s = Sprite::new(t, [br.x + br.w * 0.5, br.y + br.h * 0.5], [br.w, br.h]);
+                s.uv = UvRect::cover(size, [br.w, br.h]);
+                frame.sprite(&s);
             }
-            let c = &p.counts;
-            let rows: [(String, u32, Color); 9] = [
-                (
-                    "Marvelous".into(),
-                    c.marvelous,
-                    judgment_color(TapJudgment::Marvelous),
-                ),
-                (
-                    "Perfect".into(),
-                    c.perfect,
-                    judgment_color(TapJudgment::Perfect),
-                ),
-                ("Great".into(), c.great, judgment_color(TapJudgment::Great)),
-                ("Good".into(), c.good, judgment_color(TapJudgment::Good)),
-                ("Boo".into(), c.boo, judgment_color(TapJudgment::Boo)),
-                ("Miss".into(), c.miss, judgment_color(TapJudgment::Miss)),
-                ("OK".into(), c.held, pal().hold_ok),
-                ("NG".into(), c.let_go + c.missed_hold, pal().hold_ng),
-                ("Max Combo".into(), p.max_combo, pal().text),
-            ];
-            let small = n > 2;
-            let row_h = if small { 34.0 } else { 38.0 };
-            let ty = gy + big + 100.0;
-            let px = if small { 26.0 } else { 30.0 };
-            for (k, (label, v, col)) in rows.iter().enumerate() {
-                let ry = ty + k as f32 * row_h;
-                frame.text(f.body, label, [x + 40.0, ry], &plain(px, *col, Align::Left));
-                frame.text(
-                    f.body,
-                    &v.to_string(),
-                    [x + pw - 40.0, ry],
-                    &plain(px, pal().text, Align::Right),
-                );
+            None => {
+                let t = theme::fit_text(frame, f.heavy, &d.meta.summary.title, 30.0, br.w - 24.0);
+                let fg = d.meta.text_color.map_or(pal().text, theme::rgb8);
+                ui::label(frame, f.heavy, &t, br.x + br.w * 0.5, br.y + 60.0, 30.0, fg, Align::Center);
             }
         }
-        let hint = if d.autoplay {
-            "AUTOPLAY - scores are not saved".to_string()
-        } else {
-            "Press Start to continue".to_string()
-        };
-        frame.text(
-            f.body,
-            &hint,
-            [W * 0.5, H - 70.0],
-            &plain(32.0, pal().text_dim, Align::Center),
+        ui::gradient_border(frame, br, 12.0, 1.5, &ui::ring_quiet());
+        let x = br.x + br.w + 28.0;
+        ui::spaced(
+            frame,
+            f.bold,
+            &format!("RESULTS \u{b7} STAGE {}", self.stage),
+            x,
+            51.0,
+            16.0,
+            4.0,
+            pal().text,
+            Align::Left,
         );
+        // Mode pill on the right.
+        let mode = d.mode.label();
+        let mw = ui::spaced_width(frame, f.semi, mode, 20.0, 2.0) + 36.0;
+        let mr = Rect::new(W - 64.0 - mw, 96.0 - 23.0, mw, 46.0);
+        frame.round_rect(mr, 12.0, pal().row.with_alpha(0.8));
+        frame.round_border(mr, 12.0, 1.5, pal().outline);
+        ui::spaced(frame, f.semi, mode, mr.x + 18.0, 96.0, 20.0, 2.0, pal().text, Align::Left);
+        let max_w = mr.x - 40.0 - x;
+        let title = theme::fit_text(frame, f.semi, &d.meta.summary.title, 48.0, max_w);
+        ui::label(frame, f.semi, &title, x, 92.0, 48.0, pal().text, Align::Left);
+        let artist = theme::fit_text(frame, f.semi, &d.meta.summary.artist, 24.0, max_w * 0.6);
+        ui::label(frame, f.semi, &artist, x, 138.0, 24.0, pal().text, Align::Left);
+        let ax = x + frame.measure_text(f.semi, &artist, 24.0)[0] + 24.0;
+        let facts = format!("{} BPM \u{b7} {}", d.meta.bpm_label(), d.meta.summary.pack);
+        let facts = theme::fit_text(frame, f.medium, &facts, 20.0, (x + max_w - ax).max(60.0));
+        ui::label(frame, f.medium, &facts, ax, 138.0, 20.0, pal().text, Align::Left);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_panel(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        r: Rect,
+        i: usize,
+        p: &PlayerResult,
+        top: bool,
+        small: bool,
+    ) {
+        let f = &ctx.fonts;
+        let pc = player_color(i + 1);
+        let on_pc = ui::text_on(pc, 0.5);
+        let radius = 16.0;
+        if top {
+            ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, pal().accent, 0.4);
+            ui::glow(frame, r, radius, [6.0, -6.0], 18.0, pal().highlight_end, 0.3);
+        } else {
+            ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, 0.25);
+        }
+        frame.round_rect(r, radius, pal().row.with_alpha(0.8));
+
+        // Top bar: [P1] name SPEED ...... DIFFICULTY [level]
+        let bar_h = 64.0;
+        let cy = r.y + bar_h * 0.5;
+        let tag = Rect::new(r.x, r.y, 84.0, bar_h);
+        top_corner_block(frame, tag, radius, pc, true);
+        ui::label(frame, f.heavy, &format!("P{}", i + 1), tag.x + 42.0, cy, 30.0, on_pc, Align::Center);
+        let lv = Rect::new(r.x + r.w - 64.0, r.y, 64.0, bar_h);
+        top_corner_block(frame, lv, radius, pc, false);
+        ui::label(frame, f.heavy, &p.meter.to_string(), lv.x + 32.0, cy, 30.0, on_pc, Align::Center);
+        let diff = p.difficulty.as_str().to_uppercase();
+        let dw = ui::spaced_width(frame, f.bold, &diff, 18.0, 2.0);
+        ui::spaced(frame, f.bold, &diff, lv.x - 14.0, cy, 18.0, 2.0, pal().text, Align::Right);
+        let mut x = tag.x + tag.w + 18.0;
+        let room = lv.x - 14.0 - dw - 14.0 - x;
+        let speed_w = frame.measure_text(f.heading, &p.speed_mod, 28.0)[0];
+        let name = theme::fit_text(frame, f.semi, &p.preset, 24.0, (room - speed_w - 14.0).max(40.0));
+        ui::label(frame, f.semi, &name, x, cy, 24.0, pal().text, Align::Left);
+        x += frame.measure_text(f.semi, &name, 24.0)[0] + 14.0;
+        ui::label(frame, f.heading, &p.speed_mod, x, cy, 28.0, pc, Align::Left);
+
+        // Grade, SCORE, tags. The grade shrinks when the score column would
+        // not fit beside it (long grades with two tags in narrow panels).
+        let mut tags: Vec<(String, bool)> = Vec::new();
+        if top {
+            tags.push(("TOP SCORE".into(), true));
+        }
+        if p.failed {
+            tags.push(("FAILED".into(), false));
+        } else if let Some(o) = &p.outcome {
+            if o.new_record {
+                tags.push(("NEW RECORD".into(), false));
+            } else if o.new_best {
+                let gain = o.previous_best.as_ref().map(|b| p.percent * 100.0 - b.percent);
+                tags.push((
+                    match gain {
+                        Some(g) => format!("NEW BEST +{g:.2}%"),
+                        None => "NEW BEST".into(),
+                    },
+                    false,
+                ));
+            }
+        }
+        let tag_ws: Vec<f32> = tags
+            .iter()
+            .map(|(t, _)| ui::spaced_width(frame, f.xbold, t, 14.0, 2.0) + 20.0)
+            .collect();
+        let tags_w = tag_ws.iter().sum::<f32>() + 8.0 * tag_ws.len().saturating_sub(1) as f32;
+        let mut grade_px: f32 = if small { 84.0 } else { 112.0 };
+        let score_px = if small { 34.0 } else { 44.0 };
+        let score = pct(p.percent * 100.0);
+        let grade = p.grade.label();
+        let col_w = tags_w.max(frame.measure_text(f.xbold, &score, score_px)[0]);
+        let room = r.w - 56.0 - 22.0 - col_w;
+        let gw0 = ui::spaced_width(frame, f.heavy, grade, grade_px, -2.0);
+        if gw0 > room {
+            grade_px = (grade_px * room / gw0).max(48.0);
+        }
+        let full_px = if small { 84.0 } else { 112.0 };
+        let gy = r.y + bar_h + 22.0;
+        let gcy = gy + full_px * 0.5;
+        let gw = ui::gradient_label(frame, f.heavy, grade, r.x + 28.0, gcy, grade_px, -2.0, &ui::ring_hot());
+        let sx = r.x + 28.0 + gw + 22.0;
+        let block = 18.0 + 2.0 + score_px * 1.05 + 6.0 + 24.0;
+        let by = gcy - block * 0.5;
+        ui::spaced(frame, f.bold, "SCORE", sx, by + 9.0, 15.0, 3.0, pal().text, Align::Left);
+        ui::label(frame, f.xbold, &score, sx, by + 20.0 + score_px * 0.52, score_px, pal().text, Align::Left);
+        let ty = by + 20.0 + score_px * 1.05 + 6.0 + 12.0;
+        let mut tx = sx;
+        for ((t, filled), w) in tags.into_iter().zip(tag_ws) {
+            let tr = Rect::new(tx, ty - 12.0, w, 24.0);
+            if filled {
+                // Pink to cyan fill.
+                let n = 8;
+                for k in 0..n {
+                    let a = k as f32 / n as f32;
+                    let c = pal().accent.lerp(pal().highlight_end, a + 0.5 / n as f32);
+                    let sr = Rect::new(tr.x + tr.w * a, tr.y, tr.w / n as f32 + 0.5, tr.h);
+                    frame.rect(sr, c);
+                }
+                // Round the ends with the panel colour behind.
+                frame.round_border(tr, 6.0, 0.0, pal().text);
+            } else {
+                let c = if t == "FAILED" {
+                    pal().judgment_miss
+                } else {
+                    pal().highlight_end
+                };
+                ui::glow(frame, tr, 6.0, [0.0, 0.0], 6.0, c, 0.35);
+                frame.round_rect(tr, 6.0, pal().row);
+                frame.round_border(tr, 6.0, 1.5, c);
+            }
+            ui::spaced(frame, f.xbold, &t, tr.x + 10.0, tr.y + 12.0, 14.0, 2.0, pal().text, Align::Left);
+            tx += w + 8.0;
+        }
+
+        // Judgment rows.
+        let c = &p.counts;
+        let taps = c.marvelous + c.perfect + c.great + c.good + c.boo + c.miss;
+        let holds_total = c.held + c.let_go + c.missed_hold;
+        let row_h = if small { 44.0 } else { 48.0 };
+        let jpx = if small { 20.0 } else { 24.0 };
+        let ppx = if small { 18.0 } else { 22.0 };
+        let pct_w = if small { 84.0 } else { 104.0 };
+        let pc_of = |n: u32, d: u32| -> String {
+            if d == 0 {
+                "-".into()
+            } else {
+                format!("{:.1}%", 100.0 * f64::from(n) / f64::from(d))
+            }
+        };
+        let mut ry = gy + full_px + 10.0 + 6.0;
+        let (lx, rx) = (r.x + 28.0, r.x + r.w - 28.0);
+        let judg = [
+            ("MARVELOUS", c.marvelous, TapJudgment::Marvelous),
+            ("PERFECT", c.perfect, TapJudgment::Perfect),
+            ("GREAT", c.great, TapJudgment::Great),
+            ("GOOD", c.good, TapJudgment::Good),
+            ("BOO", c.boo, TapJudgment::Boo),
+            ("MISS", c.miss, TapJudgment::Miss),
+        ];
+        let mut row = |frame: &mut Frame<'_>, name: &str, bar: Option<Color>, n: String, pcs: String, rule: bool| {
+            let cy = ry + row_h * 0.5;
+            if let Some(bc) = bar {
+                frame.round_rect(Rect::new(lx, cy - 11.0, 6.0, 22.0), 3.0, bc);
+            }
+            ui::spaced(frame, f.bold, name, lx + 18.0, cy, jpx, 2.0, pal().text, Align::Left);
+            ui::label(frame, f.xbold, &n, rx - pct_w - 12.0, cy, jpx, pal().text, Align::Right);
+            if !pcs.is_empty() {
+                ui::label(frame, f.semi, &pcs, rx, cy, ppx, pal().text, Align::Right);
+            }
+            if rule {
+                frame.rect(Rect::new(lx, ry + row_h - 1.0, rx - lx, 1.0), pal().outline.with_alpha(0.22));
+            }
+            ry += row_h;
+        };
+        for (name, n, j) in judg {
+            row(frame, name, Some(judgment_color(j)), n.to_string(), pc_of(n, taps), true);
+        }
+        row(
+            frame,
+            "HOLDS OK",
+            None,
+            format!("{}/{}", c.held, holds_total),
+            pc_of(c.held, holds_total),
+            true,
+        );
+        row(frame, "MAX COMBO", None, p.max_combo.to_string(), String::new(), false);
+
+        // Judgment bar: Miss on the left ... Marvelous (white) on the right.
+        let bar = Rect::new(lx, ry + 14.0, rx - lx, 20.0);
+        frame.round_rect(bar, 6.0, pal().text.with_alpha(0.06));
+        if taps > 0 {
+            let order = [
+                (c.miss, TapJudgment::Miss),
+                (c.boo, TapJudgment::Boo),
+                (c.good, TapJudgment::Good),
+                (c.great, TapJudgment::Great),
+                (c.perfect, TapJudgment::Perfect),
+                (c.marvelous, TapJudgment::Marvelous),
+            ];
+            let segs: Vec<(f32, Color)> = order
+                .iter()
+                .filter(|(n, _)| *n > 0)
+                .map(|(n, j)| (bar.w * *n as f32 / taps as f32, judgment_color(*j)))
+                .collect();
+            // Rounded ends: the whole bar in the right-most colour, the
+            // left-most segment rounded and stretched under its neighbour,
+            // the rest square on top.
+            let radius = 6.0;
+            if let Some(&(_, last)) = segs.last() {
+                frame.round_rect(bar, radius, last);
+            }
+            let mut bx = bar.x;
+            for (k, &(w, col)) in segs.iter().enumerate() {
+                if k + 1 == segs.len() {
+                    break;
+                }
+                if k == 0 {
+                    let ext = radius.min(bar.x + bar.w - (bx + w) - radius).max(0.0);
+                    frame.round_rect(Rect::new(bx, bar.y, w + ext, bar.h), radius.min((w + ext) / 2.0), col);
+                } else {
+                    frame.rect(Rect::new(bx, bar.y, w, bar.h), col);
+                }
+                bx += w;
+            }
+        }
+
+        // Life graph at the bottom.
+        let gh = 80.0;
+        let gr = Rect::new(lx, r.y + r.h - 22.0 - gh, rx - lx, gh);
+        ui::spaced(frame, f.bold, "LIFE", lx, gr.y - 6.0 - 8.0, 14.0, 3.0, pal().text, Align::Left);
+        frame.round_rect(gr, 8.0, pal().text.with_alpha(0.04));
+        if p.life.len() >= 2 {
+            let n = p.life.len() - 1;
+            let pts: Vec<[f32; 2]> = p
+                .life
+                .iter()
+                .enumerate()
+                .map(|(k, v)| {
+                    [
+                        gr.x + gr.w * k as f32 / n as f32,
+                        gr.y + gr.h - (v.clamp(0.0, 1.0) * (gr.h - 4.0)),
+                    ]
+                })
+                .collect();
+            // Area under the line as 1-pixel columns (no overlap, so the
+            // translucent fill stays even).
+            let cols = gr.w.floor() as usize;
+            for k in 0..cols {
+                let fx = (k as f32 + 0.5) / cols as f32;
+                let fi = fx * n as f32;
+                let (a, b) = (fi.floor() as usize, (fi.ceil() as usize).min(n));
+                let t = fi - fi.floor();
+                let v = p.life[a] + (p.life[b] - p.life[a]) * t;
+                let y = gr.y + gr.h - v.clamp(0.0, 1.0) * (gr.h - 4.0);
+                frame.rect(Rect::new(gr.x + k as f32, y, 1.0, gr.y + gr.h - y), pc.with_alpha(0.22));
+            }
+            ui::polyline(frame, &pts, 2.5, pc);
+        }
+
+        // Ring last (gradient on the top score).
+        if top {
+            ui::gradient_border(frame, r, radius, 3.0, &ui::ring_hot());
+        } else {
+            ui::gradient_border(frame, r, radius, 1.5, &ui::ring_quiet());
+        }
+    }
+
+    fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = &ctx.fonts;
+        let cy = H - 48.0;
+        let mut x = 64.0;
+        // START (filled) Next song, BACK (outlined) Launcher / Wheel.
+        let sw = frame.measure_text(f.xbold, "START", 19.0)[0] + 24.0;
+        let sr = Rect::new(x, cy - 15.0, sw, 30.0);
+        frame.round_rect(sr, 9.0, pal().accent);
+        ui::label(frame, f.xbold, "START", sr.x + sw * 0.5, cy, 19.0, pal().text, Align::Center);
+        x += sw + 10.0;
+        ui::label(frame, f.body, "Next song", x, cy, 19.0, pal().text, Align::Left);
+        x += frame.measure_text(f.body, "Next song", 19.0)[0] + 40.0;
+        let bw = frame.measure_text(f.xbold, "BACK", 19.0)[0] + 20.0;
+        let br = Rect::new(x, cy - 15.0, bw, 30.0);
+        frame.round_border(br, 9.0, 2.0, pal().outline);
+        ui::label(frame, f.xbold, "BACK", br.x + bw * 0.5, cy, 19.0, pal().text, Align::Center);
+        x += bw + 10.0;
+        let back = if ctx.has_launcher { "Launcher" } else { "Song wheel" };
+        ui::label(frame, f.body, back, x, cy, 19.0, pal().text, Align::Left);
+        let left = (self.return_after() - (ctx.now - self.entered)).max(0.0).ceil() as u32;
+        let right = if self.data.autoplay {
+            format!("Autoplay: scores not saved \u{b7} back to the song wheel in {left} s")
+        } else {
+            format!("Back to the song wheel in {left} s")
+        };
+        ui::label(frame, f.body, &right, W - 64.0, cy, 19.0, pal().text, Align::Right);
     }
 }
+
+/// A block filling a top corner of a rounded panel (the P tag and level
+/// boxes): rounded at the panel's outer corner only.
+fn top_corner_block(frame: &mut Frame<'_>, r: Rect, radius: f32, color: Color, left: bool) {
+    frame.round_rect(r, radius, color);
+    // Square off the three inner corners.
+    let half_w = r.w - radius;
+    let sq_x = if left { r.x + radius } else { r.x };
+    frame.rect(Rect::new(sq_x, r.y, half_w, r.h), color);
+    frame.rect(Rect::new(r.x, r.y + radius, r.w, r.h - radius), color);
+}
+
