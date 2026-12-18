@@ -15,8 +15,8 @@ then Android / Fire TV at 720p (static backgrounds only is fine there).
 
 Must have (v1, Windows):
 - Boot to the solo song wheel with no title or options screens. Each launcher
-  (`stepcraft --profile <name>`) carries its own preset: C450, 1X (band centre 4), C150.
-- Difficulty-band wheel (below).
+  (`stepcraft --profile <name>`) carries its own preset: C450, 1X (nominal 4, range 3-5), C150.
+- Difficulty-range wheel with min / nominal / max (below).
 - Stable input (below).
 - Speed mods only: xN (0.25 steps) and CN constant speed (ignores BPM changes).
 - StepMania-style judging with Marvelous, life bar, fail on/off.
@@ -37,7 +37,7 @@ Quality tiers: High (1080p, video bg, visualizer), Low (720p, static bg).
 | crate | role |
 |---|---|
 | stepcraft-chart | .sm/.ssc parsing, timing data (BPMs, stops, delays, offset), notes, meters |
-| stepcraft-gameplay | judging, scoring, life bar, speed mods → note positions, song wheel band/groups logic |
+| stepcraft-gameplay | judging, scoring, life bar, speed mods → note positions, song wheel range/groups logic |
 | stepcraft-config | TOML config model + single config API (get/set by path, schema), launchers/presets, bindings data, `.stepcraft` export/import |
 | stepcraft-input | device registry, binding resolution, debounce, menu/game actions, hold/double-tap detection; SDL3 + raw HID backends |
 | stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
@@ -74,13 +74,18 @@ The main-menu launcher lists modes only for the profiles you've created, so unus
 modes add no clutter. A launcher preset stores its mode.
 
 ## Song wheel
-Band: centre C, width W in {3,5,7,9,11}; range C-(W-1)/2 .. C+(W-1)/2. Launcher sets default C, W.
-Double-tap Up (two presses within ~300 ms) raises C by 1, double-tap Down lowers it.
-Single taps still scroll. Re-filters instantly and tries to stay on the same song.
-Songs with no chart in range are hidden. Chart pick: smallest |meter - C|, tie → lower.
-Display: big C with small range limits either side, e.g. `7  8  9`.
+Difficulty range: each preset sets MIN, NOMINAL and MAX meters (MIN <= NOMINAL <= MAX).
+NOMINAL need not be centred: e.g. min 5, nominal 9, max 11 means "I like 9s, will
+drop to 5 if that's all a song has, and never show me 12+".
+Songs with no chart in MIN..MAX are hidden. Chart pick: smallest |meter - NOMINAL|,
+tie → lower meter. Double-tap Up (two presses within ~300 ms) shifts all three up
+by 1, double-tap Down shifts them down (clamped at 1). Single taps still scroll.
+Re-filters instantly and tries to stay on the same song.
+Display: big NOMINAL with small MIN and MAX either side, e.g. `5  9  11`.
+Launcher logo range text shows MIN-MAX (e.g. `5-11` plus the foot icon).
+Defaults: C450 = 7/9/11, 1X = 3/4/5, C150 = 1/2/3.
 Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
-(last N, default 30), then user collections. The N lists count only songs inside the band.
+(last N, default 30), then user collections. The N lists count only songs inside MIN..MAX.
 Up+Down on a pad jumps to the next group. Each group starts with a Random entry.
 Song cache built once and saved to disk so the wheel opens instantly.
 
@@ -101,8 +106,17 @@ Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
 The wheel shows a footer built from live bindings, e.g.
 `Quit: Esc  |  Pad/Gamepad: Back + Start` (Xbox names View + Menu).
 
+## Backgrounds and visualizer
+Song background image/video, or a projectM visualizer (MilkDrop-compatible, C++,
+LGPL-2.1) via the projectm-rs bindings, dynamically linked and optional so
+STEPcraft stays MIT. PC (High tier) only; Pi and Fire TV use static images.
+Default to a curated set of lighter presets.
+Darkening is computed, not a flat dim: backgrounds go through a tone-map post pass
+(lower exposure/gamma, saturation kept, blacks crushed) so they read dark and rich
+instead of faded. The background brightness setting drives that pass.
+
 ## Launchers
-Preset: name, speed mod (xN/CN), band centre, band width, fail on/off, play mode
+Preset: name, speed mod (xN/CN), min / nominal / max difficulty, fail on/off, play mode
 (SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE), background brightness. Main-menu launcher ("STEPcraft")
 shows a preset picker of logo tiles; a 1X 3-5 preset always exists and can't be deleted.
 Logo range text ends with a small footprint icon.
@@ -128,7 +142,7 @@ relative to the library root. Import: GUI, `stepcraft import file.stepcraft`, or
 ## Milestones
 1. Input core + console tool showing which player each press maps to.
 2. Playable song: parser, audio clock, notes with xN/CN, judging, life bar. Gate: 60 fps 1080p on low-end PC.
-3. Song wheel: cache, band filter, chart pick, double-tap moves, boot to wheel from profile.
+3. Song wheel: cache, range filter, chart pick, double-tap moves, boot to wheel from profile.
 4. Flow and polish: pause, exits, results, theme, background brightness.
 5. Launcher GUI. 6. Multiplayer. 7. CoinOps export. 8. Ports.
 Config API, MCP and export/import are built from milestone 1 on.
