@@ -345,24 +345,32 @@ fn profile_ops() {
         style: "dance-single".into(),
         difficulty: "Hard".into(),
     };
-    assert!(store
-        .record_score(
-            key.clone(),
-            Score {
-                percent: 91.0,
-                ..Default::default()
-            }
-        )
-        .unwrap());
-    assert!(!store
-        .record_score(
-            key.clone(),
-            Score {
-                percent: 90.0,
-                ..Default::default()
-            }
-        )
-        .unwrap());
+    assert!(
+        store
+            .record_score(
+                "C450",
+                key.clone(),
+                Score {
+                    percent: 91.0,
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+            .new_best
+    );
+    assert!(
+        !store
+            .record_score(
+                "C450",
+                key.clone(),
+                Score {
+                    percent: 90.0,
+                    ..Default::default()
+                }
+            )
+            .unwrap()
+            .new_best
+    );
 
     let again = open(dir.path());
     let p = again.profile();
@@ -370,7 +378,8 @@ fn profile_ops() {
     assert_eq!(p.collections["Warmup"], ["Pack/Other"]);
     assert!(p.collections["Empty"].is_empty());
     assert_eq!(p.songs["Pack/Song"].play_count, 1);
-    assert_eq!(p.best(&key).unwrap().percent, 91.0);
+    assert_eq!(p.best_for("C450", &key).unwrap().percent, 91.0);
+    assert_eq!(p.record(&key).unwrap().0, "C450");
     assert_eq!(
         again.get("profile.favorites").unwrap(),
         json!(["Pack/Song"])

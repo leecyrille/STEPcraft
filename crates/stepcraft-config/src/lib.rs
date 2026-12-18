@@ -45,7 +45,7 @@ pub use bundle::{BundleManifest, ExportOptions, ImportOptions, ImportReport};
 pub use catalog::{SettingInfo, ValueKind};
 pub use fsutil::{atomic_write, current_platform, default_config_dir, now_unix, rfc3339, HOME_ENV};
 pub use launchers::{preset_order, Launcher, Launchers};
-pub use profile::{Profile, Score, ScoreEntry, ScoreKey, SongStats};
+pub use profile::{Profile, Score, ScoreEntry, ScoreKey, ScoreOutcome, SongStats};
 pub use settings::{
     InputSettings, LauncherSettings, MachineSettings, NoteSkin, Quality, Resolution, Settings,
     SpinAxis, SpinDevice,

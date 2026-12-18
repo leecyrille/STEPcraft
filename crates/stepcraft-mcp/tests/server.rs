@@ -415,6 +415,7 @@ fn profile_tools() {
     h.server
         .store()
         .record_score(
+            "C450",
             stepcraft_config::ScoreKey {
                 song: "Pack/Song".into(),
                 style: "dance-single".into(),
@@ -431,6 +432,13 @@ fn profile_tools() {
         json!({ "song": "Pack/Song", "difficulty": "hard" }),
     );
     assert_eq!(v["scores"][0]["score"]["percent"], 93.2);
+    assert_eq!(v["scores"][0]["profile"], "C450");
+    assert_eq!(v["records"][0]["profile"], "C450");
+    assert_eq!(v["records"][0]["score"]["percent"], 93.2);
+    assert_eq!(
+        h.ok("scores_get", json!({ "profile": "1X" }))["scores"],
+        json!([])
+    );
     assert_eq!(
         h.ok("scores_get", json!({ "style": "dance-double" }))["scores"],
         json!([])
@@ -698,4 +706,43 @@ fn theme_tools_set_and_reload() {
     let v = h.ok("theme_set", json!({ "reset": true }));
     assert_eq!(v["colors"]["accent"]["value"], "#EC008C");
     assert_eq!(v["players"]["p2"]["value"], "#3FA9FF");
+}
+
+#[test]
+fn song_root_tools() {
+    let mut h = Harness::new();
+    let dir = h.server.store().dir().to_path_buf();
+    std::fs::create_dir_all(dir.join("Dropbox Songs")).unwrap();
+    let v = h.ok("song_roots_list", json!({}));
+    assert_eq!(v["roots"][0]["path"], "Songs");
+    let v = h.ok("song_roots_add", json!({ "path": "Dropbox Songs" }));
+    assert_eq!(v["added"], true);
+    assert_eq!(v["exists"], true);
+    let v = h.ok(
+        "song_roots_add",
+        json!({ "path": "G:/My Drive/DDR", "position": 1 }),
+    );
+    assert_eq!(v["exists"], false);
+    let paths: Vec<&str> = v["roots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["G:/My Drive/DDR", "Songs", "Dropbox Songs"]);
+    // Adding again is a no-op.
+    assert_eq!(
+        h.ok("song_roots_add", json!({ "path": "Songs" }))["added"],
+        false
+    );
+    assert_eq!(
+        h.server.store().machine().library.song_roots,
+        ["G:/My Drive/DDR", "Songs", "Dropbox Songs"]
+    );
+    let v = h.ok("song_roots_remove", json!({ "index": 1 }));
+    assert_eq!(v["removed"], "G:/My Drive/DDR");
+    let v = h.ok("song_roots_remove", json!({ "path": "Songs" }));
+    assert_eq!(v["roots"].as_array().unwrap().len(), 1);
+    h.fails("song_roots_remove", json!({ "path": "nope" }));
+    h.fails("song_roots_remove", json!({}));
 }

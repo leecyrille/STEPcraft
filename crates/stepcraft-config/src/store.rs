@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 use crate::bindings::{BindingTable, PlayMode, PlayerBinding};
 use crate::catalog::{self, Desc, SettingInfo};
 use crate::launchers::{self, Launcher, Launchers, PROTECTED_LAUNCHER};
-use crate::profile::{Profile, Score, ScoreKey};
+use crate::profile::{Profile, Score, ScoreKey, ScoreOutcome};
 use crate::settings::{MachineSettings, Settings};
 use crate::{atomic_write, current_platform, default_config_dir, ConfigError, Result};
 
@@ -776,8 +776,15 @@ impl ConfigStore {
         self.update_profile("profile.songs", |p| p.record_play(&song, now))
     }
 
-    /// Store a score if it's a new best. Returns true if stored.
-    pub fn record_score(&mut self, key: ScoreKey, score: Score) -> Result<bool> {
+    /// Store a score as `profile`'s (the launcher preset's name) if it's a
+    /// new best for that profile; says whether it is a new best and a new
+    /// machine record.
+    pub fn record_score(
+        &mut self,
+        profile: &str,
+        key: ScoreKey,
+        score: Score,
+    ) -> Result<ScoreOutcome> {
         check_song(&key.song)?;
         if !(0.0..=100.0).contains(&score.percent) {
             return Err(ConfigError::invalid(
@@ -785,7 +792,7 @@ impl ConfigStore {
                 "percent must be 0-100",
             ));
         }
-        self.update_profile("profile.scores", |p| p.record_score(key, score))
+        self.update_profile("profile.scores", |p| p.record_score(profile, key, score))
     }
 
     // ----- schema --------------------------------------------------------------

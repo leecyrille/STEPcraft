@@ -280,13 +280,35 @@ pub const TOOLS: &[ToolDef] = &[
         || obj(json!({ "collection": { "type": "string" }, "song": { "type": "string" } }), &["collection"]),
     ),
     tool(
+        "song_roots_list",
+        "List song folders",
+        "This machine's song folders (settings.library.song_roots) in order, with the resolved path and whether it exists. Earlier folders win when the same song is in several (duplicates are shown once).",
+        RO,
+        none,
+    ),
+    tool(
+        "song_roots_add",
+        "Add a song folder",
+        "Add a song folder (a local folder, a Dropbox / Google Drive / OneDrive synced folder, a USB drive...). Relative paths resolve against the config directory. Optional 1-based position (default: last). A running game rescans.",
+        WRITE_IDEM,
+        || obj(json!({ "path": { "type": "string" }, "position": { "type": "integer", "minimum": 1 } }), &["path"]),
+    ),
+    tool(
+        "song_roots_remove",
+        "Remove a song folder",
+        "Remove a song folder from the list, by path (as listed) or 1-based index. The folder itself is untouched. A running game rescans.",
+        DESTRUCTIVE,
+        || obj(json!({ "path": { "type": "string" }, "index": { "type": "integer", "minimum": 1 } }), &[]),
+    ),
+    tool(
         "scores_get",
         "Get best scores",
-        "Best scores, filtered by song, chart style (dance-single / dance-double) and difficulty. Also returns play counts for matching songs.",
+        "Best scores per player profile (the launcher preset's name), filtered by profile, song, chart style (dance-single / dance-double) and difficulty. `records` holds the machine record per matching chart (best of any profile, with the profile that set it). Also returns play counts for matching songs.",
         RO,
         || {
             obj(
                 json!({
+                    "profile": { "type": "string", "description": "Launcher preset name, e.g. C450" },
                     "song": { "type": "string" },
                     "style": { "type": "string" },
                     "difficulty": { "type": "string" }
@@ -543,21 +565,60 @@ pub fn call(
                 ),
             }
         }
+        "song_roots_list" => Ok(song_roots_json(store)),
+        "song_roots_add" => {
+            let path = s(args, "path")?.trim();
+            if path.is_empty() {
+                return Err("path is empty".into());
+            }
+            let mut roots = store.machine().library.song_roots;
+            if roots.iter().any(|r| r == path) {
+                return Ok(json!({ "added": false, "roots": song_roots_json(store)["roots"] }));
+            }
+            let at = args
+                .get("position")
+                .and_then(Value::as_u64)
+                .map_or(roots.len(), |p| (p.max(1) as usize - 1).min(roots.len()));
+            roots.insert(at, path.to_string());
+            store
+                .set("settings.library.song_roots", json!(roots))
+                .map_err(err)?;
+            let exists = resolve(store, path).is_dir();
+            Ok(json!({ "added": true, "exists": exists, "roots": song_roots_json(store)["roots"] }))
+        }
+        "song_roots_remove" => {
+            let mut roots = store.machine().library.song_roots;
+            let idx = match (opt_s(args, "path"), args.get("index").and_then(Value::as_u64)) {
+                (Some(p), _) => roots.iter().position(|r| r == p),
+                (None, Some(i)) => (i >= 1 && (i as usize) <= roots.len()).then(|| i as usize - 1),
+                (None, None) => return Err("give path or index".into()),
+            };
+            let Some(i) = idx else {
+                return Err("no such song folder".into());
+            };
+            let gone = roots.remove(i);
+            store
+                .set("settings.library.song_roots", json!(roots))
+                .map_err(err)?;
+            Ok(json!({ "removed": gone, "roots": song_roots_json(store)["roots"] }))
+        }
         "scores_get" => {
-            let (song, style, diff) = (
+            let (profile, song, style, diff) = (
+                opt_s(args, "profile"),
                 opt_s(args, "song"),
                 opt_s(args, "style"),
                 opt_s(args, "difficulty"),
             );
             let p = store.profile();
-            let scores = p.scores_matching(song, style, diff);
+            let scores = p.scores_matching(profile, song, style, diff);
+            let records = p.records_matching(song, style, diff);
             let plays: Map<String, Value> = p
                 .songs
                 .iter()
                 .filter(|(k, _)| song.is_none_or(|s| s == k.as_str()))
                 .map(|(k, v)| (k.clone(), json!(v)))
                 .collect();
-            Ok(json!({ "scores": scores, "plays": plays }))
+            Ok(json!({ "scores": scores, "records": records, "plays": plays }))
         }
         "bundle_export" => {
             let path = resolve(store, s(args, "path")?);
@@ -689,6 +750,26 @@ fn theme_set(store: &mut ConfigStore, args: &Value) -> R {
     let mut out = theme_get(store);
     out["changed"] = json!(n);
     Ok(out)
+}
+
+fn song_roots_json(store: &ConfigStore) -> Value {
+    let roots: Vec<Value> = store
+        .machine()
+        .library
+        .song_roots
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let abs = resolve(store, r);
+            json!({
+                "index": i + 1,
+                "path": r,
+                "resolved": abs.display().to_string(),
+                "exists": abs.is_dir(),
+            })
+        })
+        .collect();
+    json!({ "roots": roots })
 }
 
 fn resolve(store: &ConfigStore, p: &str) -> PathBuf {

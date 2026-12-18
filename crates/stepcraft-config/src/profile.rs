@@ -2,6 +2,11 @@
 //!
 //! Songs are identified by their path relative to a song root, with `/`
 //! separators (e.g. `"In The Groove/Bend Your Mind"`), so the data is portable.
+//!
+//! Scores are kept per player profile (for now the launcher preset's name,
+//! e.g. `"C450"`): each profile has its own best per chart, and the machine
+//! record for a chart is the best of those, together with the profile that
+//! set it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +23,7 @@ pub struct Profile {
     pub favorites: BTreeSet<String>,
     /// User collections (wheel groups after the built-in ones), name -> songs in order.
     pub collections: BTreeMap<String, Vec<String>>,
-    /// Best score per (song, chart style, difficulty).
+    /// Best score per (player profile, song, chart style, difficulty).
     pub scores: Vec<ScoreEntry>,
 }
 
@@ -69,9 +74,35 @@ pub struct Score {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ScoreEntry {
+    /// Player profile that set it: the launcher preset's name (e.g. "C450").
+    /// Empty for scores saved before profiles were tracked.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub profile: String,
     #[serde(flatten)]
     pub key: ScoreKey,
     pub score: Score,
+}
+
+/// What [`Profile::record_score`] changed, for the results screen.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ScoreOutcome {
+    /// The score is this profile's new best on the chart (or its first).
+    pub new_best: bool,
+    /// This profile's best before, if it had one.
+    pub previous_best: Option<Score>,
+    /// The score beats the machine record (or is the first score on the chart).
+    pub new_record: bool,
+    /// The machine record before: (profile that set it, score).
+    pub previous_record: Option<(String, Score)>,
+}
+
+impl ScoreOutcome {
+    /// Percentage points gained over the previous best (0 when there was none).
+    pub fn best_gain(&self, now: &Score) -> f64 {
+        self.previous_best
+            .as_ref()
+            .map_or(0.0, |b| (now.percent - b.percent).max(0.0))
+    }
 }
 
 impl Score {
@@ -89,30 +120,72 @@ impl Profile {
         s.last_played = s.last_played.max(when);
     }
 
-    /// Store `score` if it is the first or a better one for `key`.
-    /// Returns true if stored (a new best).
-    pub fn record_score(&mut self, key: ScoreKey, score: Score) -> bool {
-        match self.scores.iter_mut().find(|e| e.key == key) {
-            Some(e) if score.beats(&e.score) => {
-                e.score = score;
-                true
+    /// Store `score` as `profile`'s best on `key` if it is the first or a
+    /// better one, and say whether it is a new best and a new machine record.
+    pub fn record_score(&mut self, profile: &str, key: ScoreKey, score: Score) -> ScoreOutcome {
+        let previous_record = self.record(&key).map(|(p, s)| (p.to_string(), s.clone()));
+        let new_record = previous_record
+            .as_ref()
+            .is_none_or(|(_, r)| score.beats(r));
+        let mut out = ScoreOutcome {
+            new_record,
+            previous_record,
+            ..ScoreOutcome::default()
+        };
+        match self
+            .scores
+            .iter_mut()
+            .find(|e| e.key == key && e.profile == profile)
+        {
+            Some(e) => {
+                out.previous_best = Some(e.score.clone());
+                if score.beats(&e.score) {
+                    e.score = score;
+                    out.new_best = true;
+                }
             }
-            Some(_) => false,
             None => {
-                self.scores.push(ScoreEntry { key, score });
-                true
+                self.scores.push(ScoreEntry {
+                    profile: profile.to_string(),
+                    key,
+                    score,
+                });
+                out.new_best = true;
             }
         }
+        out
     }
 
-    /// Best score for a chart.
-    pub fn best(&self, key: &ScoreKey) -> Option<&Score> {
-        self.scores.iter().find(|e| &e.key == key).map(|e| &e.score)
+    /// `profile`'s best score on a chart.
+    pub fn best_for(&self, profile: &str, key: &ScoreKey) -> Option<&Score> {
+        self.scores
+            .iter()
+            .find(|e| &e.key == key && e.profile == profile)
+            .map(|e| &e.score)
     }
 
-    /// Scores matching optional filters.
+    /// The machine record on a chart: the best score of any profile, with the
+    /// profile that set it (on a tie, whoever got there first keeps it).
+    pub fn record(&self, key: &ScoreKey) -> Option<(&str, &Score)> {
+        self.scores
+            .iter()
+            .filter(|e| &e.key == key)
+            .fold(None, |best: Option<&ScoreEntry>, e| match best {
+                Some(b)
+                    if !e.score.beats(&b.score)
+                        && (b.score.beats(&e.score) || b.score.achieved <= e.score.achieved) =>
+                {
+                    Some(b)
+                }
+                _ => Some(e),
+            })
+            .map(|e| (e.profile.as_str(), &e.score))
+    }
+
+    /// Scores matching optional filters (`profile` is matched exactly).
     pub fn scores_matching(
         &self,
+        profile: Option<&str>,
         song: Option<&str>,
         style: Option<&str>,
         difficulty: Option<&str>,
@@ -121,9 +194,33 @@ impl Profile {
         self.scores
             .iter()
             .filter(|e| {
-                song.is_none_or(|s| s == e.key.song)
+                profile.is_none_or(|p| p == e.profile)
+                    && song.is_none_or(|s| s == e.key.song)
                     && ok(style, &e.key.style)
                     && ok(difficulty, &e.key.difficulty)
+            })
+            .collect()
+    }
+
+    /// Machine records (best of any profile) for every chart matching the
+    /// filters, in chart order.
+    pub fn records_matching(
+        &self,
+        song: Option<&str>,
+        style: Option<&str>,
+        difficulty: Option<&str>,
+    ) -> Vec<&ScoreEntry> {
+        let mut keys: Vec<&ScoreKey> = self
+            .scores_matching(None, song, style, difficulty)
+            .into_iter()
+            .map(|e| &e.key)
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys.into_iter()
+            .filter_map(|k| {
+                let (p, _) = self.record(k)?;
+                self.scores.iter().find(|e| &e.key == k && e.profile == p)
             })
             .collect()
     }
@@ -173,7 +270,7 @@ impl Profile {
             }
         }
         for e in &other.scores {
-            self.record_score(e.key.clone(), e.score.clone());
+            self.record_score(&e.profile, e.key.clone(), e.score.clone());
         }
     }
 }
@@ -190,40 +287,62 @@ mod tests {
         }
     }
 
+    fn pct(percent: f64) -> Score {
+        Score {
+            percent,
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn best_score_kept() {
         let mut p = Profile::default();
-        assert!(p.record_score(
-            key("a"),
-            Score {
-                percent: 80.0,
-                ..Default::default()
-            }
-        ));
-        assert!(!p.record_score(
-            key("a"),
-            Score {
-                percent: 70.0,
-                ..Default::default()
-            }
-        ));
-        assert!(!p.record_score(
-            key("a"),
-            Score {
-                percent: 99.0,
-                failed: true,
-                ..Default::default()
-            }
-        ));
-        assert!(p.record_score(
-            key("a"),
-            Score {
-                percent: 90.0,
-                ..Default::default()
-            }
-        ));
-        assert_eq!(p.best(&key("a")).unwrap().percent, 90.0);
+        assert!(p.record_score("C450", key("a"), pct(80.0)).new_best);
+        assert!(!p.record_score("C450", key("a"), pct(70.0)).new_best);
+        let failed = Score {
+            failed: true,
+            ..pct(99.0)
+        };
+        assert!(!p.record_score("C450", key("a"), failed).new_best);
+        let o = p.record_score("C450", key("a"), pct(90.0));
+        assert!(o.new_best && o.new_record);
+        assert_eq!(o.previous_best.as_ref().unwrap().percent, 80.0);
+        assert!((o.best_gain(&pct(90.0)) - 10.0).abs() < 1e-9);
+        assert_eq!(p.best_for("C450", &key("a")).unwrap().percent, 90.0);
         assert_eq!(p.scores.len(), 1);
+    }
+
+    #[test]
+    fn bests_per_profile_and_machine_record() {
+        let mut p = Profile::default();
+        // First score on a chart: a new best and the record.
+        let o = p.record_score("Lee", key("a"), pct(90.0));
+        assert!(o.new_best && o.new_record && o.previous_record.is_none());
+        // Another profile: its own first best, but not the record.
+        let o = p.record_score("Kids", key("a"), pct(85.0));
+        assert!(o.new_best && !o.new_record);
+        assert_eq!(o.previous_record.as_ref().unwrap().0, "Lee");
+        // Kids beats their own best and the record.
+        let o = p.record_score("Kids", key("a"), pct(95.0));
+        assert!(o.new_best && o.new_record);
+        assert_eq!(o.previous_best.unwrap().percent, 85.0);
+        assert_eq!(p.best_for("Lee", &key("a")).unwrap().percent, 90.0);
+        assert_eq!(p.best_for("Kids", &key("a")).unwrap().percent, 95.0);
+        assert_eq!(p.best_for("Sam", &key("a")), None);
+        let (by, rec) = p.record(&key("a")).unwrap();
+        assert_eq!((by, rec.percent), ("Kids", 95.0));
+        // A tie, set later, doesn't take the record.
+        let later = Score {
+            achieved: 10,
+            ..pct(95.0)
+        };
+        assert!(!p.record_score("Lee", key("a"), later).new_record);
+        assert_eq!(p.record(&key("a")).unwrap().0, "Kids");
+        assert_eq!(p.scores_matching(Some("Lee"), None, None, None).len(), 1);
+        assert_eq!(p.scores_matching(None, Some("a"), None, None).len(), 2);
+        let recs = p.records_matching(None, None, None);
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].profile, "Kids");
     }
 
     #[test]
@@ -245,6 +364,7 @@ mod tests {
         p.collections
             .insert("Warmup".into(), vec!["Pack/Song".into()]);
         p.record_score(
+            "C450",
             key("Pack/Song"),
             Score {
                 percent: 95.5,
