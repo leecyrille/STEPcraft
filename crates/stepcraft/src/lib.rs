@@ -1,0 +1,26 @@
+//! STEPcraft: the game binary's code (screens, flow and wiring).
+//! See docs/SPEC.md.
+//!
+//! - [`cli`]: command line (`stepcraft [--profile NAME] ...`, `export`, `import`, `mcp`).
+//! - [`app`]: SDL3 window, renderer, audio and input wiring plus the screen
+//!   state machine and main loop.
+//! - [`screens`]: main-menu preset picker, song wheel, gameplay, results.
+//! - [`library`]: song library scanning with an on-disk cache.
+//! - [`notes`] / [`autoplay`]: chart data prepared for drawing and the
+//!   autoplay input script (pure, tested).
+//! - [`background`]: background images with computed darkening.
+//! - [`assets`]: font lookup next to the exe or in the repo's `brand/fonts`.
+//! - [`testsong`]: generates a small self-authored test song.
+
+pub mod app;
+pub mod assets;
+pub mod autoplay;
+pub mod background;
+pub mod cli;
+pub mod library;
+pub mod notes;
+pub mod screens;
+pub mod testsong;
+pub mod theme;
+
+pub use cli::run;

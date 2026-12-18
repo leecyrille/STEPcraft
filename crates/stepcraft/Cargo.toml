@@ -6,13 +6,29 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+## Compile SDL3 from source and link it statically (needs cmake and a C
+## compiler). On by default so `cargo build` works without a system SDL3.
+## Build with `--no-default-features` to link a system SDL3 instead.
+default = ["bundled"]
+bundled = ["stepcraft-input/sdl-bundled"]
+
 [dependencies]
 stepcraft-chart.workspace = true
 stepcraft-gameplay.workspace = true
 stepcraft-config.workspace = true
-stepcraft-input.workspace = true
+stepcraft-input = { workspace = true, features = ["sdl"] }
 stepcraft-audio.workspace = true
 stepcraft-render.workspace = true
+stepcraft-mcp.workspace = true
+sdl3 = { workspace = true, features = ["raw-window-handle"] }
 anyhow.workspace = true
 log.workspace = true
 env_logger.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+clap = { version = "4", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif"] }
+
+[dev-dependencies]
+tempfile.workspace = true

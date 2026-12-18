@@ -1,0 +1,151 @@
+//! Command line.
+
+use std::path::PathBuf;
+
+use anyhow::{bail, Context, Result};
+use clap::{Args, Parser, Subcommand};
+use stepcraft_config::{ConfigStore, ExportOptions, ImportOptions};
+
+/// STEPcraft: a 4-panel dance game.
+#[derive(Debug, Parser)]
+#[command(name = "stepcraft", version, about)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Command>,
+    #[command(flatten)]
+    pub play: PlayArgs,
+}
+
+/// Options for playing (no subcommand).
+#[derive(Debug, Clone, Default, Args)]
+pub struct PlayArgs {
+    /// Launcher preset to boot straight into the song wheel with (e.g. C450).
+    /// Without it the main-menu preset picker is shown.
+    #[arg(long, global = true)]
+    pub profile: Option<String>,
+    /// Config directory (default: $STEPCRAFT_HOME or the OS config dir).
+    #[arg(long, global = true, value_name = "PATH")]
+    pub config_dir: Option<PathBuf>,
+    /// Extra song folder (repeatable), scanned after the configured ones.
+    #[arg(long = "songs", value_name = "PATH")]
+    pub songs: Vec<PathBuf>,
+    /// Run in a window even if the config says fullscreen.
+    #[arg(long)]
+    pub windowed: bool,
+    /// Play every note perfectly; the wheel starts a song by itself and the
+    /// results screen returns to the wheel (attract mode, captures, tests).
+    #[arg(long)]
+    pub autoplay: bool,
+    /// Save a screenshot this many seconds after start (repeatable; pairs
+    /// with --screenshot-path in order).
+    #[arg(long, value_name = "SECS")]
+    pub screenshot_after: Vec<f64>,
+    /// Where to save the screenshot(s) (PNG).
+    #[arg(long, value_name = "PATH")]
+    pub screenshot_path: Vec<PathBuf>,
+    /// Quit this many seconds after start.
+    #[arg(long, value_name = "SECS")]
+    pub quit_after: Option<f64>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Write a portable .stepcraft bundle (settings, launchers, bindings, scores).
+    Export {
+        file: PathBuf,
+        /// Include song folders.
+        #[arg(long)]
+        songs: bool,
+    },
+    /// Import a .stepcraft bundle.
+    Import {
+        file: PathBuf,
+        /// Also replace this machine's offsets, resolution, quality and song folders.
+        #[arg(long)]
+        override_machine: bool,
+    },
+    /// Run the MCP server on stdin/stdout (game-control tools are unavailable).
+    Mcp,
+    /// Write the generated test song (self-authored audio and charts) into DIR/Test/.
+    #[command(hide = true)]
+    GenTestSong { dir: PathBuf },
+}
+
+/// Opens the config store from `--config-dir` or the default location.
+pub fn open_store(dir: Option<&PathBuf>) -> Result<ConfigStore> {
+    Ok(match dir {
+        Some(d) => {
+            ConfigStore::open(d).with_context(|| format!("opening config in {}", d.display()))?
+        }
+        None => ConfigStore::open_default().context("opening config")?,
+    })
+}
+
+/// Entry point for the binary.
+pub fn run() -> Result<()> {
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info,wgpu=warn,naga=warn"),
+    )
+    .init();
+    let cli = Cli::parse();
+    match cli.command {
+        None => {
+            if cli.play.screenshot_path.len() < cli.play.screenshot_after.len() {
+                bail!("give one --screenshot-path per --screenshot-after");
+            }
+            crate::app::run(cli.play)
+        }
+        Some(Command::Export { file, songs }) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            let m = store
+                .export_bundle(
+                    &file,
+                    &ExportOptions {
+                        include_songs: songs,
+                    },
+                )
+                .context("export")?;
+            println!(
+                "exported {} ({} songs) to {}",
+                store.dir().display(),
+                m.songs.len(),
+                file.display()
+            );
+            Ok(())
+        }
+        Some(Command::Import {
+            file,
+            override_machine,
+        }) => {
+            let mut store = open_store(cli.play.config_dir.as_ref())?;
+            let r = store
+                .import_bundle(
+                    &file,
+                    &ImportOptions {
+                        override_machine,
+                        ..ImportOptions::default()
+                    },
+                )
+                .context("import")?;
+            println!("{}", serde_json::to_string_pretty(&r)?);
+            Ok(())
+        }
+        Some(Command::Mcp) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            eprintln!(
+                "stepcraft mcp {}: config in {} (game-control tools need the running game)",
+                env!("CARGO_PKG_VERSION"),
+                store.dir().display()
+            );
+            stepcraft_mcp::McpServer::new(store)
+                .serve_stdio()
+                .context("stdio")?;
+            Ok(())
+        }
+        Some(Command::GenTestSong { dir }) => {
+            let p = crate::testsong::write_test_song(&dir)?;
+            println!("wrote {}", p.display());
+            Ok(())
+        }
+    }
+}

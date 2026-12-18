@@ -1,6 +1,4 @@
-//! STEPcraft game binary. See docs/SPEC.md.
+//! STEPcraft game binary. See docs/SPEC.md and the crate docs in `lib.rs`.
 fn main() -> anyhow::Result<()> {
-    env_logger::init();
-    log::info!("STEPcraft {}", env!("CARGO_PKG_VERSION"));
-    Ok(())
+    stepcraft::run()
 }
