@@ -22,6 +22,7 @@ directories = "6"
 sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tempfile = "3"
+sdl3 = { version = "0.23", default-features = false }
 stepcraft-chart = { path = "crates/stepcraft-chart" }
 stepcraft-gameplay = { path = "crates/stepcraft-gameplay" }
 stepcraft-config = { path = "crates/stepcraft-config" }
