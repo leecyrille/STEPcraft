@@ -7,7 +7,7 @@
 - **Files:** copied unchanged (PNG textures, MilkShape ASCII models, Lua
   actors, `metrics.ini`, texture `.ini` files). STEPcraft does not run the Lua;
   it reads the models, textures and metrics and draws them with its own sprite
-  renderer (see `crates/stepcraft-render/src/cyber.rs` for the mapping).
+  renderer (see `crates/stepcraft-render/src/skin.rs` for the mapping).
 
 ## Licence, as found at that commit
 

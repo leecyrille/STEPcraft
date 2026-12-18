@@ -11,8 +11,12 @@
 //!   `PartsToRotate` says which parts turn.
 //! * **Tap note** (also hold and roll heads, which every common skin
 //!   redirects to `Tap Note`): sprites and MilkShape models are rasterized
-//!   on the CPU (painter's order by depth, 2x2 supersampling) into one tile
-//!   per quantization panel and animation phase, 64 skin units = one note.
+//!   on the CPU (2x2 supersampling) into one tile per quantization panel
+//!   and animation phase, 64 skin units = one note. A model is projected
+//!   orthographically onto the XY plane and drawn like StepMania draws it:
+//!   depth buffer plus alpha test, so Cyber's outline `shell` hides its
+//!   scrolling `scroller` fill except through the clear centre line (checked
+//!   against a screenshot of the real skin in `tests/cyber_reference.rs`).
 //!   `TapNoteNoteColorTextureCoordSpacingX/Y` shift the texture per
 //!   quantization *n* (4th, 8th, 12th, 16th, 24th, 32nd, 48th, 64th, 192nd)
 //!   by *n* × spacing with repeat addressing (Cyber's 1024x128 `Tap Note
@@ -408,17 +412,43 @@ fn sample(img: &Image, u: f32, v: f32) -> [f32; 4] {
     out
 }
 
-/// One triangle's contribution to one sample.
+/// StepMania's alpha test: texels at or below this alpha are discarded
+/// (they neither draw nor write depth). Tuned against a screenshot of Cyber
+/// in ITGmania (see `tests/cyber_reference.rs`).
+pub const ALPHA_REF: f32 = 0.05;
+
+/// One triangle's contribution to one sample, kept in drawing order.
 #[derive(Clone, Copy, Debug)]
 struct Frag {
+    /// Interpolated depth (MilkShape z, towards the viewer).
     depth: f32,
     material: u8,
+    /// Actor leaf: each leaf is drawn over the ones before it; the depth
+    /// buffer only applies within a leaf.
+    layer: u8,
+    /// Alpha-tested (model meshes; plain sprites are not).
+    test: bool,
     u: f32,
     v: f32,
 }
 
-/// A model rasterized once into per-sample fragment lists, so each
+/// How one mesh of a [`Scene`] is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct MeshDraw {
+    layer: u8,
+    model: bool,
+}
+
+/// A scene rasterized once into per-sample fragment lists, so each
 /// quantization / phase only re-samples textures.
+///
+/// Models are drawn the way StepMania draws a model note in 2D: an
+/// orthographic projection onto the XY plane, a depth buffer (larger z is
+/// nearer) and the alpha test. A texel that passes the alpha test hides
+/// everything drawn later behind it, even when it is mostly transparent.
+/// Meshes go last to first: that is what reproduces the real Cyber note
+/// (its outline `shell` keeps the scrolling `scroller` fill out of the
+/// glow, which only shows through the fully clear centre line).
 struct Raster {
     side: u32,
     ss: u32,
@@ -430,17 +460,17 @@ struct Raster {
 impl Raster {
     /// `scale` canvas pixels per model unit, model origin at the tile centre,
     /// MilkShape's y up flipped to y down.
-    fn new(model: &Model, side: u32, ss: u32, scale: f32) -> Raster {
+    fn new(scene: &Scene, side: u32, ss: u32, scale: f32) -> Raster {
         let n = side * ss;
         let mut per: Vec<Vec<Frag>> = vec![Vec::new(); (n * n) as usize];
         let k = scale * ss as f32;
         let c = n as f32 * 0.5;
-        for mesh in &model.meshes {
+        for (mi, mesh) in scene.model.meshes.iter().enumerate() {
+            let draw = scene.draw.get(mi).copied().unwrap_or_default();
             for t in &mesh.triangles {
                 let p = t.map(|i| mesh.vertices[i]);
                 let sx = p.map(|v| v[0] * k + c);
                 let sy = p.map(|v| -v[1] * k + c);
-                let depth = (p[0][2] + p[1][2] + p[2][2]) / 3.0;
                 let d = (sy[1] - sy[2]) * (sx[0] - sx[2]) + (sx[2] - sx[1]) * (sy[0] - sy[2]);
                 if d.abs() < 1e-9 {
                     continue;
@@ -471,11 +501,14 @@ impl Raster {
                         if w0 < E || w1 < E || w2 < E {
                             continue;
                         }
+                        let lerp = |i: usize| w0 * p[0][i] + w1 * p[1][i] + w2 * p[2][i];
                         per[(yy * n + xx) as usize].push(Frag {
-                            depth,
+                            depth: lerp(2),
                             material: mesh.material as u8,
-                            u: w0 * p[0][3] + w1 * p[1][3] + w2 * p[2][3],
-                            v: w0 * p[0][4] + w1 * p[1][4] + w2 * p[2][4],
+                            layer: draw.layer,
+                            test: draw.model,
+                            u: lerp(3),
+                            v: lerp(4),
                         });
                     }
                 }
@@ -483,10 +516,8 @@ impl Raster {
         }
         let mut offsets = Vec::with_capacity(per.len() + 1);
         let mut frags = Vec::new();
-        for mut list in per {
+        for list in per {
             offsets.push(frags.len() as u32);
-            // Back to front (MilkShape z points at the viewer).
-            list.sort_by(|a, b| a.depth.total_cmp(&b.depth));
             frags.extend(list);
         }
         offsets.push(frags.len() as u32);
@@ -518,11 +549,20 @@ impl Raster {
                     for sx in 0..self.ss {
                         let s = ((py * self.ss + sy) * n + px * self.ss + sx) as usize;
                         let mut col = [0.0f32; 4];
+                        let mut layer = None;
+                        let mut zbuf = f32::NEG_INFINITY;
                         for f in &self.frags[self.offsets[s] as usize..self.offsets[s + 1] as usize]
                         {
                             let Some(m) = materials.get(usize::from(f.material)) else {
                                 continue;
                             };
+                            if layer != Some(f.layer) {
+                                layer = Some(f.layer);
+                                zbuf = f32::NEG_INFINITY;
+                            }
+                            if f.depth <= zbuf {
+                                continue;
+                            }
                             let [du, dv] = offset(usize::from(f.material), f.u, f.v);
                             let (mut u, mut v) = (f.u + du, f.v + dv);
                             if let Some(r) = m.clamp {
@@ -535,6 +575,12 @@ impl Raster {
                                 v = v0 + (v - v0).clamp(hv, (r.v1 - r.v0 - hv).max(hv));
                             }
                             let c = sample(&m.image, u, v);
+                            if f.test {
+                                if c[3] <= ALPHA_REF {
+                                    continue;
+                                }
+                                zbuf = f.depth;
+                            }
                             let k = 1.0 - c[3];
                             for i in 0..4 {
                                 col[i] = c[i] + col[i] * k;
@@ -688,6 +734,8 @@ impl MatAnim {
 /// An actor's visible leaves as one model to rasterize.
 struct Scene {
     model: Model,
+    /// How each of `model.meshes` is drawn (same order).
+    draw: Vec<MeshDraw>,
     mats: Vec<Material>,
     anims: Vec<MatAnim>,
     /// Half the size of the square that holds everything, skin units.
@@ -725,6 +773,7 @@ impl Scene {
         }
         let mut scene = Scene {
             model: Model::default(),
+            draw: Vec::new(),
             mats: Vec::new(),
             anims: Vec::new(),
             extent: 1.0,
@@ -746,6 +795,10 @@ impl Scene {
                     let (w, h) = (sheet.size[0] * zoom * 0.5, sheet.size[1] * zoom * 0.5);
                     let (cx, cy) = (ox, -oy);
                     let m = scene.mats.len();
+                    scene.draw.push(MeshDraw {
+                        layer: layer.min(255) as u8,
+                        model: false,
+                    });
                     scene.model.meshes.push(Mesh {
                         name: "sprite".into(),
                         material: m,
@@ -780,13 +833,18 @@ impl Scene {
                     let (model, mats) = load_model(path)?;
                     scene.bones |= model.bones > 0;
                     let base = scene.mats.len();
-                    for mut mesh in model.meshes {
+                    // Last mesh first (see `Raster`).
+                    for mut mesh in model.meshes.into_iter().rev() {
                         mesh.material += base;
                         for v in &mut mesh.vertices {
                             v[0] = v[0] * zoom + ox;
                             v[1] = v[1] * zoom - oy;
                             v[2] += z;
                         }
+                        scene.draw.push(MeshDraw {
+                            layer: layer.min(255) as u8,
+                            model: true,
+                        });
                         scene.model.meshes.push(mesh);
                     }
                     for m in mats {
@@ -933,7 +991,7 @@ impl Parts {
         let scene = Scene::build(actor, false)?;
         let notes = scene.side_notes();
         let side = (tile as f32 * notes).round() as u32;
-        let raster = Raster::new(&scene.model, side, 2, side as f32 / (notes * UNITS));
+        let raster = Raster::new(&scene, side, 2, side as f32 / (notes * UNITS));
         let mut img = Image::new(side, side);
         raster.render(&scene.mats, |_, _, _| [0.0, 0.0], &mut img, 0, 0);
         let idx = self.add(img, inset);
@@ -969,7 +1027,7 @@ impl SkinImages {
         let scene = Scene::build(&tap, true).map_err(|e| format!("Tap Note: {e}"))?;
         let notes = scene.side_notes();
         let side = (tile as f32 * notes).round() as u32;
-        let raster = Raster::new(&scene.model, side, 2, side as f32 / (notes * UNITS));
+        let raster = Raster::new(&scene, side, 2, side as f32 / (notes * UNITS));
         let sx = metric("TapNoteNoteColorTextureCoordSpacingX").unwrap_or(0.0);
         let sy = metric("TapNoteNoteColorTextureCoordSpacingY").unwrap_or(0.0);
         let ax = metric("TapNoteAdditionTextureCoordOffsetX").unwrap_or(0.0);
@@ -1027,7 +1085,7 @@ impl SkinImages {
         let mscene = Scene::build(&mine_actor, true).map_err(|e| format!("Tap Mine: {e}"))?;
         let mine_notes = mscene.side_notes();
         let mside = (tile as f32 * mine_notes).round() as u32;
-        let mraster = Raster::new(&mscene.model, mside, 2, mside as f32 / (mine_notes * UNITS));
+        let mraster = Raster::new(&mscene, mside, 2, mside as f32 / (mine_notes * UNITS));
         let mphases = if mscene.animated() { MINE_PHASES } else { 1 };
         let mut mine_idx = Vec::new();
         for i in 0..mphases {
@@ -1289,7 +1347,7 @@ mod tests {
     /// Cyber through the generic StepMania loader.
     #[test]
     fn bakes_cyber_through_the_generic_loader() {
-        let imgs = SkinImages::load(&repo_skin(), &[], None, 32).unwrap();
+        let imgs = SkinImages::load(&repo_skin(), &[], None, 64).unwrap();
         let t = &imgs.table;
         assert_eq!(t.name, "cyber");
         assert!(t.warnings.is_empty(), "{:?}", t.warnings);
@@ -1304,12 +1362,15 @@ mod tests {
             let y = ((uv.v0 + (uv.v1 - uv.v0) * fy) * imgs.taps.height as f32) as u32;
             imgs.taps.pixel(x, y)
         };
-        // The arrow fills the centre of its tile and leaves the corners
+        // A neon outline: the chevron's edge is solid, its inside only a
+        // faint glow (the shell hides the scrolling fill), the corners are
         // clear; each panel has its own colour (4th red, 8th cyan).
-        let red = px(t.tap[0][0], 0.5, 0.80);
+        let red = px(t.tap[0][0], 0.5, 0.90);
         assert!(red[3] > 200 && red[0] > red[2], "{red:?}");
-        let cyan = px(t.tap[1][0], 0.5, 0.80);
+        let cyan = px(t.tap[1][0], 0.5, 0.90);
         assert!(cyan[3] > 200 && cyan[2] > cyan[0], "{cyan:?}");
+        let inside = px(t.tap[0][0], 0.5, 0.80);
+        assert!(inside[3] < 100, "hollow: {inside:?}");
         assert_eq!(px(t.tap[0][0], 0.02, 0.02)[3], 0);
         assert_eq!(t.tap_uv(Quant::Q192, 0.0), t.tap_uv(Quant::Q4, 0.0));
         // The fill scrolls: phases differ; the loop is 2 beats.

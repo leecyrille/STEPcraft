@@ -415,20 +415,11 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
     let rot = |lane: &LaneView| lane.rotation + PI;
     let sz = |p: Part| [p.size[0] * size, p.size[1] * size];
 
-    // Receptors: the beat frame with its brightness ramp. Off the beat they
-    // are plain grey; the flash on the beat takes a little of the player
-    // colour. While pressed: the skin's press overlay, or an additive copy
-    // at 20 %.
-    let (rp, bright, flash) = t.receptor_at(beat);
-    let flash = if t.receptor_ramp.is_some() {
-        flash
-    } else {
-        view.beat_pulse.clamp(0.0, 1.0)
-    };
-    let rc = Color::WHITE
-        .lerp(view.accent, 0.3 * flash)
-        .scale_rgb(bright)
-        .with_alpha(fa);
+    // Receptors: the beat frame with its brightness ramp, untinted (a
+    // StepMania skin's receptors never take the player colour). While
+    // pressed: the skin's press overlay, or an additive copy at 20 %.
+    let (rp, bright, _) = t.receptor_at(beat);
+    let rc = Color::WHITE.scale_rgb(bright).with_alpha(fa);
     let rrot = |lane: &LaneView| if t.receptor_rotates { rot(lane) } else { 0.0 };
     for lane in view.lanes {
         let c = [lane.x, view.receptor_y];

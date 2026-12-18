@@ -191,7 +191,9 @@ life_normal = "#4AD8FF"
 The default "cyber" skin is LightningXCE's Cyber note skin from ITGmania, bundled
 unchanged in `assets/noteskins/cyber/` (credits and licence notes in its
 `CREDITS.md` and in [NOTICE](NOTICE)); STEPcraft renders its MilkShape models and
-animated textures itself, baking them into sprite atlases at startup. "flat"
+animated textures itself the way StepMania does (depth buffer and alpha test: hollow
+neon outlines, untinted silver receptors), baking them into sprite atlases at
+startup, and a test compares the result with a screenshot of the real skin. "flat"
 (formerly "cel") is STEPcraft's own procedural, flat design (thick dark outline,
 flat quantization colour, one highlight band) and "classic" its gradient variant.
 `cargo run -p stepcraft-render --example noteskin_sheet -- out.png` renders all

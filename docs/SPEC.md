@@ -186,7 +186,8 @@ P1, then P2, then P3 / P4 as the mode needs.
 ## Player colours
 P1 pink `#EC008C`, P2 blue `#3FA9FF`, P3 green `#2ED18A`, P4 amber `#FFB21A`, used
 everywhere a player is marked: launcher picks and pad diagrams, wheel chart tags and
-step-count panels, notefield receptors (tinted) and a colour bar on each multiplayer
+step-count panels, notefield receptors of STEPcraft's own flat / classic skins
+(StepMania skins such as Cyber keep their own untinted receptors) and a colour bar on each multiplayer
 field, HUD labels and results. Configurable as `settings.theme.players.p1`..`p4`.
 
 ## Theme colours
@@ -219,13 +220,17 @@ unchanged in `assets/noteskins/cyber/` with `CREDITS.md`; see `NOTICE`. ITGmania
 README says "All of our source code is under the MIT license" and credits
 "LightningXCE (Cyber NoteSkin)"; ITGmania moved to GPLv3 on 2024-09-20, after this
 skin was added, and the skin folder has no licence file of its own. STEPcraft
-renders it with its own sprite renderer: the tap MilkShape model is rasterized with
-its `[AnimatedTexture]` scroll (8 quant panels at
+renders it with its own sprite renderer: the tap MilkShape model is rasterized the
+way StepMania draws a model note (orthographic onto the XY plane, depth buffer and
+alpha test, so the tap is a hollow neon outline whose scrolling fill only shows
+through the clear centre line) with its `[AnimatedTexture]` scroll (8 quant panels at
 `NoteColorTextureCoordSpacingX = 0.125`; 192nds and finer use the 4th panel, as in
 the skin's metrics) into 32 scroll phases per beat-based 2-beat loop, plus the
-spinning mine, the 4-frame receptor (beat flash), hold / roll bodies and caps
+spinning mine, the 4-frame silver receptor (beat flash, never tinted), hold / roll bodies and caps
 (active / inactive, roll frames), dim / bright tap explosions (bright from combo 100)
-and the hold explosion. The bake runs on a worker thread at startup; flat is drawn
+and the hold explosion. `crates/stepcraft-render/tests/cyber_reference.rs` checks the
+receptors and the 4th / 8th / 12th / 16th taps against a screenshot of the real skin
+(`tests/data/cyber-reference.png`). The bake runs on a worker thread at startup; flat is drawn
 until it finishes. Not used: the skin's lift notes and the "common" HitMine
 explosion (not part of the fetched folder).
 
