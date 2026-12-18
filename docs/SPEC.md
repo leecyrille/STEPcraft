@@ -70,8 +70,10 @@ buttons Left=1 Right=2 Up=3 Down=4 Back=11 Start=12 (Start and Down chatter ~1 m
 | DOUBLES | dance-double (8 panels) | 1 player | P1 mapping = left pad, P2 mapping = right pad |
 | 2P / 3P / 4P | dance-single | 2-4 players | each player's own mapping |
 | 2P DOUBLE | dance-double | 2 players | player 1 = P1+P2 mappings, player 2 = P3+P4 mappings |
-The main-menu launcher lists modes only for the profiles you've created, so unused
-modes add no clutter. A launcher preset stores its mode.
+Presets carry no mode: the mode is picked on the preset tile (see "Launchers"), and
+`launcher.hidden_modes` hides modes nobody here uses. Old preset files that still
+have a `mode`/`play_mode` key load fine; the key is ignored.
+In multiplayer each player then picks their own preset with their own input slot.
 
 ## Song wheel
 Difficulty range: each preset sets MIN, NOMINAL and MAX meters (MIN <= NOMINAL <= MAX).
