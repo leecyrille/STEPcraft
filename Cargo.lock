@@ -325,6 +325,7 @@ name = "stepcraft-chart"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -343,7 +344,10 @@ name = "stepcraft-gameplay"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "stepcraft-chart",
+ "stepcraft-config",
+ "thiserror",
 ]
 
 [[package]]

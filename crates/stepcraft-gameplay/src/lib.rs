@@ -1,1 +1,31 @@
-//! stepcraft-gameplay. See docs/SPEC.md.
+//! stepcraft-gameplay: pure gameplay logic (no IO, no rendering).
+//! See docs/SPEC.md.
+//!
+//! - [`judge`]: timing windows and note judging (taps, holds, rolls, mines, lifts).
+//! - [`score`]: SM5 percent score, grades, combo and judgment counts.
+//! - [`life`]: SM5 "Normal" life bar with fail on/off.
+//! - [`session`]: one player's judge + score + life wired together.
+//! - [`speed`]: xN / CN speed mods and note scroll positions.
+//! - [`wheel`]: difficulty band, chart pick, groups and the song wheel.
+//! - [`flow`]: pause / exit / quit state machine.
+//!
+//! Defaults follow StepMania 5 (MIT licensed); see each module for credits.
+
+pub mod flow;
+pub mod judge;
+pub mod life;
+pub mod score;
+pub mod session;
+pub mod speed;
+pub mod wheel;
+
+pub use flow::{FlowCommand, FlowConfig, FlowController, Screen};
+pub use judge::{ChartTotals, HoldResult, Judge, JudgeEvent, TapJudgment, TimingWindows};
+pub use life::{FailMode, LifeConfig, LifeMeter};
+pub use score::{Grade, GradeConfig, JudgmentCounts, ScoreKeeper, ScoreWeights};
+pub use session::{GameplayConfig, PlayerSession};
+pub use speed::{scroll_offset, SpeedMod, SpeedModError};
+pub use wheel::{
+    pick_chart, Band, BandError, ChartStyle, ChartSummary, Collection, DoubleTap, GroupKind,
+    Library, SongSummary, Wheel, WheelConfig, WheelEntry,
+};
