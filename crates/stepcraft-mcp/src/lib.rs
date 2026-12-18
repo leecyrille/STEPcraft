@@ -20,6 +20,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod optimizer;
 pub mod tools;
 
 use std::io::{self, BufRead, Write};
@@ -27,6 +28,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{json, Map, Value};
 use stepcraft_config::ConfigStore;
+use stepcraft_pack_optimizer::job::Manager as OptimizerJobs;
 
 /// Newest protocol revision this server speaks.
 pub const LATEST_PROTOCOL_VERSION: &str = "2026-07-28";
@@ -63,7 +65,9 @@ const INSTRUCTIONS: &str =
 settable path (with type, allowed values and current value), then settings_get / settings_set. \
 Launcher presets (speed mod, min / nominal / max difficulty, play mode) have launcher_* tools; input bindings \
 have bindings_list / binding_add / binding_remove. Theme colours, player colours and the note skin are \
-settings (settings.theme.*, settings.gameplay.noteskin) with theme_get / theme_set as shortcuts. Changes are saved immediately and a running \
+settings (settings.theme.*, settings.gameplay.noteskin) with theme_get / theme_set as shortcuts. The song pack \
+optimizer (optimizer_packs, optimizer_start, optimizer_status, optimizer_cancel, optimizer_apply, optimizer_discard) makes \
+a smaller copy of a pack in the background and only replaces the pack when asked, keeping the original as a backup. Changes are saved immediately and a running \
 game reloads them live. Game-control tools only work while the game is running.";
 
 /// Live game hooks, implemented by the game when it embeds the server.
@@ -108,6 +112,11 @@ pub struct McpServer {
     game: Option<Box<dyn GameControl>>,
     /// Version agreed in `initialize`, if the client used the handshake.
     negotiated: Option<String>,
+    /// Song pack optimizer jobs (`optimizer_*` tools).
+    optimizer: OptimizerJobs,
+    /// The optimizer is this server's own: a running job is cancelled when
+    /// the server is dropped.
+    owns_optimizer: bool,
 }
 
 impl McpServer {
@@ -122,7 +131,22 @@ impl McpServer {
             store,
             game: None,
             negotiated: None,
+            optimizer: OptimizerJobs::new(),
+            owns_optimizer: true,
         }
+    }
+
+    /// Share the game's optimizer jobs, so the Settings screen and MCP see
+    /// one job (the game cancels it when it quits).
+    pub fn with_optimizer(mut self, jobs: OptimizerJobs) -> Self {
+        self.optimizer = jobs;
+        self.owns_optimizer = false;
+        self
+    }
+
+    /// This server's optimizer jobs.
+    pub fn optimizer(&self) -> &OptimizerJobs {
+        &self.optimizer
     }
 
     /// Attach live game hooks.
@@ -283,7 +307,10 @@ impl McpServer {
             let mut store = self.store.lock().unwrap_or_else(|p| p.into_inner());
             // Pick up edits made by the game, the GUI or a text editor.
             match store.reload_if_changed() {
-                Ok(_) => tools::call(&mut store, self.game.as_mut(), name, &args),
+                Ok(_) => match optimizer::call(&self.optimizer, &mut store, name, &args) {
+                    Some(r) => r,
+                    None => tools::call(&mut store, self.game.as_mut(), name, &args),
+                },
                 Err(e) => Err(format!("config files could not be reloaded: {e}")),
             }
         };
@@ -310,6 +337,15 @@ impl McpServer {
         let stdin = io::stdin();
         let stdout = io::stdout();
         self.serve(stdin.lock(), stdout.lock())
+    }
+}
+
+impl Drop for McpServer {
+    fn drop(&mut self) {
+        if self.owns_optimizer {
+            // Stop FFmpeg; a finished copy stays for next time.
+            self.optimizer.shutdown(std::time::Duration::from_secs(5));
+        }
     }
 }
 

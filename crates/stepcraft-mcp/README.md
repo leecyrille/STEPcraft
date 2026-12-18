@@ -69,11 +69,20 @@ Every tool has a JSON input schema and `readOnlyHint` / `destructiveHint` /
 | input bindings | `bindings_list`, `binding_add`, `binding_remove` |
 | profile | `favorites_list`, `favorite_add`, `favorite_remove`, `collections_list`, `collection_add`, `collection_remove`, `scores_get` |
 | portability | `bundle_export`, `bundle_inspect`, `bundle_import` |
+| pack optimizer | `optimizer_packs`, `optimizer_start`, `optimizer_status`, `optimizer_cancel`, `optimizer_apply`, `optimizer_discard` |
 | game (need the running game) | `game_launch_profile`, `game_quit`, `game_screenshot`, `game_state`, `input_devices`, `input_live`, `songs_list`, `songs_rescan`, `calibration_run` |
 
 The game tools answer "not available until the game is running" from the
 standalone binary; the game provides them by embedding the server with a
 `GameControl` implementation.
+
+The pack optimizer tools run the job in the server's own process (FFmpeg as a
+separate program, found next to the binary, at `STEPCRAFT_FFMPEG` or on PATH).
+`optimizer_start` writes a copy beside the pack and never touches the pack;
+`optimizer_apply` swaps the copy in and keeps the original under
+`.stepcraft-originals/<date>/`, then asks a running game to rescan. A game that
+embeds the server passes its own jobs with `with_optimizer(...)` so Settings and
+MCP share one job.
 
 ### Paths
 
@@ -87,6 +96,7 @@ range, current value and description. Examples:
 - `settings.launcher.menu_style` (`modern` or `traditional`)
 - `settings.launcher.default_speed_p1` (`p2`-`p4` too; xN or CN)
 - `launchers.C450.nominal` (1-99; `min` <= `nominal` <= `max`)
+- `settings.optimizer.video` (`keep`, `strip`, `h264`, `av1`), `settings.optimizer.images_webp`, `settings.optimizer.audio_opus`
 
 ### Example prompts
 
@@ -94,6 +104,7 @@ range, current value and description. Examples:
 - "Make a 2P DOUBLE preset at C400, nominal 8, min 6, max 9."
 - "Bind button 3 of my L-TEK pad (03EB:8041) to Up for player 2."
 - "Export everything including songs to D:\\backup.stepcraft."
+- "Optimize my DDR Extreme pack for the Pi (H.264), then use the copy if it saved more than half."
 
 ## Embedding
 

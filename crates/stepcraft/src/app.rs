@@ -304,6 +304,9 @@ pub struct Ctx {
     pub ui_sounds: crate::uisound::UiSounds,
     /// Traditional menu: each player slot's options for this run.
     pub player_options: [PlayerOptions; 4],
+    /// Song pack optimizer jobs (Settings > Optimize packs), running on a
+    /// worker thread.
+    pub optimizer: stepcraft_pack_optimizer::job::Manager,
     seed: u64,
 }
 
@@ -874,6 +877,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         broken_audio: Default::default(),
         ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
         player_options: Default::default(),
+        optimizer: stepcraft_pack_optimizer::job::Manager::new(),
         skins: crate::skins::Skins::default(),
         lights: stepcraft_lights::Lights::new(),
         seed: 0x2545_F491_4F6C_DD1D
@@ -931,6 +935,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
     }
     injected.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut last_reload = 0.0;
+    // A rescan asked for by another process (MCP after the pack optimizer
+    // replaced a pack).
+    let mut rescan_seen = ctx.store.rescan_requested();
     let mut last_frame = sdl_seconds();
     let mut actions: Vec<ActionEvent> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
@@ -1203,6 +1210,12 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 Ok(_) => {}
                 Err(e) => log::warn!("config reload failed (keeping old values): {e}"),
             }
+            let asked = ctx.store.rescan_requested();
+            if asked != rescan_seen {
+                rescan_seen = asked;
+                log::info!("rescan requested");
+                rescan(&mut ctx);
+            }
         }
 
         // ---- update ---------------------------------------------------------------
@@ -1357,6 +1370,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
     }
     screen.leave(&mut ctx, &mut renderer);
     ctx.audio.stop();
+    // Stop FFmpeg; a finished optimized copy stays for next time.
+    ctx.optimizer.shutdown(Duration::from_secs(5));
     drop(renderer);
     drop(window);
     Ok(())

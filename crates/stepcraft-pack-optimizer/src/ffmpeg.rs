@@ -5,8 +5,12 @@
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 
@@ -16,7 +20,12 @@ pub struct Ffmpeg {
     pub ffmpeg: PathBuf,
     pub ffprobe: PathBuf,
     encoders: HashSet<String>,
+    /// When set, running FFmpeg processes are killed and new ones refused.
+    cancel: Option<Arc<AtomicBool>>,
 }
+
+/// The error text of a run stopped by [`Ffmpeg::with_cancel`]'s flag.
+pub const CANCELLED: &str = "cancelled";
 
 fn exe(name: &str) -> String {
     if cfg!(windows) {
@@ -101,7 +110,21 @@ impl Ffmpeg {
             ffmpeg,
             ffprobe,
             encoders,
+            cancel: None,
         })
+    }
+
+    /// Makes every later run stop (killing FFmpeg) once `flag` is set.
+    pub fn with_cancel(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.cancel = Some(flag);
+        self
+    }
+
+    /// True once the cancel flag (if any) is set.
+    pub fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Relaxed))
     }
 
     pub fn has_encoder(&self, name: &str) -> bool {
@@ -119,12 +142,14 @@ impl Ffmpeg {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let out = command(&self.ffmpeg)
-            .args(["-hide_banner", "-nostdin", "-v", "error", "-y"])
+        let mut cmd = command(&self.ffmpeg);
+        cmd.args(["-hide_banner", "-nostdin", "-v", "error", "-y"])
             .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .context("running ffmpeg")?;
+            .stdin(Stdio::null());
+        let out = match &self.cancel {
+            None => cmd.output().context("running ffmpeg")?,
+            Some(flag) => output_cancellable(cmd, flag)?,
+        };
         if !out.status.success() {
             bail!(
                 "ffmpeg failed: {}",
@@ -136,6 +161,9 @@ impl Ffmpeg {
 
     /// Describes the first stream of a kind (`a` or `v`) in a file.
     pub fn probe_stream(&self, file: &Path, kind: &str) -> Result<Option<StreamInfo>> {
+        if self.cancelled() {
+            bail!(CANCELLED);
+        }
         let out = command(&self.ffprobe)
             .args(["-v", "error", "-select_streams"])
             .arg(format!("{kind}:0"))
@@ -176,6 +204,59 @@ impl Ffmpeg {
             duration: num(&v["format"]["duration"]),
         }))
     }
+}
+
+/// Like [`Command::output`], but polls `flag` and kills the process when it
+/// is set. Output pipes are drained on their own threads so a chatty process
+/// never blocks.
+fn output_cancellable(mut cmd: Command, flag: &AtomicBool) -> Result<Output> {
+    if flag.load(Ordering::Relaxed) {
+        bail!(CANCELLED);
+    }
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("running ffmpeg")?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out_t = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let err_t = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let status = loop {
+        if let Some(s) = child.try_wait().context("waiting for ffmpeg")? {
+            break s;
+        }
+        if flag.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = out_t.join();
+            let _ = err_t.join();
+            bail!(CANCELLED);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    Ok(Output {
+        status,
+        stdout: out_t.join().unwrap_or_default(),
+        stderr: err_t.join().unwrap_or_default(),
+    })
 }
 
 #[derive(Debug, Clone)]

@@ -215,6 +215,22 @@ impl ConfigStore {
             .collect()
     }
 
+    /// Asks a running game (another process) to rescan its song folders,
+    /// e.g. after the pack optimizer replaced a pack from MCP. The game
+    /// watches [`rescan_requested`](Self::rescan_requested).
+    pub fn request_rescan(&self) -> Result<()> {
+        let path = self.dir.join(RESCAN_REQUEST);
+        std::fs::write(&path, crate::now_unix().to_string()).map_err(|e| ConfigError::io(&path, e))
+    }
+
+    /// When a rescan was last requested with
+    /// [`request_rescan`](Self::request_rescan), if ever.
+    pub fn rescan_requested(&self) -> Option<std::time::SystemTime> {
+        std::fs::metadata(self.dir.join(RESCAN_REQUEST))
+            .and_then(|m| m.modified())
+            .ok()
+    }
+
     // ----- change notification -------------------------------------------------
 
     /// Receive every change on a channel. Dropped receivers are cleaned up.
@@ -933,6 +949,9 @@ fn check_collection(name: &str) -> Result<String> {
 }
 
 /// Play mode settings accept labels ("2P DOUBLE") as well as keys.
+/// File in the config dir whose modification asks the game to rescan songs.
+const RESCAN_REQUEST: &str = "rescan.request";
+
 fn normalize_setting(rel: &str, value: Value) -> Value {
     let key = |v: &Value| -> Option<Value> {
         v.as_str()
@@ -941,6 +960,11 @@ fn normalize_setting(rel: &str, value: Value) -> Value {
     };
     match rel {
         "launcher.default_mode" => key(&value).unwrap_or(value),
+        // "H.264", "AV1" and "H264" are accepted for the optimizer's video.
+        "optimizer.video" => match value.as_str().and_then(crate::OptimizerVideo::parse) {
+            Some(v) => Value::from(v.key()),
+            None => value,
+        },
         r if r.starts_with("launcher.default_speed_p") => match value
             .as_str()
             .and_then(|s| s.parse::<crate::SpeedMod>().ok())

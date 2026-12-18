@@ -24,6 +24,7 @@ stepcraft-audio.workspace = true
 stepcraft-render.workspace = true
 stepcraft-mcp.workspace = true
 stepcraft-lights.workspace = true
+stepcraft-pack-optimizer.workspace = true
 sdl3 = { workspace = true, features = ["raw-window-handle"] }
 anyhow.workspace = true
 log.workspace = true

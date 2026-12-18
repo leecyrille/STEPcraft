@@ -31,7 +31,7 @@ pub struct ToolDef {
     schema: fn() -> Value,
 }
 
-fn obj(props: Value, required: &[&str]) -> Value {
+pub(crate) fn obj(props: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
 }
 
@@ -384,6 +384,48 @@ pub const TOOLS: &[ToolDef] = &[
                 &["path"],
             )
         },
+    ),
+    tool(
+        "optimizer_packs",
+        "List packs to optimize",
+        "Song packs in the song folders (settings.library.song_roots) for the pack optimizer, with song counts, whether a job is writing a copy of one (busy) and whether a finished copy is waiting for optimizer_apply / optimizer_discard. sizes: true adds each pack's size by kind (audio, video, image, simfile, other) and a rough estimate of its size after optimizing with the defaults (settings.optimizer.*).",
+        RO,
+        crate::optimizer::packs_schema,
+    ),
+    tool(
+        "optimizer_start",
+        "Optimize a pack",
+        "Start making a smaller copy of a pack in the background: audio to Opus (every #OFFSET corrected so sync holds), videos kept / stripped / re-encoded to H.264 or AV1, images to WebP. FFmpeg runs as a separate program (next to STEPcraft, STEPCRAFT_FFMPEG or PATH). The pack itself is not touched: the copy goes to .stepcraft-optimizer beside it. One job at a time. Poll optimizer_status; then optimizer_apply or optimizer_discard.",
+        WRITE,
+        crate::optimizer::start_schema,
+    ),
+    tool(
+        "optimizer_status",
+        "Optimizer progress",
+        "The current optimizer job: phase (running, cancelling, finished, failed, cancelled, applied, discarded, or idle), files done / total, bytes before / after so far, per song folder progress, and when finished the total size before and after with warnings.",
+        RO,
+        crate::optimizer::status_schema,
+    ),
+    tool(
+        "optimizer_cancel",
+        "Cancel optimizing",
+        "Stop the running optimizer job: FFmpeg is stopped and the half-made copy deleted. The pack is untouched.",
+        WRITE_IDEM,
+        none,
+    ),
+    tool(
+        "optimizer_apply",
+        "Use the optimized copy",
+        "Replace the pack with its finished optimized copy. The original is not deleted: it moves to .stepcraft-originals/<date>/<pack> beside it (returned as backup). A running game rescans its songs.",
+        (false, true, false),
+        crate::optimizer::path_opt_schema,
+    ),
+    tool(
+        "optimizer_discard",
+        "Discard the optimized copy",
+        "Delete the finished optimized copy; the pack stays as it was.",
+        (false, true, false),
+        crate::optimizer::path_opt_schema,
     ),
     game(
         "game_launch_profile",

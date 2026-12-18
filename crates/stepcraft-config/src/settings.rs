@@ -31,6 +31,8 @@ pub struct Settings {
     /// Theme and player colours.
     pub theme: crate::theme::ThemeSettings,
     pub mcp: McpSettings,
+    /// Defaults for the song pack optimizer (Settings > Optimize packs).
+    pub optimizer: OptimizerSettings,
     /// Per-machine values keyed by platform ("windows", "linux", "android", ...).
     pub machine: BTreeMap<String, MachineSettings>,
 }
@@ -405,6 +407,68 @@ impl Default for McpSettings {
             http_enabled: false,
             http_port: 47_800,
         }
+    }
+}
+
+/// Song pack optimizer defaults (Settings > Optimize packs, MCP
+/// `optimizer_start`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct OptimizerSettings {
+    /// What happens to background videos.
+    pub video: OptimizerVideo,
+    /// Convert PNG / JPEG / BMP images to WebP.
+    pub images_webp: bool,
+    /// Convert audio to Opus (with automatic `#OFFSET` correction).
+    pub audio_opus: bool,
+}
+
+impl Default for OptimizerSettings {
+    fn default() -> Self {
+        OptimizerSettings {
+            video: OptimizerVideo::H264,
+            images_webp: true,
+            audio_opus: true,
+        }
+    }
+}
+
+/// The optimizer's video choice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OptimizerVideo {
+    /// Leave videos as they are.
+    Keep,
+    /// Remove videos; a still image from each takes its place.
+    Strip,
+    /// H.264 up to 720p: plays on a Raspberry Pi 4, TV sticks and any PC (default).
+    #[default]
+    H264,
+    /// AV1 up to 1080p: smallest, for recent PCs.
+    Av1,
+}
+
+impl OptimizerVideo {
+    pub const ALL: [OptimizerVideo; 4] = [
+        OptimizerVideo::Keep,
+        OptimizerVideo::Strip,
+        OptimizerVideo::H264,
+        OptimizerVideo::Av1,
+    ];
+
+    /// The config value: "keep", "strip", "h264" or "av1".
+    pub fn key(self) -> &'static str {
+        match self {
+            OptimizerVideo::Keep => "keep",
+            OptimizerVideo::Strip => "strip",
+            OptimizerVideo::H264 => "h264",
+            OptimizerVideo::Av1 => "av1",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        let t = s.trim().to_ascii_lowercase().replace(['.', '-', ' '], "");
+        Self::ALL.into_iter().find(|v| v.key() == t)
     }
 }
 

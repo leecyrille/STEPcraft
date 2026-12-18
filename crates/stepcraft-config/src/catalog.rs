@@ -391,6 +391,23 @@ pub(crate) const SHARED: &[Desc] = &[
         "Mice / trackballs (by USB VID/PID) that spin the song wheel like an arcade spinner instead of moving the pointer. speed = rows per 100 counts of motion.",
     ),
     d(
+        "optimizer.video",
+        || ValueKind::Choice {
+            values: vec!["keep".into(), "strip".into(), "h264".into(), "av1".into()],
+        },
+        "Song pack optimizer default for videos: \"keep\", \"strip\" (a still image replaces each video), \"h264\" (up to 720p; plays on a Raspberry Pi 4, TV sticks and any PC; default) or \"av1\" (up to 1080p, smallest, recent PCs).",
+    ),
+    d(
+        "optimizer.images_webp",
+        bool_k,
+        "Song pack optimizer default: convert PNG / JPEG / BMP images to WebP. Default true.",
+    ),
+    d(
+        "optimizer.audio_opus",
+        bool_k,
+        "Song pack optimizer default: convert audio to Opus, correcting every #OFFSET so sync holds. Default true.",
+    ),
+    d(
         "mcp.http_enabled",
         bool_k,
         "Also serve MCP over localhost HTTP.",

@@ -352,6 +352,43 @@ Runs a bundled LGPL FFmpeg build as a separate process (never linked).
 - Non-destructive: writes to a copy, shows the size saved, keeps originals until the
   user confirms.
 
+Built as `stepcraft-pack-optimizer` (library + CLI) and used in the game from
+Settings > **Optimize packs** (Unlocked only; Locked never shows Settings):
+1. Pick a pack (◀ ▶ through the packs in the song folders, laid out
+   `Songs/<Pack>/<Song>/` as the song scan sees them). Its size by kind and a rough
+   estimate of the size after are read on a worker thread.
+2. Videos: keep / strip (a still image instead) / H.264 720p / AV1 1080p; Images:
+   WebP or keep; Audio: Opus (sync kept) or keep. These are saved as the defaults
+   `settings.optimizer.video` (`keep`, `strip`, `h264` default, `av1`),
+   `settings.optimizer.images_webp` and `settings.optimizer.audio_opus` (default true).
+   FFmpeg is found next to the game, at `STEPCRAFT_FFMPEG`, or on PATH.
+3. Start: the job runs on a worker thread (FFmpeg processes, never the render loop)
+   and keeps running if you leave Settings or play. A card shows a progress bar,
+   files done, bytes before → after so far and each song folder as it finishes.
+   Cancel kills FFmpeg and deletes the half-made copy.
+4. When it finishes: the size before → after and saved, any warnings, and two
+   buttons: **Use optimized copy** and **Discard**.
+   - The copy is written to `<folder holding the pack>/.stepcraft-optimizer/<Pack>`
+     (dot folders are skipped by the song scan), with a `<Pack>.running` heartbeat
+     while a job writes it.
+   - Use optimized copy: the original moves to
+     `.stepcraft-originals/<YYYY-MM-DD_HHMMSS>/<Pack>` beside it (UTC date; the
+     report JSON goes next to it), then the copy is renamed into place (same drive, so
+     instant; on failure the original is put back). The library rescans. The backup
+     is never deleted by the game.
+   - Discard deletes the copy only.
+   A finished copy survives a restart: choosing that pack again offers "Review it".
+   An interrupted copy (no report) is replaced by the next run. Quitting the game
+   cancels a running job.
+- Everything is keyboard, pad and mouse operable like the rest of Settings.
+- MCP (stepcraft-mcp, or `stepcraft mcp`): `optimizer_packs {sizes?}`,
+  `optimizer_start {path, video?, images_webp?, audio_opus?}` (path: the pack's
+  folder or name; must be inside a song folder), `optimizer_status {songs_limit?}`,
+  `optimizer_cancel`, `optimizer_apply {path?}` and `optimizer_discard {path?}`
+  (`path` picks up a finished copy left by an earlier run). The MCP server runs its
+  own job; after `optimizer_apply` it touches `<config>/rescan.request` and a running
+  game rescans within a second.
+
 ## Images
 Banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and lossless), GIF
 (first frame) and BMP. Banner autodetection also accepts .webp/.jpg. The pack
@@ -412,7 +449,8 @@ It reuses the decoded song from gameplay, so there's no second decode.
 Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,
 audio, banner, background and video side by side, so packs move between those games
 and STEPcraft unchanged. STEPcraft never writes into song folders except via the
-optimizer's copy; its own data (cache, scores) lives in the config dir.
+optimizer (its copy in `.stepcraft-optimizer`, and `.stepcraft-originals` when a copy
+replaces a pack); its own data (cache, scores) lives in the config dir.
 
 ## Backgrounds and visualizer
 Song background image/video, or a projectM visualizer (MilkDrop-compatible, C++,
