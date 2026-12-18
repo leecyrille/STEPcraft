@@ -6,7 +6,9 @@ Part of the "craft" suite. MIT licensed.
 - Boots straight to a song wheel from a launcher preset (C450, 1X, C150...).
 - Difficulty-range wheel (min / nominal / max) that finds songs at your level fast.
 - Stable input: dance pads locked by USB VID/PID, XInput by slot, keyboard always on.
-- Player colours (P1 pink, P2 blue, P3 green, P4 yellow), every theme colour and the
+- Several song folders (local, Dropbox, Google Drive...); a song found twice is shown once.
+- Best scores per preset and machine records, shown on the wheel and the results.
+- Player colours (P1 pink, P2 blue, P3 green, P4 amber), every theme colour and the
   note skin (flat "cel" by default, "classic" selectable) are plain config.
 - Built-in MCP server so a local agent can change anything.
 - One-file `.stepcraft` export/import of settings (and songs) across machines.
@@ -29,9 +31,9 @@ See [docs/SPEC.md](docs/SPEC.md) for the full spec.
 |---|---|---|
 | ![gameplay-2p](docs/screenshots/gameplay-2p.png) | ![noteskin](docs/screenshots/noteskin.png) | ![settings-theme](docs/screenshots/settings-theme.png) |
 
-| Results |
-|---|
-| ![results](docs/screenshots/results.png) |
+| Results | Results, 2 players |
+|---|---|
+| ![results](docs/screenshots/results.png) | ![results-2p](docs/screenshots/results-2p.png) |
 
 (Captured on the generated test songs, `stepcraft gen-test-song DIR`, with
 `--autoplay` and the hidden `--inject` / `--pointer` input scripts.)
@@ -70,7 +72,10 @@ the desktop and in the Start menu on Windows (via PowerShell), `.desktop` files 
 the applications menu and on the desktop elsewhere.
 
 Song folders come from `settings.machine.<platform>.library.song_roots` plus any
-`--songs`. The first scan is cached in `song-cache.json` in the config folder, so
+`--songs`; add several (a Dropbox or Google Drive folder works like any other) in
+Settings > Songs or with the MCP tools `song_roots_list` / `song_roots_add` /
+`song_roots_remove`. A song that is in two folders (same simfile, or same pack, title,
+artist and charts) is shown once, from the folder listed first. The first scan is cached in `song-cache.json` in the config folder, so
 later boots open the wheel instantly. Config changes (from the MCP server, the
 Settings screen or by hand) are picked up within a second. F11 toggles fullscreen.
 
@@ -79,7 +84,7 @@ Defaults: arrows / WASD, Enter = Start, Esc = Back (pads and gamepads per the
 bindings). Back + Start quits from anywhere.
 
 - **Launcher:** Up/Down picks a preset (easiest at the bottom), Left/Right the play
-  mode, Start goes. In a multiplayer mode players join one after another: P1's
+  mode, Start goes (or click a preset, then click its play-mode tile). In a multiplayer mode players join one after another: P1's
   Start (or one click on a preset) is P1's pick, then a "P2 pick your preset"
   prompt in P2's colour asks for the next one, and so on. Whoever's turn it is
   can use any controller or the mouse; picked rows show "P1 ✓" markers; Back or
@@ -93,13 +98,18 @@ bindings). Back + Start quits from anywhere.
   `--profile`). In multiplayer Player 1 drives the wheel and each player's
   Left/Right changes their own difficulty.
 - **In a song:** tap Start to pause, hold Start 3 s or press Back to leave.
+- **Results:** Start goes to the next song (the wheel), Back to the launcher; after
+  20 s it goes back to the wheel by itself. Each player's score is saved as the best
+  for their preset (shown as BEST on the wheel); beating every preset's best is a
+  NEW RECORD. `scores_get` over MCP reads both.
 - **Settings (Unlocked):** Up/Down picks a section, Right / Start opens it;
   inside, Up/Down picks a row, Left/Right changes it, Start presses buttons,
   removes a binding or starts "+ Add" (press the new button or key within 6 s).
-  Sections: audio (device, buffer, global and visual offset), video (fullscreen,
-  vsync, resolution, quality), song folders (type a path, remove, rescan),
-  controls (P1-P4, Game / Menu layer), mice & spinner, theme & colours (note
-  skin, player colours and every theme colour as hex), and the offset tester
+  Sections: controls (P1-P4, Game / Menu layer), timing offset, display
+  (fullscreen, vsync, resolution, quality), audio (device, buffer, global and
+  visual offset), songs (folders: add by typing a path, move up / down, remove,
+  rescan), theme (note skin, player colours and every theme colour as hex), mouse
+  & spinner. Timing offset opens the offset tester
   (tap along to a metronome; the average error suggests a global offset, hold
   Start or click Apply to save it).
 
@@ -137,13 +147,13 @@ noteskin = "cel"          # or "classic"
 p1 = "#EC008C"            # pink
 p2 = "#3FA9FF"            # blue
 p3 = "#2ED18A"            # green
-p4 = "#FFD21A"            # yellow
+p4 = "#FFB21A"            # amber
 
 [theme.colors]
-background = "#0A0A0E"
+background = "#07070B"
 accent = "#EC008C"        # selection / focus (the logo pink)
-text = "#F4F4F8"
-judgment_miss = "#FF4A4A"
+text = "#FFFFFF"
+judgment_miss = "#EF4B3A"
 life_normal = "#4AD8FF"
 # ... `stepcraft mcp` -> settings_list prefix "settings.theme" lists all of them
 ```
@@ -165,5 +175,6 @@ WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is t
 - `crates/` Rust workspace (chart, gameplay, config, input, audio, render, mcp, game)
 - `brand/` logo generator and sources. Bauhaus 93 and Freestyle Script are Microsoft
   fonts and are never committed; the generator falls back to the bundled OFL fonts.
-  `brand/fonts/ArchivoBlack-Regular.ttf` (SIL OFL 1.1, license next to it) is the
-  heavy font for difficulty numbers.
+  The UI font is Inter (`brand/fonts/Inter-*.otf`, Regular to Black, Latin / Greek /
+  Cyrillic subsets, SIL OFL 1.1, `OFL-Inter.txt`); speeds and big numbers use Titan
+  One (OFL), standing in for Bauhaus 93.

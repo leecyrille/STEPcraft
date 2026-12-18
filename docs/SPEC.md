@@ -139,7 +139,7 @@ P1, then P2, then P3 / P4 as the mode needs.
 - After the last pick the wheel opens; Player 1 picks the song.
 
 ## Player colours
-P1 pink `#EC008C`, P2 blue `#3FA9FF`, P3 green `#2ED18A`, P4 yellow `#FFD21A`, used
+P1 pink `#EC008C`, P2 blue `#3FA9FF`, P3 green `#2ED18A`, P4 amber `#FFB21A`, used
 everywhere a player is marked: launcher picks and pad diagrams, wheel chart tags and
 step-count panels, notefield receptors (tinted) and a colour bar on each multiplayer
 field, HUD labels and results. Configurable as `settings.theme.players.p1`..`p4`.
@@ -152,10 +152,14 @@ cards, fields, lines and borders, key caps, chips, text tones (`text`, `text_dim
 `muted`, `label`, `faint`), `accent` (the logo pink: selection and focus),
 `selection` (selected tile fill), `accent2`, `highlight`, the six judgment colours,
 hold OK / NG, the life bar (`life_normal`, `life_hot`, `life_danger`, `life_failed`),
-grade colours and difficulty-slot colours. Each is a settings path
+grade colours and difficulty-slot colours, plus the mockup surfaces: `row` (list rows
+and panels), `tile` / `tile_active` / `border_active` (settings rows, chart rows),
+`outline` (quiet row rings), `highlight_mid` / `highlight_end` (the pink to violet to
+cyan selection ring) and `backdrop_line` / `backdrop_line2` (the visualizer stand-in
+lines). Each is a settings path
 (`settings.theme.colors.accent`) validated as a colour, listed by `settings_list`
 with a description, and hot-reloaded by a running game. Unlocked Settings has a
-"Theme & colours" tab: note skin, player colours and every theme colour as a swatch
+"Theme" section: note skin, player colours and every theme colour as a swatch
 with hex entry, plus reset to defaults.
 
 ## Note skin
@@ -206,6 +210,37 @@ Runs a bundled LGPL FFmpeg build as a separate process (never linked).
 Banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and lossless), GIF
 (first frame) and BMP. Banner autodetection also accepts .webp/.jpg. The pack
 optimizer outputs Opus + WebP + H.264/AV1 MP4, all of which the engine plays.
+
+## Several song folders and duplicates
+`library.song_roots` is a list: a local folder, a Dropbox or Google Drive folder, a
+USB stick... Settings > Songs lists them as cards (path, kind guessed from the path,
+songs shown, "Up to date" / "Not found"), with move up / move down, Remove and
+"+ Add folder" (MCP: `song_roots_list`, `song_roots_add {path, position?}`,
+`song_roots_remove {path | index}`). Missing folders are skipped quietly.
+The same song in two folders is shown once, from the folder listed first. Same means:
+the same SHA-256 of the .ssc/.sm with CRLF normalized to LF; or, failing that, the
+same pack, title and artist (case-insensitive) with the same charts (style,
+difficulty, meter). Hashes are kept in the song cache so rescans stay fast. The
+Songs header shows "N songs · M duplicates hidden".
+
+## Scores
+Every player's score is saved after a song (not in autoplay) under their preset's
+name, which acts as their profile: a best per preset per chart (song, style,
+difficulty), kept in `profile.toml` (`[[scores]]` with `profile = "Lee"`). The
+machine record for a chart is the best of all presets' bests (earlier wins a tie).
+The wheel's stats box shows BEST (this preset's grade and percent) and RECORD (the
+machine record and the preset that set it, "(you)" if it is yours). MCP `scores_get`
+filters by song / style / difficulty / profile and returns `scores` and `records`.
+
+## Results
+Per-player panels side by side (P1 left), from the Results mockup: P tag and level
+corner blocks, preset name and speed in the player colour, difficulty; the grade in
+the pink to cyan gradient, the percent score and tags: TOP SCORE (best of the
+players in multiplayer), NEW RECORD, NEW BEST +x.xx%, FAILED. Then each judgment with
+its count and percent, HOLDS OK n/total, MAX COMBO, a judgment bar (Miss red on the
+left, then Boo, Good, Great, Perfect, Marvelous white on the right) and the life
+graph. Start goes to the song wheel, Back to the launcher (to the wheel without
+one); it returns to the wheel by itself after 20 s.
 
 ## Song folder layout
 Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,
