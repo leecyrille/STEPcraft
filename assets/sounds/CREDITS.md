@@ -7,7 +7,7 @@ anyway. The pack's licence file is `LICENSE-Kenney.txt`.
 
 | File here    | Original file       | Used for                          |
 |--------------|---------------------|-----------------------------------|
-| `move.ogg`   | `click_003.ogg`     | Moving in menus (light click)     |
+| `move.ogg`   | `click_004.ogg`     | Moving in menus (light click)     |
 | `select.ogg` | `drop_002.ogg`      | Select / Start (thunk)            |
 | `back.ogg`   | `back_002.ogg`      | Back / exit                       |
 
