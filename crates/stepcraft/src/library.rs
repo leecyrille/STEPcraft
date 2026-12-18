@@ -7,6 +7,13 @@
 //! root was given; the profile uses these ids. The cache (`song-cache.json` in the config dir) keeps a small
 //! [`SongMeta`] per simfile keyed by path, size and mtime; only changed or new
 //! simfiles are parsed again. Full charts are loaded when a song is played.
+//!
+//! Several song roots may hold the same song (a local folder plus a Dropbox
+//! or Google Drive copy, or a pack copied twice). Such duplicates are shown
+//! once, the copy from the earliest root winning: two simfiles are the same
+//! song when their content hashes match ([`simfile_hash`]: SHA-256 with CRLF
+//! turned into LF, cached), or else when pack, title, artist and every
+//! chart's style, difficulty and meter match.
 
 use std::collections::HashMap;
 use std::fs;
@@ -14,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use stepcraft_chart::{find_simfile, load_song_file, DisplayBpm, Song};
 use stepcraft_config::Profile;
 use stepcraft_gameplay::{Collection, Library, SongSummary};
@@ -21,7 +29,7 @@ use stepcraft_gameplay::{Collection, Library, SongSummary};
 use crate::songart::{self, StepStats};
 
 /// Bump when [`SongMeta`] changes shape.
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 /// Cache file name inside the config directory.
 pub const CACHE_FILE: &str = "song-cache.json";
 
@@ -51,6 +59,9 @@ pub struct SongMeta {
     pub length: f64,
     /// Step counts per simfile chart (indexed like `Song::charts`).
     pub stats: Vec<StepStats>,
+    /// [`simfile_hash`] of the simfile (finds duplicates across song roots).
+    #[serde(default)]
+    pub hash: String,
 }
 
 impl SongMeta {
@@ -105,7 +116,28 @@ impl SongMeta {
                 .iter()
                 .map(|c| StepStats::from_notes(&c.notes))
                 .collect(),
+            hash: simfile_hash(file).unwrap_or_default(),
         }
+    }
+
+    /// The fallback duplicate key: pack, title and artist (case and outer
+    /// spaces ignored) plus every chart's style, difficulty and meter.
+    fn fingerprint(&self) -> String {
+        let s = &self.summary;
+        let norm = |t: &str| t.trim().to_lowercase();
+        let mut charts: Vec<String> = s
+            .charts
+            .iter()
+            .map(|c| format!("{:?}/{}/{}", c.style, c.difficulty.as_str(), c.meter))
+            .collect();
+        charts.sort();
+        format!(
+            "{}\n{}\n{}\n{}",
+            norm(&s.pack),
+            norm(&s.title),
+            norm(&s.artist),
+            charts.join(",")
+        )
     }
 
     /// Step counts of a simfile chart.
@@ -131,6 +163,21 @@ impl SongMeta {
             format!("{a:.0}-{b:.0}")
         }
     }
+}
+
+/// SHA-256 (hex) of a simfile's bytes with CRLF line endings turned into
+/// LF, so a copy that only differs in line endings (a Windows sync client, a
+/// zip made on another OS) hashes the same.
+pub fn simfile_hash(file: &Path) -> std::io::Result<String> {
+    let bytes = fs::read(file)?;
+    let mut h = Sha256::new();
+    let mut rest: &[u8] = &bytes;
+    while let Some(i) = rest.windows(2).position(|w| w == b"\r\n") {
+        h.update(&rest[..i]);
+        rest = &rest[i + 1..]; // keep the '\n'
+    }
+    h.update(rest);
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Case-insensitive file lookup in `dir` (simfiles from Windows often get
@@ -172,13 +219,30 @@ pub struct ScanStats {
     pub parsed: usize,
     /// Simfiles that failed to parse.
     pub failed: usize,
+    /// Songs hidden because an earlier root (or folder) has the same song.
+    pub duplicates: usize,
 }
 
-/// All songs found, in root / path order.
+/// What a scan found in one song root (for Settings > Song folders).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RootInfo {
+    /// The root as scanned.
+    pub path: PathBuf,
+    /// False if the folder is missing (unplugged drive, not synced yet).
+    pub found: bool,
+    /// Songs shown from this root.
+    pub songs: usize,
+    /// Songs in this root hidden as duplicates of an earlier copy.
+    pub duplicates: usize,
+}
+
+/// All songs found, in root / path order, duplicates removed.
 #[derive(Debug, Clone, Default)]
 pub struct SongLibrary {
     pub songs: Vec<SongMeta>,
     pub stats: ScanStats,
+    /// One entry per root given to [`SongLibrary::scan`], in order.
+    pub roots: Vec<RootInfo>,
 }
 
 fn stamp(path: &Path) -> Option<(u64, u128)> {
@@ -275,12 +339,20 @@ impl SongLibrary {
         let mut seen_dirs = std::collections::HashSet::new();
         // Slots in library order: cached entries now, the rest parsed below.
         let mut slots: Vec<Option<CacheEntry>> = Vec::new();
+        // Root index of each slot.
+        let mut slot_root: Vec<usize> = Vec::new();
+        let mut infos: Vec<RootInfo> = Vec::new();
         let mut todo: Vec<(usize, String, String, PathBuf, PathBuf, u64, u128)> = Vec::new();
-        for root in roots {
-            let Ok(root) = root.canonicalize() else {
-                log::info!("song folder {} not found, skipping", root.display());
+        for (ri, given) in roots.iter().enumerate() {
+            infos.push(RootInfo {
+                path: given.clone(),
+                ..RootInfo::default()
+            });
+            let Ok(root) = given.canonicalize() else {
+                log::info!("song folder {} not found, skipping", given.display());
                 continue;
             };
+            infos[ri].found = true;
             for (pack, song_dir) in song_dirs(&root) {
                 if !seen_dirs.insert(song_dir.clone()) {
                     continue; // same folder given twice
@@ -291,8 +363,9 @@ impl SongLibrary {
                 let Some((size, mtime_ns)) = stamp(&file) else {
                     continue;
                 };
+                slot_root.push(ri);
                 if let Some(e) = old.remove(&file) {
-                    if e.size == size && e.mtime_ns == mtime_ns {
+                    if e.size == size && e.mtime_ns == mtime_ns && !e.meta.hash.is_empty() {
                         stats.cached += 1;
                         slots.push(Some(e));
                         continue;
@@ -346,7 +419,13 @@ impl SongLibrary {
                 }
             }
         }
-        entries.extend(slots.into_iter().flatten());
+        let mut kept_roots = Vec::new();
+        for (e, ri) in slots.into_iter().zip(slot_root) {
+            if let Some(e) = e {
+                entries.push(e);
+                kept_roots.push(ri);
+            }
+        }
         if let Some(p) = cache_path {
             let cache = CacheFile {
                 version: CACHE_VERSION,
@@ -361,9 +440,26 @@ impl SongLibrary {
                 Err(e) => log::warn!("cannot encode song cache: {e}"),
             }
         }
+        // Hide duplicates: the first copy (earliest root, then path order) wins.
+        let mut hashes = std::collections::HashSet::new();
+        let mut prints = std::collections::HashSet::new();
+        let mut songs = Vec::with_capacity(entries.len());
+        for (e, ri) in entries.into_iter().zip(kept_roots) {
+            let new_hash = e.meta.hash.is_empty() || hashes.insert(e.meta.hash.clone());
+            let new_print = prints.insert(e.meta.fingerprint());
+            if new_hash && new_print {
+                infos[ri].songs += 1;
+                songs.push(e.meta);
+            } else {
+                log::debug!("duplicate song hidden: {}", e.meta.file.display());
+                stats.duplicates += 1;
+                infos[ri].duplicates += 1;
+            }
+        }
         SongLibrary {
-            songs: entries.into_iter().map(|e| e.meta).collect(),
+            songs,
             stats,
+            roots: infos,
         }
     }
 
@@ -430,7 +526,8 @@ mod tests {
             ScanStats {
                 cached: 1,
                 parsed: 0,
-                failed: 0
+                failed: 0,
+                duplicates: 0
             }
         );
         assert_eq!(b.songs, a.songs);
@@ -449,11 +546,13 @@ mod tests {
     #[test]
     fn stepmania_folder_layouts() {
         let dir = tempfile::tempdir().unwrap();
+        // Distinct titles, or they'd be hidden as duplicates of each other.
         let mk = |p: &Path| {
             fs::create_dir_all(p).unwrap();
+            let title = p.file_name().unwrap().to_string_lossy();
             fs::write(
                 p.join("x.ssc"),
-                "#TITLE:T;\n#NOTES:dance-single::Easy:3::1000;",
+                format!("#TITLE:{title};\n#NOTES:dance-single::Easy:3::1000;"),
             )
             .unwrap();
         };
@@ -493,6 +592,82 @@ mod tests {
                 "Pack D/Song 4"
             ]
         );
+    }
+
+    /// The same song in several roots (or twice in one) is listed once, from
+    /// the earliest root; CRLF copies and same-title/meter copies count too.
+    #[test]
+    fn duplicates_across_roots_hidden() {
+        let dir = tempfile::tempdir().unwrap();
+        let sm = |title: &str, extra: &str| {
+            format!(
+                "#TITLE:{title};\n#ARTIST:Someone;\n{extra}#NOTES:dance-single::Easy:3::1000;\n#NOTES:dance-single::Hard:9::1000;"
+            )
+        };
+        let mk = |p: &Path, text: &str| {
+            fs::create_dir_all(p).unwrap();
+            fs::write(p.join("song.ssc"), text).unwrap();
+        };
+        let local = dir.path().join("Local");
+        let dropbox = dir.path().join("Dropbox");
+        let drive = dir.path().join("Drive");
+        mk(&local.join("Pack").join("Alpha"), &sm("Alpha", ""));
+        mk(&local.join("Pack").join("Beta"), &sm("Beta", ""));
+        // Byte-identical copy in a second root, under another pack name.
+        mk(&dropbox.join("Synced").join("Alpha"), &sm("Alpha", ""));
+        // The same file with CRLF line endings.
+        mk(
+            &drive.join("Pack").join("Beta"),
+            &sm("Beta", "").replace('\n', "\r\n"),
+        );
+        // Different bytes (an extra tag) but same pack / title / artist / meters.
+        mk(
+            &drive.join("Pack").join("Beta Copy"),
+            &sm("Beta", "#CREDIT:someone else;\n"),
+        );
+        // Twice in one root: the same simfile in two packs.
+        mk(&dropbox.join("Other").join("Alpha Again"), &sm("Alpha", ""));
+        // A genuinely different song.
+        mk(&drive.join("Pack").join("Gamma"), &sm("Gamma", ""));
+
+        let cache = dir.path().join(CACHE_FILE);
+        let roots = vec![local.clone(), dropbox.clone(), drive.clone()];
+        let lib = SongLibrary::scan(&roots, Some(&cache));
+        let ids: Vec<&str> = lib.songs.iter().map(|m| m.summary.id.as_str()).collect();
+        assert_eq!(ids, ["Pack/Alpha", "Pack/Beta", "Pack/Gamma"]);
+        // The kept copies are the local ones.
+        assert!(lib.songs[0].file.starts_with(local.canonicalize().unwrap()));
+        assert!(lib.songs[1].file.starts_with(local.canonicalize().unwrap()));
+        assert_eq!(lib.stats.duplicates, 4);
+        let per_root: Vec<(usize, usize)> =
+            lib.roots.iter().map(|r| (r.songs, r.duplicates)).collect();
+        assert_eq!(per_root, [(2, 0), (0, 2), (1, 2)]);
+        assert!(lib.roots.iter().all(|r| r.found));
+
+        // CRLF and LF copies hash the same; the hash is cached.
+        let a = simfile_hash(&local.join("Pack/Beta/song.ssc")).unwrap();
+        let b = simfile_hash(&drive.join("Pack/Beta/song.ssc")).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 64);
+        let cached = fs::read_to_string(&cache).unwrap();
+        assert!(cached.contains(&a));
+        let again = SongLibrary::scan(&roots, Some(&cache));
+        assert_eq!(again.stats.parsed, 0);
+        assert_eq!(again.stats.duplicates, 4);
+        assert_eq!(again.songs, lib.songs);
+
+        // Root order decides which copy is kept.
+        let swapped = SongLibrary::scan(&[dropbox.clone(), local.clone()], None);
+        assert!(swapped.songs[0]
+            .file
+            .starts_with(dropbox.canonicalize().unwrap()));
+        // (within a root, packs go in name order: "Other" before "Synced")
+        assert_eq!(swapped.songs[0].summary.id, "Other/Alpha Again");
+
+        // A missing root is reported, not fatal.
+        let gone = SongLibrary::scan(&[dir.path().join("Unplugged"), local], None);
+        assert!(!gone.roots[0].found);
+        assert_eq!(gone.roots[1].songs, 2);
     }
 
     #[test]

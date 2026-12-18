@@ -191,11 +191,16 @@ pub struct Ctx {
     pub store: ConfigStore,
     pub audio: AudioEngine,
     pub library: SongLibrary,
+    /// The song roots `library` was scanned from (a change from MCP or by
+    /// hand triggers a rescan).
+    pub scanned_roots: Vec<PathBuf>,
     pub fonts: Fonts,
     pub args: PlayArgs,
     /// Mode and presets in use (None before the main menu picked one).
     pub session: Option<Session>,
     pub wheel_memory: WheelMemory,
+    /// Songs finished since the game started (the results screen's stage).
+    pub stage: u32,
     /// Footer quit hint built from live bindings.
     pub footer: String,
     /// Frame start on the app clock (seconds).
@@ -501,6 +506,7 @@ fn rescan(ctx: &mut Ctx) {
     let roots = song_roots(&ctx.store, &ctx.args.songs);
     let t = Instant::now();
     ctx.library = SongLibrary::scan(&roots, Some(&ctx.store.dir().join(CACHE_FILE)));
+    ctx.scanned_roots = roots;
     ctx.wheel_memory.song_id = None;
     log::info!(
         "rescan: {} songs in {:.0} ms",
@@ -600,9 +606,11 @@ pub fn run(args: PlayArgs) -> Result<()> {
         store,
         audio,
         library,
+        scanned_roots: roots,
         fonts,
         args,
         session,
+        stage: 0,
         wheel_memory: WheelMemory {
             show_all,
             ..WheelMemory::default()
@@ -928,6 +936,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
                             ConfigFile::Settings => {
                                 apply_audio_settings(&ctx.store, &ctx.audio);
                                 renderer.set_vsync(ctx.store.settings().video.vsync);
+                                if song_roots(&ctx.store, &ctx.args.songs) != ctx.scanned_roots {
+                                    rescan(&mut ctx);
+                                }
                             }
                             _ => {}
                         }

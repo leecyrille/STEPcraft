@@ -70,7 +70,13 @@ struct Player {
     judgment: Option<(TapJudgment, f64)>,
     /// Last OK/NG and when.
     hold: Option<(bool, f64)>,
+    /// Life (0-1) sampled every [`LIFE_SAMPLE`] seconds of song time, for
+    /// the results graph.
+    life_trace: Vec<f32>,
 }
+
+/// Song seconds between life samples for the results graph.
+const LIFE_SAMPLE: f64 = 0.5;
 
 pub struct GameplayScreen {
     meta: SongMeta,
@@ -168,6 +174,7 @@ impl GameplayScreen {
                 lanes: layout.lanes(f, usize::from(columns)),
                 judgment: None,
                 hold: None,
+                life_trace: Vec::new(),
                 speed: speed_mod(&preset),
                 preset,
                 chart,
@@ -290,30 +297,40 @@ impl GameplayScreen {
 
     fn results(&self, ctx: &mut Ctx) -> Next {
         let style = ChartStyle::for_mode(self.mode);
-        let players: Vec<PlayerResult> = self
+        let mut players: Vec<PlayerResult> = self
             .players
             .iter()
-            .map(|p| PlayerResult {
-                grade: p.session.grade(),
-                percent: p.session.score.percent(),
-                counts: *p.session.score.counts(),
-                max_combo: p.session.score.max_combo(),
-                failed: p.session.life.is_failed(),
-                difficulty: p.chart.difficulty,
-                meter: p.chart.meter,
-                speed_mod: p.preset.speed_mod.to_string(),
+            .map(|p| {
+                let mut life = p.life_trace.clone();
+                life.push(p.session.life.life() as f32);
+                PlayerResult {
+                    grade: p.session.grade(),
+                    percent: p.session.score.percent(),
+                    counts: *p.session.score.counts(),
+                    max_combo: p.session.score.max_combo(),
+                    failed: p.session.life.is_failed(),
+                    difficulty: p.chart.difficulty,
+                    meter: p.chart.meter,
+                    speed_mod: p.preset.speed_mod.to_string(),
+                    preset: p.preset.name.clone(),
+                    life,
+                    outcome: None,
+                }
             })
             .collect();
+        ctx.stage += 1;
         if !self.autoplay {
             let id = &self.meta.summary.id;
             if let Err(e) = ctx.store.record_play(id) {
                 log::warn!("record play: {e}");
             }
-            // The profile belongs to player 1: only P1's score is saved.
-            if let (Some(r1), Some(p1)) = (players.first(), self.players.first()) {
-                let c = &r1.counts;
+            // Every player's score is saved under their preset's name (their
+            // profile for now). Players go in order, so a record set by P1
+            // counts as "the record" for P2.
+            for (r, p) in players.iter_mut().zip(&self.players) {
+                let c = &r.counts;
                 let score = Score {
-                    percent: (r1.percent * 100.0).clamp(0.0, 100.0),
+                    percent: (r.percent * 100.0).clamp(0.0, 100.0),
                     marvelous: c.marvelous,
                     perfect: c.perfect,
                     great: c.great,
@@ -322,19 +339,23 @@ impl GameplayScreen {
                     miss: c.miss,
                     ok: c.held,
                     ng: c.let_go + c.missed_hold,
-                    max_combo: r1.max_combo,
-                    failed: r1.failed,
-                    speed_mod: Some(p1.preset.speed_mod.to_string()),
+                    max_combo: r.max_combo,
+                    failed: r.failed,
+                    speed_mod: Some(p.preset.speed_mod.to_string()),
                     achieved: stepcraft_config::now_unix(),
                 };
                 let key = ScoreKey {
                     song: id.clone(),
                     style: style_name(style).into(),
-                    difficulty: p1.chart.difficulty.as_str().into(),
+                    difficulty: p.chart.difficulty.as_str().into(),
                 };
-                match ctx.store.record_score(key, score) {
-                    Ok(true) => log::info!("new best score"),
-                    Ok(false) => {}
+                match ctx.store.record_score(&p.preset.name, key, score) {
+                    Ok(o) => {
+                        if o.new_best {
+                            log::info!("{}: new best", p.preset.name);
+                        }
+                        r.outcome = Some(o);
+                    }
                     Err(e) => log::warn!("record score: {e}"),
                 }
             }
@@ -431,6 +452,16 @@ impl GameplayScreen {
                 }
                 let ev = self.players[p].session.update(now);
                 self.apply_events(p, ev);
+            }
+        }
+
+        // Life graph samples (from the first beat on).
+        if matches!(self.state, State::Playing) && self.song_time >= 0.0 {
+            for pl in &mut self.players {
+                let due = (self.song_time / LIFE_SAMPLE) as usize + 1;
+                while pl.life_trace.len() < due {
+                    pl.life_trace.push(pl.session.life.life() as f32);
+                }
             }
         }
 

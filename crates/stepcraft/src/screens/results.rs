@@ -2,6 +2,7 @@
 
 use stepcraft_chart::Difficulty;
 use stepcraft_config::bindings::{Action, PlayMode};
+use stepcraft_config::ScoreOutcome;
 use stepcraft_gameplay::{Grade, JudgmentCounts, TapJudgment};
 use stepcraft_render::{Align, Color, Frame, Rect};
 
@@ -25,6 +26,12 @@ pub struct PlayerResult {
     pub difficulty: Difficulty,
     pub meter: i32,
     pub speed_mod: String,
+    /// The preset (player profile) the player picked.
+    pub preset: String,
+    /// Life (0-1) over the song.
+    pub life: Vec<f32>,
+    /// New best / new record, when the score was saved.
+    pub outcome: Option<ScoreOutcome>,
 }
 
 #[derive(Debug, Clone)]

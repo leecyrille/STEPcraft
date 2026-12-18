@@ -1233,7 +1233,7 @@ impl WheelScreen {
                     };
                     ctx.store
                         .profile()
-                        .best(&key)
+                        .best_for("", &key)
                         .map(|b| format!("{:.2}%{}", b.percent, if b.failed { " F" } else { "" }))
                 });
                 items.push(("Best", best.unwrap_or_else(|| "-".into())));
