@@ -6,6 +6,8 @@ Part of the "craft" suite. MIT licensed.
 - Boots straight to a song wheel from a launcher preset (C450, 1X, C150...).
 - Difficulty-range wheel (min / nominal / max) that finds songs at your level fast.
 - Stable input: dance pads locked by USB VID/PID, XInput by slot, keyboard always on.
+- Player colours (P1 pink, P2 blue, P3 green, P4 yellow), every theme colour and the
+  note skin (flat "cel" by default, "classic" selectable) are plain config.
 - Built-in MCP server so a local agent can change anything.
 - One-file `.stepcraft` export/import of settings (and songs) across machines.
 
@@ -19,9 +21,17 @@ See [docs/SPEC.md](docs/SPEC.md) for the full spec.
 |---|---|---|
 | ![settings](docs/screenshots/settings.png) | ![controls](docs/screenshots/controls.png) | ![wheel](docs/screenshots/wheel.png) |
 
-| Song wheel, 2 players | Gameplay | Results |
+| 2 players joining (P1 picked, P2's turn) | Song wheel, 2 players | Gameplay (cel skin) |
 |---|---|---|
-| ![wheel-2p](docs/screenshots/wheel-2p.png) | ![gameplay](docs/screenshots/gameplay.png) | ![results](docs/screenshots/results.png) |
+| ![launcher-2p-join](docs/screenshots/launcher-2p-join.png) | ![wheel-2p](docs/screenshots/wheel-2p.png) | ![gameplay](docs/screenshots/gameplay.png) |
+
+| Gameplay, 2 players | Note skins (cel and classic, every quantization) | Settings: theme & colours |
+|---|---|---|
+| ![gameplay-2p](docs/screenshots/gameplay-2p.png) | ![noteskin](docs/screenshots/noteskin.png) | ![settings-theme](docs/screenshots/settings-theme.png) |
+
+| Results |
+|---|
+| ![results](docs/screenshots/results.png) |
 
 (Captured on the generated test songs, `stepcraft gen-test-song DIR`, with
 `--autoplay` and the hidden `--inject` / `--pointer` input scripts.)
@@ -69,8 +79,11 @@ Defaults: arrows / WASD, Enter = Start, Esc = Back (pads and gamepads per the
 bindings). Back + Start quits from anywhere.
 
 - **Launcher:** Up/Down picks a preset (easiest at the bottom), Left/Right the play
-  mode, Start goes (in multiplayer each player then picks their own preset; Back
-  steps to the previous player). Unlocked only: hold Start on a preset to edit
+  mode, Start goes. In a multiplayer mode players join one after another: P1's
+  Start (or one click on a preset) is P1's pick, then a "P2 pick your preset"
+  prompt in P2's colour asks for the next one, and so on. Whoever's turn it is
+  can use any controller or the mouse; picked rows show "P1 ✓" markers; Back or
+  right click undoes the last pick. Unlocked only: hold Start on a preset to edit
   it, hold Back then press Left, Up, Down within 10 s to delete it (1X can't be
   deleted), "+ New preset" at the bottom, and the Settings button.
 - **Song wheel:** Up/Down scroll (hold to repeat), double-tap Up/Down shifts the
@@ -85,7 +98,8 @@ bindings). Back + Start quits from anywhere.
   removes a binding or starts "+ Add" (press the new button or key within 6 s).
   Sections: audio (device, buffer, global and visual offset), video (fullscreen,
   vsync, resolution, quality), song folders (type a path, remove, rescan),
-  controls (P1-P4, Game / Menu layer), mice & spinner, and the offset tester
+  controls (P1-P4, Game / Menu layer), mice & spinner, theme & colours (note
+  skin, player colours and every theme colour as hex), and the offset tester
   (tap along to a metronome; the average error suggests a global offset, hold
   Start or click Apply to save it).
 
@@ -111,6 +125,32 @@ invert = false
 ```
 On Windows the mice are read with Raw Input; on Linux from `/dev/input/event*`
 (your user needs to be in the `input` group).
+
+### Theme, player colours and note skin
+All colours are config (hot-reloaded, also from MCP with `settings_set` or the
+`theme_get` / `theme_set` shortcuts):
+```toml
+[gameplay]
+noteskin = "cel"          # or "classic"
+
+[theme.players]
+p1 = "#EC008C"            # pink
+p2 = "#3FA9FF"            # blue
+p3 = "#2ED18A"            # green
+p4 = "#FFD21A"            # yellow
+
+[theme.colors]
+background = "#0A0A0E"
+accent = "#EC008C"        # selection / focus (the logo pink)
+text = "#F4F4F8"
+judgment_miss = "#FF4A4A"
+life_normal = "#4AD8FF"
+# ... `stepcraft mcp` -> settings_list prefix "settings.theme" lists all of them
+```
+The "cel" skin is STEPcraft's own procedural, flat cel-shaded design (thick dark
+outline, flat quantization colour, one highlight band); no ITGmania / StepMania
+note-skin art is bundled. `cargo run -p stepcraft-render --example noteskin_sheet --
+out.png` renders both skins.
 
 Song art: banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and
 lossless), GIF (first frame) and BMP; `*banner*` / `*bn*` images are picked up when

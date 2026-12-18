@@ -4,7 +4,10 @@ Source of truth: the "Dance game engine: architecture and spec" doc
 (https://claude.ai/artifact/A9ED1UaJRnQ3ATht6fnCcy) and the controls report
 (https://claude.ai/artifact/CheZ39QKAdgWiHvTyXtjby). This file is the copy that
 lives with the code. MIT licensed. Never copy GPL code (DeadSync is GPL-3).
-StepMania 5 and ITGmania are MIT, so borrowing from them is fine with attribution.
+StepMania 5 is MIT, so borrowing its code is fine with attribution. ITGmania was MIT
+too but is GPLv3 (or later) since 2024-09-20: only code from before that date may be
+borrowed (with attribution), nothing newer. Bundled art needs an attribution-only
+licence (MIT, BSD, CC-BY, CC0); no stated licence means all rights reserved.
 
 ## Goals
 A clean, arcade-friendly 4-panel dance game that boots straight into a song wheel
@@ -73,7 +76,8 @@ buttons Left=1 Right=2 Up=3 Down=4 Back=11 Start=12 (Start and Down chatter ~1 m
 Presets carry no mode: the mode is picked on the preset tile (see "Launchers"), and
 `launcher.hidden_modes` hides modes nobody here uses. Old preset files that still
 have a `mode`/`play_mode` key load fine; the key is ignored.
-In multiplayer each player then picks their own preset with their own input slot.
+In multiplayer the players then join one after another on the launcher (see
+"Sequential join").
 
 ## Song wheel
 Difficulty range: each preset sets MIN, NOMINAL and MAX meters (MIN <= NOMINAL <= MAX).
@@ -101,7 +105,7 @@ Life bar StepMania-style; Fail On stops at empty, Off keeps playing and marks fa
 |---|---|---|---|
 | Tap Start | Play song | Pause | Unpause |
 | Hold Start 3 s | - | Exit to wheel | Exit to wheel |
-| Back (Esc) | Quit game | Exit to wheel | Exit to wheel |
+| Back (Esc) | Back to the launcher (quit when started with `--profile`, i.e. no launcher shown) | Exit to wheel | Exit to wheel |
 | Back + Start | Quit game | Quit game | Quit game |
 
 Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
@@ -118,6 +122,54 @@ no logo use a neutral theme colour. Behind the wheel a dark projectM visualizer 
 to the preview audio as you scroll (static image on Low tier).
 A "show all songs" toggle turns the range filter off and on (keyboard Tab, gamepad L3;
 on a pad, via the Back-held combo — to confirm). Songs outside the range are dimmed.
+
+## Sequential join
+In a multiplayer mode players pick presets one after another on the launcher list:
+P1, then P2, then P3 / P4 as the mode needs.
+- Keyboard / pad / gamepad: whoever's turn it is moves the cursor (Up/Down) and presses
+  Start. Any device may drive the current turn (a player's own mapped device works, and
+  so does anyone else's), so a single keyboard can seat four players.
+- Mouse: pick the mode on the tile, then one click on a preset picks it for the player
+  whose turn it is (P1 first, then P2...). Clicking a mode tile mid-pick changes the
+  mode and keeps the picks that still fit (SOLO leaves the pick).
+- A "P2 pick your preset" prompt in that player's colour shows whose turn it is;
+  chosen rows carry "P1 ✓" markers; the row under the current player's cursor is
+  outlined in their colour.
+- Back (or right click) undoes the last pick; undoing P1's pick returns to the tiles.
+- After the last pick the wheel opens; Player 1 picks the song.
+
+## Player colours
+P1 pink `#EC008C`, P2 blue `#3FA9FF`, P3 green `#2ED18A`, P4 yellow `#FFD21A`, used
+everywhere a player is marked: launcher picks and pad diagrams, wheel chart tags and
+step-count panels, notefield receptors (tinted) and a colour bar on each multiplayer
+field, HUD labels and results. Configurable as `settings.theme.players.p1`..`p4`.
+
+## Theme colours
+Every major theme colour lives in `settings.toml` under `[theme.colors]` as a
+`"#RRGGBB"` string (`"#RGB"` and no `#` are accepted and stored normalized), with the
+stock look as defaults: backgrounds (`background`, `menu_background`), panels and
+cards, fields, lines and borders, key caps, chips, text tones (`text`, `text_dim`,
+`muted`, `label`, `faint`), `accent` (the logo pink: selection and focus),
+`selection` (selected tile fill), `accent2`, `highlight`, the six judgment colours,
+hold OK / NG, the life bar (`life_normal`, `life_hot`, `life_danger`, `life_failed`),
+grade colours and difficulty-slot colours. Each is a settings path
+(`settings.theme.colors.accent`) validated as a colour, listed by `settings_list`
+with a description, and hot-reloaded by a running game. Unlocked Settings has a
+"Theme & colours" tab: note skin, player colours and every theme colour as a swatch
+with hex entry, plus reset to defaults.
+
+## Note skin
+`settings.gameplay.noteskin`: `"cel"` (default) or `"classic"`. Both colour arrows
+by rhythm quantization (4th red, 8th blue, 12th purple, 16th yellow, 24th pink, 32nd
+orange, 48th cyan, 64th green, finer grey). Cel is STEPcraft's own flat, cel-shaded
+look drawn procedurally: a bold swept-back arrow with a thick dark outline, a flat
+fill and one lighter highlight band, with matching receptors, hold / roll bodies
+and caps, and mine. ITGmania's "cel" textures were not bundled: the folder has
+no licence, readme or credits file (it was added to ITGmania in May 2022 as
+"Cel (classic)", metrics marked "USW"), StepMania 5 does not ship it, and ITGmania
+itself is GPLv3 since 2024, so its licence is unclear at best. Classic is the original gradient
+skin. Both are rasterized into the atlas at startup; the skin can change between
+songs.
 
 ## Multiplayer song choice
 At the launcher each player picks their own preset. Player 1 drives the wheel and
@@ -204,7 +256,8 @@ Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset
 
 ## MCP / config API
 Everything lives in TOML with a JSON schema. One config API used by GUI, game and MCP.
-MCP tool groups: settings (get/set by path, list with schema), launchers (CRUD,
+MCP tool groups: settings (get/set by path, list with schema; theme_get / theme_set
+for theme and player colours and the note skin), launchers (CRUD,
 duplicate, render logo), input (list devices, live presses, add/remove bindings),
 songs (list/search, import, rescan, charts), calibration, game control (launch
 profile, quit, screenshot, read screen state), portability (export/import).
