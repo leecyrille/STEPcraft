@@ -225,9 +225,19 @@ pub struct ScoreKeeper {
     counts: JudgmentCounts,
     dance_points: i64,
     grade_points: i64,
+    /// EX points, doubled to stay integral (see [`ScoreKeeper::ex_percent`]).
+    ex_points: i64,
     combo: u32,
     max_combo: u32,
 }
+
+/// EX weights (ITG-style, doubled): Marvelous 3.5, Perfect 2, Great 1,
+/// Good / Boo / Miss 0, held hold or roll 1, hit mine -1.
+const EX_MARVELOUS: i64 = 7;
+const EX_PERFECT: i64 = 4;
+const EX_GREAT: i64 = 2;
+const EX_HELD: i64 = 2;
+const EX_MINE: i64 = -2;
 
 impl ScoreKeeper {
     pub fn new(totals: ChartTotals, weights: ScoreWeights, grade: GradeConfig) -> Self {
@@ -238,6 +248,7 @@ impl ScoreKeeper {
             counts: JudgmentCounts::default(),
             dance_points: 0,
             grade_points: 0,
+            ex_points: 0,
             combo: 0,
             max_combo: 0,
         }
@@ -252,6 +263,12 @@ impl ScoreKeeper {
                 *self.counts.tap_mut(judgment) += 1;
                 self.dance_points += i64::from(self.weights.tap(judgment));
                 self.grade_points += i64::from(self.grade.weights.tap(judgment));
+                self.ex_points += match judgment {
+                    TapJudgment::Marvelous => EX_MARVELOUS,
+                    TapJudgment::Perfect => EX_PERFECT,
+                    TapJudgment::Great => EX_GREAT,
+                    _ => 0,
+                };
                 if judgment.at_least(TapJudgment::Great) {
                     self.combo += notes;
                     self.max_combo = self.max_combo.max(self.combo);
@@ -267,12 +284,16 @@ impl ScoreKeeper {
                 }
                 self.dance_points += i64::from(self.weights.hold(result));
                 self.grade_points += i64::from(self.grade.weights.hold(result));
+                if result == HoldResult::Held {
+                    self.ex_points += EX_HELD;
+                }
             }
             JudgeEvent::Mine { hit, .. } => {
                 if hit {
                     self.counts.mines_hit += 1;
                     self.dance_points += i64::from(self.weights.hit_mine);
                     self.grade_points += i64::from(self.grade.weights.hit_mine);
+                    self.ex_points += EX_MINE;
                 } else {
                     self.counts.mines_avoided += 1;
                 }
@@ -306,6 +327,40 @@ impl ScoreKeeper {
     /// SM5 percent score in `0.0..=1.0` (`0.9512` shows as 95.12%).
     pub fn percent(&self) -> f64 {
         make_percent(self.dance_points, self.possible_dance_points())
+    }
+
+    /// Points that were possible on the steps and holds judged so far.
+    pub fn possible_so_far(&self) -> i64 {
+        let c = &self.counts;
+        let rows = c.marvelous + c.perfect + c.great + c.good + c.boo + c.miss;
+        let holds = c.held + c.let_go + c.missed_hold;
+        i64::from(rows) * i64::from(self.weights.marvelous)
+            + i64::from(holds) * i64::from(self.weights.held)
+    }
+
+    /// PACE: the percent this run is heading for, i.e. points earned over
+    /// points possible so far (`0.0..=1.0`; 1.0 before anything is judged).
+    pub fn pace(&self) -> f64 {
+        let so_far = self.possible_so_far();
+        if so_far <= 0 {
+            1.0
+        } else {
+            (self.dance_points as f64 / so_far as f64).clamp(0.0, 1.0)
+        }
+    }
+
+    /// EX score (`0.0..=1.0`), ITG-style weights on STEPcraft's judgments:
+    /// Marvelous 3.5, Perfect 2, Great 1, the rest 0, each held hold or roll
+    /// 1, each mine hit -1; out of 3.5 per step row plus 1 per hold or roll
+    /// in the whole chart (so, like the percent score, it grows over the song).
+    pub fn ex_percent(&self) -> f64 {
+        let possible = i64::from(self.totals.step_rows) * EX_MARVELOUS
+            + i64::from(self.totals.holds + self.totals.rolls) * EX_HELD;
+        if possible <= 0 {
+            0.0
+        } else {
+            (self.ex_points as f64 / possible as f64).clamp(0.0, 1.0)
+        }
     }
 
     /// The grade; `failed` forces F.
@@ -401,6 +456,35 @@ mod tests {
         assert_eq!(k.dance_points(), 3 + 2 + 1 + 3 - 2);
         assert!((k.percent() - 7.0 / 15.0).abs() < 1e-12);
         assert_eq!(k.counts().mines_hit, 1);
+    }
+
+    #[test]
+    fn pace_and_ex() {
+        let mut k = keeper(4, 1);
+        assert_eq!(k.pace(), 1.0);
+        assert_eq!(k.ex_percent(), 0.0);
+        k.apply(&row(TapJudgment::Marvelous, 1));
+        k.apply(&row(TapJudgment::Great, 1));
+        // 3 + 1 of 6 possible so far; the percent counts the whole chart.
+        assert_eq!(k.possible_so_far(), 6);
+        assert!((k.pace() - 4.0 / 6.0).abs() < 1e-12);
+        assert!((k.percent() - 4.0 / 15.0).abs() < 1e-12);
+        k.apply(&JudgeEvent::Hold {
+            time: 0.0,
+            column: 0,
+            row: 0,
+            roll: false,
+            result: HoldResult::Held,
+        });
+        k.apply(&row(TapJudgment::Perfect, 1));
+        // EX: (3.5 + 1 + 1 + 2) of 4 * 3.5 + 1.
+        assert!((k.ex_percent() - 7.5 / 15.0).abs() < 1e-12);
+        k.apply(&row(TapJudgment::Marvelous, 1));
+        assert!((k.ex_percent() - 11.0 / 15.0).abs() < 1e-12);
+        assert!(
+            (k.pace() - k.percent()).abs() < 1e-12,
+            "all judged: pace = final"
+        );
     }
 
     #[test]
