@@ -234,6 +234,10 @@ pub struct Ctx {
     pub requests: Vec<Request>,
     /// Preset the launcher should select when it opens (after an edit).
     pub menu_focus: Option<String>,
+    /// Note skins by name (textured ones baked in the background).
+    pub skins: crate::skins::Skins,
+    /// Cabinet / pad lights output (`settings.lights`).
+    pub lights: stepcraft_lights::Lights,
     seed: u64,
 }
 
@@ -405,7 +409,14 @@ fn apply_audio_settings(store: &ConfigStore, audio: &AudioEngine) {
     audio.set_global_offset(-store.machine().audio.global_offset_ms / 1000.0);
 }
 
-fn load_fonts(r: &mut Renderer) -> Result<Fonts> {
+/// Load the fonts: the shipped OFL fonts, with any of the bold weights,
+/// regular weights or the display face replaced by a font from
+/// `<config>/Fonts` (`settings.theme.fonts`).
+pub(crate) fn load_fonts(
+    r: &mut Renderer,
+    config_dir: &std::path::Path,
+    user: &stepcraft_config::ThemeFonts,
+) -> Result<Fonts> {
     let mut shipped = |name: &str| -> Result<stepcraft_render::FontId> {
         let path = assets::find_font(name).ok_or_else(|| {
             anyhow!(
@@ -436,7 +447,7 @@ fn load_fonts(r: &mut Renderer) -> Result<Fonts> {
             .next()
             .unwrap_or(fallback)
     };
-    Ok(Fonts {
+    let mut fonts = Fonts {
         heading,
         body: pick(0),
         medium: pick(1),
@@ -444,7 +455,32 @@ fn load_fonts(r: &mut Renderer) -> Result<Fonts> {
         bold: pick(3),
         xbold: pick(4),
         heavy: pick(5),
-    })
+    };
+    let mut custom = |name: &Option<String>| -> Option<stepcraft_render::FontId> {
+        let name = name.as_deref()?;
+        let path = stepcraft_config::assets::user_dir(config_dir, "Fonts").join(name);
+        match r.load_font(&path) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                log::warn!("font {}: {e}; using the stock font", path.display());
+                None
+            }
+        }
+    };
+    if let Some(f) = custom(&user.numbers) {
+        fonts.heading = f;
+    }
+    if let Some(f) = custom(&user.body) {
+        fonts.body = f;
+        fonts.medium = f;
+        fonts.semi = f;
+    }
+    if let Some(f) = custom(&user.heading) {
+        fonts.bold = f;
+        fonts.xbold = f;
+        fonts.heavy = f;
+    }
+    Ok(fonts)
 }
 
 /// Launcher logo texture, if the brand image is installed.
@@ -601,14 +637,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
     // dropped explicitly before the window below.
     let mut renderer =
         unsafe { Renderer::new_from_raw(&window, [pw, ph], rcfg) }.context("creating renderer")?;
-    let fonts = load_fonts(&mut renderer)?;
-    // The Cyber note skin is baked from its files on a worker thread (about a
-    // second); the flat skin stands in until it is ready.
-    let mut cyber_bake = Some(std::thread::spawn(|| {
-        let dir = assets::find_noteskin("cyber")
-            .ok_or_else(|| "assets/noteskins/cyber not found".to_string())?;
-        stepcraft_render::cyber::CyberImages::load(&dir, stepcraft_render::cyber::TILE)
-    }));
+    let fonts = load_fonts(&mut renderer, store.dir(), &store.settings().theme.fonts)?;
+    let mut loaded_fonts = store.settings().theme.fonts.clone();
     let audio = open_audio(&store);
     apply_audio_settings(&store, &audio);
 
@@ -650,6 +680,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
         mouse_activity: Vec::new(),
         requests: Vec::new(),
         menu_focus: None,
+        skins: crate::skins::Skins::default(),
+        lights: stepcraft_lights::Lights::new(),
         seed: 0x2545_F491_4F6C_DD1D
             ^ std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -709,6 +741,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let mut actions: Vec<ActionEvent> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
     let mut fps_frames = 0u32;
+    let mut held = crate::lights::Held::default();
+    let mut lights_cfg = crate::lights::Configured::default();
     let mut fps_since = last_frame;
 
     'main: loop {
@@ -979,6 +1013,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
             other => {
                 screen.leave(&mut ctx, &mut renderer);
                 ctx.set_text_input(false);
+                ctx.skins.preview = None;
                 mouse.spinner.stop();
                 screen = Screen::enter(other, &mut ctx, &mut renderer);
                 pipeline.resolver.set_layer(screen.layer());
@@ -1037,16 +1072,38 @@ pub fn run(args: PlayArgs) -> Result<()> {
             ctx.footer = footer_hint(ctx.store.bindings(), mode, input.devices());
         }
 
-        if cyber_bake.as_ref().is_some_and(|h| h.is_finished()) {
-            match cyber_bake.take().map(|h| h.join()) {
-                Some(Ok(Ok(imgs))) => {
-                    renderer.install_cyber(imgs);
-                    log::info!("cyber note skin loaded");
-                }
-                Some(Ok(Err(e))) => log::warn!("cyber note skin: {e}; using the flat skin"),
-                _ => log::warn!("cyber note skin: bake failed; using the flat skin"),
+        // Fonts from <config>/Fonts follow the config too.
+        if ctx.store.settings().theme.fonts != loaded_fonts {
+            loaded_fonts = ctx.store.settings().theme.fonts.clone();
+            match load_fonts(&mut renderer, ctx.store.dir(), &loaded_fonts) {
+                Ok(f) => ctx.fonts = f,
+                Err(e) => log::warn!("fonts: {e:#}"),
             }
         }
+        // Lights: the screen's own (gameplay notes, or the menu chase) plus
+        // whatever is held.
+        lights_cfg.sync(
+            &ctx.lights,
+            ctx.store.machine().lights,
+            &ctx.store.settings().theme,
+            ctx.store.dir(),
+        );
+        {
+            let mode = screen.input_mode(&ctx);
+            if ctx.text_active {
+                held.clear();
+            } else {
+                held.apply(mode, &inputs);
+            }
+            let base = screen
+                .lights(&ctx)
+                .unwrap_or_else(|| crate::lights::menu_state(ctx.now, mode));
+            let state = base.union(&held.state());
+            ctx.lights.set(state);
+        }
+        // Note skins bake on worker threads (about a second each); the flat
+        // skin stands in until they are ready.
+        ctx.skins.update(&ctx.store, &mut renderer);
         // Theme colours follow the config (Settings screen, MCP, hand edits).
         if crate::theme::apply(&ctx.store.settings().theme) {
             log::info!("theme colours updated");

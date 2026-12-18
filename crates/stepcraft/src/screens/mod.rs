@@ -129,6 +129,15 @@ impl Screen {
         }
     }
 
+    /// The lights this screen drives itself (gameplay); `None` = the menu
+    /// chase.
+    pub fn lights(&self, ctx: &Ctx) -> Option<stepcraft_lights::LightState> {
+        match self {
+            Screen::Gameplay(s) => Some(s.lights(ctx)),
+            _ => None,
+        }
+    }
+
     /// Called before switching away: stop sounds, free textures.
     pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
         match self {

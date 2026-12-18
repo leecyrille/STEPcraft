@@ -14,6 +14,8 @@
 //! - [`background`]: background images with computed darkening.
 //! - [`assets`]: font lookup next to the exe or in the repo's `brand/fonts`.
 //! - [`testsong`]: generates a small self-authored test song.
+//! - [`skins`]: note skins by name, textured ones baked in the background.
+//! - [`lights`]: cabinet / pad lights from gameplay, menus and presses.
 //! - [`shortcuts`]: `stepcraft shortcuts` (Locked / Unlocked launchers).
 //! - [`ui`]: shared drawing helpers (cards, buttons, keycaps, difficulty strips).
 
@@ -24,9 +26,11 @@ pub mod background;
 pub mod cli;
 pub mod images;
 pub mod library;
+pub mod lights;
 pub mod notes;
 pub mod screens;
 pub mod shortcuts;
+pub mod skins;
 pub mod songart;
 pub mod testsong;
 pub mod theme;

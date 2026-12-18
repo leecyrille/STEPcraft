@@ -17,8 +17,8 @@ use stepcraft_gameplay::{
 };
 use stepcraft_input::column;
 use stepcraft_render::{
-    layout_fields, Align, Color, Explosion, Frame, HoldState, LaneView, NoteSkin, NoteView,
-    NotefieldView, Rect, Renderer, Sprite, TextureId, UvRect,
+    layout_fields, Align, Color, Explosion, Frame, HoldState, LaneView, NoteView, NotefieldView,
+    Rect, Renderer, Sprite, TextureId, UvRect,
 };
 
 use super::results::{PlayerResult, ResultsData};
@@ -69,8 +69,10 @@ struct Player {
     session: PlayerSession,
     auto: Option<AutoPlayer>,
     lanes: Vec<LaneView>,
-    /// Last row judgment and when (song time).
-    judgment: Option<(TapJudgment, f64)>,
+    /// Last row judgment, when (song time) and whether its last step was late.
+    judgment: Option<(TapJudgment, f64, bool)>,
+    /// Offset of the last judged step (negative = early).
+    last_offset: f64,
     /// Last OK/NG and when.
     hold: Option<(bool, f64)>,
     /// Life (0-1) sampled every [`LIFE_SAMPLE`] seconds of song time, for
@@ -84,6 +86,8 @@ struct Player {
 const LIFE_SAMPLE: f64 = 0.5;
 
 pub struct GameplayScreen {
+    /// Judgment graphic from `<config>/Judgments` (`settings.theme.judgment`).
+    judge_sheet: Option<JudgeSheet>,
     meta: SongMeta,
     request: PlayRequest,
     mode: PlayMode,
@@ -190,6 +194,7 @@ impl GameplayScreen {
                     .then(|| AutoPlayer::new(autoplay::script(&chart.notes, &timing, columns))),
                 lanes: hud.lanes(f),
                 judgment: None,
+                last_offset: 0.0,
                 hold: None,
                 life_trace: Vec::new(),
                 best,
@@ -217,19 +222,22 @@ impl GameplayScreen {
         // one, for VideosOrVisualizer and VideosOrImages.
         // TODO(projectM): the visualizer is the animated line backdrop for now.
         let use_image = s.video.song_background == SongBackground::VideosOrImages;
-        let bg = meta
-            .background
-            .as_ref()
-            .filter(|_| use_image)
-            .and_then(
-                |p| match crate::background::load(p, preset.background_brightness) {
+        // No background of its own: one from <config>/Backgrounds (picked by
+        // the song's title, so a song always gets the same one).
+        let song_bg = meta.background.clone().or_else(|| {
+            let list = stepcraft_config::assets::list_backgrounds(ctx.store.dir());
+            pick_by_name(&list, &meta.summary.title).cloned()
+        });
+        let bg =
+            song_bg.as_ref().filter(|_| use_image).and_then(|p| {
+                match crate::background::load(p, preset.background_brightness) {
                     Ok(img) => Some(renderer.create_texture(&img)),
                     Err(e) => {
                         log::warn!("background: {e:#}");
                         None
                     }
-                },
-            );
+                }
+            });
         // Banner for the song box (1P panel, 2P centre column).
         let banner =
             meta.banner
@@ -277,7 +285,13 @@ impl GameplayScreen {
                 mode.label()
             );
         }
+        let judge_sheet = s
+            .theme
+            .judgment
+            .as_deref()
+            .and_then(|name| JudgeSheet::load(ctx, renderer, name));
         Ok(GameplayScreen {
+            judge_sheet,
             visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0,
             meta,
             request,
@@ -314,8 +328,12 @@ impl GameplayScreen {
         for e in events {
             match e {
                 JudgeEvent::Tap {
-                    column, judgment, ..
+                    column,
+                    judgment,
+                    offset,
+                    ..
                 } => {
+                    pl.last_offset = offset;
                     if judgment != TapJudgment::Miss {
                         let bright = pl.session.score.combo() >= 100;
                         if let Some(l) = pl.lanes.get_mut(usize::from(column)) {
@@ -329,7 +347,9 @@ impl GameplayScreen {
                         }
                     }
                 }
-                JudgeEvent::Row { judgment, time, .. } => pl.judgment = Some((judgment, time)),
+                JudgeEvent::Row { judgment, time, .. } => {
+                    pl.judgment = Some((judgment, time, pl.last_offset > 0.0))
+                }
                 JudgeEvent::Hold {
                     result,
                     time,
@@ -596,9 +616,70 @@ impl GameplayScreen {
         if let Some(t) = self.bg.take() {
             renderer.free_texture(t);
         }
+        if let Some(j) = self.judge_sheet.take() {
+            renderer.free_texture(j.texture);
+        }
         if let Some((t, _)) = self.banner.take() {
             renderer.free_texture(t);
         }
+    }
+
+    /// Lights while playing: arrows whose notes reach the receptors within
+    /// `lights.ahead_ms` (and held holds), the marquee lamp of each lit
+    /// direction (UL Left, LL Down, UR Up, LR Right), the bass on each
+    /// downbeat, and Start blinking while paused.
+    pub fn lights(&self, ctx: &Ctx) -> stepcraft_lights::LightState {
+        use stepcraft_chart::NoteKind;
+        use stepcraft_lights::{cabinet, LightState};
+        let mut s = LightState::OFF;
+        let paused = matches!(self.state, State::Paused);
+        if paused {
+            let on = (ctx.now * 2.0).fract() < 0.5;
+            for fi in 0..self.players.len() {
+                for side in 0..(self.columns / 4).max(1) {
+                    if let Some(pad) = crate::lights::pad_of(self.mode, fi as u8 + 1, side) {
+                        s.pads[pad][stepcraft_lights::button::START] = on;
+                    }
+                }
+            }
+            return s;
+        }
+        if !matches!(self.state, State::Playing) {
+            return s;
+        }
+        let ahead = f64::from(ctx.store.machine().lights.ahead_ms) / 1000.0;
+        let now = self.song_time;
+        for (fi, pl) in self.players.iter().enumerate() {
+            let next = pl.notes.partition_point(|n| n.time < now);
+            // Holds being held started earlier: look back a little way.
+            let held = pl.notes[next.saturating_sub(64)..next]
+                .iter()
+                .filter(|n| matches!(n.kind, NoteKind::Hold | NoteKind::Roll) && n.end_time >= now);
+            let coming = pl.notes[next..]
+                .iter()
+                .take_while(|n| n.time <= now + ahead)
+                .filter(|n| !matches!(n.kind, NoteKind::Mine | NoteKind::Fake));
+            for n in held.chain(coming) {
+                let Some(pad) = crate::lights::pad_of(self.mode, fi as u8 + 1, n.column / 4) else {
+                    continue;
+                };
+                let b = usize::from(n.column % 4);
+                s.pads[pad][b] = true;
+                s.cabinet[[
+                    cabinet::MARQUEE_UL,
+                    cabinet::MARQUEE_LL,
+                    cabinet::MARQUEE_UR,
+                    cabinet::MARQUEE_LR,
+                ][b]] = true;
+            }
+        }
+        if let Some(p1) = self.players.first() {
+            let beat = p1.timing.beat_at_time(now);
+            let bass = beat >= 0.0 && beat.fract() < 0.2;
+            s.cabinet[cabinet::BASS_L] = bass;
+            s.cabinet[cabinet::BASS_R] = bass;
+        }
+        s
     }
 
     // ---- drawing --------------------------------------------------------------------
@@ -618,11 +699,6 @@ impl GameplayScreen {
             None => visualizer(frame, p1_beat),
         }
         let mut views = self.views.borrow_mut();
-        let skin = match settings.gameplay.noteskin {
-            stepcraft_config::NoteSkin::Cyber => NoteSkin::Cyber,
-            stepcraft_config::NoteSkin::Flat => NoteSkin::Flat,
-            stepcraft_config::NoteSkin::Classic => NoteSkin::Classic,
-        };
         let accuracy = settings.video.accuracy_position;
         for (fi, pl) in self.players.iter().enumerate() {
             let scroll = Scroll {
@@ -670,7 +746,9 @@ impl GameplayScreen {
                 beat_pulse: pulse,
                 beat: beat as f32,
                 alpha: 1.0,
-                skin,
+                skin: ctx
+                    .skins
+                    .resolve(settings.gameplay.noteskin_for(fi as u8 + 1)),
                 accent: player_color(fi + 1),
             });
             self.draw_field_hud(ctx, frame, fi, pl, accuracy);
@@ -960,26 +1038,30 @@ impl GameplayScreen {
         let t = self.song_time;
         let (jpx, cpx) = if big { (52.0, 76.0) } else { (40.0, 56.0) };
         let top = 440.0;
-        if let Some((j, at)) = pl.judgment {
+        if let Some((j, at, late)) = pl.judgment {
             let age = t - at;
             if (0.0..JUDGMENT_SECONDS).contains(&age) {
                 // Solid, then a quick fade at the end.
                 let a = ((JUDGMENT_SECONDS - age) / 0.2).clamp(0.0, 1.0) as f32;
                 let pop = 1.0 + 0.12 * (1.0 - (age / 0.08).min(1.0) as f32);
                 let jc = judgment_color(j);
-                ui::outlined(
-                    frame,
-                    f.heavy,
-                    &j.label().to_uppercase(),
-                    cx,
-                    top + jpx * 0.5,
-                    jpx * pop,
-                    3.0,
-                    jc.with_alpha(a),
-                    4.0,
-                    Some(jc.with_alpha(0.35)),
-                    Align::Center,
-                );
+                if let Some(sheet) = &self.judge_sheet {
+                    sheet.draw(frame, j, late, [cx, top + jpx * 0.5], jpx * 1.5 * pop, a);
+                } else {
+                    ui::outlined(
+                        frame,
+                        f.heavy,
+                        &j.label().to_uppercase(),
+                        cx,
+                        top + jpx * 0.5,
+                        jpx * pop,
+                        3.0,
+                        jc.with_alpha(a),
+                        4.0,
+                        Some(jc.with_alpha(0.35)),
+                        Align::Center,
+                    );
+                }
             }
         }
         let combo = s.score.combo();
@@ -1048,7 +1130,8 @@ impl GameplayScreen {
         let on_pc = ui::text_on(pc, 0.5);
         let r = Rect::new(hud.x0(fi), H - 24.0 - hud.bar_h, hud.field_w(), hud.bar_h);
         let tag_w = if hud.big { 64.0 } else { 52.0 };
-        frame.round_rect(r, 12.0, Color::rgba(0.0, 0.0, 0.0, 0.9));
+        // Opaque: notes scrolling up from the bottom pass behind it.
+        frame.round_rect(r, 12.0, Color::rgb(0.025, 0.025, 0.035));
         side_block(frame, Rect::new(r.x, r.y, tag_w, r.h), 12.0, pc, true);
         side_block(
             frame,
@@ -1564,6 +1647,82 @@ impl Hud {
             })
             .collect()
     }
+}
+
+/// A StepMania judgment sprite sheet (`Name 1x6.png` / `Name 2x6.png`):
+/// rows W1..W5 and Miss, a second column for late steps.
+struct JudgeSheet {
+    texture: stepcraft_render::TextureId,
+    cols: u32,
+    rows: u32,
+    /// One frame's aspect (width / height).
+    aspect: f32,
+}
+
+impl JudgeSheet {
+    fn load(ctx: &Ctx, renderer: &mut Renderer, name: &str) -> Option<JudgeSheet> {
+        let (_, path) = stepcraft_config::assets::list_judgments(ctx.store.dir())
+            .into_iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))?;
+        let img = match decode_file(
+            &path,
+            Decode::Fit {
+                max_w: 4096,
+                max_h: 4096,
+            },
+        ) {
+            Ok(i) => i,
+            Err(e) => {
+                log::warn!("judgment sheet {}: {e:#}", path.display());
+                return None;
+            }
+        };
+        let file = path.file_name()?.to_string_lossy().into_owned();
+        let h = stepcraft_render::smskin::texture_hints(&file);
+        let fw = img.width as f32 / h.cols as f32;
+        let fh = img.height as f32 / h.rows as f32;
+        Some(JudgeSheet {
+            texture: renderer.create_texture(&img),
+            cols: h.cols,
+            rows: h.rows,
+            aspect: fw / fh.max(1.0),
+        })
+    }
+
+    fn draw(&self, frame: &mut Frame<'_>, j: TapJudgment, late: bool, c: [f32; 2], h: f32, a: f32) {
+        let row = match j {
+            TapJudgment::Marvelous => 0,
+            TapJudgment::Perfect => 1,
+            TapJudgment::Great => 2,
+            TapJudgment::Good => 3,
+            TapJudgment::Boo => 4,
+            TapJudgment::Miss => 5,
+        }
+        .min(self.rows - 1);
+        let col = if late && self.cols > 1 { 1 } else { 0 };
+        let (cw, rh) = (1.0 / self.cols as f32, 1.0 / self.rows as f32);
+        let mut sp = stepcraft_render::Sprite::new(self.texture, c, [h * self.aspect, h]);
+        sp.uv = stepcraft_render::UvRect {
+            u0: col as f32 * cw,
+            v0: row as f32 * rh,
+            u1: (col + 1) as f32 * cw,
+            v1: (row + 1) as f32 * rh,
+        };
+        sp.color = Color::WHITE.with_alpha(a);
+        frame.sprite(&sp);
+    }
+}
+
+/// A stable pick from `list` for `name` (the same song always gets the
+/// same fallback background).
+fn pick_by_name<'a, T>(list: &'a [T], name: &str) -> Option<&'a T> {
+    if list.is_empty() {
+        return None;
+    }
+    let h = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    list.get((h % list.len() as u64) as usize)
 }
 
 /// Explosion tier of a judgment: 0 = Marvelous (W1) .. 4 = Boo (W5).

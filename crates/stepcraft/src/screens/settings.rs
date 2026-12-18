@@ -1,6 +1,7 @@
 //! Settings (Unlocked launcher only): audio, video, song folders, controls,
-//! mice / spinner, theme (note skin, player and theme colours as hex) and
-//! the offset tester. Every change goes through the
+//! mice / spinner, theme (note skins per player with a live preview,
+//! judgment graphic, fonts, player and theme colours as hex), lights
+//! outputs and the offset tester. Every change goes through the
 //! config store (the same get/set-by-path API the MCP server uses) and is
 //! applied at once.
 //!
@@ -15,11 +16,14 @@ use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
 use stepcraft_config::{
-    AccuracyPosition, NoteSkin, Quality, Resolution, SongBackground, SpinAxis, SpinDevice,
-    ThemeColors,
+    assets, AccuracyPosition, LightsDriver, Quality, Resolution, SongBackground, SpinAxis,
+    SpinDevice, ThemeColors,
 };
 use stepcraft_input::{control_name, known_device};
-use stepcraft_render::{Align, Color, Frame, Rect};
+use stepcraft_render::{
+    dance_rotation, Align, Color, Explosion, Frame, HoldState, LaneView, NoteKind, NoteView,
+    NotefieldView, Quant, Rect,
+};
 
 use super::Next;
 use crate::app::{Ctx, Input, Request, TextKey};
@@ -50,6 +54,12 @@ const REPEAT_DELAY: f64 = 0.38;
 const REPEAT_EVERY: f64 = 0.05;
 /// Press-to-bind waits this long.
 const LISTEN_SECS: f64 = 6.0;
+/// Width of the note skin preview on the right of the Theme rows.
+const PREVIEW_W: f32 = 400.0;
+/// Height of the live lights diagram under the Lights rows.
+const LIGHTS_H: f32 = 166.0;
+/// Seconds the Settings test pattern runs.
+const TEST_SECS: f32 = 6.0;
 
 /// Settings tabs, top to bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,16 +70,18 @@ pub enum Tab {
     Controls,
     Mice,
     Theme,
+    Lights,
     Offset,
 }
 
-const TABS: [Tab; 7] = [
+const TABS: [Tab; 8] = [
     Tab::Controls,
     Tab::Offset,
     Tab::Video,
     Tab::Audio,
     Tab::Library,
     Tab::Theme,
+    Tab::Lights,
     Tab::Mice,
 ];
 
@@ -82,6 +94,7 @@ impl Tab {
             Tab::Controls => "Controls",
             Tab::Mice => "Mouse & spinner",
             Tab::Theme => "Theme",
+            Tab::Lights => "Lights",
             Tab::Offset => "Timing offset",
         }
     }
@@ -114,7 +127,17 @@ enum RowId {
     MouseAxis(usize),
     MouseInvert(usize),
     Stale(usize),
-    NoteSkin,
+    /// Note skin of player 1-4.
+    NoteSkin(u8),
+    Judgment,
+    /// Font role: 0 heading, 1 body, 2 numbers.
+    Font(u8),
+    LightsEnabled,
+    LightsAhead,
+    /// A configured lights output.
+    LightsOut(usize),
+    LightsAdd,
+    LightsTest,
     /// Player colour, 1-4.
     PlayerColor(u8),
     /// Theme colour: index into [`ThemeColors::KEYS`].
@@ -331,7 +354,7 @@ impl SettingsScreen {
                     RowId::Quality,
                     "Quality",
                     v(match m.video.quality {
-                        Quality::High => "High: video backgrounds, visualizer".into(),
+                        Quality::High => "High: animated visualizer and effects".into(),
                         Quality::Low => "Low: still backgrounds (Pi, TV sticks)".into(),
                     }),
                 ),
@@ -568,15 +591,55 @@ impl SettingsScreen {
                         ),
                     }
                 };
+                let skins = ctx.store.noteskins();
+                let skin_label = |name: &str| {
+                    skins
+                        .iter()
+                        .find(|k| k.name.eq_ignore_ascii_case(name))
+                        .map_or_else(|| name.to_string(), |k| k.label.clone())
+                };
                 let mut rows = vec![row(
-                    RowId::NoteSkin,
+                    RowId::NoteSkin(1),
                     "Note skin",
-                    v(match s.gameplay.noteskin {
-                        NoteSkin::Cyber => "Cyber (by LightningXCE)".into(),
-                        NoteSkin::Flat => "Flat (outlined)".into(),
-                        NoteSkin::Classic => "Classic (gradient)".into(),
-                    }),
+                    v(skin_label(&s.gameplay.noteskin)),
                 )];
+                for p in 2..=4u8 {
+                    let own = match p {
+                        2 => &s.gameplay.noteskin_p2,
+                        3 => &s.gameplay.noteskin_p3,
+                        _ => &s.gameplay.noteskin_p4,
+                    };
+                    rows.push(row(
+                        RowId::NoteSkin(p),
+                        &format!("    Player {p}"),
+                        v(own
+                            .as_deref()
+                            .map_or_else(|| "Same as player 1".to_string(), skin_label)),
+                    ));
+                }
+                rows.push(row(
+                    RowId::Judgment,
+                    "Judgment graphic",
+                    v(s.theme
+                        .judgment
+                        .clone()
+                        .unwrap_or_else(|| "Built in (text)".into())),
+                ));
+                let fonts = &s.theme.fonts;
+                for (k, (label, cur)) in [
+                    ("Heading font", &fonts.heading),
+                    ("Body font", &fonts.body),
+                    ("Number font", &fonts.numbers),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    rows.push(row(
+                        RowId::Font(k as u8),
+                        label,
+                        v(cur.clone().unwrap_or_else(|| "Built in".into())),
+                    ));
+                }
                 for (k, c) in s.theme.players.all().into_iter().enumerate() {
                     rows.push(swatch(
                         RowId::PlayerColor(k as u8 + 1),
@@ -599,6 +662,66 @@ impl SettingsScreen {
                         label: "Reset to defaults".into(),
                     },
                 ));
+                rows
+            }
+            Tab::Lights => {
+                let st = ctx.lights.status();
+                let mut rows = vec![
+                    row(RowId::LightsEnabled, "Lights", v(on_off(m.lights.enabled))),
+                    row(
+                        RowId::LightsAhead,
+                        "Light arrows ahead",
+                        v(format!("{} ms", m.lights.ahead_ms)),
+                    ),
+                ];
+                rows.push(row(
+                    RowId::LightsTest,
+                    "Every light in turn, then all on",
+                    Kind::Button {
+                        label: if st.testing_s > 0.0 {
+                            format!("Testing\u{2026} {:.0} s", st.testing_s.ceil())
+                        } else {
+                            "Test pattern".into()
+                        },
+                    },
+                ));
+                for (i, d) in m.lights.drivers.iter().enumerate() {
+                    let state = match st.outputs.get(i) {
+                        Some(o) if o.connected => " \u{b7} sending".to_string(),
+                        Some(o) => o
+                            .error
+                            .as_ref()
+                            .map_or_else(String::new, |e| format!(" \u{b7} {e}")),
+                        None => String::new(),
+                    };
+                    rows.push(row(
+                        RowId::LightsOut(i),
+                        &format!("Output {}", i + 1),
+                        Kind::Item {
+                            value: format!("{}{state}", d.summary()),
+                        },
+                    ));
+                }
+                rows.push(
+                    match self
+                        .entry
+                        .as_ref()
+                        .filter(|_| self.entry_row == RowId::LightsAdd)
+                    {
+                        Some(t) => row(
+                            RowId::LightsAdd,
+                            "New output",
+                            Kind::Entry { value: t.clone() },
+                        ),
+                        None => row(
+                            RowId::LightsAdd,
+                            "",
+                            Kind::Button {
+                                label: "+ Add output\u{2026}".into(),
+                            },
+                        ),
+                    },
+                );
                 rows
             }
             Tab::Offset => vec![row(
@@ -646,11 +769,66 @@ impl SettingsScreen {
     // ---- actions ----------------------------------------------------------------------
 
     fn change(&mut self, ctx: &mut Ctx, id: RowId, dir: i32, step: u32) {
-        if id == RowId::NoteSkin {
-            if step == 0 {
-                self.cycle_noteskin(ctx, dir);
+        match id {
+            RowId::NoteSkin(p) => {
+                if step == 0 {
+                    self.cycle_noteskin(ctx, p, dir);
+                }
+                return;
             }
-            return;
+            RowId::Judgment => {
+                if step == 0 {
+                    let names: Vec<Option<String>> = std::iter::once(None)
+                        .chain(
+                            assets::list_judgments(ctx.store.dir())
+                                .into_iter()
+                                .map(|(n, _)| Some(n)),
+                        )
+                        .collect();
+                    let cur = ctx.store.settings().theme.judgment.clone();
+                    let next = cycle(&names, &cur, dir);
+                    self.set(ctx, "settings.theme.judgment", json!(next));
+                }
+                return;
+            }
+            RowId::Font(k) => {
+                if step == 0 {
+                    let names: Vec<Option<String>> = std::iter::once(None)
+                        .chain(assets::list_fonts(ctx.store.dir()).into_iter().map(Some))
+                        .collect();
+                    let f = &ctx.store.settings().theme.fonts;
+                    let (key, cur) = match k {
+                        0 => ("heading", f.heading.clone()),
+                        1 => ("body", f.body.clone()),
+                        _ => ("numbers", f.numbers.clone()),
+                    };
+                    if names.len() == 1 {
+                        self.say(
+                            format!(
+                                "No fonts yet: put .ttf / .otf files in {}",
+                                assets::user_dir(ctx.store.dir(), "Fonts").display()
+                            ),
+                            false,
+                        );
+                        return;
+                    }
+                    let next = cycle(&names, &cur, dir);
+                    self.set(ctx, &format!("settings.theme.fonts.{key}"), json!(next));
+                }
+                return;
+            }
+            RowId::LightsEnabled => {
+                let on = !ctx.store.machine().lights.enabled;
+                self.set(ctx, "settings.lights.enabled", json!(on));
+                return;
+            }
+            RowId::LightsAhead => {
+                let cur = ctx.store.machine().lights.ahead_ms as i32;
+                let v = (cur + dir * 10).clamp(0, 1000);
+                self.set(ctx, "settings.lights.ahead_ms", json!(v));
+                return;
+            }
+            _ => {}
         }
         let m = ctx.store.machine();
         let s = ctx.store.settings().clone();
@@ -812,15 +990,54 @@ impl SettingsScreen {
         }
     }
 
-    fn cycle_noteskin(&mut self, ctx: &mut Ctx, dir: i32) {
-        const ALL: [&str; 3] = ["cyber", "flat", "classic"];
-        let i = match ctx.store.settings().gameplay.noteskin {
-            NoteSkin::Cyber => 0,
-            NoteSkin::Flat => 1,
-            NoteSkin::Classic => 2,
+    /// Next / previous note skin for a player; players 2-4 also have
+    /// "same as player 1".
+    fn cycle_noteskin(&mut self, ctx: &mut Ctx, player: u8, dir: i32) {
+        let mut names: Vec<Option<String>> = ctx
+            .store
+            .noteskins()
+            .into_iter()
+            .map(|k| Some(k.name))
+            .collect();
+        let g = &ctx.store.settings().gameplay;
+        let (path, cur) = match player {
+            1 => (
+                "settings.gameplay.noteskin".to_string(),
+                Some(g.noteskin.clone()),
+            ),
+            p => {
+                names.insert(0, None);
+                let cur = match p {
+                    2 => g.noteskin_p2.clone(),
+                    3 => g.noteskin_p3.clone(),
+                    _ => g.noteskin_p4.clone(),
+                };
+                (format!("settings.gameplay.noteskin_p{p}"), cur)
+            }
         };
-        let next = ALL[(i + dir).rem_euclid(3) as usize];
-        self.set(ctx, "settings.gameplay.noteskin", json!(next));
+        let lower = cur.as_ref().map(|c| c.to_ascii_lowercase());
+        let canon: Vec<Option<String>> = names
+            .iter()
+            .map(|n| n.as_ref().map(|n| n.to_ascii_lowercase()))
+            .collect();
+        let i = canon.iter().position(|n| *n == lower).unwrap_or(0) as i32;
+        let next = names[(i + dir).rem_euclid(names.len().max(1) as i32) as usize].clone();
+        self.set(ctx, &path, json!(next));
+    }
+
+    fn add_lights_output(&mut self, ctx: &mut Ctx, spec: &str) {
+        match LightsDriver::parse_spec(spec) {
+            Ok(d) => {
+                let mut list = ctx.store.machine().lights.drivers;
+                let summary = d.summary();
+                list.push(d);
+                let v = serde_json::to_value(&list).unwrap_or_else(|_| json!([]));
+                if self.set(ctx, "settings.lights.drivers", v) {
+                    self.say(format!("Added {summary}"), false);
+                }
+            }
+            Err(e) => self.say(e, true),
+        }
     }
 
     fn reset_colors(&mut self, ctx: &mut Ctx) {
@@ -897,7 +1114,31 @@ impl SettingsScreen {
             (RowId::PlayerColor(_) | RowId::ThemeColor(_), Kind::Entry { .. }) => {
                 self.finish_entry(ctx, true)
             }
-            (RowId::NoteSkin, _) => self.cycle_noteskin(ctx, 1),
+            (RowId::NoteSkin(p), _) => self.cycle_noteskin(ctx, p, 1),
+            (RowId::LightsAdd, Kind::Button { .. }) => {
+                self.entry = Some(String::new());
+                self.entry_row = RowId::LightsAdd;
+                ctx.set_text_input(true);
+            }
+            (RowId::LightsAdd, Kind::Entry { .. }) => self.finish_entry(ctx, true),
+            (RowId::LightsOut(i), _) => {
+                let mut list = ctx.store.machine().lights.drivers;
+                if i < list.len() {
+                    let gone = list.remove(i).summary();
+                    let v = serde_json::to_value(&list).unwrap_or_else(|_| json!([]));
+                    if self.set(ctx, "settings.lights.drivers", v) {
+                        self.say(format!("Removed {gone}"), false);
+                    }
+                }
+            }
+            (RowId::LightsTest, _) => {
+                if ctx.store.machine().lights.drivers.is_empty() {
+                    self.say("Add an output first", true);
+                } else {
+                    ctx.lights.test(TEST_SECS);
+                    self.say("Test pattern: every light in turn, then all on", false);
+                }
+            }
             (RowId::ResetColors, _) => {
                 if self.confirm_reset {
                     self.confirm_reset = false;
@@ -963,6 +1204,10 @@ impl SettingsScreen {
         ctx.set_text_input(false);
         let t = text.trim();
         if !keep || t.is_empty() {
+            return;
+        }
+        if self.entry_row == RowId::LightsAdd {
+            self.add_lights_output(ctx, t);
             return;
         }
         if let Some(path) = self.entry_row.color_path() {
@@ -1128,6 +1373,7 @@ impl SettingsScreen {
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input]) -> Next {
         self.now = ctx.now;
+        ctx.skins.preview = (self.tab() == Tab::Theme).then(|| self.preview_skin(ctx));
         if self.message.as_ref().is_some_and(|m| ctx.now - m.1 > 4.0) {
             self.message = None;
         }
@@ -1230,10 +1476,10 @@ impl SettingsScreen {
 
     /// Bottom of the row list: Controls keeps the XInput note under it.
     fn rows_bottom(&self) -> f32 {
-        if self.tab() == Tab::Controls {
-            BOTTOM - NOTE_H - 16.0
-        } else {
-            BOTTOM
+        match self.tab() {
+            Tab::Controls => BOTTOM - NOTE_H - 16.0,
+            Tab::Lights => BOTTOM - LIGHTS_H - 16.0,
+            _ => BOTTOM,
         }
     }
 
@@ -1266,13 +1512,33 @@ impl SettingsScreen {
         Rect::new(TABS_X, TOP + i as f32 * (TAB_H + TAB_GAP), TABS_W, TAB_H)
     }
 
+    /// Width of the rows: Theme leaves room for the skin preview.
+    fn content_w(&self) -> f32 {
+        if self.tab() == Tab::Theme {
+            CONTENT_W - PREVIEW_W - 24.0
+        } else {
+            CONTENT_W
+        }
+    }
+
+    /// The note skin preview box (Theme).
+    fn preview_rect(&self) -> Rect {
+        let top = self.rows_top();
+        Rect::new(
+            CONTENT_X + CONTENT_W - PREVIEW_W,
+            top,
+            PREVIEW_W,
+            BOTTOM - top,
+        )
+    }
+
     fn row_rect(&self, i: usize) -> Option<Rect> {
         let k = i.checked_sub(self.scroll)?;
         (k < self.per_page()).then(|| {
             Rect::new(
                 CONTENT_X,
                 self.rows_top() + k as f32 * (ROW_H + ROW_GAP),
-                CONTENT_W,
+                self.content_w(),
                 ROW_H,
             )
         })
@@ -1282,7 +1548,7 @@ impl SettingsScreen {
         let s = 44.0;
         let y = r.y + (r.h - s) * 0.5;
         (
-            Rect::new(r.x + 560.0, y, s, s),
+            Rect::new(r.x + (r.w - 470.0).min(560.0), y, s, s),
             Rect::new(r.x + r.w - 20.0 - s, y, s, s),
         )
     }
@@ -1579,7 +1845,7 @@ impl SettingsScreen {
         if rows.len() > per {
             let top = self.rows_top();
             let track = Rect::new(
-                PANEL.x + PANEL.w - 22.0,
+                CONTENT_X + self.content_w() + 18.0,
                 top,
                 6.0,
                 per as f32 * (ROW_H + ROW_GAP) - ROW_GAP,
@@ -1590,8 +1856,11 @@ impl SettingsScreen {
             frame.round_rect(Rect::new(track.x, y, 6.0, h), 3.0, pal().outline);
         }
 
-        if self.tab() == Tab::Controls {
-            draw_xinput_note(ctx, frame);
+        match self.tab() {
+            Tab::Controls => draw_xinput_note(ctx, frame),
+            Tab::Theme => self.draw_skin_preview(ctx, frame),
+            Tab::Lights => draw_lights_live(ctx, frame),
+            _ => {}
         }
         self.draw_footer(ctx, frame);
     }
@@ -1685,6 +1954,220 @@ impl SettingsScreen {
         ui::label(frame, f.body, &text, W - 64.0, cy, px, color, Align::Right);
     }
 
+    /// The skin the Theme preview shows: the focused skin row's, else
+    /// player 1's.
+    fn preview_skin(&self, ctx: &Ctx) -> String {
+        let g = &ctx.store.settings().gameplay;
+        let p = match self.rows(ctx).get(self.row).map(|r| r.id) {
+            Some(RowId::NoteSkin(p)) if self.column == Column::Rows => p,
+            _ => 1,
+        };
+        g.noteskin_for(p).to_string()
+    }
+
+    /// Theme: notes scrolling past receptors in the previewed skin (120
+    /// BPM: 4ths, 8ths, 16ths, a hold and a mine), its status and where
+    /// skins go.
+    fn draw_skin_preview(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = &ctx.fonts;
+        let b = self.preview_rect();
+        frame.round_rect(b, 14.0, pal().card.with_alpha(0.9));
+        frame.round_border(b, 14.0, 1.5, pal().outline.with_alpha(0.45));
+        let name = self.preview_skin(ctx);
+        let info = ctx
+            .store
+            .noteskins()
+            .into_iter()
+            .find(|k| k.name.eq_ignore_ascii_case(&name));
+        let label = info.as_ref().map_or(name.clone(), |k| k.label.clone());
+        ui::spaced(
+            frame,
+            f.bold,
+            "PREVIEW",
+            b.x + 24.0,
+            b.y + 30.0,
+            14.0,
+            3.0,
+            pal().text,
+            Align::Left,
+        );
+        let title = theme::fit_text(frame, f.bold, &label, 22.0, b.w - 48.0);
+        ui::label(
+            frame,
+            f.bold,
+            &title,
+            b.x + 24.0,
+            b.y + 60.0,
+            22.0,
+            pal().text,
+            Align::Left,
+        );
+        let (status, status_color) = match ctx.skins.status(&name) {
+            crate::skins::SkinStatus::Builtin => ("Built in".to_string(), pal().text),
+            crate::skins::SkinStatus::Loading | crate::skins::SkinStatus::Unknown => {
+                ("Loading\u{2026}".to_string(), pal().judgment_perfect)
+            }
+            crate::skins::SkinStatus::Ready(w) if w.is_empty() => {
+                ("Ready".to_string(), pal().judgment_great)
+            }
+            crate::skins::SkinStatus::Ready(w) => (
+                format!("Ready \u{b7} {}", w.join("; ")),
+                pal().judgment_perfect,
+            ),
+            crate::skins::SkinStatus::Failed(e) => (
+                format!("Can't load: {e} (Cyber shown)"),
+                pal().judgment_miss,
+            ),
+        };
+        let source = info.as_ref().map_or("", |k| match k.source {
+            assets::SkinSource::Builtin => "STEPcraft",
+            assets::SkinSource::Bundled => "Bundled",
+            assets::SkinSource::User => "Your NoteSkins folder",
+            assets::SkinSource::Folder => "Extra skin folder",
+        });
+
+        // The field: receptors near the top, notes rising from below.
+        let field = Rect::new(b.x + 16.0, b.y + 84.0, b.w - 32.0, b.h - 84.0 - 150.0);
+        let size = 72.0f32.min((field.w - 24.0) / 4.0);
+        let receptor_y = field.y + size * 0.5 + 12.0;
+        let ppb = size * 1.6;
+        let beat = (self.now * 2.0) as f32;
+        let lanes_x: Vec<f32> = (0..4)
+            .map(|c| field.x + field.w * 0.5 + (c as f32 - 1.5) * size)
+            .collect();
+        // One bar, repeating: (beat in bar, column, kind, hold beats).
+        const BAR: [(f32, u8, NoteKind, f32); 9] = [
+            (0.0, 0, NoteKind::Tap, 0.0),
+            (0.5, 2, NoteKind::Tap, 0.0),
+            (1.0, 1, NoteKind::Tap, 0.0),
+            (1.5, 3, NoteKind::Tap, 0.0),
+            (2.0, 0, NoteKind::Hold, 1.5),
+            (2.25, 2, NoteKind::Tap, 0.0),
+            (2.75, 3, NoteKind::Tap, 0.0),
+            (3.0, 3, NoteKind::Mine, 0.0),
+            (3.5, 1, NoteKind::Tap, 0.0),
+        ];
+        let quant = |nb: f32| match ((nb.fract() * 4.0).round() as i32) % 4 {
+            0 => Quant::Q4,
+            2 => Quant::Q8,
+            _ => Quant::Q16,
+        };
+        let mut lanes: Vec<LaneView> = lanes_x
+            .iter()
+            .enumerate()
+            .map(|(c, x)| LaneView::new(*x, dance_rotation(c)))
+            .collect();
+        let mut notes = Vec::new();
+        let bar0 = (beat / 4.0).floor() * 4.0;
+        let visible = (field.y + field.h - receptor_y) / ppb + 1.0;
+        let mut k = bar0 - 4.0;
+        while k < beat + visible {
+            for (nb, col, kind, len) in BAR {
+                let at = k + nb;
+                let lane = &mut lanes[usize::from(col)];
+                if kind != NoteKind::Mine && at <= beat {
+                    // Already hit: an explosion and a press glow.
+                    let age = (beat - at) * 0.5;
+                    let done = (beat - (at + len)).max(0.0) * 0.5;
+                    if done < 0.4 {
+                        lane.explosion = Some(Explosion {
+                            tier: 0,
+                            age: if len > 0.0 { done } else { age },
+                            bright: false,
+                        });
+                        lane.glow = (1.0 - done * 4.0).clamp(0.0, 1.0);
+                    }
+                }
+                if kind == NoteKind::Hold && at <= beat && beat < at + len {
+                    lane.holding = true;
+                    notes.push(NoteView {
+                        column: col,
+                        y: receptor_y,
+                        quant: quant(nb),
+                        kind,
+                        hold_length: (at + len - beat) * ppb,
+                        hold_state: HoldState::Held,
+                        alpha: 1.0,
+                    });
+                    continue;
+                }
+                if at < beat || at > beat + visible {
+                    continue;
+                }
+                let y = receptor_y + (at - beat) * ppb;
+                let bottom = field.y + field.h;
+                if y > bottom - size * 0.25 {
+                    continue;
+                }
+                notes.push(NoteView {
+                    column: col,
+                    y,
+                    quant: quant(nb),
+                    kind,
+                    // Hold bodies stop at the info card.
+                    hold_length: (len * ppb).min(bottom - y),
+                    hold_state: HoldState::Pending,
+                    alpha: ((field.y + field.h - y) / (size * 0.8)).clamp(0.0, 1.0),
+                });
+            }
+            k += 4.0;
+        }
+        notes.sort_by(|a, b| a.y.total_cmp(&b.y));
+        frame.notefield(&NotefieldView {
+            lanes: &lanes,
+            receptor_y,
+            note_size: size,
+            notes: &notes,
+            beat_pulse: (1.0 - beat.fract()).powi(3),
+            beat,
+            alpha: 1.0,
+            skin: ctx.skins.resolve(&name),
+            accent: theme::player_color(1),
+        });
+        // Notes slide under the info card at the bottom.
+        let card = Rect::new(b.x + 1.0, b.y + b.h - 150.0, b.w - 2.0, 149.0);
+        frame.round_rect(card, 14.0, pal().card);
+        frame.rect(
+            Rect::new(card.x + 16.0, card.y, card.w - 32.0, 1.5),
+            pal().outline.with_alpha(0.35),
+        );
+        let mut y = card.y + 26.0;
+        let line = |frame: &mut Frame<'_>,
+                    y: &mut f32,
+                    font,
+                    text: &str,
+                    px: f32,
+                    color: Color,
+                    max: usize| {
+            for l in ui::wrap(frame, font, text, px, card.w - 48.0)
+                .iter()
+                .take(max)
+            {
+                ui::label(frame, font, l, card.x + 24.0, *y, px, color, Align::Left);
+                *y += px + 7.0;
+            }
+        };
+        let st = if source.is_empty() {
+            status
+        } else {
+            format!("{source} \u{b7} {status}")
+        };
+        line(frame, &mut y, f.semi, &st, 17.0, status_color, 2);
+        let folder = assets::user_dir(ctx.store.dir(), "NoteSkins");
+        line(
+            frame,
+            &mut y,
+            f.body,
+            &format!(
+                "Add StepMania 5 / ITGmania / OutFox dance skins to {}",
+                folder.display()
+            ),
+            16.0,
+            pal().faint,
+            3,
+        );
+    }
+
     fn draw_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, i: usize, row: &Row, r: Rect) {
         let f = &ctx.fonts;
         let focused = self.column == Column::Rows && i == self.row;
@@ -1692,7 +2175,7 @@ impl SettingsScreen {
         let cy = r.y + r.h * 0.5;
         let pointer = ctx.pointer.pos;
         // The full-width dashed "+ Add folder" button.
-        if let (RowId::AddRoot, Kind::Button { label }) = (row.id, &row.kind) {
+        if let (RowId::AddRoot | RowId::LightsAdd, Kind::Button { label }) = (row.id, &row.kind) {
             if hot || focused {
                 frame.round_rect(r, 12.0, pal().tile);
             }
@@ -1742,7 +2225,7 @@ impl SettingsScreen {
             ui::gradient_border(frame, r, 12.0, 3.0, &ui::ring_hot());
         }
         if !row.label.is_empty() {
-            let label = theme::fit_text(frame, f.semi, &row.label, 21.0, 520.0);
+            let label = theme::fit_text(frame, f.semi, &row.label, 21.0, (r.w - 510.0).min(520.0));
             ui::label(
                 frame,
                 f.semi,
@@ -1907,9 +2390,12 @@ impl SettingsScreen {
                 frame.round_rect(tr, 10.0, pal().row);
                 frame.round_border(tr, 10.0, 2.0, pal().accent);
                 let colour = row.id.color_path().is_some();
+                let lights = row.id == RowId::LightsAdd;
                 let shown = if value.is_empty() {
                     if colour {
                         "Type a colour like #EC008C, Enter saves it"
+                    } else if lights {
+                        "sextet:COM3  \u{b7}  sextet-file:PATH  \u{b7}  wled:192.168.1.50/60  \u{b7}  e131:multicast/1/170"
                     } else {
                         "Type a folder path (a Dropbox or Google Drive folder works), Enter adds it"
                     }
@@ -2060,6 +2546,98 @@ impl SettingsScreen {
     }
 }
 
+/// Lights: every light as a lamp, lit live (the cabinet's marquee and
+/// bass, then pads 1-4), under the rows.
+fn draw_lights_live(ctx: &Ctx, frame: &mut Frame<'_>) {
+    let f = &ctx.fonts;
+    let r = Rect::new(CONTENT_X, BOTTOM - LIGHTS_H, CONTENT_W, LIGHTS_H);
+    frame.round_rect(r, 12.0, pal().card);
+    let st = ctx.lights.status();
+    let lit = |name: &str| st.lit.contains(&name);
+    let headline = if st.testing_s > 0.0 {
+        "LIVE \u{b7} TEST PATTERN"
+    } else if st.enabled {
+        "LIVE"
+    } else {
+        "LIVE \u{b7} LIGHTS OFF (TURN ON ABOVE)"
+    };
+    ui::spaced(
+        frame,
+        f.bold,
+        headline,
+        r.x + 24.0,
+        r.y + 24.0,
+        14.0,
+        3.0,
+        pal().text,
+        Align::Left,
+    );
+    let lamp = |frame: &mut Frame<'_>, rr: Rect, on: bool, color: Color| {
+        if on {
+            ui::glow(frame, rr, 8.0, [0.0, 0.0], 12.0, color, 0.6);
+            frame.round_rect(rr, 8.0, color);
+        } else {
+            frame.round_rect(rr, 8.0, pal().row);
+            frame.round_border(rr, 8.0, 1.5, pal().outline.with_alpha(0.4));
+        }
+    };
+    let top = r.y + 44.0;
+    // Cabinet: marquee 2x2 and the two bass lamps.
+    let cx = r.x + 24.0;
+    let marquee = ["marquee_ul", "marquee_ur", "marquee_ll", "marquee_lr"];
+    for (k, name) in marquee.iter().enumerate() {
+        let (gx, gy) = ((k % 2) as f32, (k / 2) as f32);
+        let rr = Rect::new(cx + gx * 64.0, top + gy * 32.0, 56.0, 26.0);
+        lamp(frame, rr, lit(name), pal().accent);
+    }
+    for (k, name) in ["bass_l", "bass_r"].iter().enumerate() {
+        let rr = Rect::new(cx + k as f32 * 64.0, top + 68.0, 56.0, 20.0);
+        lamp(frame, rr, lit(name), pal().accent2);
+    }
+    let caption_y = r.y + r.h - 16.0;
+    ui::label(
+        frame,
+        f.semi,
+        "Cabinet",
+        cx + 60.0,
+        caption_y,
+        15.0,
+        pal().text,
+        Align::Center,
+    );
+    // Pads: a 3x3 grid each, arrows in the edges and Start in the middle.
+    let pad_w = 120.0;
+    let gap = (r.w - 200.0 - 4.0 * pad_w) / 4.0;
+    let cell = 30.0;
+    let places = [(0.0, 1.0), (1.0, 2.0), (1.0, 0.0), (2.0, 1.0), (1.0, 1.0)];
+    let buttons = ["left", "down", "up", "right", "start"];
+    for p in 0..4 {
+        let px = r.x + 200.0 + gap * 0.5 + p as f32 * (pad_w + gap);
+        let color = theme::player_color(p + 1);
+        for (b, (gx, gy)) in places.iter().enumerate() {
+            let name = format!("p{}_{}", p + 1, buttons[b]);
+            let rr = Rect::new(
+                px + gx * (cell + 6.0),
+                top + gy * (cell + 2.0) - 6.0,
+                cell,
+                cell,
+            );
+            let c = if b == 4 { pal().text } else { color };
+            lamp(frame, rr, lit(&name), c);
+        }
+        ui::label(
+            frame,
+            f.semi,
+            &format!("Pad {}", p + 1),
+            px + 1.5 * cell + 6.0,
+            caption_y,
+            15.0,
+            pal().text,
+            Align::Center,
+        );
+    }
+}
+
 /// The always-visible XInput / DirectInput note at the bottom of Controls.
 fn draw_xinput_note(ctx: &Ctx, frame: &mut Frame<'_>) {
     let f = &ctx.fonts;
@@ -2150,6 +2728,17 @@ fn outline_button(
 }
 
 /// "1 song", "3 songs".
+/// The entry after (or before) `cur` in `list`, wrapping; the first when
+/// `cur` is not in it. Names compare case-insensitively.
+fn cycle(list: &[Option<String>], cur: &Option<String>, dir: i32) -> Option<String> {
+    let lower = |o: &Option<String>| o.as_ref().map(|s| s.to_ascii_lowercase());
+    let i = list
+        .iter()
+        .position(|n| lower(n) == lower(cur))
+        .map_or(if dir > 0 { -1 } else { 0 }, |i| i as i32);
+    list[(i + dir).rem_euclid(list.len().max(1) as i32) as usize].clone()
+}
+
 fn plural(n: usize, what: &str) -> String {
     if n == 1 {
         format!("1 {what}")
