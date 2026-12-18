@@ -250,6 +250,22 @@ impl AudioEngine {
         self.shared.levels.load()
     }
 
+    /// Appends the mixed output (interleaved stereo, before the master
+    /// volume) written since `cursor` to `out` and advances the cursor
+    /// (start it at 0). At most [`crate::PCM_RING`] samples come back.
+    pub fn read_pcm(&self, cursor: &mut u64, out: &mut Vec<f32>) -> usize {
+        self.shared.pcm.read(cursor, out)
+    }
+
+    /// A handle on the mixed output that another thread can read (the
+    /// visualizer). It keeps reading this engine's output only.
+    pub fn pcm_tap(&self) -> PcmTap {
+        PcmTap {
+            shared: self.shared.clone(),
+            cursor: 0,
+        }
+    }
+
     /// A preview is sounding.
     pub fn preview_playing(&self) -> bool {
         self.shared.preview_playing.load(Ordering::Relaxed)
@@ -322,5 +338,25 @@ mod tests {
         engine.play(Some(song), 0.0);
         sleep(Duration::from_millis(60));
         assert!(engine.song_ended());
+    }
+}
+
+/// Reads an engine's mixed output from any thread (see [`AudioEngine::pcm_tap`]).
+#[derive(Clone)]
+pub struct PcmTap {
+    shared: Arc<Shared>,
+    cursor: u64,
+}
+
+impl PcmTap {
+    /// Appends the samples (interleaved stereo) written since the last
+    /// read to `out`; returns how many.
+    pub fn read(&mut self, out: &mut Vec<f32>) -> usize {
+        self.shared.pcm.read(&mut self.cursor, out)
+    }
+
+    /// Both read the same engine.
+    pub fn same_engine(&self, other: &PcmTap) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
     }
 }
