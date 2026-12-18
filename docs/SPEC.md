@@ -54,7 +54,14 @@ does not promise them.
 ## Input
 Every device has a stable key; bindings attach to that key, never a joystick index.
 - DirectInput / raw HID (pads, encoders): VID + PID (+ serial or port path when two identical devices).
-- XInput: slot 0-3. First XInput pad is P1, etc. DirectInput devices are never counted.
+- DirectInput gamepads (anything SDL recognises as a gamepad that isn't reached
+  through Windows' XInput: DInput pads, PlayStation pads, 8BitDo in Switch / DInput
+  mode): VID + PID like any DirectInput device, never plug-in order. They report
+  standard gamepad buttons; until a binding names their VID/PID they play as P1's
+  gamepad, and once bound only their own bindings apply.
+- XInput: slot 0-3 (the XInput user index), in their own isolated order. First XInput
+  pad is P1, second is P2, etc. DirectInput gamepads, pads and the keyboard are never
+  counted and never take an XInput slot.
   An XInput controller that also appears as DirectInput is filtered from the DInput list
   (a known dance pad, e.g. the L-TEK, is never filtered this way).
 - XInput controllers are matched by slot and ignore DirectInput dance pads and keyboard

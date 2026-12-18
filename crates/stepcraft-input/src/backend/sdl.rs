@@ -8,9 +8,15 @@
 //! * Devices in the known-device table (e.g. the L-TEK pad) are always raw
 //!   HID: [`Control::Button`] numbered 1-based as Windows shows them, even if
 //!   SDL has a gamepad mapping for them.
-//! * Other devices SDL recognises as gamepads (XInput pads, 8BitDo sticks in
-//!   XInput / Switch mode, ...) are XInput-class: [`Control::Pad`] with
-//!   `slot` = the SDL player index, which on Windows is the XInput user index.
+//! * Real XInput controllers (SDL reaches them through Windows' XInput, so
+//!   their path or name says so) are XInput-class: [`Control::Pad`] with
+//!   `slot` = the XInput user index. XInput controllers keep their own player
+//!   order: the first is P1, the second P2 and so on, whatever else is
+//!   plugged in.
+//! * Other devices SDL recognises as gamepads (DirectInput pads, 8BitDo sticks
+//!   in Switch / DInput mode, PlayStation pads, ...) are matched by USB VID and
+//!   PID like any DirectInput device, never by plug-in order: they report
+//!   [`Control::Pad`] buttons on a HID key and never take an XInput slot.
 //! * Everything else is raw HID buttons. Devices whose path marks them as the
 //!   HID face of an XInput controller (`IG_` / `XInput#`) are reported with
 //!   `is_xinput` and so suppressed by the registry.
@@ -164,16 +170,30 @@ impl SdlBackend {
                 Ok(p) => p,
                 Err(e) => return log::warn!("cannot open gamepad {raw}: {e}"),
             };
+            let name = pad.name().unwrap_or_else(|| "Gamepad".into());
+            let path = pad.path();
+            let xinput = is_xinput_gamepad(&name, path.as_deref());
+            log::debug!(
+                "gamepad {name:?} {vid:04X}:{pid:04X} path {path:?} player {:?}: {}",
+                pad.player_index(),
+                if xinput { "XInput" } else { "DirectInput" }
+            );
+            let kind = if xinput {
+                DescriptorKind::XInput {
+                    slot: pad.player_index().and_then(|i| u8::try_from(i).ok()),
+                }
+            } else {
+                // A DirectInput gamepad: matched by VID/PID, never by order.
+                DescriptorKind::Hid { is_xinput: false }
+            };
             let desc = DeviceDescriptor {
                 backend_id: raw.into(),
-                name: pad.name().unwrap_or_else(|| "Gamepad".into()),
+                name,
                 vid,
                 pid,
                 serial: pad.serial_number(),
-                path: pad.path(),
-                kind: DescriptorKind::XInput {
-                    slot: pad.player_index().and_then(|i| u8::try_from(i).ok()),
-                },
+                path,
+                kind,
             };
             (desc, Opened::Gamepad(pad))
         } else {
@@ -327,6 +347,12 @@ impl InputBackend for SdlBackend {
     }
 }
 
+/// A gamepad SDL reaches through Windows' XInput: its path marks it as XInput
+/// (`IG_` HID collection or SDL's `XInput#N`), or SDL's XInput driver named it.
+fn is_xinput_gamepad(name: &str, path: Option<&str>) -> bool {
+    path.is_some_and(looks_like_xinput) || name.starts_with("XInput Controller")
+}
+
 /// Windows marks the HID face of an XInput controller with `IG_` in its
 /// device path; SDL's own XInput driver uses paths starting `XInput#`.
 fn looks_like_xinput(path: &str) -> bool {
@@ -373,6 +399,21 @@ fn pad_button(b: Button) -> Option<PadButton> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xinput_gamepads_by_path_or_name() {
+        assert!(is_xinput_gamepad("Controller", Some("XInput#2")));
+        assert!(is_xinput_gamepad(
+            "4000T",
+            Some(r"\\?\HID#VID_1209&PID_50C7&IG_06#9&abc")
+        ));
+        assert!(is_xinput_gamepad("XInput Controller #1", None));
+        assert!(!is_xinput_gamepad(
+            "8BitDo Pro 2",
+            Some(r"\\?\HID#VID_2DC8&PID_6006#8&def")
+        ));
+        assert!(!is_xinput_gamepad("PS4 Controller", None));
+    }
 
     #[test]
     fn xinput_paths() {
