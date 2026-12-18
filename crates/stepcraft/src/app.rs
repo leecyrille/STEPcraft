@@ -683,6 +683,23 @@ fn set_window_icon(window: &mut sdl3::video::Window) {
     };
 }
 
+/// Turns the Windows raw HID reader on or off (`settings.input.raw_hid`).
+fn set_raw_hid(input: &mut SdlBackend, on: bool) {
+    #[cfg(feature = "rawhid")]
+    match input.set_raw_hid(on) {
+        Ok(()) if on => log::info!("raw HID input on"),
+        Ok(()) => {}
+        Err(e) => log::warn!("raw HID input: {e}"),
+    }
+    #[cfg(not(feature = "rawhid"))]
+    {
+        let _ = input;
+        if on {
+            log::warn!("raw HID input: this build has no `rawhid` feature");
+        }
+    }
+}
+
 /// How long the pointer stays visible without moving.
 const CURSOR_IDLE_HIDE: f64 = 2.0;
 /// SDL motion this soon after spinner motion is taken to be the spinner
@@ -939,6 +956,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
     }
     injected.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut last_reload = 0.0;
+    // `settings.input.raw_hid` as last applied (checked every frame, so the
+    // Settings screen and MCP both take effect at once).
+    let mut raw_hid_applied: Option<bool> = None;
     let mut last_frame = sdl_seconds();
     let mut actions: Vec<ActionEvent> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
@@ -1129,6 +1149,11 @@ pub fn run(args: PlayArgs) -> Result<()> {
         }
 
         // ---- input --------------------------------------------------------------
+        let want_raw_hid = ctx.store.settings().input.raw_hid;
+        if raw_hid_applied != Some(want_raw_hid) {
+            raw_hid_applied = Some(want_raw_hid);
+            set_raw_hid(&mut input, want_raw_hid);
+        }
         actions.clear();
         raw_events.clear();
         input.poll(&mut raw_events);

@@ -292,7 +292,8 @@ impl LauncherSettings {
     }
 }
 
-/// Input settings beyond the binding table: mice mapped as wheel spinners.
+/// Input settings beyond the binding table: mice mapped as wheel spinners,
+/// the raw HID reader.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct InputSettings {
@@ -300,6 +301,11 @@ pub struct InputSettings {
     /// and moves the launcher cursor like an arcade spinner instead of
     /// moving the pointer. Other mice behave normally.
     pub spin_devices: Vec<SpinDevice>,
+    /// Windows: read HID joysticks and dance pads through Raw Input
+    /// instead of SDL (pads SDL doesn't list, identical pads told apart by
+    /// USB port, timestamps at receipt). XInput controllers and gamepads SDL
+    /// maps stay with SDL. Off by default; ignored on other systems.
+    pub raw_hid: bool,
 }
 
 impl InputSettings {

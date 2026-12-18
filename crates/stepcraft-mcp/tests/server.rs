@@ -669,6 +669,7 @@ fn theme_and_player_colours_through_settings() {
     for p in [
         "settings.gameplay.noteskin",
         "settings.input.spin_devices",
+        "settings.input.raw_hid",
         "settings.launcher.default_mode",
         "settings.launcher.hidden_modes",
         "settings.launcher.default_preset",
@@ -678,6 +679,19 @@ fn theme_and_player_colours_through_settings() {
     h.ok(
         "settings_set",
         json!({ "path": "settings.input.spin_devices", "value": [{ "vid": "046D", "pid": "C408", "speed": 2.0 }] }),
+    );
+    // Raw HID: off by default, a bool MCP can toggle.
+    let v = h.ok("settings_get", json!({ "path": "settings.input.raw_hid" }));
+    assert_eq!(v["value"], json!(false));
+    h.ok(
+        "settings_set",
+        json!({ "path": "settings.input.raw_hid", "value": true }),
+    );
+    let v = h.ok("settings_get", json!({ "path": "settings.input.raw_hid" }));
+    assert_eq!(v["value"], json!(true));
+    h.fails(
+        "settings_set",
+        json!({ "path": "settings.input.raw_hid", "value": "yes" }),
     );
     h.ok(
         "settings_set",

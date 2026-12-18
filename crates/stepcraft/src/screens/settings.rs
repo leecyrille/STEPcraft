@@ -134,6 +134,8 @@ enum RowId {
     CtlLayer,
     CtlAction(Action),
     CtlReset,
+    /// `input.raw_hid` (Windows only).
+    RawHid,
     Mouse(usize),
     MouseSpeed(usize),
     MouseAxis(usize),
@@ -544,6 +546,17 @@ impl SettingsScreen {
                         },
                     },
                 ));
+                if cfg!(windows) {
+                    rows.push(row(
+                        RowId::RawHid,
+                        "Read pads with raw HID",
+                        v(if s.input.raw_hid {
+                            "On (Raw Input; XInput and gamepads stay SDL)".into()
+                        } else {
+                            "Off (SDL reads every device)".into()
+                        }),
+                    ));
+                }
                 rows
             }
             Tab::Mice => {
@@ -975,6 +988,10 @@ impl SettingsScreen {
                 if self.set(ctx, "settings.video.fullscreen", json!(on)) {
                     ctx.requests.push(Request::Fullscreen(on));
                 }
+            }
+            RowId::RawHid => {
+                let on = !s.input.raw_hid;
+                self.set(ctx, "settings.input.raw_hid", json!(on));
             }
             RowId::Vsync => {
                 let on = !s.video.vsync;

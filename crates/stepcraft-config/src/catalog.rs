@@ -391,6 +391,11 @@ pub(crate) const SHARED: &[Desc] = &[
         "Mice / trackballs (by USB VID/PID) that spin the song wheel like an arcade spinner instead of moving the pointer. speed = rows per 100 counts of motion.",
     ),
     d(
+        "input.raw_hid",
+        bool_k,
+        "Windows: read HID joysticks and dance pads through Raw Input instead of SDL (pads SDL doesn't list; two identical pads told apart by USB port; timestamps at receipt). XInput controllers and gamepads SDL maps stay with SDL. Off by default; no effect on other systems. Applies at once.",
+    ),
+    d(
         "mcp.http_enabled",
         bool_k,
         "Also serve MCP over localhost HTTP.",

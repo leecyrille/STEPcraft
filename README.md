@@ -161,6 +161,15 @@ invert = false
 On Windows the mice are read with Raw Input; on Linux from `/dev/input/event*`
 (your user needs to be in the `input` group).
 
+Raw HID pads (Windows): `input.raw_hid = true` (Settings > Controls "Read pads with
+raw HID", or MCP `settings_set`; off by default, applies at once) reads dance pads
+and other HID joysticks through Raw Input instead of SDL: pads SDL doesn't list are
+found, two identical pads are told apart by USB port, and presses are timestamped
+when Windows delivers them. XInput controllers and gamepads SDL maps (PlayStation,
+8BitDo...) stay with SDL, and no device is ever read by both. Button numbers are
+the same either way, so bindings carry over. `stepcraft-input-probe --raw-hid`
+lists what each side reads.
+
 ### Theme, player colours and note skins
 All colours are config (hot-reloaded, also from MCP with `settings_set` or the
 `theme_get` / `theme_set` shortcuts):

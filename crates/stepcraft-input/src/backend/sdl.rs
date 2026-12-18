@@ -21,6 +21,12 @@
 //!   HID face of an XInput controller (`IG_` / `XInput#`) are reported with
 //!   `is_xinput` and so suppressed by the registry.
 //!
+//! With the `rawhid` feature, [`SdlBackend::set_raw_hid`] runs the Windows
+//! raw HID reader inside this backend, sharing its registry: raw HID takes
+//! button devices (known pads, unmapped joysticks, devices SDL doesn't list)
+//! and SDL keeps XInput and mapped gamepads, so no device is reported twice
+//! (see [`super::rawhid`]).
+//!
 //! Timestamps are SDL event timestamps (nanoseconds of `SDL_GetTicksNS`)
 //! converted to microseconds; [`SdlBackend::now`] reads the same clock.
 //! Joystick axes and hats are ignored for now (pads are buttons-only).
@@ -34,7 +40,9 @@ use sdl3::joystick::{Joystick, JoystickId};
 use sdl3::{GamepadSubsystem, JoystickSubsystem, Sdl};
 use stepcraft_config::bindings::{Control, PadButton};
 
-use super::{HeldControls, InputBackend};
+#[cfg(feature = "rawhid")]
+use super::rawhid::{ForeignDevice, HidMessage, HidSource, RawHidCore, Sink};
+use super::{looks_like_xinput, HeldControls, InputBackend};
 use crate::event::RawEvent;
 use crate::known::known_device;
 use crate::registry::{BackendId, DescriptorKind, DeviceDescriptor, DeviceRegistry};
@@ -61,6 +69,22 @@ pub struct SdlBackend {
     held: HeldControls,
     open: HashMap<u32, Opened>,
     queue: Vec<RawEvent>,
+    #[cfg(feature = "rawhid")]
+    raw: Option<RawHid>,
+    /// What each open device is, for the raw HID ownership rule.
+    #[cfg(feature = "rawhid")]
+    facts: HashMap<u32, ForeignDevice>,
+    /// Joysticks left to raw HID (not opened while raw HID lists them).
+    #[cfg(feature = "rawhid")]
+    left_to_raw: Vec<JoystickId>,
+}
+
+/// The raw HID reader and its state, when enabled.
+#[cfg(feature = "rawhid")]
+struct RawHid {
+    source: Box<dyn HidSource>,
+    core: RawHidCore,
+    scratch: Vec<HidMessage>,
 }
 
 impl SdlBackend {
@@ -77,6 +101,12 @@ impl SdlBackend {
             held: HeldControls::default(),
             open: HashMap::new(),
             queue: Vec::new(),
+            #[cfg(feature = "rawhid")]
+            raw: None,
+            #[cfg(feature = "rawhid")]
+            facts: HashMap::new(),
+            #[cfg(feature = "rawhid")]
+            left_to_raw: Vec::new(),
         };
         b.registry.connect(DeviceDescriptor::keyboard(KEYBOARD_ID));
         for id in b.joystick.joysticks().map_err(|e| e.to_string())? {
@@ -165,6 +195,12 @@ impl SdlBackend {
         let vid = self.gamepad.vendor_for_id(id).unwrap_or(0);
         let pid = self.gamepad.product_for_id(id).unwrap_or(0);
         let as_gamepad = known_device(vid, pid).is_none() && self.gamepad.is_gamepad(id);
+        #[cfg(feature = "rawhid")]
+        if !as_gamepad && self.raw_lists(&self.foreign_for_id(id, vid, pid, false)) {
+            log::info!("{vid:04X}:{pid:04X} (SDL joystick {raw}) is read by raw HID");
+            self.left_to_raw.push(id);
+            return;
+        }
         let (desc, opened) = if as_gamepad {
             let pad = match self.gamepad.open(id) {
                 Ok(p) => p,
@@ -223,6 +259,16 @@ impl SdlBackend {
             };
             (desc, Opened::Joystick(joy))
         };
+        #[cfg(feature = "rawhid")]
+        self.facts.insert(
+            raw,
+            ForeignDevice {
+                vid,
+                pid,
+                path: desc.path.clone(),
+                gamepad: matches!(opened, Opened::Gamepad(_)),
+            },
+        );
         self.registry.connect(desc);
         self.open.insert(raw, opened);
     }
@@ -234,6 +280,11 @@ impl SdlBackend {
         }
         self.registry.disconnect(backend_id);
         self.open.remove(&id.raw());
+        #[cfg(feature = "rawhid")]
+        {
+            self.facts.remove(&id.raw());
+            self.left_to_raw.retain(|j| *j != id);
+        }
     }
 
     fn joy_button(&mut self, id: JoystickId, idx: u8, pressed: bool, ns: u64) -> bool {
@@ -331,12 +382,175 @@ impl SdlBackend {
     }
 }
 
+#[cfg(feature = "rawhid")]
+impl SdlBackend {
+    /// Turns the raw HID reader on or off (`settings.input.raw_hid`). On
+    /// Windows it starts the Raw Input reader; elsewhere turning it on fails
+    /// (raw HID is Windows-only). Turning it off hands its devices back to
+    /// SDL.
+    pub fn set_raw_hid(&mut self, enabled: bool) -> Result<(), String> {
+        if enabled == self.raw.is_some() {
+            return Ok(());
+        }
+        if !enabled {
+            self.stop_raw_hid();
+            return Ok(());
+        }
+        #[cfg(windows)]
+        {
+            let source = super::rawhid::windows::WinRawHid::start(Self::now)?;
+            self.set_raw_hid_source(Box::new(source));
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        Err("raw HID input is Windows-only".into())
+    }
+
+    /// Runs raw HID from any message source (tests, other platforms).
+    pub fn set_raw_hid_source(&mut self, source: Box<dyn HidSource>) {
+        self.stop_raw_hid();
+        self.raw = Some(RawHid {
+            source,
+            core: RawHidCore::new(),
+            scratch: Vec::new(),
+        });
+    }
+
+    /// True while raw HID runs.
+    pub fn raw_hid_enabled(&self) -> bool {
+        self.raw.is_some()
+    }
+
+    fn stop_raw_hid(&mut self) {
+        let Some(mut raw) = self.raw.take() else {
+            return;
+        };
+        let mut sink = Sink {
+            registry: &mut self.registry,
+            held: &mut self.held,
+            queue: &mut self.queue,
+        };
+        raw.core.clear(Self::now(), &mut sink);
+        for id in std::mem::take(&mut self.left_to_raw) {
+            self.add_device(id);
+        }
+    }
+
+    /// SDL's view of a device, for matching with raw HID.
+    fn foreign_for_id(&self, id: JoystickId, vid: u16, pid: u16, gamepad: bool) -> ForeignDevice {
+        // SAFETY: SDL_GetJoystickPathForID takes any id (unknown ones give
+        // NULL) and returns an SDL-owned string, copied out at once.
+        let path = unsafe {
+            cstr(sdl3::sys::joystick::SDL_GetJoystickPathForID(
+                sdl3::sys::joystick::SDL_JoystickID(id.raw()),
+            ))
+        };
+        ForeignDevice {
+            vid,
+            pid,
+            path,
+            gamepad,
+        }
+    }
+
+    fn raw_lists(&self, fd: &ForeignDevice) -> bool {
+        self.raw.as_ref().is_some_and(|r| r.core.lists(fd))
+    }
+
+    /// Runs raw HID for one poll: SDL first hands over button devices raw
+    /// HID now lists (including ones arriving in this batch), the ownership
+    /// rule is re-applied, then the reports are read. Joysticks raw HID no
+    /// longer lists are opened by SDL again.
+    fn poll_raw_hid(&mut self) {
+        let Some(raw) = self.raw.as_mut() else {
+            return;
+        };
+        raw.source.drain(&mut raw.scratch);
+        let now = Self::now();
+        // 1. Hand over SDL joystick-class devices raw HID lists (counting
+        // devices arriving in this batch).
+        let arriving = raw
+            .scratch
+            .iter()
+            .any(|m| matches!(m, HidMessage::Arrived(_)));
+        let prospective = if arriving {
+            let mut p = raw.core.clone();
+            let mut scratch_registry = DeviceRegistry::new();
+            let mut scratch_held = HeldControls::default();
+            let mut scratch_queue = Vec::new();
+            let mut sink = Sink {
+                registry: &mut scratch_registry,
+                held: &mut scratch_held,
+                queue: &mut scratch_queue,
+            };
+            for m in raw
+                .scratch
+                .iter()
+                .filter(|m| matches!(m, HidMessage::Arrived(_)))
+            {
+                p.handle(m.clone(), &[], &mut sink);
+            }
+            std::borrow::Cow::Owned(p)
+        } else {
+            std::borrow::Cow::Borrowed(&raw.core)
+        };
+        let yield_ids: Vec<u32> = self
+            .facts
+            .iter()
+            .filter(|(id, fd)| {
+                !fd.gamepad
+                    && matches!(self.open.get(id), Some(Opened::Joystick(_)))
+                    && prospective.lists(fd)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in yield_ids {
+            let jid = JoystickId::from(sdl3::sys::joystick::SDL_JoystickID(id));
+            log::info!("SDL joystick {id} is now read by raw HID");
+            self.remove_device(jid, now);
+            self.left_to_raw.push(jid);
+        }
+        // 2. Ownership against SDL's gamepads, then the messages.
+        let foreign: Vec<ForeignDevice> =
+            self.facts.values().filter(|f| f.gamepad).cloned().collect();
+        let Some(raw) = self.raw.as_mut() else {
+            return;
+        };
+        let mut sink = Sink {
+            registry: &mut self.registry,
+            held: &mut self.held,
+            queue: &mut self.queue,
+        };
+        raw.core.arbitrate(&foreign, now, &mut sink);
+        for m in raw.scratch.drain(..) {
+            raw.core.handle(m, &foreign, &mut sink);
+        }
+        // 3. Joysticks raw HID let go of go back to SDL.
+        let back: Vec<JoystickId> = self
+            .left_to_raw
+            .iter()
+            .copied()
+            .filter(|&id| {
+                let vid = self.gamepad.vendor_for_id(id).unwrap_or(0);
+                let pid = self.gamepad.product_for_id(id).unwrap_or(0);
+                !self.raw_lists(&self.foreign_for_id(id, vid, pid, false))
+            })
+            .collect();
+        for id in back {
+            self.left_to_raw.retain(|j| *j != id);
+            self.add_device(id);
+        }
+    }
+}
+
 impl InputBackend for SdlBackend {
     fn name(&self) -> &str {
         "sdl"
     }
 
     fn poll(&mut self, out: &mut Vec<RawEvent>) {
+        #[cfg(feature = "rawhid")]
+        self.poll_raw_hid();
         // Keep the queue in time order even if SDL interleaves sources.
         self.queue.sort_by_key(|e| e.timestamp);
         out.append(&mut self.queue);
@@ -351,13 +565,6 @@ impl InputBackend for SdlBackend {
 /// (`IG_` HID collection or SDL's `XInput#N`), or SDL's XInput driver named it.
 fn is_xinput_gamepad(name: &str, path: Option<&str>) -> bool {
     path.is_some_and(looks_like_xinput) || name.starts_with("XInput Controller")
-}
-
-/// Windows marks the HID face of an XInput controller with `IG_` in its
-/// device path; SDL's own XInput driver uses paths starting `XInput#`.
-fn looks_like_xinput(path: &str) -> bool {
-    let p = path.to_ascii_uppercase();
-    p.contains("&IG_") || p.starts_with("XINPUT#")
 }
 
 /// Copies a NULL-able, SDL-owned C string.

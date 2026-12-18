@@ -13,6 +13,14 @@ default = []
 sdl = ["dep:sdl3", "dep:env_logger"]
 ## Compile and statically link SDL3 from source (needs cmake and a C compiler).
 sdl-bundled = ["sdl", "sdl3/build-from-source-static"]
+## Windows Raw Input HID backend for pads SDL doesn't expose or can't tell
+## apart (see src/backend/rawhid). Compiles everywhere; the reader itself is
+## Windows-only. With `sdl`, `SdlBackend::set_raw_hid` runs it alongside SDL.
+rawhid = [
+    "windows-sys/Win32_Devices_HumanInterfaceDevice",
+    "windows-sys/Win32_Security",
+    "windows-sys/Win32_Storage_FileSystem",
+]
 
 [dependencies]
 stepcraft-config.workspace = true

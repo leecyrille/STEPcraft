@@ -83,6 +83,21 @@ R3 = Random, L3 = show all. Keyboard: Tab = show all, PageDown / PageUp = range
 down / up. (Menu actions RangeDown / RangeUp; tables saved before they existed move
 LT / RT off group change on load.)
 Debounce on release only (~20 ms) so presses add zero latency.
+Raw HID (Windows, `settings.input.raw_hid`, off by default; Settings > Controls and
+MCP `settings_set`; applies at once): a Raw Input reader (`WM_INPUT`,
+`RIDEV_INPUTSINK`, HID usage page 1 joystick / gamepad, buttons from `HidP_GetUsages`,
+timestamped at receipt) runs inside the SDL backend and shares its device list. It is
+for pads SDL doesn't list or can't tell apart. Ownership, so no device is ever
+reported twice: SDL keeps XInput controllers (and their `IG_` HID faces, which raw HID
+also suppresses) and every gamepad SDL maps (they report standard gamepad buttons);
+raw HID takes every other HID joystick / gamepad (known dance pads, unmapped
+joysticks and encoders, devices SDL doesn't list). Buttons are numbered by HID usage
+either way, so bindings carry over. The two match a device by its normalized
+interface path (`HID#VID_03EB&PID_8041#7&2A3B4C5D&0&0000`), or by VID/PID when SDL has
+no HID path; the rule is re-checked every frame, so plug order doesn't matter. A raw
+HID key's instance is that path: two identical pads keep their bindings by USB port.
+(Crate feature `rawhid`, on by default in the game; `stepcraft-input-probe --raw-hid`
+shows it.)
 L-TEK EX PRO 2 built-in profile: "L-TEK Dance Pad PRO", VID 03EB PID 8041, HID
 buttons Left=1 Right=2 Up=3 Down=4 Back=11 Start=12 (Start and Down chatter ~1 ms).
 
