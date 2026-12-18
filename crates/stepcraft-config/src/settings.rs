@@ -1,0 +1,340 @@
+//! `settings.toml`: video, audio, gameplay, library and MCP settings.
+//!
+//! Values that only make sense on one machine (resolution, quality tier, audio
+//! device and buffer, audio/visual offsets, song folders) live under
+//! `[machine.<platform>]`, keyed by [`crate::current_platform`]. The config
+//! API exposes the current platform's copy at the short paths
+//! (`settings.audio.global_offset_ms`) and every platform's copy at
+//! `settings.machine.<platform>.audio.global_offset_ms`.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// The whole `settings.toml` file.
+///
+/// `Settings::default()` holds no per-machine blocks; [`crate::ConfigStore`]
+/// adds the current platform's block (with [`MachineSettings::default_for`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub video: VideoSettings,
+    pub gameplay: GameplaySettings,
+    pub mcp: McpSettings,
+    /// Per-machine values keyed by platform ("windows", "linux", "android", ...).
+    pub machine: BTreeMap<String, MachineSettings>,
+}
+
+impl Settings {
+    /// This platform's per-machine settings, created with defaults if missing.
+    pub fn machine_mut(&mut self, platform: &str) -> &mut MachineSettings {
+        self.machine
+            .entry(platform.to_string())
+            .or_insert_with(|| MachineSettings::default_for(platform))
+    }
+
+    /// This platform's per-machine settings, or the platform defaults.
+    pub fn machine(&self, platform: &str) -> MachineSettings {
+        self.machine
+            .get(platform)
+            .cloned()
+            .unwrap_or_else(|| MachineSettings::default_for(platform))
+    }
+}
+
+/// Video settings shared by every machine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct VideoSettings {
+    pub fullscreen: bool,
+    pub vsync: bool,
+}
+
+impl Default for VideoSettings {
+    fn default() -> Self {
+        VideoSettings {
+            fullscreen: true,
+            vsync: true,
+        }
+    }
+}
+
+/// Gameplay tuning shared by every machine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct GameplaySettings {
+    /// Judge window overrides in ms; unset values use StepMania defaults.
+    pub judge_windows: JudgeWindows,
+    /// Size of the MOST PLAYED wheel group.
+    pub most_played_n: u32,
+    /// Size of the RECENTLY PLAYED wheel group.
+    pub recent_n: u32,
+    /// Two Up/Down presses within this many ms move the difficulty band.
+    pub double_tap_ms: u32,
+    /// Holding Start this long exits a song.
+    pub hold_start_exit_ms: u32,
+    /// Release debounce in ms (presses are never delayed).
+    pub debounce_release_ms: u32,
+}
+
+impl Default for GameplaySettings {
+    fn default() -> Self {
+        GameplaySettings {
+            judge_windows: JudgeWindows::default(),
+            most_played_n: 30,
+            recent_n: 30,
+            double_tap_ms: 300,
+            hold_start_exit_ms: 3000,
+            debounce_release_ms: 20,
+        }
+    }
+}
+
+/// Optional judge window overrides (ms). `None` keeps the default.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct JudgeWindows {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub marvelous_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub perfect_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub great_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub good_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boo_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roll_ms: Option<f64>,
+}
+
+impl JudgeWindows {
+    /// StepMania default windows in ms: (field, default).
+    pub const DEFAULTS: [(&'static str, f64); 7] = [
+        ("marvelous_ms", 22.5),
+        ("perfect_ms", 45.0),
+        ("great_ms", 90.0),
+        ("good_ms", 135.0),
+        ("boo_ms", 180.0),
+        ("hold_ms", 250.0),
+        ("roll_ms", 500.0),
+    ];
+}
+
+/// Local MCP server settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpSettings {
+    /// Serve MCP over localhost HTTP as well as stdio.
+    pub http_enabled: bool,
+    pub http_port: u16,
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        McpSettings {
+            http_enabled: false,
+            http_port: 47_800,
+        }
+    }
+}
+
+/// Values stored separately per platform.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MachineSettings {
+    pub video: MachineVideo,
+    pub audio: MachineAudio,
+    pub library: MachineLibrary,
+}
+
+impl Default for MachineSettings {
+    fn default() -> Self {
+        MachineSettings::default_for(crate::current_platform())
+    }
+}
+
+impl MachineSettings {
+    /// Defaults for a platform: Android starts at 720p / Low, others 1080p / High.
+    pub fn default_for(platform: &str) -> Self {
+        let video = if platform == "android" {
+            MachineVideo {
+                resolution: Resolution {
+                    width: 1280,
+                    height: 720,
+                },
+                quality: Quality::Low,
+            }
+        } else {
+            MachineVideo::default()
+        };
+        MachineSettings {
+            video,
+            audio: MachineAudio::default(),
+            library: MachineLibrary::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MachineVideo {
+    pub resolution: Resolution,
+    pub quality: Quality,
+}
+
+impl Default for MachineVideo {
+    fn default() -> Self {
+        MachineVideo {
+            resolution: Resolution {
+                width: 1920,
+                height: 1080,
+            },
+            quality: Quality::High,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MachineAudio {
+    /// Output device name; `None` = system default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Buffer size in frames; 0 = driver default.
+    pub buffer_size: u32,
+    /// Shifts judging against the audio clock (ms, positive = notes later).
+    pub global_offset_ms: f64,
+    /// Shifts only where notes are drawn (ms).
+    pub visual_offset_ms: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MachineLibrary {
+    /// Song folders. Relative paths resolve against the config directory.
+    pub song_roots: Vec<String>,
+}
+
+impl Default for MachineLibrary {
+    fn default() -> Self {
+        MachineLibrary {
+            song_roots: vec!["Songs".into()],
+        }
+    }
+}
+
+/// Rendering quality tier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    /// 1080p, video backgrounds, visualizer.
+    #[default]
+    High,
+    /// 720p, static backgrounds.
+    Low,
+}
+
+/// A window/render resolution, written `"1920x1080"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Resolution {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl fmt::Display for Resolution {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}x{}", self.width, self.height)
+    }
+}
+
+impl FromStr for Resolution {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        let bad = || format!("invalid resolution {s:?}: use WIDTHxHEIGHT, e.g. \"1920x1080\"");
+        let (w, h) = s.trim().split_once(['x', 'X']).ok_or_else(bad)?;
+        let width: u32 = w.trim().parse().map_err(|_| bad())?;
+        let height: u32 = h.trim().parse().map_err(|_| bad())?;
+        if !(320..=7680).contains(&width) || !(240..=4320).contains(&height) {
+            return Err(format!(
+                "resolution {width}x{height} out of range (320x240 to 7680x4320)"
+            ));
+        }
+        Ok(Resolution { width, height })
+    }
+}
+
+impl Serialize for Resolution {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Resolution {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        String::deserialize(d)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl JsonSchema for Resolution {
+    fn schema_name() -> String {
+        "Resolution".into()
+    }
+
+    fn json_schema(_: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut s = schemars::schema::SchemaObject {
+            instance_type: Some(schemars::schema::InstanceType::String.into()),
+            ..Default::default()
+        };
+        s.string().pattern = Some("^[0-9]+[xX][0-9]+$".into());
+        s.metadata().description = Some("WIDTHxHEIGHT, e.g. \"1920x1080\"".into());
+        s.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_round_trip_toml() {
+        let mut s = Settings::default();
+        s.machine_mut("windows");
+        let text = toml::to_string_pretty(&s).unwrap();
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(s, back);
+        assert!(text.contains("resolution = \"1920x1080\""), "{text}");
+    }
+
+    #[test]
+    fn partial_file_fills_defaults() {
+        let s: Settings = toml::from_str("[gameplay]\nrecent_n = 10\n").unwrap();
+        assert_eq!(s.gameplay.recent_n, 10);
+        assert_eq!(s.gameplay.most_played_n, 30);
+        assert_eq!(
+            MachineSettings::default_for("android").video.quality,
+            Quality::Low
+        );
+    }
+
+    #[test]
+    fn resolution_parse() {
+        assert_eq!(
+            "1280x720".parse(),
+            Ok(Resolution {
+                width: 1280,
+                height: 720
+            })
+        );
+        assert!("12x7".parse::<Resolution>().is_err());
+        assert!("big".parse::<Resolution>().is_err());
+    }
+}
