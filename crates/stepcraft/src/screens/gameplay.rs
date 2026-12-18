@@ -550,6 +550,8 @@ impl GameplayScreen {
                 notes: &views,
                 beat_pulse: pulse,
                 alpha: 1.0,
+                skin: stepcraft_render::NoteSkin::Classic,
+                accent: Color::WHITE,
             });
             self.draw_hud(ctx, frame, fi, pl, cx, field_w);
         }

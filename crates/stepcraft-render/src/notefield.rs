@@ -5,7 +5,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use crate::color::{Color, Quant};
 use crate::math::UvRect;
-use crate::shapes::{Shape, ShapeTable, BODY_TILE, BODY_WIDTH, NOTE_TEX};
+use crate::shapes::{NoteSkin, Shape, ShapeTable, BODY_TILE, BODY_WIDTH, NOTE_TEX};
 use crate::sprite::{Blend, DrawList, Instance, TextureId};
 
 /// What kind of note.
@@ -111,6 +111,11 @@ pub struct NotefieldView<'a> {
     pub beat_pulse: f32,
     /// Overall opacity 0..1.
     pub alpha: f32,
+    /// Note skin.
+    pub skin: NoteSkin,
+    /// Player colour: tints the receptors and their press glow
+    /// ([`Color::WHITE`] = untinted).
+    pub accent: Color,
 }
 
 /// Hold body tint.
@@ -185,36 +190,34 @@ pub fn build_notefield(view: &NotefieldView<'_>, shapes: &ShapeTable, out: &mut 
     let size = view.note_size;
     let fa = view.alpha.clamp(0.0, 1.0);
     let sq = [size, size];
+    let skin = view.skin;
+    let uv = |s: Shape| shapes.skin_uv(skin, s);
 
     // Receptors.
     let rc = Color::WHITE
+        .lerp(view.accent, 0.45)
         .scale_rgb(0.85 + 0.15 * view.beat_pulse.clamp(0.0, 1.0))
         .with_alpha(fa);
     for lane in view.lanes {
         let c = [lane.x, view.receptor_y];
         out.push(
             tex,
-            Instance::new(
-                c,
-                sq,
-                lane.rotation,
-                shapes.uv(Shape::Receptor),
-                rc,
-                Blend::Alpha,
-            ),
+            Instance::new(c, sq, lane.rotation, uv(Shape::Receptor), rc, Blend::Alpha),
         );
     }
     for lane in view.lanes {
         if lane.glow > 0.0 {
             let c = [lane.x, view.receptor_y];
-            let col = Color::WHITE.with_alpha(lane.glow.clamp(0.0, 1.0) * 0.8 * fa);
+            let col = Color::WHITE
+                .lerp(view.accent, 0.3)
+                .with_alpha(lane.glow.clamp(0.0, 1.0) * 0.8 * fa);
             out.push(
                 tex,
                 Instance::new(
                     c,
                     sq,
                     lane.rotation,
-                    shapes.uv(Shape::ReceptorGlow),
+                    uv(Shape::ReceptorGlow),
                     col,
                     Blend::Additive,
                 ),
@@ -252,7 +255,7 @@ pub fn build_notefield(view: &NotefieldView<'_>, shapes: &ShapeTable, out: &mut 
         // Body: tiled for rolls (stripes must not stretch), stretched for plain holds.
         let start = note.y;
         if roll {
-            let uv = shapes.uv(body);
+            let uv = uv(body);
             let mut done = 0.0;
             while done < body_len {
                 let seg = (body_len - done).min(tile_h);
@@ -277,7 +280,7 @@ pub fn build_notefield(view: &NotefieldView<'_>, shapes: &ShapeTable, out: &mut 
                     [lane.x, cy],
                     [body_w, body_len],
                     0.0,
-                    shapes.uv(body),
+                    uv(body),
                     tint,
                     Blend::Alpha,
                 ),
@@ -285,19 +288,26 @@ pub fn build_notefield(view: &NotefieldView<'_>, shapes: &ShapeTable, out: &mut 
         }
         // Tail cap; flipped for upward tails.
         let cy = start + dir * (body_len + cap_h * 0.5);
-        let uv = shapes.uv(cap);
-        let uv = if dir > 0.0 {
-            uv
+        let cap_uv = uv(cap);
+        let cap_uv = if dir > 0.0 {
+            cap_uv
         } else {
             UvRect {
-                v0: uv.v1,
-                v1: uv.v0,
-                ..uv
+                v0: cap_uv.v1,
+                v1: cap_uv.v0,
+                ..cap_uv
             }
         };
         out.push(
             tex,
-            Instance::new([lane.x, cy], [body_w, cap_h], 0.0, uv, tint, Blend::Alpha),
+            Instance::new(
+                [lane.x, cy],
+                [body_w, cap_h],
+                0.0,
+                cap_uv,
+                tint,
+                Blend::Alpha,
+            ),
         );
     }
 
@@ -315,7 +325,7 @@ pub fn build_notefield(view: &NotefieldView<'_>, shapes: &ShapeTable, out: &mut 
                     c,
                     sq,
                     0.0,
-                    shapes.uv(Shape::Mine),
+                    uv(Shape::Mine),
                     Color::WHITE.with_alpha(a),
                     Blend::Alpha,
                 ),
@@ -332,7 +342,7 @@ pub fn build_notefield(view: &NotefieldView<'_>, shapes: &ShapeTable, out: &mut 
                         c,
                         sq,
                         lane.rotation,
-                        shapes.uv(Shape::Arrow(note.quant)),
+                        uv(Shape::Arrow(note.quant)),
                         tint.with_alpha(a),
                         Blend::Alpha,
                     ),
@@ -448,6 +458,8 @@ mod tests {
             notes: &notes,
             beat_pulse: 0.0,
             alpha: 1.0,
+            skin: NoteSkin::Cel,
+            accent: Color::WHITE,
         };
         let mut dl = DrawList::default();
         build_notefield(&view, &shapes, &mut dl);
@@ -484,6 +496,8 @@ mod tests {
             notes: &notes,
             beat_pulse: 1.0,
             alpha: 1.0,
+            skin: NoteSkin::Classic,
+            accent: Color::hex(0xEC008C),
         };
         let mut dl = DrawList::default();
         build_notefield(&view, &shapes, &mut dl);

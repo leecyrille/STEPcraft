@@ -49,6 +49,8 @@ fn headless_notefield_and_text_screenshot() {
         notes: &notes,
         beat_pulse: 0.0,
         alpha: 1.0,
+        skin: NoteSkin::Classic,
+        accent: Color::WHITE,
     };
 
     r.request_screenshot();

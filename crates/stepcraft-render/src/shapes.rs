@@ -55,7 +55,28 @@ pub enum Shape {
     Circle,
 }
 
+/// A note skin: which look the skinnable [`Shape`]s (arrows, receptors,
+/// hold/roll bodies and caps, mines) are drawn in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NoteSkin {
+    /// Flat cel-shaded arrows with a thick dark outline (the default).
+    #[default]
+    Cel,
+    /// The original gradient arrows.
+    Classic,
+}
+
+impl NoteSkin {
+    /// Both skins.
+    pub const ALL: [NoteSkin; 2] = [NoteSkin::Cel, NoteSkin::Classic];
+}
+
 impl Shape {
+    /// Drawn differently per [`NoteSkin`].
+    pub fn skinned(self) -> bool {
+        !matches!(self, Shape::Flash | Shape::White | Shape::Circle)
+    }
+
     /// Every shape, in atlas order.
     pub fn all() -> impl Iterator<Item = Shape> {
         Quant::ALL.into_iter().map(Shape::Arrow).chain([
@@ -89,7 +110,18 @@ impl Shape {
     }
 }
 
-const SHAPE_COUNT: usize = 19;
+/// Base shapes; the cel versions of the skinned ones follow.
+const BASE_COUNT: usize = 19;
+/// Skinned shapes (slots 0..16).
+const SKINNED_COUNT: usize = 16;
+const SHAPE_COUNT: usize = BASE_COUNT + SKINNED_COUNT;
+
+fn skin_slot(skin: NoteSkin, s: Shape) -> usize {
+    match skin {
+        NoteSkin::Cel if s.skinned() => BASE_COUNT + s.slot(),
+        _ => s.slot(),
+    }
+}
 
 /// UV rectangles of every [`Shape`] in the atlas.
 #[derive(Clone, Debug)]
@@ -112,15 +144,26 @@ impl ShapeTable {
         }
     }
 
-    /// UVs of a shape.
+    /// UVs of a shape in the classic skin.
     #[inline]
     pub fn uv(&self, s: Shape) -> UvRect {
         self.uv[s.slot()]
     }
 
-    /// Pixel rectangle of a shape in the atlas.
+    /// UVs of a shape in `skin`.
+    #[inline]
+    pub fn skin_uv(&self, skin: NoteSkin, s: Shape) -> UvRect {
+        self.uv[skin_slot(skin, s)]
+    }
+
+    /// Pixel rectangle of a shape (classic skin) in the atlas.
     pub fn rect(&self, s: Shape) -> AtlasRect {
         self.px[s.slot()]
+    }
+
+    /// Pixel rectangle of a shape in `skin`.
+    pub fn skin_rect(&self, skin: NoteSkin, s: Shape) -> AtlasRect {
+        self.px[skin_slot(skin, s)]
     }
 }
 
@@ -275,7 +318,7 @@ pub fn rounded_polygon(
     pb.finish()
 }
 
-fn sk(c: Color) -> SkColor {
+pub(crate) fn sk(c: Color) -> SkColor {
     SkColor::from_rgba(
         c.r.clamp(0.0, 1.0),
         c.g.clamp(0.0, 1.0),
@@ -285,14 +328,14 @@ fn sk(c: Color) -> SkColor {
     .unwrap_or(SkColor::WHITE)
 }
 
-fn solid(c: Color) -> Paint<'static> {
+pub(crate) fn solid(c: Color) -> Paint<'static> {
     let mut p = Paint::default();
     p.set_color(sk(c));
     p.anti_alias = true;
     p
 }
 
-fn stroke(width: f32) -> Stroke {
+pub(crate) fn stroke(width: f32) -> Stroke {
     Stroke {
         width,
         line_join: LineJoin::Round,
@@ -444,7 +487,7 @@ fn body_profile_paint(w: f32) -> Paint<'static> {
     paint
 }
 
-fn body_width_px() -> u32 {
+pub(crate) fn body_width_px() -> u32 {
     (NOTE_TEX as f32 * BODY_WIDTH) as u32
 }
 
@@ -644,7 +687,26 @@ fn circle() -> Pixmap {
     pm
 }
 
-/// Rasterize one shape.
+/// Rasterize one shape in `skin`.
+pub fn rasterize_skin(skin: NoteSkin, shape: Shape) -> Pixmap {
+    if skin == NoteSkin::Classic || !shape.skinned() {
+        return rasterize(shape);
+    }
+    use crate::cel;
+    match shape {
+        Shape::Arrow(q) => cel::arrow(q),
+        Shape::Receptor => cel::receptor(),
+        Shape::ReceptorGlow => cel::receptor_glow(),
+        Shape::HoldBody => cel::hold_body(),
+        Shape::HoldCap => cel::cap(false),
+        Shape::RollBody => cel::roll_body(),
+        Shape::RollCap => cel::cap(true),
+        Shape::Mine => cel::mine(),
+        other => rasterize(other),
+    }
+}
+
+/// Rasterize one shape (classic skin).
 pub fn rasterize(shape: Shape) -> Pixmap {
     match shape {
         Shape::Arrow(q) => arrow(q),
@@ -671,8 +733,13 @@ pub fn build_shapes(atlas: &mut Image, packer: &mut ShelfPacker) -> ShapeTable {
         h: 0,
     }; SHAPE_COUNT];
     let size = [atlas.width, atlas.height];
-    for shape in Shape::all() {
-        let pm = rasterize(shape);
+    let all = Shape::all().map(|s| (NoteSkin::Classic, s)).chain(
+        Shape::all()
+            .filter(|s| s.skinned())
+            .map(|s| (NoteSkin::Cel, s)),
+    );
+    for (skin, shape) in all {
+        let pm = rasterize_skin(skin, shape);
         let r = packer
             .pack(pm.width(), pm.height())
             .expect("atlas too small for the built-in shapes");
@@ -688,8 +755,8 @@ pub fn build_shapes(atlas: &mut Image, packer: &mut ShelfPacker) -> ShapeTable {
             rect_uv.v0 += hv;
             rect_uv.v1 -= hv;
         }
-        uv[shape.slot()] = rect_uv;
-        px[shape.slot()] = r;
+        uv[skin_slot(skin, shape)] = rect_uv;
+        px[skin_slot(skin, shape)] = r;
     }
     ShapeTable { uv, px }
 }
@@ -741,7 +808,21 @@ mod tests {
         let uv = table.uv(Shape::White);
         let px = img.pixel((uv.u0 * 1024.0) as u32, (uv.v0 * 1024.0) as u32);
         assert_eq!(px, [255, 255, 255, 255]);
-        assert!(packer.fill_ratio() < 0.6);
+        assert!(packer.fill_ratio() < 0.9);
+        // Each skin has its own arrows; unskinned shapes are shared.
+        assert_ne!(
+            table.skin_uv(NoteSkin::Cel, Shape::Arrow(Quant::Q4)),
+            table.uv(Shape::Arrow(Quant::Q4))
+        );
+        assert_eq!(
+            table.skin_uv(NoteSkin::Classic, Shape::Mine),
+            table.uv(Shape::Mine)
+        );
+        assert_eq!(
+            table.skin_uv(NoteSkin::Cel, Shape::White),
+            table.uv(Shape::White)
+        );
+        assert_eq!(table.skin_rect(NoteSkin::Cel, Shape::Mine).w, NOTE_TEX);
     }
 
     #[test]

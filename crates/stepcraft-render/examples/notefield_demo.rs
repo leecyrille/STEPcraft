@@ -235,6 +235,8 @@ impl State {
                 notes: &self.notes,
                 beat_pulse: pulse,
                 alpha: 1.0,
+                skin: NoteSkin::Cel,
+                accent: Color::WHITE,
             });
         }
 

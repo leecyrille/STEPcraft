@@ -22,6 +22,7 @@
 //! ```
 
 mod atlas;
+mod cel;
 mod color;
 mod error;
 mod math;
@@ -32,6 +33,7 @@ mod sprite;
 mod text;
 
 pub use atlas::{AtlasRect, PackerMark, ShelfPacker};
+pub use cel::CEL_ARROW_POLYGON;
 pub use color::{Color, Quant};
 pub use error::{RenderError, Result};
 pub use math::{ortho, transform_point, Letterbox, Rect, UvRect};
@@ -41,8 +43,8 @@ pub use notefield::{
 };
 pub use renderer::{BackendChoice, Frame, FrameStats, RenderConfig, Renderer};
 pub use shapes::{
-    rasterize, rounded_polygon, Image, Shape, ShapeTable, ARROW_POLYGON, BODY_TILE, BODY_WIDTH,
-    NOTE_TEX,
+    rasterize, rasterize_skin, rounded_polygon, Image, NoteSkin, Shape, ShapeTable, ARROW_POLYGON,
+    BODY_TILE, BODY_WIDTH, NOTE_TEX,
 };
 pub use sprite::{Batch, Blend, DrawList, Instance, Sprite, TextureId};
 pub use text::{measure as measure_text, Align, FontId, TextStyle};
