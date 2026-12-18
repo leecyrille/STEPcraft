@@ -34,9 +34,8 @@ parser, TOML config with JSON schema, MCP server, Tauri launcher GUI (later).
 Platform code sits behind small traits (input, audio, window).
 Timing: notes are positioned from the audio clock, not frame time; input events
 are timestamped at poll time. Global offset and visual offset are separate.
-Quality tiers: High (1080p, animated visualizer and effects), Low (720p, still
-backgrounds). Video backgrounds are planned, not implemented, so the Settings row
-does not promise them.
+Quality tiers: High (1080p, animated visualizer, video backgrounds and effects), Low
+(720p, still backgrounds; never plays video).
 
 ## Crates
 | crate | role |
@@ -160,9 +159,9 @@ The wheel shows a footer built from live bindings, e.g.
     -1 (stored doubled as 7 / 4 / 2 / 2 / -2), over the whole chart's possible.
   - Score: percent × 1,000,000 in steps of 10.
 - `video.song_background`: `videos_or_visualizer` (default), `videos_or_images`
-  (the visualizer only when the song has neither), `visualizer_only`. Video playback
-  and projectM are not implemented yet (TODOs in `screens/gameplay.rs`): the first and
-  last show the built-in visualizer, the middle one the background image.
+  (the visualizer only when the song has neither), `visualizer_only`. Videos play
+  as described in "Backgrounds and visualizer"; projectM is not implemented yet
+  (TODO in `screens/gameplay.rs`), so "visualizer" is the built-in line visualizer.
 
 ## Song wheel look
 Clean, sharp, flat layout in the spirit of the logo (hard edges, few or no gradients),
@@ -457,6 +456,26 @@ Song background image/video, or a projectM visualizer (MilkDrop-compatible, C++,
 LGPL-2.1) via the projectm-rs bindings, dynamically linked and optional so
 STEPcraft stays MIT. PC (High tier) only; Pi and Fire TV use static images.
 Default to a curated set of lighter presets.
+
+Video backgrounds (High tier, unless `video.song_background = visualizer_only`):
+- The song's video is the first `#BGCHANGES` entry naming a video file in the song
+  folder (starting at its beat, played at its rate), else a `#BACKGROUND` that is a
+  video, else the first video file in the folder (by name). Other `#BGCHANGES`
+  entries (BGAnimations, images, later changes) are not played.
+- Decoded by FFmpeg run as a separate process (never linked; found like the pack
+  optimizer finds it: `STEPCRAFT_FFMPEG`, next to the executable, `PATH`) into raw
+  RGBA at 1280x720 (cropped to cover 16:9) and 30 fps, looping (`-stream_loop`)
+  when shorter than the song. A worker thread tone-maps each frame with the
+  background brightness (the same curve as images, via look-up tables) and passes
+  it through a 3-frame queue; each frame the screen uploads the newest frame due at
+  the song clock: late frames are dropped (when far behind, every other frame skips
+  the tone map so the decoder catches up), early ones held, so it never drifts.
+- A video that starts within 1 s of the music shows its first frame through the
+  lead-in; one starting later shows the fallback until it starts.
+- Leaving the screen kills and reaps FFmpeg. Missing FFmpeg (logged once per run)
+  or a video that won't decode (logged per song) shows the fallback: the
+  visualizer, or the image in `videos_or_images`.
+- `#BACKGROUND` videos are not used as the wheel's backdrop image.
 Darkening is computed, not a flat dim: backgrounds go through a tone-map post pass
 (lower exposure/gamma, saturation kept, blacks crushed) so they read dark and rich
 instead of faded. The background brightness setting drives that pass.
@@ -505,6 +524,28 @@ Logo range text ends with a small footprint icon.
 Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset tester
 (metronome tap-along suggests offset), CoinOps export (logo PNG + 30 s autoplay MP4).
 
+### CoinOps export
+`stepcraft coinops --out DIR [--profile NAME ...] [--seconds 30] [--fps 30|60]
+[--size 1920x1080|1280x720] [--song ID] [--logos-only] [--songs PATH] [--json]`, the
+MCP tool `coinops_export` (runs that command) and Settings > Display "CoinOps logos
+and 30 s videos" (every preset into `<config>/CoinOps`, in the background, with
+`export.log`). For each preset (all by default):
+- `STEPcraft <preset>.png`: 1200x450, transparent; the STEPcraft logo on the left,
+  the speed mod (pink) and MIN-MAX range with the footprint (white) on the right,
+  ink outlines, the layout of `brand/stepcraft_brand.py` drawn on the CPU (fontdue,
+  Titan One), so it needs no GPU or FFmpeg.
+- `STEPcraft <preset>.mp4`: SOLO autoplay of a song in the preset's range (picked
+  by the preset's name, stable between runs; `--song` picks one by id or title),
+  starting at the song's `#SAMPLESTART` (moved earlier to fit, never before 0) after
+  2 s of unrecorded pre-roll. Rendered with a headless renderer (no window) at a
+  fixed time step: the audio engine's song clock is stepped by hand, video
+  backgrounds wait for each frame, and each frame is read back and piped as raw RGBA
+  to FFmpeg. H.264 (libx264, else NVENC / QSV / AMF / Media Foundation /
+  VideoToolbox / OpenH264), yuv420p, 1920x1080 (or scaled to 1280x720), 30 or 60
+  fps, `+faststart`, AAC audio cut from the song file at the same song time with a
+  0.5 s fade in and 1.5 s fade out. Ends early if the song does.
+File names are sanitized for Windows (`<>:"/\|?*` become `_`).
+
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
 `modern` (the preset launcher with profiles above, the default) and `traditional`,
@@ -528,7 +569,8 @@ MCP tool groups: settings (get/set by path, list with schema; theme_get / theme_
 for theme and player colours and the note skin; noteskins_list and
 theme_parts_list for drop-in skins, judgments, fonts and backgrounds), lights
 (lights_status, lights_test), launchers (CRUD,
-duplicate, render logo), input (list devices, live presses, add/remove bindings),
+duplicate, render logo; coinops_export writes logos and attract videos),
+input (list devices, live presses, add/remove bindings),
 songs (list/search, import, rescan, charts), calibration, game control (launch
 profile, quit, screenshot, read screen state), portability (export/import).
 Transport: stdio, optional localhost HTTP (off by default). Tools tagged read-only/write.

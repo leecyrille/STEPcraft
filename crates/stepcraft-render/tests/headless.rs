@@ -146,3 +146,23 @@ fn mipmapped_texture_minifies_smoothly() {
     let p = shot.pixel(100, 100);
     assert!((p[0] as i32 - 128).abs() <= 8, "minified checker: {p:?}");
 }
+
+#[test]
+fn update_texture_replaces_pixels() {
+    let Some(mut r) = renderer() else { return };
+    let mut img = Image::new(4, 4);
+    for p in img.data.chunks_exact_mut(4) {
+        p.copy_from_slice(&[255, 0, 0, 255]);
+    }
+    let t = r.create_texture(&img);
+    let blue: Vec<u8> = [0u8, 0, 255, 255].repeat(16);
+    assert!(r.update_texture(t, &blue));
+    assert!(!r.update_texture(t, &blue[..8]), "wrong size is refused");
+    assert!(!r.update_texture(TextureId::ATLAS, &blue));
+    r.request_screenshot();
+    let mut frame = r.begin_frame();
+    frame.background(t, 1.0);
+    frame.end().unwrap();
+    let shot = r.take_screenshot().unwrap();
+    assert_eq!(shot.pixel(320, 180), [0, 0, 255, 255]);
+}

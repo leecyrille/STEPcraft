@@ -88,8 +88,11 @@ impl SongMeta {
             p.is_file().then_some(p).or_else(|| find_ci(dir, n))
         };
         let banner = asset(&song.banner).or_else(|| songart::find_banner(dir));
-        let background =
-            asset(&song.background).or_else(|| songart::find_background(dir, banner.as_deref()));
+        // A video named by #BACKGROUND plays in gameplay (see `video`); the
+        // image fallback still looks for a picture.
+        let background = asset(&song.background)
+            .filter(|p| !crate::video::is_video(p))
+            .or_else(|| songart::find_background(dir, banner.as_deref()));
         let colors = banner.as_deref().and_then(songart::banner_colors);
         let length = song
             .charts
@@ -231,7 +234,8 @@ pub fn resolve_music(dir: &Path, name: Option<&str>) -> Option<PathBuf> {
 
 /// Case-insensitive file lookup in `dir` (simfiles from Windows often get
 /// the case of their asset names wrong).
-fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
+/// `name` in `dir`, matched case-insensitively (exact name first).
+pub(crate) fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
     let want = name.to_lowercase();
     fs::read_dir(dir)
         .ok()?

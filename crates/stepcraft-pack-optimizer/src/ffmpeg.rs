@@ -55,36 +55,59 @@ pub fn command(program: &Path) -> Command {
     cmd
 }
 
+/// Finds the FFmpeg program in this order: the explicit path,
+/// `STEPCRAFT_FFMPEG`, next to the running program (where STEPcraft bundles
+/// it, also in an `ffmpeg` subfolder), then `PATH`. Only looks for the file:
+/// nothing is run. The game uses this for video backgrounds and the CoinOps
+/// export, the optimizer through [`Ffmpeg::locate`].
+pub fn find_ffmpeg(explicit: Option<&Path>) -> Result<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(p) = explicit {
+        candidates.push(p.to_path_buf());
+    }
+    if let Some(p) = std::env::var_os("STEPCRAFT_FFMPEG") {
+        candidates.push(PathBuf::from(p));
+    }
+    if let Ok(me) = std::env::current_exe() {
+        if let Some(dir) = me.parent() {
+            candidates.push(dir.join(exe("ffmpeg")));
+            candidates.push(dir.join("ffmpeg").join(exe("ffmpeg")));
+        }
+    }
+    if let Some(p) = on_path("ffmpeg") {
+        candidates.push(p);
+    }
+    candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+        anyhow!(
+            "FFmpeg was not found. Put ffmpeg next to STEPcraft, add it to PATH \
+             or set STEPCRAFT_FFMPEG (the optimizer also takes --ffmpeg)"
+        )
+    })
+}
+
+/// The encoders an FFmpeg build offers (`ffmpeg -encoders`), by name.
+pub fn list_encoders(ffmpeg: &Path) -> Result<HashSet<String>> {
+    let out = command(ffmpeg)
+        .args(["-hide_banner", "-encoders"])
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("running {}", ffmpeg.display()))?;
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut parts = l.split_whitespace();
+            let flags = parts.next()?;
+            let name = parts.next()?;
+            (flags.len() == 6 && !flags.contains('=')).then(|| name.to_string())
+        })
+        .collect())
+}
+
 impl Ffmpeg {
-    /// Finds FFmpeg in this order: the explicit path, `STEPCRAFT_FFMPEG`,
-    /// next to the running program (where STEPcraft bundles it), then `PATH`.
-    /// FFprobe is looked for beside whichever FFmpeg was found, then on `PATH`.
+    /// Finds FFmpeg (see [`find_ffmpeg`]) and FFprobe: beside whichever
+    /// FFmpeg was found, then on `PATH`.
     pub fn locate(explicit: Option<&Path>) -> Result<Self> {
-        let mut candidates: Vec<PathBuf> = Vec::new();
-        if let Some(p) = explicit {
-            candidates.push(p.to_path_buf());
-        }
-        if let Some(p) = std::env::var_os("STEPCRAFT_FFMPEG") {
-            candidates.push(PathBuf::from(p));
-        }
-        if let Ok(me) = std::env::current_exe() {
-            if let Some(dir) = me.parent() {
-                candidates.push(dir.join(exe("ffmpeg")));
-                candidates.push(dir.join("ffmpeg").join(exe("ffmpeg")));
-            }
-        }
-        if let Some(p) = on_path("ffmpeg") {
-            candidates.push(p);
-        }
-        let ffmpeg = candidates
-            .into_iter()
-            .find(|p| p.is_file())
-            .ok_or_else(|| {
-                anyhow!(
-                    "FFmpeg was not found. Put ffmpeg next to STEPcraft, add it to PATH, \
-                     set STEPCRAFT_FFMPEG, or pass --ffmpeg"
-                )
-            })?;
+        let ffmpeg = find_ffmpeg(explicit)?;
         let beside = ffmpeg.with_file_name(exe("ffprobe"));
         let ffprobe = if beside.is_file() {
             beside
@@ -92,20 +115,7 @@ impl Ffmpeg {
             on_path("ffprobe")
                 .ok_or_else(|| anyhow!("FFprobe was not found next to {}", ffmpeg.display()))?
         };
-        let out = command(&ffmpeg)
-            .args(["-hide_banner", "-encoders"])
-            .stdin(Stdio::null())
-            .output()
-            .with_context(|| format!("running {}", ffmpeg.display()))?;
-        let encoders = String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter_map(|l| {
-                let mut parts = l.split_whitespace();
-                let flags = parts.next()?;
-                let name = parts.next()?;
-                (flags.len() == 6 && !flags.contains('=')).then(|| name.to_string())
-            })
-            .collect();
+        let encoders = list_encoders(&ffmpeg)?;
         Ok(Ffmpeg {
             ffmpeg,
             ffprobe,

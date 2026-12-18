@@ -2527,6 +2527,7 @@ dependencies = [
  "anyhow",
  "clap",
  "env_logger",
+ "fontdue",
  "image",
  "log",
  "sdl3",

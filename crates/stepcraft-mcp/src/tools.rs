@@ -1,6 +1,6 @@
 //! MCP tool definitions and their implementations over [`ConfigStore`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 use stepcraft_config::bindings::{
@@ -427,6 +427,26 @@ pub const TOOLS: &[ToolDef] = &[
         (false, true, false),
         crate::optimizer::path_opt_schema,
     ),
+    tool(
+        "coinops_export",
+        "CoinOps export",
+        "For each launcher preset (all, or those in profiles) write a front-end logo \"STEPcraft <preset>.png\" (1200x450, transparent: the STEPcraft logo with the speed mod and MIN-MAX range) and a \"STEPcraft <preset>.mp4\" of the preset playing a song on autoplay (H.264 / yuv420p with the song's audio from its preview point; default 30 s, 30 fps, 1920x1080), rendered offscreen at a fixed frame rate. Videos need FFmpeg (next to STEPcraft, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer; logos_only writes just the logos. Runs `stepcraft coinops` and waits for it to finish (each video takes up to about as long as it plays). Existing files of the same name are replaced.",
+        WRITE_IDEM,
+        || {
+            obj(
+                json!({
+                    "out": { "type": "string", "description": "Output folder (absolute, or relative to the config dir), e.g. \"CoinOps\"." },
+                    "profiles": { "type": "array", "items": { "type": "string" }, "description": "Preset names (default: every preset)." },
+                    "seconds": { "type": "number", "minimum": 1, "maximum": 600, "description": "Video length (default 30)." },
+                    "fps": { "type": "integer", "enum": [30, 60], "description": "Frame rate (default 30)." },
+                    "size": { "type": "string", "enum": ["1920x1080", "1280x720"], "description": "Video size (default 1920x1080)." },
+                    "song": { "type": "string", "description": "Play this song for every preset (song id \"Pack/Song\" or part of a title) instead of one picked per preset." },
+                    "logos_only": { "type": "boolean", "description": "Write the logos only (default false)." }
+                }),
+                &["out"],
+            )
+        },
+    ),
     game(
         "game_launch_profile",
         "Launch game with profile",
@@ -716,6 +736,7 @@ pub fn call(
             let path = resolve(store, s(args, "path")?);
             Ok(json!({ "manifest": stepcraft_config::bundle::read_manifest(&path).map_err(err)? }))
         }
+        "coinops_export" => coinops_export(store, args),
         "bundle_import" => {
             let path = resolve(store, s(args, "path")?);
             let opts = ImportOptions {
@@ -964,6 +985,100 @@ fn resolve(store: &ConfigStore, p: &str) -> PathBuf {
     } else {
         store.dir().join(p)
     }
+}
+
+/// The game program for `coinops_export`: `STEPCRAFT_EXE`, this program
+/// when it is the game (`stepcraft mcp`), else `stepcraft` next to it (the
+/// standalone `stepcraft-mcp`), else `stepcraft` on `PATH`.
+fn game_exe() -> PathBuf {
+    let name = if cfg!(windows) {
+        "stepcraft.exe"
+    } else {
+        "stepcraft"
+    };
+    if let Some(p) = std::env::var_os("STEPCRAFT_EXE") {
+        return PathBuf::from(p);
+    }
+    if let Ok(me) = std::env::current_exe() {
+        if me.file_stem().is_some_and(|s| s == "stepcraft") {
+            return me;
+        }
+        let beside = me.with_file_name(name);
+        if beside.is_file() {
+            return beside;
+        }
+    }
+    PathBuf::from(name)
+}
+
+/// `stepcraft` arguments for a `coinops_export` call.
+pub fn coinops_args(config_dir: &Path, out: &Path, args: &Value) -> Result<Vec<String>, String> {
+    let mut a = vec![
+        "--config-dir".to_string(),
+        config_dir.display().to_string(),
+        "coinops".into(),
+        "--json".into(),
+        "--out".into(),
+        out.display().to_string(),
+    ];
+    if let Some(list) = args.get("profiles") {
+        let list = list.as_array().ok_or("profiles must be a list of names")?;
+        for p in list {
+            let p = p.as_str().ok_or("profiles must be a list of names")?;
+            a.extend(["--profile".into(), p.to_string()]);
+        }
+    }
+    if let Some(v) = args.get("seconds") {
+        let v = v
+            .as_f64()
+            .filter(|v| (1.0..=600.0).contains(v))
+            .ok_or("seconds must be 1 to 600")?;
+        a.extend(["--seconds".into(), v.to_string()]);
+    }
+    if let Some(v) = args.get("fps") {
+        let v = v
+            .as_u64()
+            .filter(|v| [30, 60].contains(v))
+            .ok_or("fps must be 30 or 60")?;
+        a.extend(["--fps".into(), v.to_string()]);
+    }
+    if let Some(v) = opt_s(args, "size") {
+        if !["1920x1080", "1280x720"].contains(&v) {
+            return Err("size must be 1920x1080 or 1280x720".into());
+        }
+        a.extend(["--size".into(), v.to_string()]);
+    }
+    if let Some(v) = opt_s(args, "song") {
+        a.extend(["--song".into(), v.to_string()]);
+    }
+    if opt_b(args, "logos_only") == Some(true) {
+        a.push("--logos-only".into());
+    }
+    Ok(a)
+}
+
+fn coinops_export(store: &ConfigStore, args: &Value) -> R {
+    let out = resolve(store, s(args, "out")?);
+    let cmd = coinops_args(store.dir(), &out, args)?;
+    let exe = game_exe();
+    let o = std::process::Command::new(&exe)
+        .args(&cmd)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("couldn't run {}: {e}", exe.display()))?;
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    if !o.status.success() {
+        let tail: Vec<&str> = stderr.lines().rev().take(8).collect();
+        let tail: Vec<&str> = tail.into_iter().rev().collect();
+        return Err(format!("coinops export failed: {}", tail.join("\n")));
+    }
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let report: Value = stdout
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str(l).ok())
+        .ok_or("coinops export printed no report")?;
+    Ok(json!({ "out": out.display().to_string(), "exported": report["exported"] }))
 }
 
 fn launcher_json(l: &Launcher) -> Value {

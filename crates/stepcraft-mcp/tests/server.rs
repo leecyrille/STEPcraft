@@ -854,3 +854,30 @@ fn lights_status_and_test_without_the_game() {
     let text = std::fs::read_to_string(dir.join("lights.out")).unwrap();
     assert!(text.starts_with("A@@@@@@@@@@@@\nB@@@@@@@@@@@@\n"), "{text}");
 }
+
+#[test]
+fn coinops_export_arguments() {
+    use stepcraft_mcp::tools::coinops_args;
+    let dir = std::path::Path::new("/cfg");
+    let out = std::path::Path::new("/cfg/CoinOps");
+    let a = coinops_args(
+        dir,
+        out,
+        &json!({ "out": "CoinOps", "profiles": ["C450", "1X"], "seconds": 20, "fps": 60,
+                 "size": "1280x720", "song": "Pack/Song", "logos_only": true }),
+    )
+    .unwrap();
+    assert_eq!(
+        a.join(" "),
+        "--config-dir /cfg coinops --json --out /cfg/CoinOps --profile C450 --profile 1X \
+         --seconds 20 --fps 60 --size 1280x720 --song Pack/Song --logos-only"
+    );
+    let a = coinops_args(dir, out, &json!({ "out": "x" })).unwrap();
+    assert_eq!(a.len(), 6);
+    assert!(coinops_args(dir, out, &json!({ "fps": 25 })).is_err());
+    assert!(coinops_args(dir, out, &json!({ "size": "4k" })).is_err());
+    assert!(coinops_args(dir, out, &json!({ "profiles": "C450" })).is_err());
+    let mut h = Harness::new();
+    let e = h.fails("coinops_export", json!({}));
+    assert!(e.contains("out"), "{e}");
+}

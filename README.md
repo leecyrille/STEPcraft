@@ -77,7 +77,23 @@ stepcraft --autoplay --profile C450 --screenshot-after 10 --screenshot-path shot
 stepcraft export backup.stepcraft [--songs]
 stepcraft import backup.stepcraft [--override-machine]
 stepcraft mcp                      # MCP server on stdio (config tools)
+stepcraft coinops --out DIR [--profile C450 ...] [--seconds 30] [--fps 30|60]
+                  [--size 1920x1080|1280x720] [--song "Pack/Song"] [--logos-only]
 ```
+`stepcraft coinops` writes, for every launcher preset (or those given with
+`--profile`), a front-end logo `STEPcraft <preset>.png` (1200x450, transparent: the
+logo with the speed mod and MIN-MAX range, the layout of `brand/stepcraft_brand.py`)
+and `STEPcraft <preset>.mp4`: 30 s of the preset playing a song on autoplay from its
+preview point, H.264 / yuv420p with the song's audio. The video is rendered offscreen
+(no window; needs a GPU or a software Vulkan / GL driver) at a fixed frame rate, so it
+is smooth whatever the machine's speed, and encoded by FFmpeg (next to `stepcraft`, on
+`PATH` or `STEPCRAFT_FFMPEG`; run as a separate program, never linked) with the
+first H.264 encoder it has: libx264, NVENC, Quick Sync, AMF, Media Foundation,
+VideoToolbox or OpenH264. Each preset plays a song from its range picked by its name
+(the same one every time) unless `--song` names one. Also in Settings > Display
+("CoinOps logos and 30 s videos", into `<config>/CoinOps`) and as the MCP tool
+`coinops_export`.
+
 `stepcraft shortcuts` makes two launchers with the STEPcraft icon that run the game
 with `--locked` or `--unlocked` (plus `--config-dir` if you gave one): `.lnk` files on
 the desktop and in the Start menu on Windows (via PowerShell), `.desktop` files in
@@ -267,9 +283,17 @@ Without a `map`, the marquee, bass and pads 1-2's arrows share the strip evenly.
 colours are the player colours (pads), the theme accent (marquee) and accent 2 (bass).
 MCP: `lights_status`, `lights_test`.
 
-Song background: video playback and projectM are not implemented yet. "Videos or
-visualizer" (default) and "Visualizer only" show the built-in visualizer; "Videos
-or images" shows the song's background image (the visualizer when it has none).
+Song background: "Videos or visualizer" (default) plays the song's video, else the
+built-in visualizer; "Videos or images" plays the video, else shows the background
+image (the visualizer when it has neither); "Visualizer only" never plays video. The
+video is the first `#BGCHANGES` entry naming a video file in the song folder (from its
+beat, at its rate), else a `#BACKGROUND` video, else the first video file in the
+folder (mp4, avi, mpg, mkv, webm, mov, wmv, flv, ogv...). It is decoded by FFmpeg
+(found like the pack optimizer finds it) to 1280x720 at 30 fps, darkened like the
+images, kept in sync with the music (late frames are dropped, early ones held) and
+looped if shorter than the song. Low quality tier never plays video; without FFmpeg,
+or for a video that won't decode, the fallback is shown (logged once). projectM is
+not implemented yet.
 
 Song art: banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and
 lossless), GIF (first frame) and BMP; `*banner*` / `*bn*` images are picked up when
@@ -287,7 +311,7 @@ WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is t
   fonts: next to the executable in `images/` or `brand/out/`, else the repo) for the
   launcher header, the window icon and the shortcut icons, drawn from Lanczos mip
   levels so it stays crisp at any size. `stepcraft_brand.py` makes front-end
-  (CoinOps) launcher logos from it. Bauhaus 93 and Freestyle Script are Microsoft
+  (CoinOps) launcher logos from it (`stepcraft coinops` draws the same layout). Bauhaus 93 and Freestyle Script are Microsoft
   fonts and are never committed.
   The UI font is Inter (`brand/fonts/Inter-*.otf`, Regular to Black, Latin / Greek /
   Cyrillic subsets, SIL OFL 1.1, `OFL-Inter.txt`); speeds and big numbers use Titan

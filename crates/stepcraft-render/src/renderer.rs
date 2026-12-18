@@ -597,6 +597,40 @@ impl Renderer {
         Ok(self.create_texture(&img))
     }
 
+    /// Replace a texture's pixels (premultiplied RGBA8, `width * height * 4`
+    /// bytes at the texture's own size; mip level 0 only). For pictures that
+    /// change every frame, such as video backgrounds. Returns false (and
+    /// changes nothing) for an unknown texture or a size mismatch.
+    pub fn update_texture(&mut self, id: TextureId, data: &[u8]) -> bool {
+        let Some(Some(tex)) = self.textures.get(id.0 as usize) else {
+            return false;
+        };
+        let [w, h] = tex.size;
+        if id == TextureId::ATLAS || data.len() != (w as usize) * (h as usize) * 4 {
+            return false;
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex._texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        true
+    }
+
     /// Free a texture. The atlas cannot be freed.
     pub fn free_texture(&mut self, id: TextureId) {
         if id != TextureId::ATLAS {

@@ -143,6 +143,40 @@ pub enum DisplayBpm {
     Random,
 }
 
+/// One `#BGCHANGES` entry: at `beat`, show `file` (a video, an image or a
+/// BGAnimation folder in the song folder, or a special name such as
+/// `-nosongbg-`) played at `rate`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BgChange {
+    pub beat: f64,
+    /// As written, relative to the song folder.
+    pub file: String,
+    /// Playback rate (1 = normal speed).
+    pub rate: f64,
+}
+
+/// Parses `#BGCHANGES` (`beat=file=rate=...` entries separated by `,`;
+/// fields after the rate, such as transitions, loop flags and colours, are
+/// ignored). Entries without a beat or a file are skipped.
+pub fn parse_bg_changes(s: &str) -> Vec<BgChange> {
+    s.split(',')
+        .filter_map(|item| {
+            let mut parts = item.split('=');
+            let beat = parse_f64(parts.next()?)?;
+            let file = parts.next()?.trim().to_string();
+            if file.is_empty() {
+                return None;
+            }
+            let rate = parts
+                .next()
+                .and_then(parse_f64)
+                .filter(|r| *r > 0.0)
+                .unwrap_or(1.0);
+            Some(BgChange { beat, file, rate })
+        })
+        .collect()
+}
+
 /// One chart (steps) of a song.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Chart {
@@ -185,6 +219,9 @@ pub struct Song {
     pub music: Option<String>,
     pub banner: Option<String>,
     pub background: Option<String>,
+    /// `#BGCHANGES` (the first layer), in file order.
+    #[serde(default)]
+    pub bg_changes: Vec<BgChange>,
     pub sample_start: f64,
     pub sample_length: f64,
     pub display_bpm: DisplayBpm,
@@ -445,6 +482,7 @@ fn load(values: &[MsdValue], ssc: bool) -> Song {
             "MUSIC" => song.music = opt_path(v),
             "BANNER" => song.banner = opt_path(v),
             "BACKGROUND" => song.background = opt_path(v),
+            "BGCHANGES" | "BGCHANGES1" => song.bg_changes = parse_bg_changes(&v.joined()),
             "SAMPLESTART" => song.sample_start = parse_f64(v.param(1)).unwrap_or(0.0),
             "SAMPLELENGTH" => song.sample_length = parse_f64(v.param(1)).unwrap_or(0.0),
             "DISPLAYBPM" => song.display_bpm = parse_display_bpm(v),
@@ -516,6 +554,7 @@ mod tests {
         assert_eq!(s.display_title(true), "Tesuto");
         assert_eq!(s.music.as_deref(), Some("song.ogg"));
         assert_eq!(s.background, None);
+        assert!(s.bg_changes.is_empty());
         assert_eq!(s.sample_start, 30.5);
         assert_eq!(s.sample_length, 12.0);
         assert_eq!(s.display_bpm, DisplayBpm::Range(120.0, 240.0));
@@ -626,5 +665,34 @@ mod tests {
     fn sm_with_notedata_is_read_as_ssc() {
         let s = parse_sm("#NOTEDATA:;#STEPSTYPE:dance-single;#METER:3;#NOTES:0001;").unwrap();
         assert_eq!(s.charts[0].meter, 3);
+    }
+
+    #[test]
+    fn parses_bg_changes() {
+        let s = parse_sm(
+            "#TITLE:x;\n#BGCHANGES:0.000=intro.avi=1.000=0=0=1=====,\n\
+             32.5=-nosongbg-=1.000=0=0=0=====,\n64=loop.mp4=0.5,\nbad,=x=1;\n",
+        )
+        .unwrap();
+        assert_eq!(
+            s.bg_changes,
+            vec![
+                BgChange {
+                    beat: 0.0,
+                    file: "intro.avi".into(),
+                    rate: 1.0
+                },
+                BgChange {
+                    beat: 32.5,
+                    file: "-nosongbg-".into(),
+                    rate: 1.0
+                },
+                BgChange {
+                    beat: 64.0,
+                    file: "loop.mp4".into(),
+                    rate: 0.5
+                },
+            ]
+        );
     }
 }
