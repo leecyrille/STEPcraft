@@ -94,16 +94,27 @@ pub fn chart_notes(columns: usize, meter: u32, seed: u32) -> String {
     out
 }
 
-/// The `.sm` text.
+/// The `.sm` text of the main test song.
 pub fn simfile() -> String {
+    simfile_for("Stepcraft Test", "STEPcraft", "banner.png", &CHARTS)
+}
+
+/// A `.sm` with the generated audio and background and the given charts.
+pub fn simfile_for(
+    title: &str,
+    artist: &str,
+    banner: &str,
+    charts: &[(&str, &str, u32)],
+) -> String {
     let mut s = String::new();
-    s.push_str(
-        "#TITLE:Stepcraft Test;\n#SUBTITLE:(generated);\n#ARTIST:STEPcraft;\n\
-         #BANNER:;\n#BACKGROUND:bg.png;\n#MUSIC:song.wav;\n#OFFSET:0.000;\n\
+    let _ = write!(
+        s,
+        "#TITLE:{title};\n#SUBTITLE:(generated);\n#ARTIST:{artist};\n\
+         #BANNER:{banner};\n#BACKGROUND:bg.png;\n#MUSIC:song.wav;\n#OFFSET:0.000;\n\
          #SAMPLESTART:4.000;\n#SAMPLELENGTH:8.000;\n#SELECTABLE:YES;\n\
          #BPMS:0.000=120.000,24.000=150.000;\n#STOPS:;\n",
     );
-    for (i, (ty, diff, meter)) in CHARTS.iter().enumerate() {
+    for (i, (ty, diff, meter)) in charts.iter().enumerate() {
         let columns = if *ty == "dance-double" { 8 } else { 4 };
         let _ = write!(
             s,
@@ -192,15 +203,207 @@ pub fn background_png() -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Writes `<dir>/Test/Stepcraft Test/{song.sm, song.wav, bg.png}` and returns
-/// the song folder.
-pub fn write_test_song(dir: &Path) -> Result<PathBuf> {
-    let song_dir = dir.join("Test").join("Stepcraft Test");
-    fs::create_dir_all(&song_dir).with_context(|| format!("creating {}", song_dir.display()))?;
-    fs::write(song_dir.join("song.sm"), simfile())?;
+/// A generated banner (logo): flat `color` with big arrow chevrons and a
+/// stripe in a contrasting shade, `w` x `h` pixels. With `clear_edge` the
+/// leftmost eighth is transparent (the row colour must ignore it).
+pub fn banner_png(w: u32, h: u32, color: [u8; 3], clear_edge: bool) -> Result<Vec<u8>> {
+    let light = color.iter().map(|&c| u32::from(c)).sum::<u32>() > 3 * 150;
+    let ink: [u8; 3] = if light {
+        color.map(|c| (f32::from(c) * 0.35) as u8)
+    } else {
+        color.map(|c| (255.0 - (255.0 - f32::from(c)) * 0.25) as u8)
+    };
+    let img = image::RgbaImage::from_fn(w, h, |x, y| {
+        let fx = x as f32 / w as f32;
+        let fy = y as f32 / h as f32;
+        if clear_edge && fx < 0.125 {
+            return image::Rgba([0, 0, 0, 0]);
+        }
+        // Chevrons ("> > >") in the right half, a stripe along the bottom.
+        let (px, py, ww, hh) = (x as f32, y as f32, w as f32, h as f32);
+        let dy = (py - hh * 0.45).abs();
+        let start = ww * 0.42;
+        let rel = px - start + dy * 0.8;
+        let chevron = px > start && dy < hh * 0.3 && rel.rem_euclid(hh * 0.55) < hh * 0.16;
+        let stripe = fy > 0.84 && fy < 0.9 && fx > 0.3;
+        let c = if chevron || stripe { ink } else { color };
+        image::Rgba([c[0], c[1], c[2], 255])
+    });
+    let mut bytes = Vec::new();
+    img.write_to(
+        &mut std::io::Cursor::new(&mut bytes),
+        image::ImageFormat::Png,
+    )
+    .context("encoding banner")?;
+    Ok(bytes)
+}
+
+/// One generated song: (pack, title, artist, banner file name, banner size
+/// and colour, transparent left edge, charts).
+struct TestSong {
+    pack: &'static str,
+    title: &'static str,
+    artist: &'static str,
+    /// Written into `#BANNER` (empty = found by name).
+    banner_tag: &'static str,
+    banner_file: Option<&'static str>,
+    size: (u32, u32),
+    color: [u8; 3],
+    clear_edge: bool,
+    charts: &'static [(&'static str, &'static str, u32)],
+}
+
+const EXTRA_SONGS: &[TestSong] = &[
+    TestSong {
+        pack: "Test",
+        title: "Wide Logo",
+        artist: "Three To One",
+        banner_tag: "wide.png",
+        banner_file: Some("wide.png"),
+        size: (480, 160),
+        color: [0x1E, 0x3C, 0xB4],
+        clear_edge: false,
+        charts: &[
+            ("dance-single", "Easy", 4),
+            ("dance-single", "Medium", 7),
+            ("dance-single", "Hard", 9),
+            ("dance-single", "Challenge", 11),
+        ],
+    },
+    TestSong {
+        pack: "Test",
+        title: "Ultra Wide Banner",
+        artist: "Five To One",
+        banner_tag: "ultra.png",
+        banner_file: Some("ultra.png"),
+        size: (800, 160),
+        color: [0xFF, 0xC8, 0x1E],
+        clear_edge: false,
+        charts: &[
+            ("dance-single", "Easy", 2),
+            ("dance-single", "Medium", 6),
+            ("dance-single", "Hard", 9),
+            ("dance-single", "Challenge", 12),
+        ],
+    },
+    TestSong {
+        pack: "Test",
+        title: "Square Jacket",
+        artist: "One To One",
+        banner_tag: "jacket.png",
+        banner_file: Some("jacket.png"),
+        size: (256, 256),
+        color: [0x14, 0x9C, 0x78],
+        clear_edge: false,
+        charts: &[
+            ("dance-single", "Medium", 5),
+            ("dance-single", "Hard", 8),
+            ("dance-single", "Challenge", 10),
+        ],
+    },
+    TestSong {
+        pack: "Test",
+        title: "No Banner At All",
+        artist: "Plain Row",
+        banner_tag: "",
+        banner_file: None,
+        size: (0, 0),
+        color: [0, 0, 0],
+        clear_edge: false,
+        charts: &[("dance-single", "Easy", 3), ("dance-single", "Hard", 9)],
+    },
+    TestSong {
+        pack: "Test",
+        title: "Found By Name",
+        artist: "Banner Fallback",
+        banner_tag: "",
+        banner_file: Some("found-bn.png"),
+        size: (418, 164),
+        color: [0xF0, 0x6E, 0x1E],
+        clear_edge: true,
+        charts: &[
+            ("dance-single", "Medium", 7),
+            ("dance-single", "Hard", 10),
+            ("dance-single", "Challenge", 13),
+        ],
+    },
+    TestSong {
+        pack: "Test",
+        title: "Too Hard For Now",
+        artist: "Out Of Range",
+        banner_tag: "banner.png",
+        banner_file: Some("banner.png"),
+        size: (418, 164),
+        color: [0x5A, 0x1E, 0x8C],
+        clear_edge: false,
+        charts: &[
+            ("dance-single", "Hard", 13),
+            ("dance-single", "Challenge", 15),
+        ],
+    },
+    TestSong {
+        pack: "Lab",
+        title: "Afterglow",
+        artist: "Light Row",
+        banner_tag: "banner.png",
+        banner_file: Some("banner.png"),
+        size: (418, 164),
+        color: [0xF4, 0xF0, 0xE6],
+        clear_edge: false,
+        charts: &[
+            ("dance-single", "Beginner", 1),
+            ("dance-single", "Easy", 2),
+            ("dance-single", "Medium", 3),
+            ("dance-single", "Hard", 9),
+        ],
+    },
+];
+
+fn write_song_files(song_dir: &Path, sm: &str, banner: Option<(&str, Vec<u8>)>) -> Result<()> {
+    fs::create_dir_all(song_dir).with_context(|| format!("creating {}", song_dir.display()))?;
+    fs::write(song_dir.join("song.sm"), sm)?;
     fs::write(song_dir.join("song.wav"), wav_bytes())?;
     fs::write(song_dir.join("bg.png"), background_png()?)?;
+    if let Some((name, bytes)) = banner {
+        fs::write(song_dir.join(name), bytes)?;
+    }
+    Ok(())
+}
+
+/// Writes `<dir>/Test/Stepcraft Test/{song.sm, song.wav, bg.png, banner.png}`
+/// and returns the song folder.
+pub fn write_test_song(dir: &Path) -> Result<PathBuf> {
+    let song_dir = dir.join("Test").join("Stepcraft Test");
+    write_song_files(
+        &song_dir,
+        &simfile(),
+        Some((
+            "banner.png",
+            banner_png(418, 164, [0xEC, 0x00, 0x8C], false)?,
+        )),
+    )?;
     Ok(song_dir)
+}
+
+/// Writes the main test song plus several more with different banners
+/// (2.56:1, 3:1, 5:1, square, none, found by file name, transparent edge,
+/// light) and meters, for wheel screenshots. Returns every song folder.
+pub fn write_test_songs(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut out = vec![write_test_song(dir)?];
+    for t in EXTRA_SONGS {
+        let song_dir = dir.join(t.pack).join(t.title);
+        let banner = match t.banner_file {
+            Some(name) => Some((name, banner_png(t.size.0, t.size.1, t.color, t.clear_edge)?)),
+            None => None,
+        };
+        write_song_files(
+            &song_dir,
+            &simfile_for(t.title, t.artist, t.banner_tag, t.charts),
+            banner,
+        )?;
+        out.push(song_dir);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

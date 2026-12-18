@@ -1,10 +1,10 @@
 //! The song library: scanning song roots with an on-disk cache so later boots
 //! open the wheel instantly.
 //!
-//! Layout follows [`stepcraft_chart::scan_library`]: `<root>/<Pack>/<Song>/`
-//! (or `<root>/Songs/<Pack>/<Song>/`). A song's id is its folder relative to
-//! its root with `/` separators (the profile and `.stepcraft` bundles use the
-//! same ids). The cache (`song-cache.json` in the config dir) keeps a small
+//! Layout is StepMania's (see [`song_dirs`]): `<root>/<Pack>/<Song>/`, or
+//! `<root>/Songs/<Pack>/<Song>/` when the root is a game folder. A song's id
+//! is `<Pack>/<Song>` (folder names with `/`), the same whichever way the
+//! root was given; the profile uses these ids. The cache (`song-cache.json` in the config dir) keeps a small
 //! [`SongMeta`] per simfile keyed by path, size and mtime; only changed or new
 //! simfiles are parsed again. Full charts are loaded when a song is played.
 
@@ -18,8 +18,10 @@ use stepcraft_chart::{find_simfile, load_song_file, DisplayBpm, Song};
 use stepcraft_config::Profile;
 use stepcraft_gameplay::{Collection, Library, SongSummary};
 
+use crate::songart::{self, StepStats};
+
 /// Bump when [`SongMeta`] changes shape.
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 /// Cache file name inside the config directory.
 pub const CACHE_FILE: &str = "song-cache.json";
 
@@ -35,11 +37,20 @@ pub struct SongMeta {
     /// Absolute music path, if the simfile names one that exists.
     pub music: Option<PathBuf>,
     pub background: Option<PathBuf>,
+    /// The simfile's `#BANNER`, else an image named like a banner.
     pub banner: Option<PathBuf>,
+    /// Wheel row colour: average of the banner's left edge (sRGB).
+    pub row_color: Option<[u8; 3]>,
+    /// Title colour on that row, picked for WCAG AA contrast.
+    pub text_color: Option<[u8; 3]>,
     pub sample_start: f64,
     pub sample_length: f64,
     /// Display BPM range (min, max).
     pub bpm: (f64, f64),
+    /// Seconds from the song start to the last note of the longest chart.
+    pub length: f64,
+    /// Step counts per simfile chart (indexed like `Song::charts`).
+    pub stats: Vec<StepStats>,
 }
 
 impl SongMeta {
@@ -53,6 +64,22 @@ impl SongMeta {
             let p = dir.join(n);
             p.is_file().then_some(p).or_else(|| find_ci(dir, n))
         };
+        let banner = asset(&song.banner).or_else(|| songart::find_banner(dir));
+        let background =
+            asset(&song.background).or_else(|| songart::find_background(dir, banner.as_deref()));
+        let colors = banner.as_deref().and_then(songart::banner_colors);
+        let length = song
+            .charts
+            .iter()
+            .filter_map(|c| {
+                let last = c
+                    .notes
+                    .iter()
+                    .map(|n| n.end_beat().unwrap_or(n.beat()))
+                    .fold(None, |m: Option<f64>, b| Some(m.map_or(b, |m| m.max(b))))?;
+                Some(c.timing(song).time_at_beat(last))
+            })
+            .fold(0.0_f64, f64::max);
         let (lo, hi) = song.timing.bpm_range();
         let bpm = match song.display_bpm {
             DisplayBpm::Single(a) => (a, a),
@@ -65,12 +92,34 @@ impl SongMeta {
             dir: dir.to_path_buf(),
             file: file.to_path_buf(),
             music: asset(&song.music),
-            background: asset(&song.background),
-            banner: asset(&song.banner),
+            background,
+            banner,
+            row_color: colors.map(|c| c.0),
+            text_color: colors.map(|c| c.1),
             sample_start: song.sample_start,
             sample_length: song.sample_length,
             bpm,
+            length,
+            stats: song
+                .charts
+                .iter()
+                .map(|c| StepStats::from_notes(&c.notes))
+                .collect(),
         }
+    }
+
+    /// Step counts of a simfile chart.
+    pub fn chart_stats(&self, chart: usize) -> StepStats {
+        self.stats.get(chart).copied().unwrap_or_default()
+    }
+
+    /// "1:42" (minutes:seconds), or "-" when unknown.
+    pub fn length_label(&self) -> String {
+        if self.length <= 0.0 {
+            return "-".into();
+        }
+        let s = self.length.round() as u64;
+        format!("{}:{:02}", s / 60, s % 60)
     }
 
     /// "150" or "120-150".
@@ -160,13 +209,55 @@ fn sorted_subdirs(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
-fn rel_slash(root: &Path, p: &Path) -> String {
-    p.strip_prefix(root)
-        .unwrap_or(p)
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join("/")
+fn has_simfile(dir: &Path) -> bool {
+    matches!(find_simfile(dir), Ok(Some(_)))
+}
+
+fn dir_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Song folders under a song root, as (pack name, song folder), in the
+/// StepMania / ITGmania / OutFox layout `Songs/<Pack>/<Song>/`. A root may be
+/// the game folder (holding `Songs/`, and `AdditionalSongs/` if present) or
+/// a `Songs` folder itself (an AdditionalSongFolders-style extra root). A
+/// root that is a single pack (song folders directly inside) works too.
+pub fn song_dirs(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut pack_roots: Vec<PathBuf> = Vec::new();
+    let songs = root.join("Songs");
+    if songs.is_dir() {
+        pack_roots.push(songs);
+        let extra = root.join("AdditionalSongs");
+        if extra.is_dir() {
+            pack_roots.push(extra);
+        }
+    } else {
+        pack_roots.push(root.to_path_buf());
+    }
+    let mut out = Vec::new();
+    for packs in pack_roots {
+        let subdirs = sorted_subdirs(&packs);
+        // A pack given directly as a root: its subfolders are songs.
+        if subdirs.iter().any(|d| has_simfile(d)) {
+            let pack = dir_name(&packs);
+            out.extend(
+                subdirs
+                    .into_iter()
+                    .filter(|d| has_simfile(d))
+                    .map(|d| (pack.clone(), d)),
+            );
+            continue;
+        }
+        for pack_dir in subdirs {
+            let pack = dir_name(&pack_dir);
+            for song_dir in sorted_subdirs(&pack_dir) {
+                out.push((pack.clone(), song_dir));
+            }
+        }
+    }
+    out
 }
 
 impl SongLibrary {
@@ -182,59 +273,80 @@ impl SongLibrary {
         let mut stats = ScanStats::default();
         let mut entries: Vec<CacheEntry> = Vec::new();
         let mut seen_dirs = std::collections::HashSet::new();
+        // Slots in library order: cached entries now, the rest parsed below.
+        let mut slots: Vec<Option<CacheEntry>> = Vec::new();
+        let mut todo: Vec<(usize, String, String, PathBuf, PathBuf, u64, u128)> = Vec::new();
         for root in roots {
             let Ok(root) = root.canonicalize() else {
                 log::info!("song folder {} not found, skipping", root.display());
                 continue;
             };
-            let songs_dir = root.join("Songs");
-            let packs_dir = if songs_dir.is_dir() {
-                songs_dir
-            } else {
-                root.clone()
-            };
-            for pack_dir in sorted_subdirs(&packs_dir) {
-                let pack = pack_dir
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                for song_dir in sorted_subdirs(&pack_dir) {
-                    if !seen_dirs.insert(song_dir.clone()) {
-                        continue; // same folder given twice
-                    }
-                    let Ok(Some(file)) = find_simfile(&song_dir) else {
+            for (pack, song_dir) in song_dirs(&root) {
+                if !seen_dirs.insert(song_dir.clone()) {
+                    continue; // same folder given twice
+                }
+                let Ok(Some(file)) = find_simfile(&song_dir) else {
+                    continue;
+                };
+                let Some((size, mtime_ns)) = stamp(&file) else {
+                    continue;
+                };
+                if let Some(e) = old.remove(&file) {
+                    if e.size == size && e.mtime_ns == mtime_ns {
+                        stats.cached += 1;
+                        slots.push(Some(e));
                         continue;
-                    };
-                    let Some((size, mtime_ns)) = stamp(&file) else {
-                        continue;
-                    };
-                    if let Some(e) = old.remove(&file) {
-                        if e.size == size && e.mtime_ns == mtime_ns {
-                            stats.cached += 1;
-                            entries.push(e);
-                            continue;
-                        }
                     }
-                    let id = rel_slash(&root, &song_dir);
-                    match load_song_file(&file) {
-                        Ok(song) => {
-                            stats.parsed += 1;
-                            let meta = SongMeta::from_song(&id, &pack, &song_dir, &file, &song);
-                            entries.push(CacheEntry {
-                                file,
-                                size,
-                                mtime_ns,
-                                meta,
-                            });
-                        }
-                        Err(e) => {
-                            stats.failed += 1;
-                            log::warn!("skipping {}: {e}", file.display());
-                        }
-                    }
+                }
+                let id = format!("{pack}/{}", dir_name(&song_dir));
+                todo.push((slots.len(), id, pack, song_dir, file, size, mtime_ns));
+                slots.push(None);
+            }
+        }
+        // Parse new and changed simfiles (and read their banners) in parallel.
+        let threads = std::thread::available_parallelism()
+            .map_or(2, |n| n.get())
+            .clamp(1, 8);
+        let chunk = todo.len().div_ceil(threads).max(1);
+        let parsed: Vec<(usize, Result<CacheEntry, String>)> = std::thread::scope(|sc| {
+            let handles: Vec<_> = todo
+                .chunks(chunk)
+                .map(|part| {
+                    sc.spawn(move || {
+                        part.iter()
+                            .map(|(slot, id, pack, dir, file, size, mtime_ns)| {
+                                let r = load_song_file(file)
+                                    .map(|song| CacheEntry {
+                                        file: file.clone(),
+                                        size: *size,
+                                        mtime_ns: *mtime_ns,
+                                        meta: SongMeta::from_song(id, pack, dir, file, &song),
+                                    })
+                                    .map_err(|e| format!("skipping {}: {e}", file.display()));
+                                (*slot, r)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_default())
+                .collect()
+        });
+        for (slot, r) in parsed {
+            match r {
+                Ok(e) => {
+                    stats.parsed += 1;
+                    slots[slot] = Some(e);
+                }
+                Err(msg) => {
+                    stats.failed += 1;
+                    log::warn!("{msg}");
                 }
             }
         }
+        entries.extend(slots.into_iter().flatten());
         if let Some(p) = cache_path {
             let cache = CacheFile {
                 version: CACHE_VERSION,
@@ -306,6 +418,10 @@ mod tests {
         assert_eq!(m.summary.pack, "Test");
         assert!(m.music.as_ref().unwrap().is_file());
         assert!(m.background.is_some());
+        assert!(m.banner.is_some());
+        assert!(m.row_color.is_some() && m.text_color.is_some());
+        assert!(m.length > 15.0, "{}", m.length);
+        assert!(m.chart_stats(0).taps > 10);
         assert_eq!(m.bpm_label(), "120-150");
 
         let b = SongLibrary::scan(&roots, Some(&cache));
@@ -327,6 +443,56 @@ mod tests {
         let c = SongLibrary::scan(&roots, Some(&cache));
         assert_eq!(c.stats.parsed, 1);
         assert!(c.songs[0].summary.title.starts_with("New "));
+    }
+
+    /// StepMania / ITGmania / OutFox layouts all give the same `Pack/Song` ids.
+    #[test]
+    fn stepmania_folder_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mk = |p: &Path| {
+            fs::create_dir_all(p).unwrap();
+            fs::write(
+                p.join("x.ssc"),
+                "#TITLE:T;\n#NOTES:dance-single::Easy:3::1000;",
+            )
+            .unwrap();
+        };
+        // Game folder: Songs/ and AdditionalSongs/ inside it.
+        let game = dir.path().join("ITGmania");
+        mk(&game.join("Songs").join("Pack A").join("Song 1"));
+        mk(&game.join("AdditionalSongs").join("Pack B").join("Song 2"));
+        fs::create_dir_all(game.join("Themes").join("Simply Love")).unwrap();
+        // A bare Songs folder elsewhere (AdditionalSongFolders style).
+        let extra = dir.path().join("More Songs");
+        mk(&extra.join("Pack C").join("Song 3"));
+        // A single pack given as a root.
+        let pack = dir.path().join("Pack D");
+        mk(&pack.join("Song 4"));
+
+        let pairs = |r: &Path| -> Vec<(String, String)> {
+            song_dirs(r)
+                .into_iter()
+                .map(|(p, d)| (p, d.file_name().unwrap().to_string_lossy().into_owned()))
+                .collect()
+        };
+        let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(pairs(&game), [s("Pack A", "Song 1"), s("Pack B", "Song 2")]);
+        assert_eq!(pairs(&game.join("Songs")), [s("Pack A", "Song 1")]);
+        assert_eq!(pairs(&extra), [s("Pack C", "Song 3")]);
+        assert_eq!(pairs(&pack), [s("Pack D", "Song 4")]);
+
+        let lib = SongLibrary::scan(&[game.clone(), game.join("Songs"), extra, pack], None);
+        let ids: Vec<&str> = lib.songs.iter().map(|m| m.summary.id.as_str()).collect();
+        // The game folder and its Songs folder overlap: Song 1 is listed once.
+        assert_eq!(
+            ids,
+            [
+                "Pack A/Song 1",
+                "Pack B/Song 2",
+                "Pack C/Song 3",
+                "Pack D/Song 4"
+            ]
+        );
     }
 
     #[test]

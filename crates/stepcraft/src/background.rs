@@ -87,12 +87,18 @@ impl ToneMap {
     }
 }
 
-/// Loads an image file (PNG, JPEG, BMP, GIF), downscales it to fit
+/// Loads an image file (PNG, JPEG, BMP, GIF, WebP), downscales it to fit
 /// 1920 px, applies the darkening tone map and returns renderer-ready RGBA.
 pub fn load(path: &Path, brightness: f32) -> Result<Image> {
+    load_sized(path, brightness, MAX_SIDE)
+}
+
+/// Like [`load`] but fitting inside `max_side` pixels (the wheel's dark
+/// backdrop doesn't need full resolution).
+pub fn load_sized(path: &Path, brightness: f32, max_side: u32) -> Result<Image> {
     let img = image::open(path).with_context(|| format!("loading {}", path.display()))?;
-    let img = if img.width() > MAX_SIDE || img.height() > MAX_SIDE {
-        img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle)
+    let img = if img.width() > max_side || img.height() > max_side {
+        img.resize(max_side, max_side, image::imageops::FilterType::Triangle)
     } else {
         img
     };

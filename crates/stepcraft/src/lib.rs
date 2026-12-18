@@ -5,7 +5,10 @@
 //! - [`app`]: SDL3 window, renderer, audio and input wiring plus the screen
 //!   state machine and main loop.
 //! - [`screens`]: main-menu preset picker, song wheel, gameplay, results.
-//! - [`library`]: song library scanning with an on-disk cache.
+//! - [`library`]: song library scanning (StepMania folder layouts) with an
+//!   on-disk cache.
+//! - [`songart`]: banners, row / text colours and step counts for the wheel.
+//! - [`images`]: off-thread image decoding and an LRU texture cache.
 //! - [`notes`] / [`autoplay`]: chart data prepared for drawing and the
 //!   autoplay input script (pure, tested).
 //! - [`background`]: background images with computed darkening.
@@ -17,9 +20,11 @@ pub mod assets;
 pub mod autoplay;
 pub mod background;
 pub mod cli;
+pub mod images;
 pub mod library;
 pub mod notes;
 pub mod screens;
+pub mod songart;
 pub mod testsong;
 pub mod theme;
 
