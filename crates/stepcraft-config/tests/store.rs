@@ -486,3 +486,109 @@ fn new_presets_default_to_half_brightness() {
         assert_eq!(l.background_brightness, 0.5, "{}", l.name);
     }
 }
+
+#[test]
+fn theme_colors_by_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    assert_eq!(
+        store.get("settings.theme.colors.accent").unwrap(),
+        json!("#EC008C")
+    );
+    assert_eq!(
+        store.get("settings.theme.players.p2").unwrap(),
+        json!("#3FA9FF")
+    );
+    // Short and lower-case forms are stored normalized.
+    assert_eq!(
+        store
+            .set("settings.theme.colors.accent", json!("0f8"))
+            .unwrap(),
+        json!("#00FF88")
+    );
+    assert_eq!(store.settings().theme.colors.accent.0, 0x00FF88);
+    store
+        .set("settings.theme.players.p3", json!("#123abc"))
+        .unwrap();
+    assert_eq!(store.settings().theme.players.p3.0, 0x123ABC);
+    for bad in [json!("pink"), json!("#12345"), json!(5), json!(null)] {
+        assert!(
+            matches!(
+                store.set("settings.theme.colors.text", bad.clone()),
+                Err(ConfigError::Invalid { .. })
+            ),
+            "{bad}"
+        );
+    }
+    assert!(matches!(
+        store.set("settings.theme.colors.nope", json!("#000000")),
+        Err(ConfigError::UnknownPath(_))
+    ));
+    // Saved to disk and listed with a description.
+    let again = open(dir.path());
+    assert_eq!(again.settings().theme.colors.accent.0, 0x00FF88);
+    let list = again.list();
+    let accent = list
+        .iter()
+        .find(|i| i.path == "settings.theme.colors.accent")
+        .unwrap();
+    assert_eq!(accent.value, json!("#00FF88"));
+    assert!(!accent.description.is_empty());
+    assert_eq!(serde_json::to_value(&accent.kind).unwrap()["type"], "color");
+    for p in 1..=4 {
+        assert!(list
+            .iter()
+            .any(|i| i.path == format!("settings.theme.players.p{p}")));
+    }
+    for key in [
+        "background",
+        "text",
+        "muted",
+        "border",
+        "selection",
+        "judgment_miss",
+        "life_danger",
+    ] {
+        assert!(
+            list.iter()
+                .any(|i| i.path == format!("settings.theme.colors.{key}")),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn noteskin_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    assert_eq!(
+        store.get("settings.gameplay.noteskin").unwrap(),
+        json!("cel")
+    );
+    store
+        .set("settings.gameplay.noteskin", json!("classic"))
+        .unwrap();
+    assert_eq!(
+        store.settings().gameplay.noteskin,
+        stepcraft_config::NoteSkin::Classic
+    );
+    assert!(store
+        .set("settings.gameplay.noteskin", json!("metal"))
+        .is_err());
+}
+
+#[test]
+fn theme_hand_edit_is_reloaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    let rx = store.subscribe();
+    let path = store.path(ConfigFile::Settings);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = text.replace("text = \"#F4F4F8\"", "text = \"#FFFFFF\"");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(&path, text).unwrap();
+    let changed = store.reload_if_changed().unwrap();
+    assert_eq!(changed, vec![ConfigFile::Settings]);
+    assert_eq!(store.settings().theme.colors.text.0, 0xFFFFFF);
+    assert_eq!(rx.try_recv().unwrap().file, ConfigFile::Settings);
+}

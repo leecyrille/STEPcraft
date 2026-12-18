@@ -41,6 +41,8 @@ pub enum ValueKind {
     ObjectList {
         format: &'static str,
     },
+    /// A colour as hex text, `"#RRGGBB"` (also `"#RGB"`, `#` optional).
+    Color,
 }
 
 impl ValueKind {
@@ -91,6 +93,11 @@ impl ValueKind {
                 .filter(|a| a.iter().all(Value::is_object))
                 .map(|_| ())
                 .ok_or_else(|| format!("expected a list of objects, got {v}")),
+            ValueKind::Color => v
+                .as_str()
+                .ok_or_else(|| format!("expected a \"#RRGGBB\" colour, got {v}"))?
+                .parse::<crate::theme::Rgb>()
+                .map(|_| ()),
             ValueKind::ChoiceList { values } => {
                 let items = v
                     .as_array()
@@ -133,7 +140,11 @@ pub(crate) struct Desc {
     pub description: &'static str,
 }
 
-const fn d(rel: &'static str, kind: fn() -> ValueKind, description: &'static str) -> Desc {
+pub(crate) const fn d(
+    rel: &'static str,
+    kind: fn() -> ValueKind,
+    description: &'static str,
+) -> Desc {
     Desc {
         rel,
         kind,
@@ -239,6 +250,13 @@ pub(crate) const SHARED: &[Desc] = &[
         "gameplay.debounce_release_ms",
         || ValueKind::Integer { min: 0, max: 100 },
         "Release debounce in ms; presses are never delayed.",
+    ),
+    d(
+        "gameplay.noteskin",
+        || ValueKind::Choice {
+            values: vec!["cel".into(), "classic".into()],
+        },
+        "Note skin: \"cel\" (flat cel-shaded arrows, the default) or \"classic\" (the original gradient arrows). Arrows are coloured by rhythm quantization in both.",
     ),
     d(
         "launcher.default_mode",
@@ -386,6 +404,16 @@ pub(crate) fn find(table: &'static [Desc], rel: &str) -> Option<&'static Desc> {
     table.iter().find(|d| d.rel == rel)
 }
 
+/// Shared settings, theme colours included.
+pub(crate) fn shared() -> impl Iterator<Item = &'static Desc> {
+    SHARED.iter().chain(crate::theme::THEME_DESCS)
+}
+
+/// A shared setting (theme colours included) by path relative to `settings.`.
+pub(crate) fn find_shared(rel: &str) -> Option<&'static Desc> {
+    shared().find(|d| d.rel == rel)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,5 +444,13 @@ mod tests {
         assert!(l.check(&json!([])).is_ok());
         assert!(l.check(&json!(["5P"])).is_err());
         assert!(l.check(&json!(["solo", "solo"])).is_err());
+        let c = (find_shared("theme.colors.accent").unwrap().kind)();
+        assert_eq!(c, ValueKind::Color);
+        assert!(c.check(&json!("#EC008C")).is_ok());
+        assert!(c.check(&json!("fff")).is_ok());
+        assert!(c.check(&json!("#GG0000")).is_err());
+        assert!(c.check(&json!(12)).is_err());
+        assert!(find_shared("theme.players.p4").is_some());
+        assert!(find_shared("gameplay.noteskin").is_some());
     }
 }

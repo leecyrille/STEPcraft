@@ -435,7 +435,7 @@ impl ConfigStore {
                 (Some(rest[1].to_string()), rel, desc)
             } else {
                 let rel = rest.join(".");
-                if let Some(d) = catalog::find(catalog::SHARED, &rel) {
+                if let Some(d) = catalog::find_shared(&rel) {
                     (None, rel, d)
                 } else {
                     let d = catalog::find(catalog::MACHINE, &rel)
@@ -486,7 +486,7 @@ impl ConfigStore {
             description: d.description.to_string(),
             per_machine,
         };
-        for d in catalog::SHARED {
+        for d in catalog::shared() {
             out.push(info(
                 format!("settings.{}", d.rel),
                 d,
@@ -832,7 +832,7 @@ fn is_setting_leaf(rest: &[&str]) -> bool {
         }
         _ => rest.join("."),
     };
-    catalog::find(catalog::SHARED, &rel)
+    catalog::find_shared(&rel)
         .or_else(|| catalog::find(catalog::MACHINE, &rel))
         .is_some()
 }
@@ -878,6 +878,14 @@ fn normalize_setting(rel: &str, value: Value) -> Value {
                 Value::Array(items.into_iter().map(|v| key(&v).unwrap_or(v)).collect())
             }
             v => v,
+        },
+        // Colours are stored as "#RRGGBB" whatever form they came in.
+        r if r.starts_with("theme.") => match value
+            .as_str()
+            .and_then(|s| s.parse::<crate::theme::Rgb>().ok())
+        {
+            Some(c) => Value::from(c.to_string()),
+            None => value,
         },
         _ => value,
     }

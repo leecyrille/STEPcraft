@@ -36,6 +36,7 @@ pub mod profile;
 pub mod settings;
 pub mod speed;
 mod store;
+pub mod theme;
 
 use std::path::{Path, PathBuf};
 
@@ -46,11 +47,12 @@ pub use fsutil::{atomic_write, current_platform, default_config_dir, now_unix, r
 pub use launchers::{preset_order, Launcher, Launchers};
 pub use profile::{Profile, Score, ScoreEntry, ScoreKey, SongStats};
 pub use settings::{
-    InputSettings, LauncherSettings, MachineSettings, Quality, Resolution, Settings, SpinAxis,
-    SpinDevice,
+    InputSettings, LauncherSettings, MachineSettings, NoteSkin, Quality, Resolution, Settings,
+    SpinAxis, SpinDevice,
 };
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};
+pub use theme::{PlayerColors, Rgb, ThemeColors, ThemeSettings};
 
 /// Errors from the config API.
 #[derive(Debug, thiserror::Error)]

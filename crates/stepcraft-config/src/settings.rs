@@ -27,6 +27,8 @@ pub struct Settings {
     pub gameplay: GameplaySettings,
     pub launcher: LauncherSettings,
     pub input: InputSettings,
+    /// Theme and player colours.
+    pub theme: crate::theme::ThemeSettings,
     pub mcp: McpSettings,
     /// Per-machine values keyed by platform ("windows", "linux", "android", ...).
     pub machine: BTreeMap<String, MachineSettings>,
@@ -82,6 +84,19 @@ pub struct GameplaySettings {
     pub hold_start_exit_ms: u32,
     /// Release debounce in ms (presses are never delayed).
     pub debounce_release_ms: u32,
+    /// Note skin.
+    pub noteskin: NoteSkin,
+}
+
+/// Note skin: how arrows, receptors, holds and mines look.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteSkin {
+    /// Flat cel-shaded arrows with a thick dark outline (default).
+    #[default]
+    Cel,
+    /// The original gradient arrows.
+    Classic,
 }
 
 impl Default for GameplaySettings {
@@ -93,6 +108,7 @@ impl Default for GameplaySettings {
             double_tap_ms: 300,
             hold_start_exit_ms: 3000,
             debounce_release_ms: 20,
+            noteskin: NoteSkin::Cel,
         }
     }
 }
