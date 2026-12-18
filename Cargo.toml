@@ -18,6 +18,7 @@ anyhow = "1"
 log = "0.4"
 env_logger = "0.11"
 schemars = "0.8"
+sdl3 = { version = "0.23", default-features = false }
 stepcraft-chart = { path = "crates/stepcraft-chart" }
 stepcraft-gameplay = { path = "crates/stepcraft-gameplay" }
 stepcraft-config = { path = "crates/stepcraft-config" }
