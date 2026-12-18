@@ -11,15 +11,20 @@ Part of the "craft" suite. MIT licensed.
 
 See [docs/SPEC.md](docs/SPEC.md) for the full spec.
 
-| Preset picker | Song wheel | Song wheel, 2 players |
+| Launcher (Locked) | Launcher (Unlocked) | New preset |
 |---|---|---|
-| ![menu](docs/screenshots/menu.png) | ![wheel](docs/screenshots/wheel.png) | ![wheel-2p](docs/screenshots/wheel-2p.png) |
+| ![launcher-locked](docs/screenshots/launcher-locked.png) | ![launcher-unlocked](docs/screenshots/launcher-unlocked.png) | ![new-preset](docs/screenshots/new-preset.png) |
 
-| Gameplay | Results |
-|---|---|
-| ![gameplay](docs/screenshots/gameplay.png) | ![results](docs/screenshots/results.png) |
+| Settings | Controls | Song wheel |
+|---|---|---|
+| ![settings](docs/screenshots/settings.png) | ![controls](docs/screenshots/controls.png) | ![wheel](docs/screenshots/wheel.png) |
 
-(Captured with `--autoplay` on the generated test songs: `stepcraft gen-test-song DIR`.)
+| Song wheel, 2 players | Gameplay | Results |
+|---|---|---|
+| ![wheel-2p](docs/screenshots/wheel-2p.png) | ![gameplay](docs/screenshots/gameplay.png) | ![results](docs/screenshots/results.png) |
+
+(Captured on the generated test songs, `stepcraft gen-test-song DIR`, with
+`--autoplay` and the hidden `--inject` / `--pointer` input scripts.)
 
 ## Build
 ```
@@ -36,29 +41,81 @@ Wayland dev headers on Linux). To link a system SDL3 instead:
 
 ## Run
 ```
-stepcraft                          # main-menu preset picker
+stepcraft                          # launcher, Locked (the default): presets + play mode only
+stepcraft --unlocked               # launcher with + New preset, edit / delete and Settings
 stepcraft --profile C450           # straight to the song wheel with the C450 preset
 stepcraft --profile 1X --songs D:\Songs --windowed
 stepcraft --mode 2p --profile C450 --profile 1X   # 2 players, one preset each
+stepcraft shortcuts                # "STEPcraft Locked" / "STEPcraft Unlocked" launchers
+stepcraft shortcuts --dir DIR      # ... written into DIR only (--no-desktop, --no-menu)
 stepcraft gen-test-song DIR        # a few test songs (banners in several shapes)
 stepcraft --autoplay --profile C450 --screenshot-after 10 --screenshot-path shot.png --quit-after 12
 stepcraft export backup.stepcraft [--songs]
 stepcraft import backup.stepcraft [--override-machine]
 stepcraft mcp                      # MCP server on stdio (config tools)
 ```
+`stepcraft shortcuts` makes two launchers with the STEPcraft icon that run the game
+with `--locked` or `--unlocked` (plus `--config-dir` if you gave one): `.lnk` files on
+the desktop and in the Start menu on Windows (via PowerShell), `.desktop` files in
+the applications menu and on the desktop elsewhere.
+
 Song folders come from `settings.machine.<platform>.library.song_roots` plus any
 `--songs`. The first scan is cached in `song-cache.json` in the config folder, so
-later boots open the wheel instantly. Config changes (from the MCP server or by
-hand) are picked up within a second. F11 toggles fullscreen.
+later boots open the wheel instantly. Config changes (from the MCP server, the
+Settings screen or by hand) are picked up within a second. F11 toggles fullscreen.
 
-Controls (defaults): arrows / WASD, Enter = Start, Esc = Back. Main menu: Up/Down
-picks a preset (easiest at the bottom), Left/Right changes the play mode; in
-multiplayer each player then picks their own preset. On the wheel:
-Up/Down scroll, double-tap Up/Down shifts the difficulty range, Up+Down together
-jumps to the next group, LB/RB change group, R3 picks a random song, Tab / L3 shows
-all songs (out-of-range ones dimmed). In multiplayer, Player 1 drives the wheel and
-each player's Left/Right changes their own difficulty. In a song: tap Start to
-pause, hold Start 3 s or press Back to leave, Back + Start quits.
+### Controls
+Defaults: arrows / WASD, Enter = Start, Esc = Back (pads and gamepads per the
+bindings). Back + Start quits from anywhere.
+
+- **Launcher:** Up/Down picks a preset (easiest at the bottom), Left/Right the play
+  mode, Start goes (in multiplayer each player then picks their own preset; Back
+  steps to the previous player). Unlocked only: hold Start on a preset to edit
+  it, hold Back then press Left, Up, Down within 10 s to delete it (1X can't be
+  deleted), "+ New preset" at the bottom, and the Settings button.
+- **Song wheel:** Up/Down scroll (hold to repeat), double-tap Up/Down shifts the
+  difficulty range, Up+Down together jumps to the next group, LB/RB change group,
+  R3 picks a random song, Tab / L3 shows all songs (out-of-range ones dimmed),
+  Start plays, Back returns to the launcher (it quits when started with
+  `--profile`). In multiplayer Player 1 drives the wheel and each player's
+  Left/Right changes their own difficulty.
+- **In a song:** tap Start to pause, hold Start 3 s or press Back to leave.
+- **Settings (Unlocked):** Up/Down picks a section, Right / Start opens it;
+  inside, Up/Down picks a row, Left/Right changes it, Start presses buttons,
+  removes a binding or starts "+ Add" (press the new button or key within 6 s).
+  Sections: audio (device, buffer, global and visual offset), video (fullscreen,
+  vsync, resolution, quality), song folders (type a path, remove, rescan),
+  controls (P1-P4, Game / Menu layer), mice & spinner, and the offset tester
+  (tap along to a metronome; the average error suggests a global offset, hold
+  Start or click Apply to save it).
+
+### Mouse, trackball and spinner
+Everything works with a mouse: click presets, mode tiles, buttons, settings rows
+and wheel rows (click selects, click the selected row or double-click to play);
+right click is Back. The scroll wheel moves the song wheel one song per notch,
+accelerating on fast flicks; horizontal scroll changes group. The cursor hides
+after 2 s without moving and during songs.
+
+A trackball or spinner can drive the wheel like an arcade spinner: in Settings >
+Mice & spinner mark it (it is matched by USB VID/PID), then set speed, axis and
+direction. Its motion then spins the song wheel and launcher with momentum and
+never moves the pointer; other mice behave normally. The same list lives in the
+config as `input.spin_devices` (also reachable from MCP):
+```toml
+[[input.spin_devices]]
+vid = "046D"
+pid = "C408"
+speed = 1.0      # rows per 100 counts
+axis = "y"       # or "x"
+invert = false
+```
+On Windows the mice are read with Raw Input; on Linux from `/dev/input/event*`
+(your user needs to be in the `input` group).
+
+Song art: banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and
+lossless), GIF (first frame) and BMP; `*banner*` / `*bn*` images are picked up when
+a simfile names none. In songs the background is darkened by a tone map driven by
+the preset's background brightness (new presets default to 50%).
 
 Audio: OGG Vorbis/Opus, MP3, MP1/MP2, FLAC, WAV, AIFF, CAF, M4A (AAC/ALAC) and
 WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is the default
@@ -68,3 +125,5 @@ WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is t
 - `crates/` Rust workspace (chart, gameplay, config, input, audio, render, mcp, game)
 - `brand/` logo generator and sources. Bauhaus 93 and Freestyle Script are Microsoft
   fonts and are never committed; the generator falls back to the bundled OFL fonts.
+  `brand/fonts/ArchivoBlack-Regular.ttf` (SIL OFL 1.1, license next to it) is the
+  heavy font for difficulty numbers.
