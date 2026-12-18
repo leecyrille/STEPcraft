@@ -150,7 +150,7 @@ pub fn rgb8(c: [u8; 3]) -> Color {
 /// The loaded fonts.
 #[derive(Debug, Clone, Copy)]
 pub struct Fonts {
-    /// Titan One: the wordmark, speed mods, judgments.
+    /// Titan One: speed mods, judgments.
     pub heading: FontId,
     /// Inter Regular (400): body copy and hints.
     pub body: FontId,
@@ -240,18 +240,6 @@ pub fn foot(frame: &mut Frame<'_>, pos: [f32; 2], h: f32, color: Color) {
         let size = [w * (x1 - x0), h * (y1 - y0)];
         frame.shape(Shape::Circle, c, size, 0.0, color, Blend::Alpha);
     }
-}
-
-/// "STEPcraft" wordmark: STEP in white, craft in pink, left-aligned at `pos`.
-pub fn wordmark(frame: &mut Frame<'_>, font: FontId, pos: [f32; 2], px: f32) {
-    let step_w = frame.measure_text(font, "STEP", px)[0];
-    frame.text(font, "STEP", pos, &style(px, pal().text, Align::Left));
-    frame.text(
-        font,
-        "craft",
-        [pos[0] + step_w + px * 0.08, pos[1]],
-        &style(px, pal().accent, Align::Left),
-    );
 }
 
 /// Shortens `s` with an ellipsis until it fits `max_w` pixels at `px`.

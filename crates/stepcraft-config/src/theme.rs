@@ -110,7 +110,7 @@ pub struct ThemeFonts {
     /// Running text, hints, artists (stock: Inter Regular / Medium / SemiBold).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
-    /// Display face: speed mods, judgment text, the wordmark (stock: Titan One).
+    /// Display face: speed mods and judgment text (stock: Titan One).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub numbers: Option<String>,
 }

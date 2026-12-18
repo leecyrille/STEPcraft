@@ -27,6 +27,7 @@ pub mod cli;
 pub mod images;
 pub mod library;
 pub mod lights;
+pub mod logo;
 pub mod notes;
 pub mod screens;
 pub mod shortcuts;

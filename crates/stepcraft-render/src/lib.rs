@@ -43,7 +43,7 @@ pub use notefield::{
     build_notefield, build_skinned, dance_rotation, layout_fields, Explosion, FieldLayout,
     HoldState, LaneView, NoteKind, NoteView, NotefieldView, DROPPED_COLOR, HOLD_COLOR, ROLL_COLOR,
 };
-pub use renderer::{BackendChoice, Frame, FrameStats, RenderConfig, Renderer};
+pub use renderer::{mip_count, mip_size, BackendChoice, Frame, FrameStats, RenderConfig, Renderer};
 pub use shapes::{
     rasterize, rasterize_skin, rounded_polygon, Image, NoteSkin, Shape, ShapeTable, SkinId,
     ARROW_POLYGON, BODY_TILE, BODY_WIDTH, NOTE_TEX,

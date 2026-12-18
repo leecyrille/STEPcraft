@@ -20,10 +20,9 @@ pub const UI_FONTS: [&str; 6] = [
     "Inter-ExtraBold.otf",
     "Inter-Black.otf",
 ];
-/// The launcher logo (arrows + wordmark), made by `brand/stepcraft_brand.py`.
-pub const LOGO_IMAGE: &str = "stepcraft-logo.png";
-/// The app icon (square PNG).
-pub const ICON_IMAGE: &str = "stepcraft-icon-1024.png";
+/// The STEPcraft logo (`brand/out/STEPcraft-logo.png`, the DesignCraft
+/// export): launcher header, window and shortcut icons (see [`crate::logo`]).
+pub const LOGO_IMAGE: &str = "STEPcraft-logo.png";
 
 /// Candidate directories that may hold shipped fonts, most specific first.
 pub fn font_dirs() -> Vec<PathBuf> {
@@ -51,7 +50,8 @@ pub fn font_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Candidate directories for generated brand images (`brand/out`).
+/// Candidate directories for brand images (`brand/out`; `<exe dir>/images`
+/// in a packaged build).
 pub fn image_dirs() -> Vec<PathBuf> {
     font_dirs()
         .into_iter()

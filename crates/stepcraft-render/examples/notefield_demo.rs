@@ -110,7 +110,8 @@ struct State {
     window: Arc<Window>,
     renderer: Renderer,
     font: Option<FontId>,
-    script: Option<FontId>,
+    /// The STEPcraft logo (brand/out/STEPcraft-logo.png).
+    logo: Option<TextureId>,
     start: Instant,
     mode: Mode,
     chart4: Vec<ChartNote>,
@@ -288,12 +289,13 @@ impl State {
                 }
             }
         }
-        if let Some(script) = self.script {
-            let s = TextStyle::new(72.0)
-                .color(Color::hex(0xFFD050))
-                .align(Align::Right)
-                .shadow(Color::BLACK, [3.0, 3.0]);
-            frame.text(script, "craft", [CANVAS[0] - 24.0, 4.0], &s);
+        if let Some(logo) = self.logo {
+            let (w, h) = (240.0, 240.0 * 992.0 / 1987.0);
+            frame.sprite(&Sprite::new(
+                logo,
+                [CANVAS[0] - 24.0 - w * 0.5, 16.0 + h * 0.5],
+                [w, h],
+            ));
         }
         if let Err(e) = frame.end() {
             eprintln!("frame error: {e}");
@@ -338,15 +340,18 @@ impl ApplicationHandler for App {
         let font = renderer
             .load_font(format!("{fonts}TitanOne-Regular.ttf"))
             .ok();
-        let script = renderer
-            .load_font(format!("{fonts}Yellowtail-Regular.ttf"))
+        let logo = renderer
+            .load_png(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../brand/out/STEPcraft-logo.png"
+            ))
             .ok();
         let now = Instant::now();
         let mut state = State {
             window,
             renderer,
             font,
-            script,
+            logo,
             start: now,
             mode: Mode::Solo,
             chart4: fake_chart(4),

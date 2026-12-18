@@ -46,6 +46,8 @@ const PAD_TOP: f32 = 72.0;
 const PAD_BOTTOM: f32 = 56.0;
 const LEFT_X: f32 = 80.0;
 const LEFT_W: f32 = 380.0;
+/// The logo's box: `LEFT_W` wide at the real logo's 1987 x 992 aspect.
+const LOGO_H: f32 = LEFT_W * 992.0 / 1987.0;
 const RAIL_X: f32 = LEFT_X + LEFT_W + 64.0;
 const LIST_X: f32 = RAIL_X + 28.0 + 20.0 + 18.0;
 const LIST_R: f32 = W - 64.0 - 4.0;
@@ -549,7 +551,7 @@ impl MenuScreen {
     }
 
     fn left_header_y(&self) -> f32 {
-        PAD_TOP + LEFT_W * 264.0 / 683.0 + 64.0
+        PAD_TOP + LOGO_H + 56.0
     }
 
     /// Edit / Delete buttons shown on a hovered row (Unlocked).
@@ -822,18 +824,19 @@ impl MenuScreen {
 
     fn draw_left(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         let f = &ctx.fonts;
-        let logo_h = LEFT_W * 264.0 / 683.0;
-        match ctx.logo {
-            Some(t) => {
-                let mut s = Sprite::new(
-                    t,
-                    [LEFT_X + LEFT_W * 0.5, PAD_TOP + logo_h * 0.5],
-                    [LEFT_W, logo_h],
-                );
-                s.color = Color::WHITE;
-                frame.sprite(&s);
-            }
-            None => theme::wordmark(frame, f.heading, [LEFT_X, PAD_TOP], 96.0),
+        // The logo, fitted into its box (the real one fills it exactly).
+        if let Some(logo) = ctx.logo {
+            let (w, h) = match logo.height_for(LEFT_W) {
+                h if h <= LOGO_H => (LEFT_W, h),
+                _ => (LOGO_H * LEFT_W / logo.height_for(LEFT_W), LOGO_H),
+            };
+            let mut s = Sprite::new(
+                logo.texture,
+                [LEFT_X + LEFT_W * 0.5, PAD_TOP + LOGO_H * 0.5],
+                [w, h],
+            );
+            s.color = Color::WHITE;
+            frame.sprite(&s);
         }
         let mut y = self.left_header_y();
         // Whose turn it is, in their colour.

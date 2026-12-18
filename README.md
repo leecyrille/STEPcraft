@@ -282,8 +282,13 @@ WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is t
 
 ## Layout
 - `crates/` Rust workspace (chart, gameplay, config, input, audio, render, mcp, lights, game)
-- `brand/` logo generator and sources. Bauhaus 93 and Freestyle Script are Microsoft
-  fonts and are never committed; the generator falls back to the bundled OFL fonts.
+- `brand/` the STEPcraft logo: `STEPcraft-logo.designcraft` (DesignCraft source) and
+  its export `out/STEPcraft-logo.png`, which the game loads at runtime (found like the
+  fonts: next to the executable in `images/` or `brand/out/`, else the repo) for the
+  launcher header, the window icon and the shortcut icons, drawn from Lanczos mip
+  levels so it stays crisp at any size. `stepcraft_brand.py` makes front-end
+  (CoinOps) launcher logos from it. Bauhaus 93 and Freestyle Script are Microsoft
+  fonts and are never committed.
   The UI font is Inter (`brand/fonts/Inter-*.otf`, Regular to Black, Latin / Greek /
   Cyrillic subsets, SIL OFL 1.1, `OFL-Inter.txt`); speeds and big numbers use Titan
   One (OFL), standing in for Bauhaus 93.

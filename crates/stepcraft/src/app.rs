@@ -227,8 +227,8 @@ pub struct Ctx {
     pub dt: f64,
     /// Presets changed on disk since the last frame (hot reload).
     pub launchers_changed: bool,
-    /// The launcher logo (brand/out/stepcraft-logo.png), if found.
-    pub logo: Option<stepcraft_render::TextureId>,
+    /// The STEPcraft logo (brand/out/STEPcraft-logo.png), if found.
+    pub logo: Option<crate::logo::Logo>,
     /// Unlocked launcher (`--unlocked`): new / edit / delete presets and
     /// Settings. Locked (the default) only picks presets.
     pub unlocked: bool,
@@ -505,22 +505,24 @@ pub(crate) fn load_fonts(
     Ok(fonts)
 }
 
-/// Launcher logo texture, if the brand image is installed.
-fn load_logo(r: &mut Renderer) -> Option<stepcraft_render::TextureId> {
-    let path = assets::find_image(assets::LOGO_IMAGE)?;
-    match crate::images::decode_file(
-        &path,
-        crate::images::Decode::Fit {
-            max_w: 1400,
-            max_h: 700,
-        },
+/// Sets the window icon to the logo on a transparent square.
+fn set_window_icon(window: &mut sdl3::video::Window, logo: &image::RgbaImage) {
+    let mut icon = crate::logo::square_icon(logo, 256);
+    let (w, h) = icon.dimensions();
+    match sdl3::surface::Surface::from_data(
+        &mut icon,
+        w,
+        h,
+        w * 4,
+        sdl3::pixels::PixelFormat::RGBA32,
     ) {
-        Ok(img) => Some(r.create_texture(&img)),
-        Err(e) => {
-            log::warn!("logo: {e:#}");
-            None
+        Ok(surface) => {
+            if !window.set_icon(&surface) {
+                log::warn!("window icon: {}", sdl3::get_error());
+            }
         }
-    }
+        Err(e) => log::warn!("window icon: {e}"),
+    };
 }
 
 /// How long the pointer stays visible without moving.
@@ -655,6 +657,10 @@ pub fn run(args: PlayArgs) -> Result<()> {
         .high_pixel_density()
         .build()
         .context("creating window")?;
+    let logo_image = crate::logo::find();
+    if let Some(l) = &logo_image {
+        set_window_icon(&mut window, l);
+    }
     if fullscreen {
         if let Err(e) = window.set_fullscreen(true) {
             log::warn!("fullscreen: {e}");
@@ -732,7 +738,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         "launcher: {}",
         if ctx.unlocked { "unlocked" } else { "locked" }
     );
-    ctx.logo = load_logo(&mut renderer);
+    ctx.logo = logo_image.map(|l| crate::logo::upload(&mut renderer, &l));
     let mut mice_source = stepcraft_input::open_mouse_source();
     let mut mouse = MouseTracker::new();
     let mouse_util = sdl.mouse();

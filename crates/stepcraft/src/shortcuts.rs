@@ -55,11 +55,10 @@ pub fn png_to_ico(png: &[u8], size: u32) -> Vec<u8> {
     out
 }
 
-/// The brand icon as a `size` x `size` PNG, if the icon image is installed.
+/// The STEPcraft logo on a transparent `size` x `size` square as a PNG, if
+/// the logo is installed.
 fn icon_png(size: u32) -> Option<Vec<u8>> {
-    let path = crate::assets::find_image(crate::assets::ICON_IMAGE)?;
-    let img = image::open(&path).ok()?;
-    let img = img.resize_exact(size, size, image::imageops::FilterType::Lanczos3);
+    let img = crate::logo::square_icon(&crate::logo::find()?, size);
     let mut bytes = Vec::new();
     img.write_to(
         &mut std::io::Cursor::new(&mut bytes),
@@ -70,7 +69,7 @@ fn icon_png(size: u32) -> Option<Vec<u8>> {
 }
 
 /// Writes the icon into `cfg_dir` (`stepcraft.ico` on Windows, else
-/// `stepcraft.png`). `None` if the brand icon isn't installed.
+/// `stepcraft.png`). `None` if the logo isn't installed.
 fn write_icon(cfg_dir: &Path, windows: bool) -> Option<PathBuf> {
     let png = icon_png(256)?;
     let (name, bytes) = if windows {

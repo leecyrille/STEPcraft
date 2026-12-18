@@ -109,3 +109,40 @@ fn headless_textures_and_background_dim() {
     r.free_texture(tex);
     assert_eq!(r.texture_size(tex), None);
 }
+
+#[test]
+fn mipmapped_texture_minifies_smoothly() {
+    let Some(mut r) = renderer() else { return };
+    // Level 0: a 1 px black / white checker; smaller levels: its average.
+    let size = [64u32, 64];
+    let levels: Vec<Image> = (0..mip_count(size))
+        .map(|l| {
+            let [w, h] = mip_size(size, l);
+            let mut img = Image::new(w, h);
+            for (i, p) in img.data.chunks_mut(4).enumerate() {
+                let (x, y) = (i as u32 % w, i as u32 / w);
+                let v = if l == 0 {
+                    if (x + y) % 2 == 0 {
+                        255
+                    } else {
+                        0
+                    }
+                } else {
+                    128
+                };
+                p.copy_from_slice(&[v, v, v, 255]);
+            }
+            img
+        })
+        .collect();
+    assert_eq!(levels.len(), 7);
+    let tex = r.create_texture_mipmapped(&levels);
+    assert_eq!(r.texture_size(tex), Some([64, 64]));
+    r.request_screenshot();
+    let mut frame = r.begin_frame();
+    frame.sprite(&Sprite::new(tex, [100.0, 100.0], [8.0, 8.0]));
+    frame.end().unwrap();
+    let shot = r.take_screenshot().unwrap();
+    let p = shot.pixel(100, 100);
+    assert!((p[0] as i32 - 128).abs() <= 8, "minified checker: {p:?}");
+}

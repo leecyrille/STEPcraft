@@ -121,6 +121,17 @@ struct Offscreen {
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const ATLAS_PADDING: u32 = 2;
 
+/// Size of mip level `level` of a texture `size` big (each level halves,
+/// rounding down, never below 1).
+pub fn mip_size(size: [u32; 2], level: u32) -> [u32; 2] {
+    [(size[0] >> level).max(1), (size[1] >> level).max(1)]
+}
+
+/// Number of mip levels down to 1x1 for a texture `size` big.
+pub fn mip_count(size: [u32; 2]) -> u32 {
+    32 - size[0].max(size[1]).max(1).leading_zeros()
+}
+
 /// The renderer. Window-agnostic: give it anything with raw window/display handles
 /// (SDL3, winit, ...), or create it headless for tests and screenshots.
 pub struct Renderer {
@@ -138,6 +149,8 @@ pub struct Renderer {
     globals_bg: wgpu::BindGroup,
     tex_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// Trilinear sampler for textures with mip levels.
+    sampler_mip: wgpu::Sampler,
     textures: Vec<Option<GpuTexture>>,
     instance_buf: wgpu::Buffer,
     instance_cap: usize,
@@ -302,6 +315,15 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let sampler_mip = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("trilinear"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let instance_cap = 4096;
         let instance_buf = create_instance_buffer(&device, instance_cap);
 
@@ -320,6 +342,7 @@ impl Renderer {
             globals_bg,
             tex_layout,
             sampler,
+            sampler_mip,
             textures: Vec::new(),
             instance_buf,
             instance_cap,
@@ -439,6 +462,29 @@ impl Renderer {
 
     /// Upload a premultiplied RGBA8 image as a texture.
     pub fn create_texture(&mut self, image: &Image) -> TextureId {
+        self.create_texture_levels(std::slice::from_ref(image))
+    }
+
+    /// Upload a texture with its mip levels (premultiplied RGBA8, level 0
+    /// first, each half the size of the one before: see [`mip_size`]),
+    /// sampled trilinearly, so art drawn far below its size (a logo) stays
+    /// smooth. Levels that don't have the expected size are dropped.
+    pub fn create_texture_mipmapped(&mut self, levels: &[Image]) -> TextureId {
+        let Some(base) = levels.first() else {
+            return self.create_texture(&Image::new(1, 1));
+        };
+        let n = levels
+            .iter()
+            .enumerate()
+            .take_while(|(i, l)| {
+                [l.width, l.height] == mip_size([base.width, base.height], *i as u32)
+            })
+            .count();
+        self.create_texture_levels(&levels[..n])
+    }
+
+    fn create_texture_levels(&mut self, levels: &[Image]) -> TextureId {
+        let image = &levels[0];
         let size = wgpu::Extent3d {
             width: image.width.max(1),
             height: image.height.max(1),
@@ -447,7 +493,7 @@ impl Renderer {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sprite texture"),
             size,
-            mip_level_count: 1,
+            mip_level_count: levels.len() as u32,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
@@ -455,11 +501,14 @@ impl Renderer {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        if !image.data.is_empty() {
+        for (level, image) in levels.iter().enumerate() {
+            if image.data.is_empty() {
+                continue;
+            }
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
-                    mip_level: 0,
+                    mip_level: level as u32,
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
                 },
@@ -469,9 +518,18 @@ impl Renderer {
                     bytes_per_row: Some(image.width * 4),
                     rows_per_image: Some(image.height),
                 },
-                size,
+                wgpu::Extent3d {
+                    width: image.width.max(1),
+                    height: image.height.max(1),
+                    depth_or_array_layers: 1,
+                },
             );
         }
+        let sampler = if levels.len() > 1 {
+            &self.sampler_mip
+        } else {
+            &self.sampler
+        };
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sprite texture"),
@@ -483,7 +541,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::Sampler(sampler),
                 },
             ],
         });

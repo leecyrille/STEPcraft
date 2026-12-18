@@ -328,7 +328,7 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "theme.fonts.numbers",
         font_k,
-        "Display font for speed mods, the judgment text and the wordmark: a file name in <config>/Fonts (null = Titan One).",
+        "Display font for speed mods and the judgment text: a file name in <config>/Fonts (null = Titan One).",
     ),
     d(
         "launcher.default_mode",
