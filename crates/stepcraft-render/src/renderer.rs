@@ -143,6 +143,7 @@ pub struct Renderer {
     instance_cap: usize,
     draw: DrawList,
     shapes: ShapeTable,
+    cyber: Option<crate::cyber::CyberTable>,
     packer: ShelfPacker,
     text: TextSystem,
     offscreen: Option<Offscreen>,
@@ -323,6 +324,7 @@ impl Renderer {
             instance_cap,
             draw: DrawList::default(),
             shapes: ShapeTable::placeholder(),
+            cyber: None,
             packer: ShelfPacker::new(atlas_size, atlas_size, ATLAS_PADDING),
             text: TextSystem::new(),
             offscreen: None,
@@ -496,6 +498,24 @@ impl Renderer {
             self.textures.push(Some(tex));
             TextureId(self.textures.len() as u32 - 1)
         }
+    }
+
+    /// Upload the baked Cyber note skin (see [`crate::cyber`]); replaces a
+    /// previously installed copy.
+    pub fn install_cyber(&mut self, images: crate::cyber::CyberImages) {
+        if let Some(old) = self.cyber.take() {
+            self.free_texture(old.taps_texture);
+            self.free_texture(old.parts_texture);
+        }
+        let mut table = images.table;
+        table.taps_texture = self.create_texture(&images.taps);
+        table.parts_texture = self.create_texture(&images.parts);
+        self.cyber = Some(table);
+    }
+
+    /// Whether the Cyber skin's textures are installed.
+    pub fn has_cyber(&self) -> bool {
+        self.cyber.is_some()
     }
 
     /// Load a PNG file as a texture (song backgrounds, banners).
@@ -1190,9 +1210,15 @@ impl Frame<'_> {
         });
     }
 
-    /// Draw a notefield (receptors, holds, notes, flashes) — one draw call.
+    /// Draw a notefield (receptors, holds, notes, flashes): one draw call for
+    /// the procedural skins, a few for Cyber (two textures).
     pub fn notefield(&mut self, view: &NotefieldView<'_>) {
-        build_notefield(view, &self.r.shapes, &mut self.r.draw);
+        build_notefield(
+            view,
+            &self.r.shapes,
+            self.r.cyber.as_ref(),
+            &mut self.r.draw,
+        );
     }
 
     /// Size `[w, h]` of text in canvas pixels.

@@ -67,6 +67,41 @@ pub fn image_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
+/// Candidate `assets` directories (note skins), most specific first:
+/// `<exe dir>/assets`, then `assets` walking up from the executable (so
+/// `target/release/stepcraft` finds the repo's), then the repo this binary
+/// was built from. Same idea as [`font_dirs`].
+pub fn asset_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+    {
+        dirs.push(exe_dir.join("assets"));
+        let mut up = exe_dir.parent();
+        for _ in 0..4 {
+            let Some(d) = up else { break };
+            dirs.push(d.join("assets"));
+            up = d.parent();
+        }
+    }
+    dirs.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("assets"),
+    );
+    dirs
+}
+
+/// The folder of a bundled note skin (`assets/noteskins/<name>`), if found.
+pub fn find_noteskin(name: &str) -> Option<PathBuf> {
+    asset_dirs()
+        .into_iter()
+        .map(|d| d.join("noteskins").join(name))
+        .find(|p| p.join("metrics.ini").is_file())
+}
+
 /// First existing `name` in [`image_dirs`].
 pub fn find_image(name: &str) -> Option<PathBuf> {
     image_dirs()
@@ -121,5 +156,7 @@ mod tests {
             assert!(find_font(f).is_some(), "{f}");
         }
         assert!(find_image(LOGO_IMAGE).is_some());
+        let cyber = find_noteskin("cyber").expect("assets/noteskins/cyber");
+        assert!(cyber.join("CREDITS.md").is_file());
     }
 }

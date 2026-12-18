@@ -59,16 +59,20 @@ pub enum Shape {
 /// hold/roll bodies and caps, mines) are drawn in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NoteSkin {
-    /// Flat cel-shaded arrows with a thick dark outline (the default).
+    /// "Cyber" by LightningXCE: textures loaded from `assets/noteskins/cyber`
+    /// (see [`crate::cyber`]). Its shapes in the atlas are the flat ones,
+    /// used as a fallback when the textures are not installed.
     #[default]
-    Cel,
+    Cyber,
+    /// STEPcraft's own flat arrows with a thick dark outline (was "cel").
+    Flat,
     /// The original gradient arrows.
     Classic,
 }
 
 impl NoteSkin {
-    /// Both skins.
-    pub const ALL: [NoteSkin; 2] = [NoteSkin::Cel, NoteSkin::Classic];
+    /// Every skin.
+    pub const ALL: [NoteSkin; 3] = [NoteSkin::Cyber, NoteSkin::Flat, NoteSkin::Classic];
 }
 
 impl Shape {
@@ -110,7 +114,7 @@ impl Shape {
     }
 }
 
-/// Base shapes; the cel versions of the skinned ones follow.
+/// Base shapes; the flat versions of the skinned ones follow.
 const BASE_COUNT: usize = 19;
 /// Skinned shapes (slots 0..16).
 const SKINNED_COUNT: usize = 16;
@@ -118,7 +122,7 @@ const SHAPE_COUNT: usize = BASE_COUNT + SKINNED_COUNT;
 
 fn skin_slot(skin: NoteSkin, s: Shape) -> usize {
     match skin {
-        NoteSkin::Cel if s.skinned() => BASE_COUNT + s.slot(),
+        NoteSkin::Flat | NoteSkin::Cyber if s.skinned() => BASE_COUNT + s.slot(),
         _ => s.slot(),
     }
 }
@@ -692,16 +696,16 @@ pub fn rasterize_skin(skin: NoteSkin, shape: Shape) -> Pixmap {
     if skin == NoteSkin::Classic || !shape.skinned() {
         return rasterize(shape);
     }
-    use crate::cel;
+    use crate::flat;
     match shape {
-        Shape::Arrow(q) => cel::arrow(q),
-        Shape::Receptor => cel::receptor(),
-        Shape::ReceptorGlow => cel::receptor_glow(),
-        Shape::HoldBody => cel::hold_body(),
-        Shape::HoldCap => cel::cap(false),
-        Shape::RollBody => cel::roll_body(),
-        Shape::RollCap => cel::cap(true),
-        Shape::Mine => cel::mine(),
+        Shape::Arrow(q) => flat::arrow(q),
+        Shape::Receptor => flat::receptor(),
+        Shape::ReceptorGlow => flat::receptor_glow(),
+        Shape::HoldBody => flat::hold_body(),
+        Shape::HoldCap => flat::cap(false),
+        Shape::RollBody => flat::roll_body(),
+        Shape::RollCap => flat::cap(true),
+        Shape::Mine => flat::mine(),
         other => rasterize(other),
     }
 }
@@ -736,7 +740,7 @@ pub fn build_shapes(atlas: &mut Image, packer: &mut ShelfPacker) -> ShapeTable {
     let all = Shape::all().map(|s| (NoteSkin::Classic, s)).chain(
         Shape::all()
             .filter(|s| s.skinned())
-            .map(|s| (NoteSkin::Cel, s)),
+            .map(|s| (NoteSkin::Flat, s)),
     );
     for (skin, shape) in all {
         let pm = rasterize_skin(skin, shape);
@@ -811,7 +815,7 @@ mod tests {
         assert!(packer.fill_ratio() < 0.9);
         // Each skin has its own arrows; unskinned shapes are shared.
         assert_ne!(
-            table.skin_uv(NoteSkin::Cel, Shape::Arrow(Quant::Q4)),
+            table.skin_uv(NoteSkin::Flat, Shape::Arrow(Quant::Q4)),
             table.uv(Shape::Arrow(Quant::Q4))
         );
         assert_eq!(
@@ -819,10 +823,10 @@ mod tests {
             table.uv(Shape::Mine)
         );
         assert_eq!(
-            table.skin_uv(NoteSkin::Cel, Shape::White),
+            table.skin_uv(NoteSkin::Flat, Shape::White),
             table.uv(Shape::White)
         );
-        assert_eq!(table.skin_rect(NoteSkin::Cel, Shape::Mine).w, NOTE_TEX);
+        assert_eq!(table.skin_rect(NoteSkin::Flat, Shape::Mine).w, NOTE_TEX);
     }
 
     #[test]

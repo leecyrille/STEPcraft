@@ -4,6 +4,7 @@
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use crate::color::{Color, Quant};
+use crate::cyber::{self, CyberTable};
 use crate::math::UvRect;
 use crate::shapes::{NoteSkin, Shape, ShapeTable, BODY_TILE, BODY_WIDTH, NOTE_TEX};
 use crate::sprite::{Blend, DrawList, Instance, TextureId};
@@ -81,6 +82,22 @@ pub struct LaneView {
     pub flash: f32,
     /// Judgment flash colour.
     pub flash_color: Color,
+    /// Note-skin explosion for the last tap judged in this column (textured
+    /// skins; the procedural ones use `flash`).
+    pub explosion: Option<Explosion>,
+    /// A hold or roll in this column is being held (hold explosion).
+    pub holding: bool,
+}
+
+/// A tap explosion: which judgment, how long ago.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Explosion {
+    /// 0 = Marvelous (W1) .. 4 = Boo (W5).
+    pub tier: u8,
+    /// Seconds since the hit.
+    pub age: f32,
+    /// Bright explosions (high combo).
+    pub bright: bool,
 }
 
 impl LaneView {
@@ -92,6 +109,8 @@ impl LaneView {
             glow: 0.0,
             flash: 0.0,
             flash_color: Color::WHITE,
+            explosion: None,
+            holding: false,
         }
     }
 }
@@ -109,6 +128,8 @@ pub struct NotefieldView<'a> {
     pub notes: &'a [NoteView],
     /// Receptor beat pulse 0..1 (brightens receptors on the beat).
     pub beat_pulse: f32,
+    /// Song beat (animates textured skins).
+    pub beat: f32,
     /// Overall opacity 0..1.
     pub alpha: f32,
     /// Note skin.
@@ -185,7 +206,18 @@ pub fn layout_fields(
 ///
 /// Order: receptors, receptor glow, hold/roll bodies, heads/taps/mines (later
 /// notes first so earlier ones end up on top), judgment flashes.
-pub fn build_notefield(view: &NotefieldView<'_>, shapes: &ShapeTable, out: &mut DrawList) {
+///
+/// The Cyber skin uses `cyber` when it is loaded (else the flat shapes).
+pub fn build_notefield(
+    view: &NotefieldView<'_>,
+    shapes: &ShapeTable,
+    cyber: Option<&CyberTable>,
+    out: &mut DrawList,
+) {
+    if let (NoteSkin::Cyber, Some(t)) = (view.skin, cyber) {
+        build_cyber(view, t, out);
+        return;
+    }
     let tex = TextureId::ATLAS;
     let size = view.note_size;
     let fa = view.alpha.clamp(0.0, 1.0);
@@ -372,6 +404,183 @@ pub fn build_notefield(view: &NotefieldView<'_>, shapes: &ShapeTable, out: &mut 
     }
 }
 
+/// The Cyber skin's notefield (see [`crate::cyber`] for the mapping).
+pub fn build_cyber(view: &NotefieldView<'_>, t: &CyberTable, out: &mut DrawList) {
+    let parts = t.parts_texture;
+    let size = view.note_size;
+    let fa = view.alpha.clamp(0.0, 1.0);
+    let sq = [size, size];
+    let beat = view.beat;
+    // The art points down; lanes rotate clockwise from up.
+    let rot = |lane: &LaneView| lane.rotation + PI;
+
+    // Receptors: the beat frame with its brightness ramp, lightly tinted with
+    // the player colour; an additive copy at 20 % while pressed.
+    let (ruv, bright) = t.receptor_at(beat);
+    let rc = Color::WHITE
+        .lerp(view.accent, 0.25)
+        .scale_rgb(bright)
+        .with_alpha(fa);
+    for lane in view.lanes {
+        let c = [lane.x, view.receptor_y];
+        out.push(
+            parts,
+            Instance::new(c, sq, rot(lane), ruv, rc, Blend::Alpha),
+        );
+    }
+    for lane in view.lanes {
+        if lane.glow > 0.0 {
+            let c = [lane.x, view.receptor_y];
+            let col = Color::WHITE.with_alpha(0.2 * lane.glow.clamp(0.0, 1.0) * fa);
+            out.push(
+                parts,
+                Instance::new(c, sq, rot(lane), ruv, col, Blend::Additive),
+            );
+        }
+    }
+
+    // Hold and roll bodies, then their bottom caps.
+    let roll_frame = CyberTable::roll_frame(beat);
+    for note in view.notes.iter().rev() {
+        let Some(lane) = view.lanes.get(note.column as usize) else {
+            continue;
+        };
+        if !matches!(note.kind, NoteKind::Hold | NoteKind::Roll) || note.hold_length == 0.0 {
+            continue;
+        }
+        let roll = note.kind == NoteKind::Roll;
+        let active = note.hold_state == HoldState::Held;
+        let tint = if note.hold_state == HoldState::Dropped {
+            cyber::LET_GO
+        } else {
+            Color::WHITE
+        }
+        .with_alpha(note.alpha * fa);
+        let (body, cap) = match (roll, active) {
+            (false, a) => (t.hold_body[usize::from(a)], t.hold_cap[usize::from(a)]),
+            (true, false) => (t.roll_body, t.roll_cap),
+            (true, true) => (
+                t.roll_body_active[roll_frame],
+                t.roll_cap_active[roll_frame],
+            ),
+        };
+        let tile_h = size * t.body_tile[usize::from(roll)];
+        let dir = note.hold_length.signum();
+        let len = note.hold_length.abs();
+        let cap_h = size * 0.5;
+        let body_len = (len - cap_h).max(0.0);
+        let mut done = 0.0;
+        while done < body_len {
+            let seg = (body_len - done).min(tile_h);
+            let k = seg / tile_h;
+            let cy = note.y + dir * (done + seg * 0.5);
+            let uv = if dir > 0.0 {
+                body.sub_v(0.0, k)
+            } else {
+                let f = body.sub_v(0.0, k);
+                UvRect {
+                    v0: f.v1,
+                    v1: f.v0,
+                    ..f
+                }
+            };
+            out.push(
+                parts,
+                Instance::new([lane.x, cy], [size, seg], 0.0, uv, tint, Blend::Alpha),
+            );
+            done += seg;
+        }
+        let cy = note.y + dir * (body_len + cap_h * 0.5);
+        let cap = if dir > 0.0 {
+            cap
+        } else {
+            UvRect {
+                v0: cap.v1,
+                v1: cap.v0,
+                ..cap
+            }
+        };
+        out.push(
+            parts,
+            Instance::new([lane.x, cy], [size, cap_h], 0.0, cap, tint, Blend::Alpha),
+        );
+    }
+
+    // Heads, taps and mines: later notes first so earlier ones are on top.
+    let (mine_uv, mine_rot) = t.mine_uv(beat);
+    for note in view.notes.iter().rev() {
+        let Some(lane) = view.lanes.get(note.column as usize) else {
+            continue;
+        };
+        let a = note.alpha * fa;
+        let c = [lane.x, note.y];
+        match note.kind {
+            NoteKind::Mine => out.push(
+                parts,
+                Instance::new(
+                    c,
+                    sq,
+                    mine_rot,
+                    mine_uv,
+                    Color::WHITE.with_alpha(a),
+                    Blend::Alpha,
+                ),
+            ),
+            _ => {
+                let tint = if note.hold_state == HoldState::Dropped {
+                    Color::rgb(0.6, 0.6, 0.6)
+                } else {
+                    Color::WHITE
+                };
+                out.push(
+                    t.taps_texture,
+                    Instance::new(
+                        c,
+                        sq,
+                        rot(lane),
+                        t.tap_uv(note.quant, beat),
+                        tint.with_alpha(a),
+                        Blend::Alpha,
+                    ),
+                );
+            }
+        }
+    }
+
+    // Explosions over the receptors.
+    let ex = size * cyber::EXPLOSION_SCALE;
+    for lane in view.lanes {
+        let c = [lane.x, view.receptor_y];
+        if lane.holding {
+            // Held: steady, with a quick glow shimmer (glowshift).
+            let shimmer = 0.85 + 0.15 * (beat * 40.0).sin().abs();
+            let col = Color::WHITE.with_alpha(shimmer * fa);
+            out.push(
+                parts,
+                Instance::new(c, [ex, ex], rot(lane), t.hold_explosion, col, Blend::Alpha),
+            );
+        }
+        if let Some(e) = lane.explosion {
+            if (0.0..cyber::EXPLOSION_SECONDS).contains(&e.age) {
+                // zoom 1.1 -> 1.0 accelerating; alpha 1 -> 0.
+                let k = e.age / cyber::EXPLOSION_SECONDS;
+                let ease = k * k;
+                let z = 1.1 - 0.1 * ease;
+                let uv = if e.bright && e.tier == 0 {
+                    t.explosion_bright
+                } else {
+                    t.explosion_dim[usize::from(e.tier.min(4))]
+                };
+                let col = Color::WHITE.with_alpha((1.0 - ease) * fa);
+                out.push(
+                    parts,
+                    Instance::new(c, [ex * z, ex * z], rot(lane), uv, col, Blend::Alpha),
+                );
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,12 +666,13 @@ mod tests {
             note_size: 110.0,
             notes: &notes,
             beat_pulse: 0.0,
+            beat: 0.0,
             alpha: 1.0,
-            skin: NoteSkin::Cel,
+            skin: NoteSkin::Flat,
             accent: Color::WHITE,
         };
         let mut dl = DrawList::default();
-        build_notefield(&view, &shapes, &mut dl);
+        build_notefield(&view, &shapes, None, &mut dl);
         // One draw call for the whole field.
         assert_eq!(dl.batches.len(), 1);
         let roll_tiles =
@@ -495,12 +705,13 @@ mod tests {
             note_size: 128.0,
             notes: &notes,
             beat_pulse: 1.0,
+            beat: 0.0,
             alpha: 1.0,
             skin: NoteSkin::Classic,
             accent: Color::hex(0xEC008C),
         };
         let mut dl = DrawList::default();
-        build_notefield(&view, &shapes, &mut dl);
+        build_notefield(&view, &shapes, None, &mut dl);
         assert_eq!(dl.instances.len(), 4);
     }
 }

@@ -1,4 +1,4 @@
-//! Renders every note skin headless into one PNG: arrows in all nine
+//! Renders every note skin headless into one PNG (Cyber from assets/noteskins/cyber): arrows in all nine
 //! quantizations, receptors tinted P1-P4, a hold, a roll and a mine.
 //!
 //! ```text
@@ -8,7 +8,7 @@
 use stepcraft_render::*;
 
 const W: f32 = 1920.0;
-const H: f32 = 1080.0;
+const H: f32 = 1560.0;
 
 fn main() {
     let out = std::env::args()
@@ -20,6 +20,10 @@ fn main() {
         ..RenderConfig::default()
     })
     .expect("headless renderer");
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let cyber = cyber::CyberImages::load(&cyber::skin_dir_in(&assets), cyber::TILE)
+        .expect("assets/noteskins/cyber");
+    r.install_cyber(cyber);
     let font = r
         .load_font(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -37,13 +41,14 @@ fn main() {
     r.request_screenshot();
     let mut frame = r.begin_frame();
     for (row, (skin, name)) in [
-        (NoteSkin::Cel, "cel (default)"),
+        (NoteSkin::Cyber, "cyber by LightningXCE (default)"),
+        (NoteSkin::Flat, "flat"),
         (NoteSkin::Classic, "classic"),
     ]
     .into_iter()
     .enumerate()
     {
-        let top = 24.0 + row as f32 * 530.0;
+        let top = 24.0 + row as f32 * 515.0;
         frame.text(
             font,
             name,
@@ -152,6 +157,7 @@ fn draw(
         note_size: size,
         notes,
         beat_pulse: 0.0,
+        beat: 0.0,
         alpha: 1.0,
         skin,
         accent,

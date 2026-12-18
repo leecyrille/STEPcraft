@@ -48,6 +48,7 @@ fn headless_notefield_and_text_screenshot() {
         note_size: 64.0,
         notes: &notes,
         beat_pulse: 0.0,
+        beat: 0.0,
         alpha: 1.0,
         skin: NoteSkin::Classic,
         accent: Color::WHITE,

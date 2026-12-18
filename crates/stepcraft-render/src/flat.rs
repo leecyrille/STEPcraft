@@ -1,4 +1,4 @@
-//! The "cel" note skin: STEPcraft's own flat, cel-shaded look, drawn from
+//! The "flat" note skin (formerly called "cel"): STEPcraft's own flat look, drawn from
 //! geometry here (no traced or bundled art). A bold swept-back arrow with a
 //! thick dark outline, a flat fill in the quantization colour and one lighter
 //! highlight band; receptors, hold/roll bodies and mines in the same style.
@@ -8,9 +8,9 @@ use tiny_skia::{FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Transform};
 use crate::color::{Color, Quant};
 use crate::shapes::{rounded_polygon, solid, stroke, BODY_TILE, NOTE_TEX};
 
-/// The cel arrow outline, pointing up, in a unit box (y down): a wide head
+/// The flat arrow outline, pointing up, in a unit box (y down): a wide head
 /// whose wings sweep back to a chunky stem.
-pub const CEL_ARROW_POLYGON: [[f32; 2]; 7] = [
+pub const FLAT_ARROW_POLYGON: [[f32; 2]; 7] = [
     [0.0, -0.98],
     [0.98, 0.10],
     [0.46, -0.02],
@@ -20,14 +20,14 @@ pub const CEL_ARROW_POLYGON: [[f32; 2]; 7] = [
     [-0.98, 0.10],
 ];
 
-/// Outline colour shared by every cel shape.
-pub const CEL_INK: Color = Color::hex(0x0C0C12);
+/// Outline colour shared by every flat-skin shape.
+pub const FLAT_INK: Color = Color::hex(0x0C0C12);
 
 const SCALE: f32 = NOTE_TEX as f32 * 0.43;
 const OFFSET: [f32; 2] = [NOTE_TEX as f32 * 0.5, NOTE_TEX as f32 * 0.5];
 
 fn arrow_path() -> Option<Path> {
-    rounded_polygon(&CEL_ARROW_POLYGON, 0.13, SCALE, OFFSET)
+    rounded_polygon(&FLAT_ARROW_POLYGON, 0.13, SCALE, OFFSET)
 }
 
 fn mask_of(path: &Path, w: u32, h: u32) -> Option<Mask> {
@@ -94,7 +94,7 @@ pub fn arrow(q: Quant) -> Pixmap {
     ) {
         fill(&mut pm, &band, &solid(light(base)), Some(&mask));
     }
-    outline(&mut pm, &path, s * 0.085, CEL_INK);
+    outline(&mut pm, &path, s * 0.085, FLAT_INK);
     pm
 }
 
@@ -112,7 +112,7 @@ pub fn receptor() -> Pixmap {
         &solid(Color::rgba(0.06, 0.06, 0.09, 0.55)),
         None,
     );
-    outline(&mut pm, &path, s * 0.13, CEL_INK);
+    outline(&mut pm, &path, s * 0.13, FLAT_INK);
     outline(&mut pm, &path, s * 0.06, Color::hex(0xE4E4EC));
     pm
 }
@@ -146,8 +146,8 @@ fn body(w: u32, h: u32) -> Pixmap {
     paint_rect(&mut pm, 0.0, wf, Color::rgb(0.80, 0.80, 0.80));
     paint_rect(&mut pm, wf * 0.2, wf * 0.16, Color::WHITE);
     let edge = (wf * 0.09).max(3.0);
-    paint_rect(&mut pm, 0.0, edge, CEL_INK);
-    paint_rect(&mut pm, wf - edge, edge, CEL_INK);
+    paint_rect(&mut pm, 0.0, edge, FLAT_INK);
+    paint_rect(&mut pm, wf - edge, edge, FLAT_INK);
     pm
 }
 
@@ -171,7 +171,7 @@ pub fn roll_body() -> Pixmap {
         pb.close();
     }
     if let Some(p) = pb.finish() {
-        fill(&mut pm, &p, &solid(CEL_INK.with_alpha(0.8)), None);
+        fill(&mut pm, &p, &solid(FLAT_INK.with_alpha(0.8)), None);
     }
     pm
 }
@@ -214,14 +214,14 @@ pub fn cap(striped: bool) -> Pixmap {
         pb.line_to(0.0, hf * 0.55);
         pb.close();
         if let Some(p) = pb.finish() {
-            fill(&mut pm, &p, &solid(CEL_INK.with_alpha(0.8)), Some(&mask));
+            fill(&mut pm, &p, &solid(FLAT_INK.with_alpha(0.8)), Some(&mask));
         }
     }
     // ...and an ink rim round the end, kept inside the shape (the sides
     // line up with the body's edges).
     pm.stroke_path(
         &shape,
-        &solid(CEL_INK),
+        &solid(FLAT_INK),
         &stroke(edge * 2.0),
         Transform::identity(),
         Some(&mask),
@@ -261,7 +261,7 @@ pub fn mine() -> Pixmap {
     }
     if let Some(p) = pb.finish() {
         fill(&mut pm, &p, &solid(Color::hex(0x8A8A96)), None);
-        outline(&mut pm, &p, s * 0.04, CEL_INK);
+        outline(&mut pm, &p, s * 0.04, FLAT_INK);
     }
     if let Some(core) = PathBuilder::from_circle(c, c, s * 0.29) {
         fill(&mut pm, &core, &solid(Color::hex(0xE0203A)), None);
@@ -276,11 +276,11 @@ pub fn mine() -> Pixmap {
                 fill(&mut pm, &cut, &solid(Color::hex(0xE0203A)), Some(&mask));
             }
         }
-        outline(&mut pm, &core, s * 0.075, CEL_INK);
+        outline(&mut pm, &core, s * 0.075, FLAT_INK);
     }
     if let Some(dot) = PathBuilder::from_circle(c, c, s * 0.07) {
         fill(&mut pm, &dot, &solid(Color::WHITE), None);
-        outline(&mut pm, &dot, s * 0.03, CEL_INK);
+        outline(&mut pm, &dot, s * 0.03, FLAT_INK);
     }
     pm
 }

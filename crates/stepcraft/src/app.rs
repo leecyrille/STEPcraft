@@ -42,7 +42,7 @@ pub struct Input {
 #[derive(Debug, Clone, Default)]
 pub struct WheelMemory {
     pub song_id: Option<String>,
-    /// The filter range (the lowest player's, after any double-tap shifts).
+    /// The filter range (the lowest player's, after any range shifts).
     pub range: Option<DifficultyRange>,
     /// Range filter off ("show all songs").
     pub show_all: bool,
@@ -602,6 +602,13 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let mut renderer =
         unsafe { Renderer::new_from_raw(&window, [pw, ph], rcfg) }.context("creating renderer")?;
     let fonts = load_fonts(&mut renderer)?;
+    // The Cyber note skin is baked from its files on a worker thread (about a
+    // second); the flat skin stands in until it is ready.
+    let mut cyber_bake = Some(std::thread::spawn(|| {
+        let dir = assets::find_noteskin("cyber")
+            .ok_or_else(|| "assets/noteskins/cyber not found".to_string())?;
+        stepcraft_render::cyber::CyberImages::load(&dir, stepcraft_render::cyber::TILE)
+    }));
     let audio = open_audio(&store);
     apply_audio_settings(&store, &audio);
 
@@ -1030,6 +1037,16 @@ pub fn run(args: PlayArgs) -> Result<()> {
             ctx.footer = footer_hint(ctx.store.bindings(), mode, input.devices());
         }
 
+        if cyber_bake.as_ref().is_some_and(|h| h.is_finished()) {
+            match cyber_bake.take().map(|h| h.join()) {
+                Some(Ok(Ok(imgs))) => {
+                    renderer.install_cyber(imgs);
+                    log::info!("cyber note skin loaded");
+                }
+                Some(Ok(Err(e))) => log::warn!("cyber note skin: {e}; using the flat skin"),
+                _ => log::warn!("cyber note skin: bake failed; using the flat skin"),
+            }
+        }
         // Theme colours follow the config (Settings screen, MCP, hand edits).
         if crate::theme::apply(&ctx.store.settings().theme) {
             log::info!("theme colours updated");

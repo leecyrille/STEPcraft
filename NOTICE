@@ -1,0 +1,20 @@
+STEPcraft
+Copyright (c) the STEPcraft authors. MIT licensed (see LICENSE).
+
+This product bundles third-party assets:
+
+1. Cyber note skin (assets/noteskins/cyber/)
+   By LightningXCE. From ITGmania (https://github.com/itgmania/itgmania),
+   commit 9737482f7c50dccd52ea36aecad7127fbbf942f4 (2024-08-30), when
+   ITGmania stated "All of our source code is under the MIT license" and
+   credited "LightningXCE (Cyber NoteSkin)". Details and the permission
+   notice: assets/noteskins/cyber/CREDITS.md
+
+2. Inter (brand/fonts/Inter-*.otf)
+   The Inter Project Authors. SIL Open Font License 1.1 (brand/fonts/OFL-Inter.txt).
+
+3. Titan One (brand/fonts/TitanOne-Regular.ttf)
+   Rodrigo Fuenzalida. SIL Open Font License 1.1 (brand/fonts/OFL-TitanOne.txt).
+
+4. Yellowtail (brand/fonts/Yellowtail-Regular.ttf)
+   Apache License 2.0 (brand/fonts/LICENSE-Yellowtail.txt).

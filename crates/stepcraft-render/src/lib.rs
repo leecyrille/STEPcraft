@@ -22,9 +22,10 @@
 //! ```
 
 mod atlas;
-mod cel;
 mod color;
+pub mod cyber;
 mod error;
+mod flat;
 mod math;
 mod notefield;
 mod renderer;
@@ -33,13 +34,13 @@ mod sprite;
 mod text;
 
 pub use atlas::{AtlasRect, PackerMark, ShelfPacker};
-pub use cel::CEL_ARROW_POLYGON;
 pub use color::{Color, Quant};
 pub use error::{RenderError, Result};
+pub use flat::FLAT_ARROW_POLYGON;
 pub use math::{ortho, transform_point, Letterbox, Rect, UvRect};
 pub use notefield::{
-    build_notefield, dance_rotation, layout_fields, FieldLayout, HoldState, LaneView, NoteKind,
-    NoteView, NotefieldView, DROPPED_COLOR, HOLD_COLOR, ROLL_COLOR,
+    build_cyber, build_notefield, dance_rotation, layout_fields, Explosion, FieldLayout, HoldState,
+    LaneView, NoteKind, NoteView, NotefieldView, DROPPED_COLOR, HOLD_COLOR, ROLL_COLOR,
 };
 pub use renderer::{BackendChoice, Frame, FrameStats, RenderConfig, Renderer};
 pub use shapes::{
