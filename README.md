@@ -1,15 +1,19 @@
 # STEPcraft
 
 A clean, arcade-friendly 4-panel dance game, built from scratch in Rust.
-Part of the "craft" suite. MIT licensed.
+Part of the "craft" suite. MIT licensed; bundled fonts and the Cyber note skin
+keep their own licences and credits (see [NOTICE](NOTICE)).
 
 - Boots straight to a song wheel from a launcher preset (C450, 1X, C150...).
 - Difficulty-range wheel (min / nominal / max) that finds songs at your level fast.
 - Stable input: dance pads locked by USB VID/PID, XInput by slot, keyboard always on.
+  XInput controllers never displace a DirectInput dance pad or the keyboard (and the
+  other way round); don't put dance pads in XInput mode.
 - Several song folders (local, Dropbox, Google Drive...); a song found twice is shown once.
 - Best scores per preset and machine records, shown on the wheel and the results.
 - Player colours (P1 pink, P2 blue, P3 green, P4 amber), every theme colour and the
-  note skin (flat "cel" by default, "classic" selectable) are plain config.
+  note skin ("cyber" by LightningXCE by default; "flat" and "classic" selectable) are
+  plain config.
 - Built-in MCP server so a local agent can change anything.
 - One-file `.stepcraft` export/import of settings (and songs) across machines.
 
@@ -19,17 +23,21 @@ See [docs/SPEC.md](docs/SPEC.md) for the full spec.
 |---|---|---|
 | ![launcher-locked](docs/screenshots/launcher-locked.png) | ![launcher-unlocked](docs/screenshots/launcher-unlocked.png) | ![new-preset](docs/screenshots/new-preset.png) |
 
-| Settings | Controls | Song wheel |
+| Settings | Controls (with the XInput note) | Settings: display |
 |---|---|---|
-| ![settings](docs/screenshots/settings.png) | ![controls](docs/screenshots/controls.png) | ![wheel](docs/screenshots/wheel.png) |
+| ![settings](docs/screenshots/settings.png) | ![controls](docs/screenshots/controls.png) | ![settings-display](docs/screenshots/settings-display.png) |
 
-| 2 players joining (P1 picked, P2's turn) | Song wheel, 2 players | Gameplay (cel skin) |
+| Song wheel | Song wheel, 2 players (P2 picked HARD with Down) | 2 players joining |
 |---|---|---|
-| ![launcher-2p-join](docs/screenshots/launcher-2p-join.png) | ![wheel-2p](docs/screenshots/wheel-2p.png) | ![gameplay](docs/screenshots/gameplay.png) |
+| ![wheel](docs/screenshots/wheel.png) | ![wheel-2p](docs/screenshots/wheel-2p.png) | ![launcher-2p-join](docs/screenshots/launcher-2p-join.png) |
 
-| Gameplay, 2 players | Note skins (cel and classic, every quantization) | Settings: theme & colours |
+| Gameplay, 1 player (Cyber) | Gameplay, 2 players | Gameplay, 3 players |
 |---|---|---|
-| ![gameplay-2p](docs/screenshots/gameplay-2p.png) | ![noteskin](docs/screenshots/noteskin.png) | ![settings-theme](docs/screenshots/settings-theme.png) |
+| ![gameplay-1p](docs/screenshots/gameplay-1p.png) | ![gameplay-2p](docs/screenshots/gameplay-2p.png) | ![gameplay-3p](docs/screenshots/gameplay-3p.png) |
+
+| Gameplay, 4 players | Note skins (cyber, flat, classic; every quantization) | Settings: theme & colours |
+|---|---|---|
+| ![gameplay-4p](docs/screenshots/gameplay-4p.png) | ![noteskin](docs/screenshots/noteskin.png) | ![settings-theme](docs/screenshots/settings-theme.png) |
 
 | Results | Results, 2 players |
 |---|---|
@@ -91,13 +99,19 @@ bindings). Back + Start quits from anywhere.
   right click undoes the last pick. Unlocked only: hold Start on a preset to edit
   it, hold Back then press Left, Up, Down within 10 s to delete it (1X can't be
   deleted), "+ New preset" at the bottom, and the Settings button.
-- **Song wheel:** Up/Down scroll (hold to repeat), double-tap Up/Down shifts the
-  difficulty range, Up+Down together jumps to the next group, LB/RB change group,
-  R3 picks a random song, Tab / L3 shows all songs (out-of-range ones dimmed),
-  Start plays, Back returns to the launcher (it quits when started with
-  `--profile`). In multiplayer Player 1 drives the wheel and each player's
-  Left/Right changes their own difficulty.
-- **In a song:** tap Start to pause, hold Start 3 s or press Back to leave.
+- **Song wheel** (pad, keyboard and XInput alike): Left/Right change song (hold to
+  repeat), Up/Down change your difficulty (Up easier, Down harder), Up+Down
+  together jumps to the next group, Left+Right together (or Tab / L3) shows all
+  songs (out-of-range ones dimmed), PageUp/PageDown or XInput RT/LT shift the
+  difficulty range by one, LB/RB change group, R3 picks a random song, Start
+  plays, Back returns to the launcher (it quits when started with `--profile`).
+  In multiplayer Player 1 drives the wheel and each player's Up/Down changes
+  their own difficulty.
+- **In a song:** tap Start to pause, hold Start 3 s or press Back to leave. The
+  top bar shows the time left; each player's accuracy % floats over their arrows
+  (Settings > Display can move it below the arrows or hide it). In 1 player the
+  right panel shows score, PACE (the % you are on course for), BEST (your best for
+  this preset) and EX (ITG-style score), judgment counts, combo, holds and life.
 - **Results:** Start goes to the next song (the wheel), Back to the launcher; after
   20 s it goes back to the wheel by itself. Each player's score is saved as the best
   for their preset (shown as BEST on the wheel); beating every preset's best is a
@@ -106,7 +120,7 @@ bindings). Back + Start quits from anywhere.
   inside, Up/Down picks a row, Left/Right changes it, Start presses buttons,
   removes a binding or starts "+ Add" (press the new button or key within 6 s).
   Sections: controls (P1-P4, Game / Menu layer), timing offset, display
-  (fullscreen, vsync, resolution, quality), audio (device, buffer, global and
+  (fullscreen, vsync, resolution, quality, song background, accuracy % position), audio (device, buffer, global and
   visual offset), songs (folders: add by typing a path, move up / down, remove,
   rescan), theme (note skin, player colours and every theme colour as hex), mouse
   & spinner. Timing offset opens the offset tester
@@ -141,7 +155,11 @@ All colours are config (hot-reloaded, also from MCP with `settings_set` or the
 `theme_get` / `theme_set` shortcuts):
 ```toml
 [gameplay]
-noteskin = "cel"          # or "classic"
+noteskin = "cyber"        # or "flat" ("cel" still loads as flat) or "classic"
+
+[video]
+song_background = "videos_or_visualizer"  # or "videos_or_images", "visualizer_only"
+accuracy_position = "above"               # or "below", "hidden"
 
 [theme.players]
 p1 = "#EC008C"            # pink
@@ -157,10 +175,19 @@ judgment_miss = "#EF4B3A"
 life_normal = "#4AD8FF"
 # ... `stepcraft mcp` -> settings_list prefix "settings.theme" lists all of them
 ```
-The "cel" skin is STEPcraft's own procedural, flat cel-shaded design (thick dark
-outline, flat quantization colour, one highlight band); no ITGmania / StepMania
-note-skin art is bundled. `cargo run -p stepcraft-render --example noteskin_sheet --
-out.png` renders both skins.
+The default "cyber" skin is LightningXCE's Cyber note skin from ITGmania, bundled
+unchanged in `assets/noteskins/cyber/` (credits and licence notes in its
+`CREDITS.md` and in [NOTICE](NOTICE)); STEPcraft renders its MilkShape models and
+animated textures itself, baking them into sprite atlases at startup. "flat"
+(formerly "cel") is STEPcraft's own procedural, flat design (thick dark outline,
+flat quantization colour, one highlight band) and "classic" its gradient variant.
+`cargo run -p stepcraft-render --example noteskin_sheet -- out.png` renders all
+three. The `assets/` folder is found next to the executable (or in the repo when
+run with cargo), like the fonts.
+
+Song background: video playback and projectM are not implemented yet. "Videos or
+visualizer" (default) and "Visualizer only" show the built-in visualizer; "Videos
+or images" shows the song's background image (the visualizer when it has none).
 
 Song art: banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and
 lossless), GIF (first frame) and BMP; `*banner*` / `*bn*` images are picked up when

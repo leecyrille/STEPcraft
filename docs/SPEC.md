@@ -42,7 +42,7 @@ Quality tiers: High (1080p, video bg, visualizer), Low (720p, static bg).
 | stepcraft-chart | .sm/.ssc parsing, timing data (BPMs, stops, delays, offset), notes, meters |
 | stepcraft-gameplay | judging, scoring, life bar, speed mods → note positions, song wheel range/groups logic |
 | stepcraft-config | TOML config model + single config API (get/set by path, schema), launchers/presets, bindings data, `.stepcraft` export/import |
-| stepcraft-input | device registry, binding resolution, debounce, menu/game actions, hold/double-tap detection; SDL3 + raw HID backends |
+| stepcraft-input | device registry, binding resolution, debounce, menu/game actions, hold detection; SDL3 + raw HID backends |
 | stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
 | stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
 | stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
@@ -52,7 +52,14 @@ Quality tiers: High (1080p, video bg, visualizer), Low (720p, static bg).
 Every device has a stable key; bindings attach to that key, never a joystick index.
 - DirectInput / raw HID (pads, encoders): VID + PID (+ serial or port path when two identical devices).
 - XInput: slot 0-3. First XInput pad is P1, etc. DirectInput devices are never counted.
-  An XInput controller that also appears as DirectInput is filtered from the DInput list.
+  An XInput controller that also appears as DirectInput is filtered from the DInput list
+  (a known dance pad, e.g. the L-TEK, is never filtered this way).
+- XInput controllers are matched by slot and ignore DirectInput dance pads and keyboard
+  mappings, and the other way round. Plugging in XInput controllers or arcade encoders
+  never displaces a dance pad mapped by DirectInput (VID/PID) or keyboard. Don't put
+  dance pads in XInput mode. This note is shown in Settings > Controls, in the
+  `DeviceKey` schema and on top of `bindings.toml`; `crates/stepcraft-input/tests/
+  xinput_isolation.rs` tests it. Devices of this kind are called "XInput" in the UI.
 - Keyboard: key code, fixed, saved per player.
 Rules: each action (Left, Down, Up, Right, Start, Back) holds an unlimited list of
 bindings, stored per mapping slot P1-P4. SOLO: any bound device drives P1. Other
@@ -61,7 +68,10 @@ Menu and game mappings are separate; an unmapped menu action falls back to the g
 mapping; by default both are the same.
 Defaults: gamepads D-pad plus X=Left, A=Down, B=Right, Y=Up, Start=Start (Menu),
 Back=Back (View). P1 keyboard: arrows and WASD, Enter=Start, Esc=Back.
-Gamepad wheel extras: LB/LT previous group, RB/RT next group, R3 = Random.
+XInput wheel extras: LB previous group, RB next group, LT / RT range down / up,
+R3 = Random, L3 = show all. Keyboard: Tab = show all, PageDown / PageUp = range
+down / up. (Menu actions RangeDown / RangeUp; tables saved before they existed move
+LT / RT off group change on load.)
 Debounce on release only (~20 ms) so presses add zero latency.
 L-TEK EX PRO 2 built-in profile: "L-TEK Dance Pad PRO", VID 03EB PID 8041, HID
 buttons Left=1 Right=2 Up=3 Down=4 Back=11 Start=12 (Start and Down chatter ~1 ms).
@@ -84,15 +94,22 @@ Difficulty range: each preset sets MIN, NOMINAL and MAX meters (MIN <= NOMINAL <
 NOMINAL need not be centred: e.g. min 5, nominal 9, max 11 means "I like 9s, will
 drop to 5 if that's all a song has, and never show me 12+".
 Songs with no chart in MIN..MAX are hidden. Chart pick: smallest |meter - NOMINAL|,
-tie → lower meter. Double-tap Up (two presses within ~300 ms) shifts all three up
-by 1, double-tap Down shifts them down (clamped at 1). Single taps still scroll.
+tie → lower meter. RangeUp (PageUp, XInput RT) shifts all three up by 1, RangeDown
+(PageDown, XInput LT) shifts them down (clamped at 1). (The old double-tap gesture
+is gone now that Up/Down change difficulty; `gameplay.double_tap_ms` is kept so old
+files load but is unused. Pads have no range gesture: use the preset editor, the
+keyboard, an XInput trigger or MCP.)
 Re-filters instantly and tries to stay on the same song.
 Display: big NOMINAL with small MIN and MAX either side, e.g. `5  9  11`.
 Launcher logo range text shows MIN-MAX (e.g. `5-11` plus the foot icon).
 Defaults: C450 = 7/9/11, 1X = 3/4/5, C150 = 1/2/3.
 Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
 (last N, default 30), then user collections. The N lists count only songs inside MIN..MAX.
-Up+Down on a pad jumps to the next group. Each group starts with a Random entry.
+Wheel controls are the same on pads, keyboard and XInput: Left/Right change song
+(holding repeats), Up/Down change that player's difficulty (Up = easier, Down =
+harder, stepping through the song's charts by meter), Up+Down together jumps to the
+next group, Left+Right together toggles "show all" (the first press's step is undone
+in both chords). Each group starts with a Random entry.
 Song cache built once and saved to disk so the wheel opens instantly.
 
 ## Gameplay
@@ -110,7 +127,32 @@ Life bar StepMania-style; Fail On stops at empty, Off keeps playing and marks fa
 
 Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
 The wheel shows a footer built from live bindings, e.g.
-`Quit: Esc  |  Pad/Gamepad: Back + Start` (Xbox names View + Menu).
+`Quit: Esc  |  Pad/XInput: Back + Start` (Xbox names View + Menu).
+
+### In-game HUD
+- One full-width progress bar flush with the top edge, the time left centred in it
+  (`0:52`), whatever the player count.
+- Each player's accuracy % (dance points so far over the whole chart, so it grows like
+  ITG) floats big and outlined over their field, in the player colour's glow;
+  `video.accuracy_position` = `above` (default) / `below` the arrows / `hidden`.
+- Judgment and combo: outlined text, no plate, mid-field.
+- Life bars are vertical: on the outside edge of each field in 2P, on the left of each
+  field in 3P / 4P (and 1P).
+- 2P-4P: a bottom bar per player: P tag in the player colour, small score, "preset ·
+  speed", the level block. 2P: song title and artist above the song's logo in the
+  centre column.
+- 1P: arrows on the left; a right panel with the preset header and level, the score,
+  PACE / BEST / EX chips, judgment counts with % and coloured bars, combo, max combo,
+  holds, a life graph, and song title / artist / BPM with the banner.
+  - PACE: the projected final % = dance points / dance points possible so far.
+  - BEST: the saved best % for this preset and chart (— when none).
+  - EX: ITG-style EX score: Marvelous 3.5, Perfect 2, Great 1, OK hold 1, hit mine
+    -1 (stored doubled as 7 / 4 / 2 / 2 / -2), over the whole chart's possible.
+  - Score: percent × 1,000,000 in steps of 10.
+- `video.song_background`: `videos_or_visualizer` (default), `videos_or_images`
+  (the visualizer only when the song has neither), `visualizer_only`. Video playback
+  and projectM are not implemented yet (TODOs in `screens/gameplay.rs`): the first and
+  last show the built-in visualizer, the middle one the background image.
 
 ## Song wheel look
 Clean, sharp, flat layout in the spirit of the logo (hard edges, few or no gradients),
@@ -120,8 +162,8 @@ The row's background colour is the average colour of the left part of the logo, 
 the title text uses a complementary colour picked for contrast (WCAG AA). Rows with
 no logo use a neutral theme colour. Behind the wheel a dark projectM visualizer reacts
 to the preview audio as you scroll (static image on Low tier).
-A "show all songs" toggle turns the range filter off and on (keyboard Tab, gamepad L3;
-on a pad, via the Back-held combo — to confirm). Songs outside the range are dimmed.
+A "show all songs" toggle turns the range filter off and on (keyboard Tab, XInput L3,
+Left+Right together on any device). Songs outside the range are dimmed.
 
 ## Sequential join
 In a multiplayer mode players pick presets one after another on the launcher list:
@@ -163,17 +205,30 @@ with a description, and hot-reloaded by a running game. Unlocked Settings has a
 with hex entry, plus reset to defaults.
 
 ## Note skin
-`settings.gameplay.noteskin`: `"cel"` (default) or `"classic"`. Both colour arrows
-by rhythm quantization (4th red, 8th blue, 12th purple, 16th yellow, 24th pink, 32nd
-orange, 48th cyan, 64th green, finer grey). Cel is STEPcraft's own flat, cel-shaded
-look drawn procedurally: a bold swept-back arrow with a thick dark outline, a flat
-fill and one lighter highlight band, with matching receptors, hold / roll bodies
-and caps, and mine. ITGmania's "cel" textures were not bundled: the folder has
-no licence, readme or credits file (it was added to ITGmania in May 2022 as
-"Cel (classic)", metrics marked "USW"), StepMania 5 does not ship it, and ITGmania
-itself is GPLv3 since 2024, so its licence is unclear at best. Classic is the original gradient
-skin. Both are rasterized into the atlas at startup; the skin can change between
-songs.
+`settings.gameplay.noteskin`: `"cyber"` (default), `"flat"` (formerly `"cel"`, which
+still loads) or `"classic"`. All colour arrows by rhythm quantization.
+
+**Cyber** is LightningXCE's Cyber note skin from ITGmania (commit 9737482f), bundled
+unchanged in `assets/noteskins/cyber/` with `CREDITS.md`; see `NOTICE`. ITGmania's
+README says "All of our source code is under the MIT license" and credits
+"LightningXCE (Cyber NoteSkin)"; ITGmania moved to GPLv3 on 2024-09-20, after this
+skin was added, and the skin folder has no licence file of its own. STEPcraft
+renders it with its own sprite renderer: the tap MilkShape model is rasterized with
+its `[AnimatedTexture]` scroll (8 quant panels at
+`NoteColorTextureCoordSpacingX = 0.125`; 192nds and finer use the 4th panel, as in
+the skin's metrics) into 32 scroll phases per beat-based 2-beat loop, plus the
+spinning mine, the 4-frame receptor (beat flash), hold / roll bodies and caps
+(active / inactive, roll frames), dim / bright tap explosions (bright from combo 100)
+and the hold explosion. The bake runs on a worker thread at startup; flat is drawn
+until it finishes. Not used: the skin's lift notes and the "common" HitMine
+explosion (not part of the fetched folder).
+
+**Flat** is STEPcraft's own flat look drawn procedurally: a bold swept-back arrow
+with a thick dark outline, a flat fill and one lighter highlight band, with matching
+receptors, hold / roll bodies and caps, and mine (4th red, 8th blue, 12th purple,
+16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, finer grey). **Classic**
+is the gradient variant. Assets load from `assets/` next to the executable, its
+parent folders, or the repo, like the fonts.
 
 ## Multiplayer song choice
 At the launcher each player picks their own preset. Player 1 drives the wheel and
@@ -309,7 +364,7 @@ relative to the library root. Import: GUI, `stepcraft import file.stepcraft`, or
 ## Milestones
 1. Input core + console tool showing which player each press maps to.
 2. Playable song: parser, audio clock, notes with xN/CN, judging, life bar. Gate: 60 fps 1080p on low-end PC.
-3. Song wheel: cache, range filter, chart pick, double-tap moves, boot to wheel from profile.
+3. Song wheel: cache, range filter, chart pick, range shift, boot to wheel from profile.
 4. Flow and polish: pause, exits, results, theme, background brightness.
 5. Launcher GUI. 6. Multiplayer. 7. CoinOps export. 8. Ports.
 Config API, MCP and export/import are built from milestone 1 on.
