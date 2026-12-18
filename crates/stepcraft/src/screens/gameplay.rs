@@ -16,6 +16,7 @@ use stepcraft_gameplay::{
     JudgeEvent, PlayerSession, Screen as FlowScreen, SpeedMod, TapJudgment, TimingWindows,
 };
 use stepcraft_input::column;
+use stepcraft_lights::pgs::{self, Event as Signal};
 use stepcraft_render::{
     layout_fields, Align, Color, Explosion, Frame, HoldState, LaneView, NoteView, NotefieldView,
     Rect, Renderer, Sprite, TextureId, UvRect,
@@ -106,6 +107,13 @@ pub struct GameplayScreen {
     last_time: f64,
     views: std::cell::RefCell<Vec<NoteView>>,
     autoplay: bool,
+    /// Pacto Game Signals events waiting to go out (end of update).
+    signals: Vec<Signal>,
+    /// The last chart beat (P1's timing) announced as a `beat` event.
+    beat_index: Option<i64>,
+    /// `song_start` sent, and `song_end` sent.
+    song_started: bool,
+    song_ended: bool,
 }
 
 /// A file's name for messages.
@@ -344,6 +352,10 @@ impl GameplayScreen {
             last_time,
             views: std::cell::RefCell::new(Vec::new()),
             autoplay,
+            signals: Vec::new(),
+            beat_index: None,
+            song_started: false,
+            song_ended: false,
         })
     }
 
@@ -359,7 +371,52 @@ impl GameplayScreen {
     }
 
     fn apply_events(&mut self, p: usize, events: Vec<JudgeEvent>) {
+        let mode = self.mode;
         let pl = &mut self.players[p];
+        let player = p as u8 + 1;
+        // Pad (1-4) and panel of a column, for Pacto Game Signals.
+        let place = |column: u8| {
+            let pad = crate::lights::pad_of(mode, player, column / 4)?;
+            Some((
+                pad as u8 + 1,
+                pgs::Panel::from_index(usize::from(column % 4))?,
+            ))
+        };
+        for e in &events {
+            match *e {
+                JudgeEvent::Tap {
+                    column, judgment, ..
+                } => {
+                    if let Some((pad, panel)) = place(column) {
+                        self.signals.push(Signal::Judgment {
+                            player,
+                            pad,
+                            panel,
+                            grade: signal_grade(judgment),
+                            combo: pl.session.score.combo(),
+                        });
+                    }
+                }
+                JudgeEvent::Hold { column, result, .. } if result != HoldResult::Missed => {
+                    if let Some((pad, panel)) = place(column) {
+                        self.signals.push(Signal::Hold {
+                            player,
+                            pad,
+                            panel,
+                            ok: result == HoldResult::Held,
+                        });
+                    }
+                }
+                JudgeEvent::Mine {
+                    column, hit: true, ..
+                } => {
+                    if let Some((pad, panel)) = place(column) {
+                        self.signals.push(Signal::Mine { player, pad, panel });
+                    }
+                }
+                _ => {}
+            }
+        }
         for e in events {
             match e {
                 JudgeEvent::Tap {
@@ -482,7 +539,151 @@ impl GameplayScreen {
         }))
     }
 
-    pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], _r: &mut Renderer) -> Next {
+    pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], r: &mut Renderer) -> Next {
+        let next = self.step(ctx, inputs, r);
+        self.send_signals(ctx);
+        next
+    }
+
+    /// Hand queued Pacto Game Signals events to the lights.
+    fn send_signals(&mut self, ctx: &Ctx) {
+        for e in self.signals.drain(..) {
+            ctx.lights.event(e);
+        }
+    }
+
+    /// The song's BPM for signals: the display BPM (its top), else P1's
+    /// chart timing.
+    fn song_bpm(&self) -> Option<f32> {
+        let top = self.meta.bpm.1;
+        if top > 0.0 {
+            return Some(top as f32);
+        }
+        self.players
+            .first()
+            .map(|p| p.timing.bpm_range().1 as f32)
+            .filter(|b| *b > 0.0)
+    }
+
+    /// `song_end`, then a `full_combo` for each player who kept one.
+    fn end_signals(&mut self, finished: bool) {
+        if !self.song_started || self.song_ended {
+            return;
+        }
+        self.song_ended = true;
+        let cleared = finished && self.players.iter().all(|p| !p.session.life.is_failed());
+        self.signals.push(Signal::SongEnd {
+            cleared,
+            grade: self
+                .players
+                .iter()
+                .map(|p| p.session.grade().label().to_string())
+                .collect(),
+        });
+        if !finished {
+            return;
+        }
+        for (i, p) in self.players.iter().enumerate() {
+            let c = p.session.score.counts();
+            let steps = c.marvelous + c.perfect + c.great + c.good + c.boo + c.miss;
+            if steps == 0 || p.session.life.is_failed() {
+                continue;
+            }
+            let kind = if c.full_combo_of(TapJudgment::Marvelous) {
+                pgs::FullComboKind::W1
+            } else if c.full_combo_of(TapJudgment::Perfect) {
+                pgs::FullComboKind::W2
+            } else if c.full_combo_of(TapJudgment::Great) {
+                pgs::FullComboKind::W3
+            } else {
+                continue;
+            };
+            self.signals.push(Signal::FullCombo {
+                player: i as u8 + 1,
+                kind,
+            });
+        }
+    }
+
+    /// A `beat` event each time P1's chart timing passes a beat (downbeat
+    /// every 4 beats: charts carry no time signature).
+    fn beat_signals(&mut self) {
+        let Some(p1) = self.players.first() else {
+            return;
+        };
+        let beat = p1.timing.beat_at_time(self.song_time);
+        if !beat.is_finite() || beat < 0.0 {
+            return;
+        }
+        let idx = beat.floor() as i64;
+        if self.beat_index.is_none_or(|b| idx > b) {
+            self.beat_index = Some(idx);
+            self.signals.push(Signal::Beat {
+                downbeat: idx.rem_euclid(4) == 0,
+            });
+        }
+    }
+
+    /// Gameplay's part of the Pacto Game Signals: the beat and BPM from
+    /// P1's chart timing, song progress, and each player's life, combo and
+    /// upcoming notes.
+    pub fn signals(&self, s: &mut stepcraft_lights::GameSignals) {
+        use stepcraft_chart::NoteKind;
+        let now = self.song_time;
+        let running = !matches!(self.state, State::Loading(_));
+        if let (Some(p1), true) = (self.players.first(), running) {
+            let beat = p1.timing.beat_at_time(now);
+            if beat.is_finite() {
+                s.music.beat = Some(beat.rem_euclid(1.0) as f32);
+                s.music.bpm = Some(p1.timing.bpm_at_beat(beat) as f32);
+            }
+            s.song = Some(pgs::SongSignals {
+                progress: (now / self.last_time.max(0.001)).clamp(0.0, 1.0) as f32,
+                bpm: self.song_bpm(),
+            });
+        }
+        let sides = (self.columns / 4).max(1);
+        let window = f64::from(pgs::AHEAD_WINDOW_MS) / 1000.0;
+        for (fi, pl) in self.players.iter().enumerate() {
+            let player = fi as u8 + 1;
+            let mut pads = Vec::new();
+            let mut ahead = Vec::new();
+            for side in 0..sides {
+                if let Some(pad) = crate::lights::pad_of(self.mode, player, side) {
+                    pads.push(pad as u8 + 1);
+                    ahead.extend((0..4).map(|b| side * 4 + b));
+                }
+            }
+            // Columns listed above, mapped to ms until their next note.
+            let mut ms: Vec<i32> = vec![pgs::NO_NOTE; ahead.len()];
+            if running {
+                let next = pl.notes.partition_point(|n| n.time < now);
+                for n in pl.notes[next..]
+                    .iter()
+                    .take_while(|n| n.time <= now + window)
+                {
+                    if matches!(n.kind, NoteKind::Mine | NoteKind::Fake) {
+                        continue;
+                    }
+                    if let Some(i) = ahead.iter().position(|&c| c == n.column) {
+                        if ms[i] == pgs::NO_NOTE {
+                            ms[i] = ((n.time - now) * 1000.0).round().max(0.0) as i32;
+                        }
+                    }
+                }
+            }
+            s.players.push(pgs::PlayerSignals {
+                pads,
+                life: pl.session.life.life() as f32,
+                combo: pl.session.score.combo(),
+                danger: pl.session.life.is_danger(),
+                failed: pl.session.life.is_failed(),
+                ahead_ms: ms,
+            });
+        }
+    }
+
+    fn step(&mut self, ctx: &mut Ctx, inputs: &[Input], _r: &mut Renderer) -> Next {
         // Loading → play with lead-in.
         if let State::Loading(h) = &mut self.state {
             if let Some(res) = h.try_take() {
@@ -511,11 +712,19 @@ impl GameplayScreen {
                     }
                 }
                 self.state = State::Playing;
+                self.song_started = true;
+                let m = &self.meta.summary;
+                let bpm = self.song_bpm().unwrap_or(0.0);
+                self.signals
+                    .push(Signal::song_start(&m.title, &m.artist, bpm));
             }
         }
         let loading = matches!(self.state, State::Loading(_));
         if !loading {
             self.song_time = ctx.audio.song_time();
+        }
+        if matches!(self.state, State::Playing) {
+            self.beat_signals();
         }
 
         // Start / Back (pause, exits, quit) and arrows.
@@ -629,6 +838,7 @@ impl GameplayScreen {
             }
             State::Ending { at } if ctx.now >= at => {
                 ctx.audio.stop();
+                self.end_signals(true);
                 return self.results(ctx);
             }
             _ => {}
@@ -663,6 +873,9 @@ impl GameplayScreen {
 
     pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
         ctx.audio.stop();
+        // Left mid-song (exit, quit): the song ends uncleared.
+        self.end_signals(false);
+        self.send_signals(ctx);
         if let Some(t) = self.bg.take() {
             renderer.free_texture(t);
         }
@@ -1776,6 +1989,18 @@ fn pick_by_name<'a, T>(list: &'a [T], name: &str) -> Option<&'a T> {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
     });
     list.get((h % list.len() as u64) as usize)
+}
+
+/// A judgment as Pacto Game Signals grades it.
+fn signal_grade(j: TapJudgment) -> pgs::Grade {
+    match j {
+        TapJudgment::Marvelous => pgs::Grade::W1,
+        TapJudgment::Perfect => pgs::Grade::W2,
+        TapJudgment::Great => pgs::Grade::W3,
+        TapJudgment::Good => pgs::Grade::W4,
+        TapJudgment::Boo => pgs::Grade::W5,
+        TapJudgment::Miss => pgs::Grade::Miss,
+    }
 }
 
 /// Explosion tier of a judgment: 0 = Marvelous (W1) .. 4 = Boo (W5).

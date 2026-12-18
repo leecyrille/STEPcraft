@@ -10,6 +10,7 @@ use serde::Serialize;
 use stepcraft_config::LightsDriver;
 
 use crate::leds::{render, segments, Palette, Segment};
+use crate::pgs::{self, Event, GameSignals};
 use crate::state::LightState;
 use crate::{e131, sextet, wled};
 
@@ -21,6 +22,12 @@ const KEEPALIVE: Duration = Duration::from_secs(1);
 const WLED_TIMEOUT_S: u8 = 2;
 /// The E1.31 source name.
 const SOURCE_NAME: &str = "STEPcraft";
+/// Pacto Game Signals: `state` at most 60 times a second...
+const PGS_GAP: Duration = Duration::from_micros(16_667);
+/// ... allowing this much frame jitter ...
+const PGS_JITTER: Duration = Duration::from_millis(4);
+/// ... and at least this often (the protocol asks for every 500 ms).
+const PGS_KEEPALIVE: Duration = Duration::from_millis(400);
 
 /// What an output is doing, for Settings and MCP.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -51,6 +58,12 @@ pub(crate) struct Output {
     frames: u64,
     seq: u8,
     cid: [u8; 16],
+    /// Pacto Game Signals: the last `state` sent and when...
+    pgs_last: Option<(LightState, GameSignals, Instant)>,
+    /// ... the earliest time (less jitter) the next change may go...
+    pgs_next: Option<Instant>,
+    /// ... and the last event `seq`.
+    pgs_seq: u64,
 }
 
 /// A per-run E1.31 component identifier (a random version 4 UUID).
@@ -115,6 +128,9 @@ impl Output {
             frames: 0,
             seq: 0,
             cid: new_cid(),
+            pgs_last: None,
+            pgs_next: None,
+            pgs_seq: 0,
         }
     }
 
@@ -149,7 +165,9 @@ impl Output {
                 .open()
                 .map(|s| Sink::Stream(Box::new(s)))
                 .map_err(|e| format!("{port}: {e}")),
-            LightsDriver::Wled { host, port, .. } => udp(host, *port, false),
+            LightsDriver::Wled { host, port, .. } | LightsDriver::Pacto { host, port } => {
+                udp(host, *port, false)
+            }
             LightsDriver::E131 { host, universe, .. } => match host {
                 Some(h) => udp(h, e131::PORT, false),
                 None => udp(
@@ -161,29 +179,63 @@ impl Output {
         }
     }
 
-    /// Send `state` if it changed (or a keepalive is due), opening the
-    /// output first when needed.
-    pub fn update(&mut self, state: &LightState, palette: &Palette, now: Instant) {
-        if self.sink.is_none() {
-            if self.last_try.is_some_and(|t| now.duration_since(t) < RETRY) {
-                return;
+    fn is_pacto(&self) -> bool {
+        matches!(self.driver, LightsDriver::Pacto { .. })
+    }
+
+    /// Open the output if it isn't (at most every [`RETRY`]); true when open.
+    fn ensure_open(&mut self, now: Instant) -> bool {
+        if self.sink.is_some() {
+            return true;
+        }
+        if self.last_try.is_some_and(|t| now.duration_since(t) < RETRY) {
+            return false;
+        }
+        self.last_try = Some(now);
+        match self.open() {
+            Ok(s) => {
+                log::info!("lights: opened {}", self.driver.summary());
+                self.sink = Some(s);
+                self.error = None;
+                self.last = None;
+                self.pgs_last = None;
+                self.pgs_next = None;
+                true
             }
-            self.last_try = Some(now);
-            match self.open() {
-                Ok(s) => {
-                    log::info!("lights: opened {}", self.driver.summary());
-                    self.sink = Some(s);
-                    self.error = None;
-                    self.last = None;
+            Err(e) => {
+                if self.error.as_deref() != Some(e.as_str()) {
+                    log::warn!("lights: {e}");
                 }
-                Err(e) => {
-                    if self.error.as_deref() != Some(e.as_str()) {
-                        log::warn!("lights: {e}");
-                    }
-                    self.error = Some(e);
-                    return;
-                }
+                self.error = Some(e);
+                false
             }
+        }
+    }
+
+    /// A write failed: close, report and retry later.
+    fn fail(&mut self, e: io::Error, now: Instant) {
+        let msg = format!("{}: {e}", self.driver.summary());
+        log::warn!("lights: {msg}");
+        self.error = Some(msg);
+        self.sink = None;
+        self.last_try = Some(now);
+    }
+
+    /// Send `state` (and, for Pacto Game Signals, `signals`) if it changed
+    /// or a keepalive is due, opening the output first when needed.
+    pub fn update(
+        &mut self,
+        state: &LightState,
+        signals: &GameSignals,
+        palette: &Palette,
+        now: Instant,
+    ) {
+        if !self.ensure_open(now) {
+            return;
+        }
+        if self.is_pacto() {
+            self.update_pacto(state, signals, now);
+            return;
         }
         let network = matches!(self.sink, Some(Sink::Udp { .. }));
         let due = match &self.last {
@@ -209,23 +261,88 @@ impl Output {
                 // A slow pipe reader or serial device: drop this frame and
                 // keep the change pending.
             }
-            Err(e) => {
-                let msg = format!("{}: {e}", self.driver.summary());
-                log::warn!("lights: {msg}");
-                self.error = Some(msg);
-                self.sink = None;
-                self.last_try = Some(now);
+            Err(e) => self.fail(e, now),
+        }
+    }
+
+    /// Pacto Game Signals `state`: on change (at most 60 a second) and as a
+    /// keepalive.
+    fn update_pacto(&mut self, state: &LightState, signals: &GameSignals, now: Instant) {
+        let due = match &self.pgs_last {
+            None => true,
+            Some((s, g, t)) => {
+                let changed = s != state || g != signals;
+                let slot = self.pgs_next.is_none_or(|next| now + PGS_JITTER >= next);
+                (changed && slot) || now.duration_since(*t) >= PGS_KEEPALIVE
             }
+        };
+        if !due {
+            return;
+        }
+        let bytes = pgs::encode_state(state, signals, pgs::uptime_ms());
+        match self.send_datagram(&bytes) {
+            Ok(()) => {
+                self.frames += 1;
+                let base = self.pgs_next.map_or(now, |n| n.max(now));
+                self.pgs_next = Some(base + PGS_GAP);
+                self.pgs_last = Some((*state, signals.clone(), now));
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => self.fail(e, now),
+        }
+    }
+
+    /// Send a Pacto Game Signals event at once (other outputs ignore it).
+    pub fn event(&mut self, ev: &Event, now: Instant) {
+        if !self.is_pacto() || !self.ensure_open(now) {
+            return;
+        }
+        self.pgs_seq += 1;
+        let bytes = pgs::encode_event(ev, self.pgs_seq, pgs::uptime_ms());
+        match self.send_datagram(&bytes) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => self.fail(e, now),
+        }
+    }
+
+    /// One datagram to a UDP output. Nobody listening (Windows reports the
+    /// ICMP "port unreachable" of an earlier datagram as a reset) is not an
+    /// error: the receiver may start later.
+    fn send_datagram(&self, bytes: &[u8]) -> io::Result<()> {
+        let Some(Sink::Udp { socket, to }) = self.sink.as_ref() else {
+            return Ok(());
+        };
+        match socket.send_to(bytes, *to) {
+            Ok(_) => Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                Ok(())
+            }
+            Err(e) => Err(e),
         }
     }
 
     /// Everything off, once, before the output closes. WLED is told to go
-    /// back to its own effects after a second.
+    /// back to its own effects after a second; Pacto Game Signals says
+    /// `bye`.
     pub fn shut_down(&mut self, palette: &Palette) {
         if self.sink.is_some() {
-            let _ = self.send(&LightState::OFF, palette, 1);
+            if self.is_pacto() {
+                self.pgs_seq += 1;
+                let bytes = pgs::encode_event(&Event::Bye, self.pgs_seq, pgs::uptime_ms());
+                let _ = self.send_datagram(&bytes);
+            } else {
+                let _ = self.send(&LightState::OFF, palette, 1);
+            }
         }
         self.sink = None;
+        self.pgs_last = None;
+        self.pgs_next = None;
     }
 
     fn send(&mut self, state: &LightState, palette: &Palette, timeout: u8) -> io::Result<()> {
@@ -309,10 +426,10 @@ mod tests {
         let p = Palette::default();
         let t = Instant::now();
         let mut s = LightState::OFF;
-        o.update(&s, &p, t);
-        o.update(&s, &p, t + Duration::from_secs(5)); // unchanged: nothing
+        o.update(&s, &GameSignals::default(), &p, t);
+        o.update(&s, &GameSignals::default(), &p, t + Duration::from_secs(5)); // unchanged: nothing
         s.pads[0][button::UP] = true;
-        o.update(&s, &p, t + Duration::from_secs(6));
+        o.update(&s, &GameSignals::default(), &p, t + Duration::from_secs(6));
         o.shut_down(&p);
         let text = std::fs::read_to_string(dir.path().join("lights.out")).unwrap();
         assert_eq!(text, "@@@@@@@@@@@@@\n@@@D@@@@@@@@@\n@@@@@@@@@@@@@\n");
@@ -336,7 +453,7 @@ mod tests {
         let p = Palette::default();
         let mut s = LightState::OFF;
         s.pads[0][button::LEFT] = true;
-        o.update(&s, &p, Instant::now());
+        o.update(&s, &GameSignals::default(), &p, Instant::now());
         let mut buf = [0u8; 100];
         let n = rx.recv(&mut buf).unwrap();
         assert_eq!(n, 2 + 14 * 3);
@@ -366,7 +483,12 @@ mod tests {
             socket: UdpSocket::bind("127.0.0.1:0").unwrap(),
             to: SocketAddr::from(([127, 0, 0, 1], port)),
         });
-        o.update(&LightState::ALL, &Palette::default(), Instant::now());
+        o.update(
+            &LightState::ALL,
+            &GameSignals::default(),
+            &Palette::default(),
+            Instant::now(),
+        );
         let mut buf = [0u8; 700];
         let n = rx.recv(&mut buf).unwrap();
         assert_eq!(n, 126 + 6);
@@ -384,16 +506,170 @@ mod tests {
             Path::new("."),
         );
         let t = Instant::now();
-        o.update(&LightState::ALL, &Palette::default(), t);
+        o.update(
+            &LightState::ALL,
+            &GameSignals::default(),
+            &Palette::default(),
+            t,
+        );
         let st = o.status();
         assert!(!st.connected);
         assert!(st.error.unwrap().contains("tty-stepcraft"));
         let first = o.last_try;
         o.update(
             &LightState::ALL,
+            &GameSignals::default(),
             &Palette::default(),
             t + Duration::from_millis(500),
         );
         assert_eq!(o.last_try, first);
+    }
+
+    fn pacto_pair() -> (UdpSocket, Output) {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let o = Output::new(
+            LightsDriver::Pacto {
+                host: "127.0.0.1".into(),
+                port: rx.local_addr().unwrap().port(),
+            },
+            Path::new("."),
+        );
+        (rx, o)
+    }
+
+    fn recv_json(rx: &UdpSocket) -> serde_json::Value {
+        let mut buf = [0u8; 2048];
+        let n = rx.recv(&mut buf).unwrap();
+        assert!(n < pgs::MAX_DATAGRAM);
+        serde_json::from_slice(&buf[..n]).unwrap()
+    }
+
+    /// Datagrams waiting, without blocking.
+    fn drain(rx: &UdpSocket) -> usize {
+        rx.set_nonblocking(true).unwrap();
+        let mut buf = [0u8; 2048];
+        let mut n = 0;
+        while rx.recv(&mut buf).is_ok() {
+            n += 1;
+        }
+        rx.set_nonblocking(false).unwrap();
+        n
+    }
+
+    #[test]
+    fn pacto_state_events_and_bye_over_loopback() {
+        let (rx, mut o) = pacto_pair();
+        let p = Palette::default();
+        let mut s = LightState::OFF;
+        s.pads[0][button::DOWN] = true;
+        let g = GameSignals {
+            screen: Some(pgs::GameScreen::Menu),
+            ..GameSignals::default()
+        };
+        o.update(&s, &g, &p, Instant::now());
+        let v = recv_json(&rx);
+        assert_eq!(v["type"], "state");
+        assert_eq!(v["pgs"], 1);
+        assert_eq!(v["src"], "stepcraft");
+        assert_eq!(v["screen"], "menu");
+        assert_eq!(v["pads"], serde_json::json!([2, 0, 0, 0]));
+        assert!(o.status().connected);
+        o.event(&Event::Beat { downbeat: true }, Instant::now());
+        o.event(&Event::Beat { downbeat: false }, Instant::now());
+        let a = recv_json(&rx);
+        let b = recv_json(&rx);
+        assert_eq!(
+            (a["type"].clone(), a["ev"].clone()),
+            ("event".into(), "beat".into())
+        );
+        assert_eq!(a["downbeat"], true);
+        assert_eq!(b["seq"].as_u64().unwrap(), a["seq"].as_u64().unwrap() + 1);
+        o.shut_down(&p);
+        let bye = recv_json(&rx);
+        assert_eq!(bye["ev"], "bye");
+        assert!(bye["seq"].as_u64().unwrap() > b["seq"].as_u64().unwrap());
+        assert!(!o.status().connected);
+    }
+
+    #[test]
+    fn pacto_rate_limit_and_keepalive() {
+        let (rx, mut o) = pacto_pair();
+        let p = Palette::default();
+        let t = Instant::now();
+        let mut g = GameSignals::default();
+        o.update(&LightState::OFF, &g, &p, t);
+        assert_eq!(recv_json(&rx)["type"], "state");
+        // A change every millisecond for 100 ms: at most 60 a second.
+        for ms in 1..=100u64 {
+            g.music.level = Some(ms as f32 / 100.0);
+            o.update(&LightState::OFF, &g, &p, t + Duration::from_millis(ms));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let sent = drain(&rx);
+        assert!((5..=7).contains(&sent), "{sent} in 100 ms");
+        // The last change goes in the next slot...
+        let last = t + Duration::from_millis(100);
+        o.update(&LightState::OFF, &g, &p, last + Duration::from_millis(30));
+        assert_eq!(recv_json(&rx)["music"]["level"], 1.0);
+        // ... then nothing changes: quiet until the keepalive.
+        let quiet_from = o.pgs_last.as_ref().unwrap().2;
+        o.update(
+            &LightState::OFF,
+            &g,
+            &p,
+            quiet_from + Duration::from_millis(300),
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(drain(&rx), 0);
+        o.update(
+            &LightState::OFF,
+            &g,
+            &p,
+            quiet_from + Duration::from_millis(450),
+        );
+        let v = recv_json(&rx);
+        assert_eq!(v["type"], "state");
+        assert_eq!(v["music"]["level"], 1.0);
+    }
+
+    #[test]
+    fn pacto_ignores_nobody_listening_and_other_outputs_ignore_events() {
+        // Bind and drop a socket so the port is (very likely) closed.
+        let port = {
+            let s = UdpSocket::bind("127.0.0.1:0").unwrap();
+            s.local_addr().unwrap().port()
+        };
+        let mut o = Output::new(
+            LightsDriver::Pacto {
+                host: "127.0.0.1".into(),
+                port,
+            },
+            Path::new("."),
+        );
+        let p = Palette::default();
+        let t = Instant::now();
+        for i in 0..5u64 {
+            o.update(
+                &LightState::ALL,
+                &GameSignals::default(),
+                &p,
+                t + Duration::from_secs(i),
+            );
+            o.event(&Event::Beat { downbeat: false }, t + Duration::from_secs(i));
+        }
+        assert!(o.status().connected, "{:?}", o.status());
+        assert!(o.status().error.is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut f = Output::new(
+            LightsDriver::SextetFile {
+                path: "lights.out".into(),
+            },
+            dir.path(),
+        );
+        f.event(&Event::Bye, t);
+        assert_eq!(f.status().frames, 0);
+        assert!(!dir.path().join("lights.out").exists());
     }
 }

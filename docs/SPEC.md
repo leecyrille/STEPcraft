@@ -48,7 +48,7 @@ does not promise them.
 | stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
 | stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
 | stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
-| stepcraft-lights | cabinet / pad lights: one light state, SextetStream (file, pipe, serial), WLED UDP and E1.31 / sACN outputs |
+| stepcraft-lights | cabinet / pad lights: one light state, SextetStream (file, pipe, serial), WLED UDP, E1.31 / sACN and Pacto Game Signals outputs |
 | stepcraft | the game binary: screens/flow, wiring |
 
 ## Input
@@ -303,12 +303,22 @@ Outputs (`settings.lights.drivers`, per machine; `lights.enabled` turns them on)
   2 s timeout so WLED returns to its own effects when the game stops.
 - `e131`: E1.31 / sACN data packets (ANSI E1.31-2018), multicast to 239.255.x.y or
   unicast, spilling into the next universes past 512 channels.
+- `pacto`: Pacto Game Signals v1 (`docs/PACTO_GAME_SIGNALS.md` is the contract): JSON
+  over UDP to the Pacto Tech Utility (default `127.117.73.87:47392`), which owns the
+  cabinet's LEDs. Sends what happens, never colours or ports: a `state` datagram (the
+  lamps above as bitmasks plus screen, held panels, music bands / level from the
+  mixer's 8-band analyser, beat phase and BPM from the chart timing, song progress,
+  each player's life, combo, danger / failed and ms to each panel's next note) on
+  change (at most 60 a second) and every 400 ms, and `event` datagrams at once
+  (beat, judgment, hold, mine, screen, song start / end, full combo, menu move /
+  pick, bye on quit). Runs alongside the SextetStream outputs, which stay as they are.
 LED outputs map lights to LED ranges (`map = [{ light, start, count, color }]`; no map
 = marquee, bass and pads 1-2's arrows split evenly along the strip) coloured with the
 player colours (pads), `accent` (marquee) and `accent2` (bass) unless a range sets
 its own. Network outputs resend every second; a failed output retries every 2 s.
 Settings > Lights: on / off, ahead time, outputs with their status (add by typing
-`sextet:COM3`, `sextet-file:PATH`, `wled:HOST/LEDS`, `e131:multicast/UNIVERSE/PIXELS`),
+`sextet:COM3`, `sextet-file:PATH`, `wled:HOST/LEDS`, `e131:multicast/UNIVERSE/PIXELS`,
+`pacto`),
 a test pattern and a live diagram of every light. MCP: `lights_status`, `lights_test`.
 
 ## Multiplayer song choice

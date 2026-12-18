@@ -891,6 +891,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let mut fps_frames = 0u32;
     let mut held = crate::lights::Held::default();
     let mut lights_cfg = crate::lights::Configured::default();
+    let mut signals = crate::lights::Signals::default();
     let mut fps_since = last_frame;
 
     'main: loop {
@@ -1253,6 +1254,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 .unwrap_or_else(|| crate::lights::menu_state(ctx.now, mode));
             let state = base.union(&held.state());
             ctx.lights.set(state);
+            signals.update(&mut ctx, &screen, &held, &inputs);
         }
         // Note skins bake on worker threads (about a second each); the flat
         // skin stands in until they are ready.

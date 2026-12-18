@@ -175,6 +175,26 @@ impl Screen {
         }
     }
 
+    /// The screen, as Pacto Game Signals names it.
+    pub fn signal_screen(&self) -> stepcraft_lights::pgs::GameScreen {
+        use stepcraft_lights::pgs::GameScreen;
+        match self {
+            Screen::Menu(_) | Screen::Style(_) | Screen::Preset(_) => GameScreen::Menu,
+            Screen::Wheel(_) | Screen::Options(_) => GameScreen::Select,
+            Screen::Gameplay(_) => GameScreen::Gameplay,
+            Screen::Results(_) => GameScreen::Results,
+            Screen::Settings(_) | Screen::Offset(_) => GameScreen::Settings,
+        }
+    }
+
+    /// Add this screen's own Pacto Game Signals (gameplay: beat, song and
+    /// players).
+    pub fn signals(&self, s: &mut stepcraft_lights::GameSignals) {
+        if let Screen::Gameplay(g) = self {
+            g.signals(s);
+        }
+    }
+
     /// Called before switching away: stop sounds, free textures.
     pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
         match self {

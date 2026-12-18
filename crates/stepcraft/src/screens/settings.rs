@@ -2474,7 +2474,7 @@ impl SettingsScreen {
                     if colour {
                         "Type a colour like #EC008C, Enter saves it"
                     } else if lights {
-                        "sextet:COM3  \u{b7}  sextet-file:PATH  \u{b7}  wled:192.168.1.50/60  \u{b7}  e131:multicast/1/170"
+                        "sextet:COM3  \u{b7}  sextet-file:PATH  \u{b7}  wled:192.168.1.50/60  \u{b7}  e131:multicast/1/170  \u{b7}  pacto"
                     } else {
                         "Type a folder path (a Dropbox or Google Drive folder works), Enter adds it"
                     }

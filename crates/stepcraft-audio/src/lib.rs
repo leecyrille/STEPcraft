@@ -6,7 +6,9 @@
 //!   [`NullBackend`] for tests), with the song transport, one-shot effects, a
 //!   metronome and song-wheel previews.
 //! * [`AudioEngine::song_time`]: the audio-device song clock every note is drawn from.
+//! * [`AudioEngine::levels`]: band levels of what is playing, for music-reactive lights.
 
+mod analyzer;
 mod backend;
 mod clock;
 mod cpal_backend;
@@ -17,6 +19,7 @@ pub mod resample;
 mod sound;
 mod synth;
 
+pub use analyzer::{Levels, MusicMeter, BANDS};
 pub use backend::{AudioBackend, NullBackend, RenderFn};
 pub use clock::{RawPosition, SongClock, CORRECTION_TAU, SNAP_THRESHOLD};
 pub use cpal_backend::{list_output_devices, AudioConfig, CpalBackend, OutputDevice};
