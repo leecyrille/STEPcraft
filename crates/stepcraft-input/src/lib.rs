@@ -24,6 +24,7 @@ pub mod debounce;
 pub mod event;
 pub mod hint;
 pub mod known;
+pub mod mouse;
 pub mod names;
 pub mod registry;
 pub mod resolver;
@@ -35,6 +36,9 @@ pub use debounce::{Debouncer, DEFAULT_DEBOUNCE};
 pub use event::{column, ActionEvent, RawEvent};
 pub use hint::footer_hint;
 pub use known::{known_device, KnownDevice, KNOWN_DEVICES};
+pub use mouse::{
+    open_mouse_source, spin_rows, MouseInfo, MouseMotion, MouseSource, Spinner, WheelAccel,
+};
 pub use names::{control_name, key_display_name, pad_button_name};
 pub use registry::{BackendId, DescriptorKind, DeviceDescriptor, DeviceInfo, DeviceRegistry};
 pub use resolver::{Resolver, Target, ALL_ACTIONS};

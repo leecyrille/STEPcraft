@@ -10,7 +10,11 @@ use crate::event::RawEvent;
 use crate::registry::DeviceRegistry;
 use crate::time::Timestamp;
 
+#[cfg(target_os = "linux")]
+pub mod evdev;
 pub mod mock;
+#[cfg(windows)]
+pub mod rawinput;
 // TODO(rawhid): optional Windows raw HID backend (cfg(windows), feature
 // `rawhid`, via `hidapi` or the `windows` crate) for timestamped pad reads that
 // bypass DirectInput. It must hide those pads from the SDL backend so the two

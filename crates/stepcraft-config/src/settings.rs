@@ -26,6 +26,7 @@ pub struct Settings {
     pub video: VideoSettings,
     pub gameplay: GameplaySettings,
     pub launcher: LauncherSettings,
+    pub input: InputSettings,
     pub mcp: McpSettings,
     /// Per-machine values keyed by platform ("windows", "linux", "android", ...).
     pub machine: BTreeMap<String, MachineSettings>,
@@ -151,6 +152,104 @@ impl LauncherSettings {
             .into_iter()
             .filter(|m| *m == self.default_mode || !self.hidden_modes.contains(m))
             .collect()
+    }
+}
+
+/// Input settings beyond the binding table: mice mapped as wheel spinners.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct InputSettings {
+    /// Mice / trackballs (by USB VID/PID) whose motion spins the song wheel
+    /// and moves the launcher cursor like an arcade spinner instead of
+    /// moving the pointer. Other mice behave normally.
+    pub spin_devices: Vec<SpinDevice>,
+}
+
+impl InputSettings {
+    /// The spinner entry for a device, if it is mapped.
+    pub fn spin_device(&self, vid: u16, pid: u16) -> Option<&SpinDevice> {
+        self.spin_devices
+            .iter()
+            .find(|d| d.vid == vid && d.pid == pid)
+    }
+}
+
+/// Which motion axis of a spinner mouse drives the wheel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SpinAxis {
+    X,
+    #[default]
+    Y,
+}
+
+/// A mouse or trackball mapped to wheel spin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpinDevice {
+    /// USB vendor id, written as hex text ("046D") or a number.
+    #[serde(with = "hex_u16")]
+    #[schemars(with = "String")]
+    pub vid: u16,
+    /// USB product id, written as hex text ("C408") or a number.
+    #[serde(with = "hex_u16")]
+    #[schemars(with = "String")]
+    pub pid: u16,
+    /// Rows per 100 counts of motion (1.0 = 100 counts per song).
+    #[serde(default = "one")]
+    pub speed: f32,
+    /// Motion axis that spins the wheel.
+    #[serde(default)]
+    pub axis: SpinAxis,
+    /// Reverse the direction.
+    #[serde(default)]
+    pub invert: bool,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl SpinDevice {
+    /// A spinner entry with default speed and the Y axis.
+    pub fn new(vid: u16, pid: u16) -> Self {
+        SpinDevice {
+            vid,
+            pid,
+            speed: 1.0,
+            axis: SpinAxis::Y,
+            invert: false,
+        }
+    }
+}
+
+/// `u16` as four hex digits ("046D"); reads hex text or a plain number.
+mod hex_u16 {
+    use serde::{de, Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &u16, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format!("{v:04X}"))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            N(u64),
+            S(String),
+        }
+        match Raw::deserialize(d)? {
+            Raw::N(n) => u16::try_from(n).map_err(|_| de::Error::custom("id must be 0-FFFF")),
+            Raw::S(s) => {
+                let t = s.trim();
+                let t = t
+                    .strip_prefix("0x")
+                    .or_else(|| t.strip_prefix("0X"))
+                    .unwrap_or(t);
+                u16::from_str_radix(t, 16)
+                    .map_err(|_| de::Error::custom(format!("bad hex id {s:?} (use e.g. \"046D\")")))
+            }
+        }
     }
 }
 

@@ -36,6 +36,11 @@ pub enum ValueKind {
     ChoiceList {
         values: Vec<Value>,
     },
+    /// A list of objects shaped as described in `format` (checked in full
+    /// when the value is stored).
+    ObjectList {
+        format: &'static str,
+    },
 }
 
 impl ValueKind {
@@ -81,6 +86,11 @@ impl ValueKind {
                 .filter(|a| a.iter().all(Value::is_string))
                 .map(|_| ())
                 .ok_or_else(|| format!("expected a list of strings, got {v}")),
+            ValueKind::ObjectList { .. } => v
+                .as_array()
+                .filter(|a| a.iter().all(Value::is_object))
+                .map(|_| ())
+                .ok_or_else(|| format!("expected a list of objects, got {v}")),
             ValueKind::ChoiceList { values } => {
                 let items = v
                     .as_array()
@@ -249,6 +259,13 @@ pub(crate) const SHARED: &[Desc] = &[
             nullable: true,
         },
         "Preset the main-menu cursor starts on (null = the 1X preset).",
+    ),
+    d(
+        "input.spin_devices",
+        || ValueKind::ObjectList {
+            format: "[{vid: \"046D\", pid: \"C408\", speed: 1.0, axis: \"y\"|\"x\", invert: false}]",
+        },
+        "Mice / trackballs (by USB VID/PID) that spin the song wheel like an arcade spinner instead of moving the pointer. speed = rows per 100 counts of motion.",
     ),
     d(
         "mcp.http_enabled",

@@ -24,6 +24,7 @@ use std::fmt;
 use stepcraft_config::bindings::{Control, DeviceKey};
 
 use crate::known::{known_device, KnownDevice};
+use crate::mouse::MouseInfo;
 use crate::names::control_id;
 
 /// Backend-local device id (e.g. an SDL joystick instance id).
@@ -129,11 +130,43 @@ impl fmt::Display for DeviceInfo {
 #[derive(Debug, Default, Clone)]
 pub struct DeviceRegistry {
     devices: Vec<DeviceInfo>,
+    /// Mice and trackballs with their stable VID/PID identity (from the
+    /// platform mouse reader, see [`crate::mouse`]). Kept apart from button
+    /// devices: they never produce bindable controls.
+    mice: Vec<MouseInfo>,
 }
 
 impl DeviceRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Replaces the mouse list. Names from `sdl_names` (id, name), when an
+    /// id matches, replace a generic "Mouse". Returns true if it changed.
+    pub fn set_mice(&mut self, mice: &[MouseInfo], sdl_names: &[(u64, String)]) -> bool {
+        let mut new: Vec<MouseInfo> = mice.to_vec();
+        for m in &mut new {
+            if let Some((_, n)) = sdl_names.iter().find(|(id, _)| *id == m.backend_id) {
+                if m.name == "Mouse" || m.name.is_empty() {
+                    m.name = n.clone();
+                }
+            }
+        }
+        if new == self.mice {
+            return false;
+        }
+        self.mice = new;
+        true
+    }
+
+    /// Connected mice.
+    pub fn mice(&self) -> &[MouseInfo] {
+        &self.mice
+    }
+
+    /// The mouse a motion came from.
+    pub fn mouse(&self, backend_id: u64) -> Option<&MouseInfo> {
+        self.mice.iter().find(|m| m.backend_id == backend_id)
     }
 
     /// Registers a device. Returns its key, or `None` if it is suppressed as

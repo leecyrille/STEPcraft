@@ -18,8 +18,14 @@ sdl-bundled = ["sdl", "sdl3/build-from-source-static"]
 stepcraft-config.workspace = true
 log.workspace = true
 sdl3 = { workspace = true, optional = true }
-# Only for the stepcraft-input-probe binary.
-env_logger = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# Raw Input for per-device mouse motion (trackball spinner); see src/backend/rawinput.rs.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging"] }
+
+[dependencies.env_logger]
+workspace = true
+optional = true
 
 [[bin]]
 name = "stepcraft-input-probe"

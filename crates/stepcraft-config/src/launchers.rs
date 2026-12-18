@@ -35,8 +35,9 @@ pub struct Launcher {
     /// Fail On stops the song when the life bar empties.
     #[serde(default = "yes")]
     pub fail: bool,
-    /// Background brightness, 0 (black) to 1 (full).
-    #[serde(default = "full")]
+    /// Background brightness, 0 (black) to 1 (full). Drives the tone-map
+    /// darkening of song backgrounds on the wheel and in gameplay.
+    #[serde(default = "default_brightness")]
     pub background_brightness: f32,
 }
 
@@ -52,7 +53,7 @@ struct LauncherFile {
     max: u8,
     #[serde(default = "yes")]
     fail: bool,
-    #[serde(default = "full")]
+    #[serde(default = "default_brightness")]
     background_brightness: f32,
     /// Presets used to carry their play mode; it now lives on the menu tile.
     #[serde(default, rename = "play_mode", alias = "mode")]
@@ -76,12 +77,15 @@ impl From<LauncherFile> for Launcher {
 fn yes() -> bool {
     true
 }
-fn full() -> f32 {
-    1.0
+/// Background brightness of new and built-in presets.
+pub const DEFAULT_BRIGHTNESS: f32 = 0.5;
+
+fn default_brightness() -> f32 {
+    DEFAULT_BRIGHTNESS
 }
 
 impl Launcher {
-    /// A preset with default fail (on) and brightness (1.0).
+    /// A preset with default fail (on) and brightness ([`DEFAULT_BRIGHTNESS`]).
     pub fn new(name: &str, speed_mod: SpeedMod, min: u8, nominal: u8, max: u8) -> Self {
         Launcher {
             name: name.into(),
@@ -90,7 +94,7 @@ impl Launcher {
             nominal,
             max,
             fail: true,
-            background_brightness: 1.0,
+            background_brightness: DEFAULT_BRIGHTNESS,
         }
     }
 

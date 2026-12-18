@@ -2538,6 +2538,7 @@ dependencies = [
  "log",
  "sdl3",
  "stepcraft-config",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -45,7 +45,10 @@ pub use catalog::{SettingInfo, ValueKind};
 pub use fsutil::{atomic_write, current_platform, default_config_dir, now_unix, rfc3339, HOME_ENV};
 pub use launchers::{preset_order, Launcher, Launchers};
 pub use profile::{Profile, Score, ScoreEntry, ScoreKey, SongStats};
-pub use settings::{LauncherSettings, MachineSettings, Quality, Resolution, Settings};
+pub use settings::{
+    InputSettings, LauncherSettings, MachineSettings, Quality, Resolution, Settings, SpinAxis,
+    SpinDevice,
+};
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};
 

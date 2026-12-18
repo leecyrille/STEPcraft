@@ -943,6 +943,154 @@ impl Frame<'_> {
         );
     }
 
+    /// Fill a rectangle with rounded corners of `radius` (clamped to half
+    /// the shorter side). Corners are quarter circles from the shape atlas
+    /// and the pieces never overlap, so translucent colours blend evenly.
+    pub fn round_rect(&mut self, rect: Rect, radius: f32, color: Color) {
+        let r = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
+        if r < 0.5 {
+            return self.rect(rect, color);
+        }
+        // Centre column, then the two side strips between the corners.
+        self.rect(
+            Rect::new(rect.x + r, rect.y, rect.w - 2.0 * r, rect.h),
+            color,
+        );
+        self.rect(Rect::new(rect.x, rect.y + r, r, rect.h - 2.0 * r), color);
+        self.rect(
+            Rect::new(rect.x + rect.w - r, rect.y + r, r, rect.h - 2.0 * r),
+            color,
+        );
+        let uv = self.r.shapes.uv(Shape::Circle);
+        let (mu, mv) = ((uv.u0 + uv.u1) * 0.5, (uv.v0 + uv.v1) * 0.5);
+        // The atlas circle has radius 31 in a 64 px cell: stretch so the
+        // arc meets the strips.
+        let k = 32.0 / 31.0;
+        let corners = [
+            (
+                rect.x,
+                rect.y,
+                UvRect {
+                    u0: uv.u0,
+                    v0: uv.v0,
+                    u1: mu,
+                    v1: mv,
+                },
+                [-1.0, -1.0],
+            ),
+            (
+                rect.x + rect.w - r,
+                rect.y,
+                UvRect {
+                    u0: mu,
+                    v0: uv.v0,
+                    u1: uv.u1,
+                    v1: mv,
+                },
+                [1.0, -1.0],
+            ),
+            (
+                rect.x,
+                rect.y + rect.h - r,
+                UvRect {
+                    u0: uv.u0,
+                    v0: mv,
+                    u1: mu,
+                    v1: uv.v1,
+                },
+                [-1.0, 1.0],
+            ),
+            (
+                rect.x + rect.w - r,
+                rect.y + rect.h - r,
+                UvRect {
+                    u0: mu,
+                    v0: mv,
+                    u1: uv.u1,
+                    v1: uv.v1,
+                },
+                [1.0, 1.0],
+            ),
+        ];
+        for (x, y, cuv, dir) in corners {
+            // The quarter's inner corner (the circle centre) stays put.
+            let inner = [
+                x + if dir[0] < 0.0 { r } else { 0.0 },
+                y + if dir[1] < 0.0 { r } else { 0.0 },
+            ];
+            let s = r * k;
+            let center = [inner[0] + dir[0] * s * 0.5, inner[1] + dir[1] * s * 0.5];
+            self.r.draw.push(
+                TextureId::ATLAS,
+                Instance::new(center, [s, s], 0.0, cuv, color, Blend::Alpha),
+            );
+        }
+    }
+
+    /// A rounded-rectangle outline `thickness` thick drawn inside `rect`
+    /// (straight edges plus short segments along each corner arc).
+    pub fn round_border(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        let t = thickness;
+        let r = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
+        self.rect(Rect::new(rect.x + r, rect.y, rect.w - 2.0 * r, t), color);
+        self.rect(
+            Rect::new(rect.x + r, rect.y + rect.h - t, rect.w - 2.0 * r, t),
+            color,
+        );
+        self.rect(Rect::new(rect.x, rect.y + r, t, rect.h - 2.0 * r), color);
+        self.rect(
+            Rect::new(rect.x + rect.w - t, rect.y + r, t, rect.h - 2.0 * r),
+            color,
+        );
+        if r < 0.5 {
+            // Square corners: fill the corner cells the edges left open.
+            for (x, y) in [
+                (rect.x, rect.y),
+                (rect.x + rect.w - t, rect.y),
+                (rect.x, rect.y + rect.h - t),
+                (rect.x + rect.w - t, rect.y + rect.h - t),
+            ] {
+                self.rect(Rect::new(x, y, t, t), color);
+            }
+            return;
+        }
+        let rm = (r - t * 0.5).max(0.0);
+        let steps = ((r * 0.35).ceil() as usize).clamp(3, 16);
+        let centers = [
+            ([rect.x + r, rect.y + r], std::f32::consts::PI),
+            (
+                [rect.x + rect.w - r, rect.y + r],
+                1.5 * std::f32::consts::PI,
+            ),
+            ([rect.x + rect.w - r, rect.y + rect.h - r], 0.0),
+            (
+                [rect.x + r, rect.y + rect.h - r],
+                0.5 * std::f32::consts::PI,
+            ),
+        ];
+        let uv = self.r.shapes.uv(Shape::White);
+        let seg = std::f32::consts::FRAC_PI_2 / steps as f32;
+        let len = 2.0 * rm * (seg * 0.5).sin() + 1.0;
+        for (c, a0) in centers {
+            for i in 0..steps {
+                let a = a0 + seg * (i as f32 + 0.5);
+                let p = [c[0] + a.cos() * rm, c[1] + a.sin() * rm];
+                // Segment runs along the tangent.
+                self.r.draw.push(
+                    TextureId::ATLAS,
+                    Instance::new(
+                        p,
+                        [len, t],
+                        a + std::f32::consts::FRAC_PI_2,
+                        uv,
+                        color,
+                        Blend::Alpha,
+                    ),
+                );
+            }
+        }
+    }
+
     /// Draw `texture` covering the whole canvas (cropped to keep its aspect ratio),
     /// darkened by `brightness` (0 = black, 1 = full).
     pub fn background(&mut self, texture: TextureId, brightness: f32) {

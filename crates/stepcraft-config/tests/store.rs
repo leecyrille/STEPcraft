@@ -435,3 +435,54 @@ fn schemas_generate() {
     assert!(s.contains("two_player_double"));
     assert!(s.contains("hidden_modes"));
 }
+
+#[test]
+fn spin_devices_by_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    assert_eq!(store.get("settings.input.spin_devices").unwrap(), json!([]));
+    let v = store
+        .set(
+            "settings.input.spin_devices",
+            json!([{ "vid": "046d", "pid": 50184, "speed": 2.5, "axis": "x" }]),
+        )
+        .unwrap();
+    assert_eq!(
+        v,
+        json!([{ "vid": "046D", "pid": "C408", "speed": 2.5, "axis": "x", "invert": false }])
+    );
+    let d = store.settings().input.spin_device(0x046D, 0xC408).unwrap();
+    assert_eq!(d.speed, 2.5);
+    assert_eq!(d.axis, stepcraft_config::SpinAxis::X);
+    // Survives a reload from disk.
+    let again = open(dir.path());
+    assert_eq!(again.settings().input, store.settings().input);
+    // Bad shapes are refused and nothing changes.
+    for bad in [
+        json!("x"),
+        json!([1]),
+        json!([{ "vid": "zz", "pid": "1" }]),
+        json!([{ "pid": "1" }]),
+    ] {
+        assert!(
+            store
+                .set("settings.input.spin_devices", bad.clone())
+                .is_err(),
+            "{bad}"
+        );
+    }
+    assert_eq!(store.settings().input.spin_devices.len(), 1);
+    assert!(store
+        .list()
+        .iter()
+        .any(|s| s.path == "settings.input.spin_devices"));
+}
+
+#[test]
+fn new_presets_default_to_half_brightness() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    for l in &store.launchers().launchers {
+        assert_eq!(l.background_brightness, 0.5, "{}", l.name);
+    }
+}

@@ -279,6 +279,38 @@ impl SdlBackend {
     }
 }
 
+impl SdlBackend {
+    /// The registry, to update the mouse list from a [`crate::MouseSource`].
+    pub fn registry_mut(&mut self) -> &mut DeviceRegistry {
+        &mut self.registry
+    }
+
+    /// Mice SDL knows about: (SDL mouse id, name). On Windows the id is the
+    /// raw-input handle, the same id [`crate::mouse::MouseInfo::backend_id`]
+    /// uses there, so names can be matched up.
+    pub fn sdl_mice() -> Vec<(u64, String)> {
+        let mut out = Vec::new();
+        let mut count: std::ffi::c_int = 0;
+        // SAFETY: SDL_GetMice returns NULL or an SDL-allocated array of
+        // `count` ids, which we copy and free with SDL_free; the names are
+        // SDL-owned strings copied out immediately by `cstr`.
+        unsafe {
+            let ids = sdl3::sys::mouse::SDL_GetMice(&mut count);
+            if ids.is_null() {
+                return out;
+            }
+            for i in 0..usize::try_from(count).unwrap_or(0) {
+                let id = *ids.add(i);
+                let name = cstr(sdl3::sys::mouse::SDL_GetMouseNameForID(id))
+                    .unwrap_or_else(|| "Mouse".into());
+                out.push((u64::from(id.0), name));
+            }
+            sdl3::sys::stdinc::SDL_free(ids.cast());
+        }
+        out
+    }
+}
+
 impl InputBackend for SdlBackend {
     fn name(&self) -> &str {
         "sdl"
