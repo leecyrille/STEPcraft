@@ -75,7 +75,7 @@ impl Session {
         let first = presets
             .first()
             .cloned()
-            .unwrap_or_else(stepcraft_config::Launchers::protected_default);
+            .unwrap_or_else(stepcraft_config::Launchers::fallback_default);
         presets.truncate(n);
         while presets.len() < n {
             presets.push(first.clone());
@@ -413,7 +413,7 @@ impl Ctx {
         });
         let nominal = o
             .nominal
-            .unwrap_or(stepcraft_config::Launchers::protected_default().nominal)
+            .unwrap_or(stepcraft_config::Launchers::fallback_default().nominal)
             .clamp(1, 99);
         let mut l = Launcher::new(&format!("Player {}", p + 1), speed, 1, nominal, 99);
         l.fail = !o.fail_off;

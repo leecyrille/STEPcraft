@@ -124,8 +124,8 @@ bindings). Back + Start quits from anywhere.
   prompt in P2's colour asks for the next one, and so on. Whoever's turn it is
   can use any controller or the mouse; picked rows show "P1 ✓" markers; Back or
   right click undoes the last pick. Unlocked only: hold Start on a preset to edit
-  it, hold Back then press Left, Up, Down within 10 s to delete it (1X can't be
-  deleted), "+ New preset" at the bottom, and the Settings button.
+  it, hold Back then press Left, Up, Down within 10 s to delete it (any preset,
+  the built-in ones too, except the last one left), "+ New preset" at the bottom, and the Settings button.
 - **Song wheel** (pad, keyboard and XInput alike): Left/Right change song (hold to
   repeat), Up/Down change your difficulty (Up easier, Down harder), Up+Down
   together jumps to the next group, Left+Right together (or Tab / L3) shows all

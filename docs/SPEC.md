@@ -620,7 +620,9 @@ right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default 
 Preset order: easiest at the bottom, harder going up. Sort by nominal, then min, then
 max, then speed. For speed, an xN mod counts as N × 150 (so 3X = 450 = C450); on a tie
 the xN mod ranks higher. So 3X sits above C450 and 2X below it. Main-menu launcher ("STEPcraft")
-shows a preset picker of logo tiles; a 1X 3-5 preset always exists and can't be deleted.
+shows a preset picker of logo tiles. Every preset can be edited and deleted in Unlocked
+(built-ins C450, 1X and C150 included); only the last one left can't be deleted, and a
+launchers file with no presets gets the 1X 3-5 preset back.
 Logo range text ends with a small footprint icon.
 Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset tester
 (metronome tap-along suggests offset), CoinOps export (logo PNG + 30 s autoplay MP4).

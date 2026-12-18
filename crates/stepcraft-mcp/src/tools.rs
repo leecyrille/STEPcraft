@@ -258,7 +258,7 @@ pub const TOOLS: &[ToolDef] = &[
         WRITE_IDEM,
         launcher_update_schema,
     ),
-    tool("launcher_delete", "Delete launcher preset", "Delete a preset. The 1X preset can't be deleted.", DESTRUCTIVE, name_only),
+    tool("launcher_delete", "Delete launcher preset", "Delete a preset (built-ins included). The last remaining preset can't be deleted.", DESTRUCTIVE, name_only),
     tool(
         "launcher_duplicate",
         "Duplicate launcher preset",
@@ -1107,8 +1107,7 @@ fn launcher_list(store: &ConfigStore) -> Value {
         "order": "top to bottom as shown in the main menu: hardest first (by nominal, min, max, then speed; xN counts as N x 150 and beats an equal CN)",
         "modes": modes,
         "default_mode": ls.default_mode,
-        "default_preset": store.default_launcher().name,
-        "protected": stepcraft_config::launchers::PROTECTED_LAUNCHER
+        "default_preset": store.default_launcher().name
     })
 }
 

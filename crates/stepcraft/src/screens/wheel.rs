@@ -170,7 +170,7 @@ impl WheelScreen {
         let session = ctx.session.clone().unwrap_or_else(|| {
             Session::new(
                 stepcraft_config::PlayMode::Solo,
-                vec![stepcraft_config::Launchers::protected_default()],
+                vec![stepcraft_config::Launchers::fallback_default()],
             )
         });
         let style = ChartStyle::for_mode(session.mode);

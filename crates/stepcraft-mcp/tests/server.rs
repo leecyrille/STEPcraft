@@ -353,8 +353,6 @@ fn launcher_tools() {
         .collect();
     assert_eq!(names, ["C450", "Team", "Duo", "1X", "C150"]);
 
-    let e = h.fails("launcher_delete", json!({ "name": "1X" }));
-    assert!(e.contains("1X"), "{e}");
     h.ok("launcher_delete", json!({ "name": "Duo" }));
     h.fails("launcher_delete", json!({ "name": "Duo" }));
     h.ok(

@@ -38,7 +38,7 @@ use zip::write::SimpleFileOptions;
 use zip::CompressionMethod;
 
 use crate::bindings::{BindingTable, DeviceKey};
-use crate::launchers::{Launchers, PROTECTED_LAUNCHER};
+use crate::launchers::Launchers;
 use crate::profile::Profile;
 use crate::settings::Settings;
 use crate::store::ConfigFile;
@@ -424,12 +424,7 @@ impl ConfigStore {
         // Launchers.
         let mut launchers = self.launchers.clone();
         if let Some(b) = b_launchers {
-            for mut l in b.launchers {
-                if l.name.eq_ignore_ascii_case(PROTECTED_LAUNCHER) {
-                    let d = Launchers::protected_default();
-                    (l.name, l.speed_mod, l.min, l.nominal, l.max) =
-                        (d.name, d.speed_mod, d.min, d.nominal, d.max);
-                }
+            for l in b.launchers {
                 if let Err(m) = l.validate() {
                     report
                         .warnings

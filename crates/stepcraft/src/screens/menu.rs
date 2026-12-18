@@ -19,8 +19,8 @@
 //! **Locked** (`--locked`, the default) only picks presets. **Unlocked**
 //! (`--unlocked`) adds a "+ New preset" row under the easiest preset, a
 //! Settings button above the hardest, hold Start to edit a preset and hold
-//! Back to delete one (then Left, Up, Down within 10 s to confirm). The 1X
-//! preset can't be deleted.
+//! Back to delete one (then Left, Up, Down within 10 s to confirm). Any
+//! preset can be deleted, the built-ins too, except the last one left.
 //!
 //! Mouse: click a preset to select it, click it again (or double-click) or
 //! click one of its mode tiles to go (in a multiplayer mode that locks in
@@ -31,7 +31,6 @@
 //! list, lighter tints down it) and the nominal chip takes the same colour.
 
 use stepcraft_config::bindings::{Action, PlayMode};
-use stepcraft_config::launchers::PROTECTED_LAUNCHER;
 use stepcraft_config::Launcher;
 use stepcraft_gameplay::{FlowCommand, FlowController, Screen as FlowScreen};
 use stepcraft_render::{Align, Color, Frame, Rect, Sprite};
@@ -412,8 +411,8 @@ impl MenuScreen {
     }
 
     fn ask_delete(&mut self, name: &str) {
-        if name == PROTECTED_LAUNCHER {
-            self.toast("1X 3-5 is always here and can't be deleted");
+        if self.presets.len() <= 1 {
+            self.toast("The last preset can't be deleted: add another first");
         } else {
             self.confirm = Some(Confirm {
                 name: name.to_string(),
@@ -1293,7 +1292,7 @@ impl MenuScreen {
             let [edit, del] = Self::row_buttons(r);
             for (b, t, danger) in [(edit, "EDIT", false), (del, "DELETE", true)] {
                 let hot = hit(ctx.pointer.pos, b);
-                let protected = danger && l.name == PROTECTED_LAUNCHER;
+                let protected = danger && self.presets.len() <= 1;
                 let bg = if hot && !protected {
                     if danger {
                         pal().accent

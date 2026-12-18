@@ -250,27 +250,30 @@ fn launcher_crud() {
 }
 
 #[test]
-fn protected_1x() {
+fn built_in_presets_can_be_deleted() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open(dir.path());
+    // The built-ins edit like any preset.
+    store.set("launchers.1X.nominal", json!(5)).unwrap();
+    store.set("launchers.1X.name", json!("One")).unwrap();
+    // ...and delete, down to the last one.
+    store.launcher_delete("One").unwrap();
+    store.launcher_delete("C450").unwrap();
     assert!(matches!(
-        store.launcher_delete("1X"),
+        store.launcher_delete("C150"),
         Err(ConfigError::Protected(_))
     ));
-    assert!(matches!(
-        store.set("launchers.1X.nominal", json!(5)),
-        Err(ConfigError::Protected(_))
-    ));
-    assert!(matches!(
-        store.set("launchers.1X.name", json!("One")),
-        Err(ConfigError::Protected(_))
-    ));
-    store.set("launchers.1X.fail", json!(false)).unwrap();
-    store
-        .set("launchers.1X.background_brightness", json!(0.5))
-        .unwrap();
+    assert_eq!(store.default_launcher().name, "C150");
+    let again = open(dir.path());
+    let names: Vec<_> = again
+        .launchers()
+        .launchers
+        .iter()
+        .map(|l| l.name.as_str())
+        .collect();
+    assert_eq!(names, ["C150"], "deleted built-ins stay deleted");
 
-    // A hand-edited file without 1X gets it back.
+    // A hand-edited file without 1X keeps it out.
     std::fs::write(
         dir.path().join("launchers.toml"),
         "[[launcher]]\nname = \"C900\"\nspeed_mod = \"C900\"\nmin = 11\nnominal = 12\nmax = 13\n",
@@ -283,7 +286,13 @@ fn protected_1x() {
         .iter()
         .map(|l| l.name.as_str())
         .collect();
-    assert_eq!(names, ["C900", "1X"]);
+    assert_eq!(names, ["C900"]);
+
+    // One with no presets at all gets 1X back (the menu needs one).
+    std::fs::write(dir.path().join("launchers.toml"), "").unwrap();
+    let again = open(dir.path());
+    assert_eq!(again.launchers().launchers.len(), 1);
+    assert_eq!(again.default_launcher().name, "1X");
 }
 
 #[test]

@@ -186,6 +186,7 @@ fn tone_layer_darkens_like_the_cpu_tone_map() {
     assert_eq!(&shot.pixel(320, 180)[..3], &colour[..]);
 }
 
+#[test]
 fn write_texture_pixels_replaces_pixels() {
     let Some(mut r) = renderer() else { return };
     let mut img = Image::new(4, 4);
@@ -195,7 +196,10 @@ fn write_texture_pixels_replaces_pixels() {
     let t = r.create_texture(&img);
     let blue: Vec<u8> = [0u8, 0, 255, 255].repeat(16);
     assert!(r.write_texture_pixels(t, &blue));
-    assert!(!r.write_texture_pixels(t, &blue[..8]), "wrong size is refused");
+    assert!(
+        !r.write_texture_pixels(t, &blue[..8]),
+        "wrong size is refused"
+    );
     assert!(!r.write_texture_pixels(TextureId::ATLAS, &blue));
     r.request_screenshot();
     let mut frame = r.begin_frame();

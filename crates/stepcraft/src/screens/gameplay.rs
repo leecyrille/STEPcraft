@@ -203,7 +203,7 @@ impl GameplayScreen {
         let session = ctx.session.clone().unwrap_or_else(|| {
             crate::app::Session::new(
                 PlayMode::Solo,
-                vec![stepcraft_config::Launchers::protected_default()],
+                vec![stepcraft_config::Launchers::fallback_default()],
             )
         });
         let mode = session.mode;
@@ -282,8 +282,8 @@ impl GameplayScreen {
         // else the animated line stand-in; see crate::visualizer). Low tier
         // never plays video. A video that can't start or decode falls back.
         let quality = ctx.store.machine().video.quality;
-        let use_video = s.video.song_background != SongBackground::VisualizerOnly
-            && quality == Quality::High;
+        let use_video =
+            s.video.song_background != SongBackground::VisualizerOnly && quality == Quality::High;
         let video_source = use_video
             .then(|| crate::video::find_video(&meta.dir, &song, &song.timing))
             .flatten();
