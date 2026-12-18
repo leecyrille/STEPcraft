@@ -6,14 +6,23 @@
 //!                 +------Back------+  +--------------+--------------------------+
 //! Unlocked: Menu -> Preset (new / edit) -> Menu; Menu -> Settings <-> Offset tester.
 //! Back on the menu (or on the wheel without a menu), or Back + Start anywhere: quit.
+//!
+//! Traditional menu (settings.launcher.menu_style = "traditional"): "Menu" is
+//! the play-style screen instead of the preset launcher:
+//! Style --Start--> Wheel --Start--> Gameplay ...
+//!                  Wheel --Start, Start--> Player options --Start--> Gameplay
+//!                                          Player options --Back--> Wheel
+//! Unlocked: Style -> Settings.
 //! ```
 
 pub mod gameplay;
 pub mod menu;
 pub mod offset;
+pub mod options;
 pub mod preset;
 pub mod results;
 pub mod settings;
+pub mod style;
 pub mod wheel;
 
 use stepcraft_config::bindings::{BindingLayer, PlayMode};
@@ -24,9 +33,11 @@ use crate::app::{Ctx, Input};
 pub use gameplay::{GameplayScreen, PlayRequest};
 pub use menu::MenuScreen;
 pub use offset::OffsetScreen;
+pub use options::OptionsScreen;
 pub use preset::PresetScreen;
 pub use results::{ResultsData, ResultsScreen};
 pub use settings::{SettingsScreen, Tab};
+pub use style::StyleScreen;
 pub use wheel::WheelScreen;
 
 /// What a screen wants after an update.
@@ -42,6 +53,8 @@ pub enum Next {
     Offset,
     Wheel,
     Play(PlayRequest),
+    /// Traditional menu: per-player options, then this song.
+    PlayerOptions(PlayRequest),
     Results(Box<ResultsData>),
     Quit,
 }
@@ -55,11 +68,21 @@ pub enum Screen {
     Preset(Box<PresetScreen>),
     Settings(Box<SettingsScreen>),
     Offset(Box<OffsetScreen>),
+    /// Traditional menu: play style.
+    Style(Box<StyleScreen>),
+    /// Traditional menu: player options.
+    Options(Box<OptionsScreen>),
 }
 
 impl Screen {
+    /// The main menu: the preset launcher, or the play-style screen in the
+    /// traditional menu style.
     pub fn menu(ctx: &mut Ctx) -> Self {
-        Screen::Menu(Box::new(MenuScreen::new(ctx)))
+        if ctx.traditional_menu() {
+            Screen::Style(Box::new(StyleScreen::new(ctx)))
+        } else {
+            Screen::Menu(Box::new(MenuScreen::new(ctx)))
+        }
     }
 
     pub fn wheel(ctx: &mut Ctx) -> Self {
@@ -89,6 +112,7 @@ impl Screen {
                     Self::wheel(ctx)
                 }
             },
+            Next::PlayerOptions(req) => Screen::Options(Box::new(OptionsScreen::new(ctx, req))),
             Next::Results(data) => {
                 Screen::Results(Box::new(ResultsScreen::new(ctx, renderer, *data)))
             }
@@ -96,10 +120,12 @@ impl Screen {
     }
 
     /// How inputs are routed to players: the menu decides while players pick
-    /// presets; everything else uses the session's mode.
+    /// presets, any device drives the play-style screen; everything else
+    /// uses the session's mode.
     pub fn input_mode(&self, ctx: &Ctx) -> PlayMode {
         match self {
             Screen::Menu(m) => m.input_mode(),
+            Screen::Style(_) => PlayMode::Solo,
             _ => ctx.mode(),
         }
     }
@@ -121,6 +147,8 @@ impl Screen {
             Screen::Preset(s) => s.update(ctx, inputs),
             Screen::Settings(s) => s.update(ctx, inputs),
             Screen::Offset(s) => s.update(ctx, inputs),
+            Screen::Style(s) => s.update(ctx, inputs),
+            Screen::Options(s) => s.update(ctx, inputs),
         }
     }
 
@@ -133,6 +161,8 @@ impl Screen {
             Screen::Preset(s) => s.draw(ctx, frame),
             Screen::Settings(s) => s.draw(ctx, frame),
             Screen::Offset(s) => s.draw(ctx, frame),
+            Screen::Style(s) => s.draw(ctx, frame),
+            Screen::Options(s) => s.draw(ctx, frame),
         }
     }
 
@@ -152,7 +182,11 @@ impl Screen {
             Screen::Gameplay(s) => s.leave(ctx, renderer),
             Screen::Offset(s) => s.leave(ctx),
             Screen::Results(s) => s.leave(renderer),
-            Screen::Menu(_) | Screen::Preset(_) | Screen::Settings(_) => {}
+            Screen::Menu(_)
+            | Screen::Preset(_)
+            | Screen::Settings(_)
+            | Screen::Style(_)
+            | Screen::Options(_) => {}
         }
     }
 }

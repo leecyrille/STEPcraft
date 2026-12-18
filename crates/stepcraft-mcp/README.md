@@ -84,6 +84,8 @@ range, current value and description. Examples:
   are stored per platform: `windows`, `linux`, `android`)
 - `settings.machine.android.video.quality`: another platform's value
 - `settings.gameplay.double_tap_ms`
+- `settings.launcher.menu_style` (`modern` or `traditional`)
+- `settings.launcher.default_speed_p1` (`p2`-`p4` too; xN or CN)
 - `launchers.C450.nominal` (1-99; `min` <= `nominal` <= `max`)
 
 ### Example prompts

@@ -10,7 +10,9 @@ use sdl3::keyboard::Keycode;
 use sdl3::mouse::{MouseButton, MouseWheelDirection};
 use stepcraft_audio::{AudioConfig, AudioEngine};
 use stepcraft_config::bindings::{Control, DeviceKey};
-use stepcraft_config::{preset_order, ConfigFile, ConfigStore, Launcher, PlayMode};
+use stepcraft_config::{
+    preset_order, ConfigFile, ConfigStore, Launcher, MenuStyle, PlayMode, SpeedMod,
+};
 use stepcraft_gameplay::DifficultyRange;
 use stepcraft_input::backend::sdl::SdlBackend;
 use stepcraft_input::{
@@ -50,10 +52,20 @@ pub struct WheelMemory {
 
 /// Who is playing: the play mode picked on the menu tile and one preset per
 /// player (P1 first).
+///
+/// The traditional menu (`settings.launcher.menu_style = "traditional"`)
+/// builds a session too, from each player's options for this run (see
+/// [`PlayerOptions`]): its presets are made up on the spot ("Player 1", ...,
+/// meters 1-99 around the player's last difficulty) and never saved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Session {
     pub mode: PlayMode,
     pub presets: Vec<Launcher>,
+    /// Built by the traditional menu (presets aren't from launchers.toml).
+    pub traditional: bool,
+    /// Per-player note skin picked in the traditional player options
+    /// (`None` = the player's skin from Settings). Empty otherwise.
+    pub noteskins: Vec<Option<String>>,
 }
 
 impl Session {
@@ -68,7 +80,17 @@ impl Session {
         while presets.len() < n {
             presets.push(first.clone());
         }
-        Session { mode, presets }
+        Session {
+            mode,
+            presets,
+            traditional: false,
+            noteskins: Vec::new(),
+        }
+    }
+
+    /// Player `p`'s (0-based) note skin override, if any.
+    pub fn noteskin(&self, p: usize) -> Option<&str> {
+        self.noteskins.get(p).and_then(|n| n.as_deref())
     }
 
     pub fn players(&self) -> usize {
@@ -87,6 +109,24 @@ impl Session {
             .min_by(|&a, &b| preset_order(&self.presets[a], &self.presets[b]))
             .unwrap_or(0)
     }
+}
+
+/// Traditional menu: one player's options, picked after a double-tap of
+/// Start on the wheel. They last until the game restarts (never saved).
+/// `None` fields mean "not changed this run".
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlayerOptions {
+    /// `None` = `settings.launcher.default_speed_pN`.
+    pub speed: Option<SpeedMod>,
+    /// `None` = the player's note skin from Settings.
+    pub noteskin: Option<String>,
+    /// Fail off (the default is Fail On).
+    pub fail_off: bool,
+    /// Background brightness 0-1 (`None` = the preset default, 50%).
+    pub brightness: Option<f32>,
+    /// The meter the player last picked with Up/Down: later songs start on
+    /// the chart closest to it (`None` = 4, like the 1X preset).
+    pub nominal: Option<u8>,
 }
 
 /// Mouse state for one frame, in canvas pixels (see docs/SPEC.md "Mouse").
@@ -260,6 +300,8 @@ pub struct Ctx {
     pub notice: Option<Notice>,
     /// Songs (ids) whose audio failed this run: autoplay skips them.
     pub broken_audio: std::collections::HashSet<String>,
+    /// Traditional menu: each player slot's options for this run.
+    pub player_options: [PlayerOptions; 4],
     seed: u64,
 }
 
@@ -272,8 +314,70 @@ impl Ctx {
         self.seed
     }
 
+    /// The menu style from Settings.
+    pub fn traditional_menu(&self) -> bool {
+        self.store.settings().launcher.menu_style == MenuStyle::Traditional
+    }
+
+    /// Traditional menu: player `p`'s (0-based) made-up preset from their
+    /// options for this run and the default speed in Settings.
+    pub fn traditional_preset(&self, p: usize) -> Launcher {
+        let o = &self.player_options[p.min(3)];
+        let speed = o.speed.unwrap_or_else(|| {
+            self.store
+                .settings()
+                .launcher
+                .default_speed(p.min(3) as u8 + 1)
+        });
+        let nominal = o
+            .nominal
+            .unwrap_or(stepcraft_config::Launchers::protected_default().nominal)
+            .clamp(1, 99);
+        let mut l = Launcher::new(&format!("Player {}", p + 1), speed, 1, nominal, 99);
+        l.fail = !o.fail_off;
+        if let Some(b) = o.brightness {
+            l.background_brightness = b.clamp(0.0, 1.0);
+        }
+        l
+    }
+
+    /// Traditional menu: a session for `mode` from the players' options.
+    pub fn traditional_session(&self, mode: PlayMode) -> Session {
+        let n = usize::from(mode.players());
+        Session {
+            mode,
+            presets: (0..n).map(|p| self.traditional_preset(p)).collect(),
+            traditional: true,
+            noteskins: (0..n)
+                .map(|p| self.player_options[p.min(3)].noteskin.clone())
+                .collect(),
+        }
+    }
+
+    /// Traditional menu: rebuilds the session after a settings change (the
+    /// default speeds). Returns whether it changed.
+    fn refresh_traditional(&mut self) -> bool {
+        let Some(mode) = self
+            .session
+            .as_ref()
+            .filter(|s| s.traditional)
+            .map(|s| s.mode)
+        else {
+            return false;
+        };
+        let fresh = self.traditional_session(mode);
+        if self.session.as_ref() == Some(&fresh) {
+            return false;
+        }
+        self.session = Some(fresh);
+        true
+    }
+
     /// Re-reads the presets by name after a config change.
     fn refresh_preset(&mut self) {
+        if self.session.as_ref().is_some_and(|s| s.traditional) {
+            return; // made-up presets, not from launchers.toml
+        }
         let Some(s) = &mut self.session else { return };
         let mut changed = false;
         for p in &mut s.presets {
@@ -723,6 +827,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         menu_focus: None,
         notice: None,
         broken_audio: Default::default(),
+        player_options: Default::default(),
         skins: crate::skins::Skins::default(),
         lights: stepcraft_lights::Lights::new(),
         seed: 0x2545_F491_4F6C_DD1D
@@ -1030,6 +1135,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
                                 ctx.launchers_changed = true;
                             }
                             ConfigFile::Settings => {
+                                if ctx.refresh_traditional() {
+                                    ctx.launchers_changed = true;
+                                }
                                 apply_audio_settings(&ctx.store, &ctx.audio);
                                 renderer.set_vsync(ctx.store.settings().video.vsync);
                                 if song_roots(&ctx.store, &ctx.args.songs) != ctx.scanned_roots
@@ -1148,7 +1256,12 @@ pub fn run(args: PlayArgs) -> Result<()> {
         }
         // Note skins bake on worker threads (about a second each); the flat
         // skin stands in until they are ready.
-        ctx.skins.update(&ctx.store, &mut renderer);
+        let session_skins = ctx
+            .session
+            .as_ref()
+            .map(|s| s.noteskins.clone())
+            .unwrap_or_default();
+        ctx.skins.update(&ctx.store, &session_skins, &mut renderer);
         // Theme colours follow the config (Settings screen, MCP, hand edits).
         if crate::theme::apply(&ctx.store.settings().theme) {
             log::info!("theme colours updated");

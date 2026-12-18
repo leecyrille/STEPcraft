@@ -796,9 +796,12 @@ impl GameplayScreen {
                 beat_pulse: pulse,
                 beat: beat as f32,
                 alpha: 1.0,
-                skin: ctx
-                    .skins
-                    .resolve(settings.gameplay.noteskin_for(fi as u8 + 1)),
+                skin: ctx.skins.resolve(
+                    ctx.session
+                        .as_ref()
+                        .and_then(|s| s.noteskin(fi))
+                        .unwrap_or_else(|| settings.gameplay.noteskin_for(fi as u8 + 1)),
+                ),
                 accent: player_color(fi + 1),
             });
             self.draw_field_hud(ctx, frame, fi, pl, accuracy);

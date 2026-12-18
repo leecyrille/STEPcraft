@@ -432,6 +432,23 @@ Logo range text ends with a small footprint icon.
 Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset tester
 (metronome tap-along suggests offset), CoinOps export (logo PNG + 30 s autoplay MP4).
 
+## Traditional menu
+Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
+`modern` (the preset launcher with profiles above, the default) and `traditional`,
+which works like other StepMania-style games:
+1. Style screen: pick SOLO, DOUBLES, 2P, 3P, 4P or 2P DOUBLE (the visible modes).
+2. Song wheel with every song (no difficulty-range filter). Up/Down picks each
+   player's difficulty; the range tracks the last chart picked.
+3. START plays the song. A second START within `settings.gameplay.double_tap_ms`
+   (300 ms) opens Player options instead.
+4. Player options, one column per player: Speed (0.25X-8X, then C100-C1000),
+   NoteSkin, Fail, Background brightness. START readies a player; the song plays
+   when all are ready. BACK returns to the wheel.
+Options and picked difficulties stay per player until the game restarts. Each
+player starts at `settings.launcher.default_speed_p1`..`p4` (xN or CN, default 1X).
+Scores are saved under "Player 1".."Player 4". The double-tap only applies in
+traditional mode; modern mode is unchanged.
+
 ## MCP / config API
 Everything lives in TOML with a JSON schema. One config API used by GUI, game and MCP.
 MCP tool groups: settings (get/set by path, list with schema; theme_get / theme_set

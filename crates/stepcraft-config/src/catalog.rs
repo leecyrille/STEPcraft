@@ -194,6 +194,12 @@ fn font_k() -> ValueKind {
         nullable: true,
     }
 }
+fn speed_k() -> ValueKind {
+    ValueKind::Text {
+        format: Some("xN in 0.25 steps (\"1.5X\") or CN (\"C450\")"),
+        nullable: false,
+    }
+}
 fn offset_k() -> ValueKind {
     ValueKind::Number {
         min: -1000.0,
@@ -272,7 +278,7 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "gameplay.double_tap_ms",
         || ValueKind::Integer { min: 50, max: 1000 },
-        "Unused (kept so older config files load): the range shift moved from double-tap Up/Down to the RangeDown/RangeUp actions (PageDown/PageUp, XInput LT/RT).",
+        "Traditional menu: a second Start press on a song within this many ms opens the player options instead of starting the song (default 300).",
     ),
     d(
         "gameplay.hold_start_exit_ms",
@@ -349,6 +355,33 @@ pub(crate) const SHARED: &[Desc] = &[
             nullable: true,
         },
         "Preset the main-menu cursor starts on (null = the 1X preset).",
+    ),
+    d(
+        "launcher.menu_style",
+        || ValueKind::Choice {
+            values: vec!["modern".into(), "traditional".into()],
+        },
+        "Menu style: \"modern\" (the preset launcher, default) or \"traditional\" (pick SOLO / DOUBLES / 2P / 3P / 4P, go straight to the song wheel, Up/Down picks the difficulty, double-tap Start on a song for per-player options that last until the game restarts).",
+    ),
+    d(
+        "launcher.default_speed_p1",
+        speed_k,
+        "Traditional menu: player 1's speed mod until changed in the player options (default 1X).",
+    ),
+    d(
+        "launcher.default_speed_p2",
+        speed_k,
+        "Traditional menu: player 2's speed mod until changed in the player options (default 1X).",
+    ),
+    d(
+        "launcher.default_speed_p3",
+        speed_k,
+        "Traditional menu: player 3's speed mod until changed in the player options (default 1X).",
+    ),
+    d(
+        "launcher.default_speed_p4",
+        speed_k,
+        "Traditional menu: player 4's speed mod until changed in the player options (default 1X).",
     ),
     d(
         "input.spin_devices",
