@@ -34,6 +34,14 @@ pub struct PlayArgs {
     /// Extra song folder (repeatable), scanned after the configured ones.
     #[arg(long = "songs", value_name = "PATH")]
     pub songs: Vec<PathBuf>,
+    /// Kiosk launcher (the default): presets and the play-mode selector
+    /// only; no new / edit / delete preset and no Settings.
+    #[arg(long, conflicts_with = "unlocked")]
+    pub locked: bool,
+    /// Full launcher: adds "+ New preset", edit / delete presets and Settings
+    /// (controls, audio / video, offset tester, library, spinner mice).
+    #[arg(long)]
+    pub unlocked: bool,
     /// Run in a window even if the config says fullscreen.
     #[arg(long)]
     pub windowed: bool,
@@ -54,6 +62,12 @@ pub struct PlayArgs {
     /// random or toggle_filter. Repeatable.
     #[arg(long, hide = true, value_name = "SPEC")]
     pub inject: Vec<String>,
+    /// Synthetic pointer / typing steps for captures and tests:
+    /// `SECS:move:X:Y`, `SECS:click:X:Y`, `SECS:right`, `SECS:wheel:N`,
+    /// `SECS:hwheel:N`, `SECS:spin:N`, `SECS:type:TEXT`,
+    /// `SECS:key:enter|backspace|escape|tab` (X/Y in 1920x1080 canvas pixels).
+    #[arg(long, hide = true, value_name = "SPEC")]
+    pub pointer: Vec<String>,
     /// Open the wheel with the range filter off (all songs shown).
     #[arg(long, hide = true)]
     pub show_all: bool,
@@ -80,6 +94,21 @@ pub enum Command {
     },
     /// Run the MCP server on stdin/stdout (game-control tools are unavailable).
     Mcp,
+    /// Create "STEPcraft Locked" and "STEPcraft Unlocked" shortcuts (Windows:
+    /// .lnk files on the desktop and in the Start menu; Linux and others:
+    /// .desktop files in the applications menu and on the desktop).
+    Shortcuts {
+        /// Write the shortcuts into this folder only (instead of the
+        /// desktop and the Start / applications menu).
+        #[arg(long, value_name = "PATH")]
+        dir: Option<PathBuf>,
+        /// Don't put them on the desktop.
+        #[arg(long)]
+        no_desktop: bool,
+        /// Don't put them in the Start / applications menu.
+        #[arg(long)]
+        no_menu: bool,
+    },
     /// Write the generated test songs (self-authored audio, charts and banners) into DIR/<Pack>/.
     #[command(hide = true)]
     GenTestSong { dir: PathBuf },
@@ -154,6 +183,23 @@ pub fn run() -> Result<()> {
             stepcraft_mcp::McpServer::new(store)
                 .serve_stdio()
                 .context("stdio")?;
+            Ok(())
+        }
+        Some(Command::Shortcuts {
+            dir,
+            no_desktop,
+            no_menu,
+        }) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            let opts = crate::shortcuts::Options {
+                dir,
+                desktop: !no_desktop,
+                menu: !no_menu,
+                config_dir: cli.play.config_dir.clone(),
+            };
+            for p in crate::shortcuts::create(&opts, store.dir())? {
+                println!("wrote {}", p.display());
+            }
             Ok(())
         }
         Some(Command::GenTestSong { dir }) => {

@@ -1,0 +1,545 @@
+//! Small drawing and hit-testing helpers for the launcher and settings
+//! screens: cards, key caps, icons drawn from rectangles (so they never
+//! depend on a font having the glyph), the difficulty strip, word wrap.
+
+#![allow(clippy::too_many_arguments)]
+
+use stepcraft_config::PlayMode;
+use stepcraft_render::{Align, Blend, Color, FontId, Frame, Rect, Shape, TextStyle};
+
+use crate::theme::{self, Fonts, BORDER, CHIP, FIELD_BTN, KEYCAP, PINK, TEXT};
+
+/// True if `p` (the pointer, canvas pixels) is inside `r`.
+pub fn hit(p: Option<[f32; 2]>, r: Rect) -> bool {
+    p.is_some_and(|p| r.contains(p))
+}
+
+/// Plain text style.
+pub fn ts(px: f32, color: Color, align: Align) -> TextStyle {
+    TextStyle::new(px).color(color).align(align)
+}
+
+/// Draws one line of text vertically centred (on its capitals) at `cy`.
+pub fn label(
+    frame: &mut Frame<'_>,
+    font: FontId,
+    s: &str,
+    x: f32,
+    cy: f32,
+    px: f32,
+    color: Color,
+    align: Align,
+) {
+    let y = cy - frame.cap_middle(font, px);
+    frame.text(font, s, [x, y], &ts(px, color, align));
+}
+
+/// Width of `s` drawn with extra `spacing` between letters.
+pub fn spaced_width(frame: &Frame<'_>, font: FontId, s: &str, px: f32, spacing: f32) -> f32 {
+    let n = s.chars().count();
+    frame.measure_text(font, s, px)[0] + spacing * n.saturating_sub(1) as f32
+}
+
+/// Letter-spaced label (CSS `letter-spacing`), vertically centred on `cy`.
+#[allow(clippy::too_many_arguments)]
+pub fn spaced(
+    frame: &mut Frame<'_>,
+    font: FontId,
+    s: &str,
+    x: f32,
+    cy: f32,
+    px: f32,
+    spacing: f32,
+    color: Color,
+    align: Align,
+) -> f32 {
+    let w = spaced_width(frame, font, s, px, spacing);
+    let mut cx = match align {
+        Align::Left => x,
+        Align::Center => x - w * 0.5,
+        Align::Right => x - w,
+    };
+    let y = cy - frame.cap_middle(font, px);
+    let mut buf = [0u8; 4];
+    for ch in s.chars() {
+        let g = ch.encode_utf8(&mut buf);
+        frame.text(font, g, [cx, y], &ts(px, color, Align::Left));
+        cx += frame.measure_text(font, g, px)[0] + spacing;
+    }
+    w
+}
+
+/// A card: rounded fill with a border `bw` thick inside `r`.
+pub fn card(frame: &mut Frame<'_>, r: Rect, radius: f32, fill: Color, border: Color, bw: f32) {
+    if bw <= 0.0 {
+        frame.round_rect(r, radius, fill);
+    } else if fill.a >= 0.999 && border.a >= 0.999 {
+        frame.round_rect(r, radius, border);
+        frame.round_rect(inset(r, bw), (radius - bw).max(0.0), fill);
+    } else {
+        frame.round_rect(inset(r, bw), (radius - bw).max(0.0), fill);
+        frame.round_border(r, radius, bw, border);
+    }
+}
+
+/// `r` shrunk by `d` on every side.
+pub fn inset(r: Rect, d: f32) -> Rect {
+    Rect::new(
+        r.x + d,
+        r.y + d,
+        (r.w - 2.0 * d).max(0.0),
+        (r.h - 2.0 * d).max(0.0),
+    )
+}
+
+/// A dashed rounded border (the "+ New preset" row).
+pub fn dashed_border(frame: &mut Frame<'_>, r: Rect, radius: f32, t: f32, color: Color) {
+    let (dash, gap): (f32, f32) = (12.0, 8.0);
+    let rad = radius.min(r.w * 0.5).min(r.h * 0.5);
+    let run = |frame: &mut Frame<'_>, x0: f32, y0: f32, len: f32, horiz: bool| {
+        let mut s = 0.0;
+        while s < len {
+            let l = dash.min(len - s);
+            let rr = if horiz {
+                Rect::new(x0 + s, y0, l, t)
+            } else {
+                Rect::new(x0, y0 + s, t, l)
+            };
+            frame.rect(rr, color);
+            s += dash + gap;
+        }
+    };
+    run(frame, r.x + rad, r.y, r.w - 2.0 * rad, true);
+    run(frame, r.x + rad, r.y + r.h - t, r.w - 2.0 * rad, true);
+    run(frame, r.x, r.y + rad, r.h - 2.0 * rad, false);
+    run(frame, r.x + r.w - t, r.y + rad, r.h - 2.0 * rad, false);
+    // Solid corner arcs: a rounded border clipped to the corners is not
+    // available, so draw the full rounded border at corner size.
+    for (cx, cy) in [
+        (r.x, r.y),
+        (r.x + r.w - 2.0 * rad, r.y),
+        (r.x, r.y + r.h - 2.0 * rad),
+        (r.x + r.w - 2.0 * rad, r.y + r.h - 2.0 * rad),
+    ] {
+        corner_arc(
+            frame,
+            Rect::new(cx, cy, 2.0 * rad, 2.0 * rad),
+            rad,
+            t,
+            color,
+            [cx == r.x, cy == r.y],
+        );
+    }
+}
+
+/// One quarter of a rounded border inside the `2r x 2r` box `b`.
+fn corner_arc(frame: &mut Frame<'_>, b: Rect, r: f32, t: f32, color: Color, left_top: [bool; 2]) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let c = [b.x + r, b.y + r];
+    let a0 = match left_top {
+        [true, true] => PI,
+        [false, true] => 1.5 * PI,
+        [false, false] => 0.0,
+        [true, false] => FRAC_PI_2,
+    };
+    let rm = r - t * 0.5;
+    let steps = 8;
+    let seg = FRAC_PI_2 / steps as f32;
+    let len = 2.0 * rm * (seg * 0.5).sin() + 1.0;
+    for i in 0..steps {
+        let a = a0 + seg * (i as f32 + 0.5);
+        let p = [c[0] + a.cos() * rm, c[1] + a.sin() * rm];
+        frame.shape(
+            Shape::White,
+            p,
+            [len, t],
+            a + FRAC_PI_2,
+            color,
+            Blend::Alpha,
+        );
+    }
+}
+
+/// Direction of an icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dir {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl Dir {
+    fn angle(self) -> f32 {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        match self {
+            Dir::Right => 0.0,
+            Dir::Down => FRAC_PI_2,
+            Dir::Left => PI,
+            Dir::Up => -FRAC_PI_2,
+        }
+    }
+}
+
+/// A chevron (`>`), `size` across, pointing `dir`.
+pub fn chevron(frame: &mut Frame<'_>, c: [f32; 2], size: f32, dir: Dir, color: Color, t: f32) {
+    use std::f32::consts::FRAC_PI_4;
+    let a = dir.angle();
+    let (s, co) = a.sin_cos();
+    let rot = |p: [f32; 2]| [c[0] + p[0] * co - p[1] * s, c[1] + p[0] * s + p[1] * co];
+    let h = size * 0.5;
+    let len = h * std::f32::consts::SQRT_2 + t * 0.5;
+    // Two strokes meeting at the tip (h * 0.5, 0).
+    for sign in [-1.0f32, 1.0] {
+        let mid = rot([0.0, sign * h * 0.5]);
+        frame.shape(
+            Shape::White,
+            mid,
+            [len, t],
+            a - sign * FRAC_PI_4,
+            color,
+            Blend::Alpha,
+        );
+    }
+}
+
+/// A filled block arrow (the delete dialog's keys), `size` across.
+pub fn block_arrow(frame: &mut Frame<'_>, c: [f32; 2], size: f32, dir: Dir, color: Color) {
+    let a = dir.angle();
+    let (s, co) = a.sin_cos();
+    let rot = |p: [f32; 2]| [c[0] + p[0] * co - p[1] * s, c[1] + p[0] * s + p[1] * co];
+    // Shaft (pointing +x before rotation), then a head of stacked bars that
+    // narrow towards the tip.
+    let shaft = rot([-size * 0.22, 0.0]);
+    frame.shape(
+        Shape::White,
+        shaft,
+        [size * 0.5, size * 0.3],
+        a,
+        color,
+        Blend::Alpha,
+    );
+    let steps = 12;
+    let head = size * 0.5;
+    for i in 0..steps {
+        let f = i as f32 / steps as f32;
+        let x = f * head;
+        let w = head / steps as f32 + 0.6;
+        let h = size * (1.0 - f) * 0.95;
+        let p = rot([x + w * 0.5, 0.0]);
+        frame.shape(Shape::White, p, [w, h], a, color, Blend::Alpha);
+    }
+}
+
+/// What a key cap shows.
+#[derive(Debug, Clone, Copy)]
+pub enum Cap<'a> {
+    Text(&'a str),
+    UpDown,
+    LeftRight,
+}
+
+/// A key cap 88 wide (or wider for long text) centred vertically on `cy`;
+/// returns its width. `filled` = pink START style.
+pub fn keycap(
+    frame: &mut Frame<'_>,
+    f: &Fonts,
+    x: f32,
+    cy: f32,
+    cap: Cap<'_>,
+    filled: bool,
+    min_w: f32,
+) -> f32 {
+    let h = 34.0;
+    let (w, text) = match cap {
+        Cap::Text(t) => {
+            let px = if t.chars().count() > 6 { 15.0 } else { 18.0 };
+            let tw = frame.measure_text(f.bold, t, px)[0];
+            ((tw + 20.0).max(min_w), Some((t, px)))
+        }
+        _ => (min_w.max(88.0), None),
+    };
+    let r = Rect::new(x, cy - h * 0.5, w, h);
+    if filled {
+        frame.round_rect(r, 10.0, PINK);
+    } else {
+        frame.round_border(r, 10.0, 2.0, KEYCAP);
+    }
+    match (cap, text) {
+        (_, Some((t, px))) => label(frame, f.bold, t, x + w * 0.5, cy, px, TEXT, Align::Center),
+        (Cap::UpDown, _) => {
+            tri(frame, [x + w * 0.5 - 13.0, cy], 14.0, Dir::Up, TEXT);
+            tri(frame, [x + w * 0.5 + 13.0, cy], 14.0, Dir::Down, TEXT);
+        }
+        (Cap::LeftRight, _) => {
+            tri(frame, [x + w * 0.5 - 13.0, cy], 14.0, Dir::Left, TEXT);
+            tri(frame, [x + w * 0.5 + 13.0, cy], 14.0, Dir::Right, TEXT);
+        }
+        _ => {}
+    }
+    w
+}
+
+/// A small solid triangle (▲) made of stacked bars.
+pub fn tri(frame: &mut Frame<'_>, c: [f32; 2], size: f32, dir: Dir, color: Color) {
+    let a = dir.angle();
+    let (s, co) = a.sin_cos();
+    let rot = |p: [f32; 2]| [c[0] + p[0] * co - p[1] * s, c[1] + p[0] * s + p[1] * co];
+    let steps = 8;
+    let len = size * 0.85;
+    for i in 0..steps {
+        let f = i as f32 / steps as f32;
+        let w = len / steps as f32 + 0.6;
+        let x = -len * 0.5 + f * len + w * 0.5;
+        let h = size * (1.0 - f);
+        frame.shape(Shape::White, rot([x, 0.0]), [w, h], a, color, Blend::Alpha);
+    }
+}
+
+/// A gear icon (Settings), `r` outer radius.
+pub fn gear(frame: &mut Frame<'_>, c: [f32; 2], r: f32, color: Color, bg: Color) {
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::FRAC_PI_4;
+        let p = [c[0] + a.cos() * r * 0.78, c[1] + a.sin() * r * 0.78];
+        frame.shape(
+            Shape::White,
+            p,
+            [r * 0.45, r * 0.18],
+            a,
+            color,
+            Blend::Alpha,
+        );
+    }
+    frame.shape(
+        Shape::Circle,
+        c,
+        [r * 1.25, r * 1.25],
+        0.0,
+        color,
+        Blend::Alpha,
+    );
+    frame.shape(Shape::Circle, c, [r * 0.6, r * 0.6], 0.0, bg, Blend::Alpha);
+}
+
+/// A plus sign `size` across.
+pub fn plus(frame: &mut Frame<'_>, c: [f32; 2], size: f32, t: f32, color: Color) {
+    frame.round_rect(
+        Rect::new(c[0] - size * 0.5, c[1] - t * 0.5, size, t),
+        t * 0.5,
+        color,
+    );
+    frame.round_rect(
+        Rect::new(c[0] - t * 0.5, c[1] - size * 0.5, t, size),
+        t * 0.5,
+        color,
+    );
+}
+
+/// An "x" `size` across.
+pub fn cross(frame: &mut Frame<'_>, c: [f32; 2], size: f32, t: f32, color: Color) {
+    for a in [std::f32::consts::FRAC_PI_4, -std::f32::consts::FRAC_PI_4] {
+        frame.shape(Shape::White, c, [size * 1.2, t], a, color, Blend::Alpha);
+    }
+}
+
+/// The shared difficulty track: meters `track.0..=track.1` as chips; the
+/// preset's band `lo..=hi` as a bar of numbered chips and the nominal as a
+/// taller pink block (docs/SPEC.md "Launchers", the designer's mockup).
+/// Drawn right-aligned at `right`, centred on `cy`; `chip_w` x `chip_h` per
+/// meter. Returns the strip's width.
+#[allow(clippy::too_many_arguments)]
+pub fn difficulty_strip(
+    frame: &mut Frame<'_>,
+    f: &Fonts,
+    right: f32,
+    cy: f32,
+    (lo, nom, hi): (u8, u8, u8),
+    track: (u8, u8),
+    chip_w: f32,
+    chip_h: f32,
+) -> f32 {
+    let n = usize::from(track.1.saturating_sub(track.0)) + 1;
+    let w = chip_w * n as f32;
+    let x0 = right - w;
+    let k = chip_h / 64.0;
+    for (i, m) in (track.0..=track.1).enumerate() {
+        let x = x0 + i as f32 * chip_w + 1.0;
+        let cw = chip_w - 2.0;
+        let in_r = (lo..=hi).contains(&m);
+        if !in_r {
+            let h = 4.0 * k;
+            frame.round_rect(Rect::new(x, cy - h * 0.5, cw, h), 2.0, BORDER);
+            continue;
+        }
+        let is_n = m == nom;
+        let h = if is_n { 64.0 } else { 46.0 } * k;
+        let r = Rect::new(x, cy - h * 0.5, cw, h);
+        let color = if is_n { PINK } else { CHIP };
+        if is_n {
+            frame.round_rect(r, 12.0 * k, color);
+        } else {
+            // Square inner corners, rounded outer ends of the band.
+            let round_l = m == lo;
+            let round_r = m == hi;
+            if round_l || round_r {
+                frame.round_rect(r, 12.0 * k, color);
+                let half = Rect::new(
+                    if round_l { r.x + r.w * 0.5 } else { r.x },
+                    r.y,
+                    if round_l && round_r { 0.0 } else { r.w * 0.5 },
+                    r.h,
+                );
+                frame.round_rect(half, 3.0 * k, color);
+            } else {
+                frame.round_rect(r, 3.0 * k, color);
+            }
+        }
+        let px = if is_n { 36.0 } else { 26.0 } * k;
+        label(
+            frame,
+            f.heavy,
+            &m.to_string(),
+            x + cw * 0.5,
+            cy,
+            px,
+            TEXT,
+            Align::Center,
+        );
+    }
+    w
+}
+
+/// A pad diagram for a play mode on an 84 x 84 grid scaled by `s`, top-left
+/// at `(x, y)` (the mode tiles' icons).
+pub fn pad_diagram(frame: &mut Frame<'_>, x: f32, y: f32, s: f32, mode: PlayMode) {
+    let layout: &[(f32, f32, usize)] = match mode {
+        PlayMode::Solo => &[(23.0, 23.0, 0)],
+        PlayMode::Doubles => &[(4.0, 23.0, 0), (42.0, 23.0, 0)],
+        PlayMode::TwoPlayer => &[(0.0, 23.0, 0), (46.0, 23.0, 1)],
+        PlayMode::ThreePlayer => &[(0.0, 0.0, 0), (46.0, 0.0, 1), (23.0, 46.0, 2)],
+        PlayMode::FourPlayer => &[
+            (0.0, 0.0, 0),
+            (46.0, 0.0, 1),
+            (0.0, 46.0, 2),
+            (46.0, 46.0, 3),
+        ],
+        PlayMode::TwoPlayerDouble => &[
+            (4.0, 0.0, 0),
+            (42.0, 0.0, 0),
+            (4.0, 46.0, 1),
+            (42.0, 46.0, 1),
+        ],
+    };
+    for &(px, py, p) in layout {
+        let c = theme::player_color(p + 1);
+        let r = Rect::new(x + px * s, y + py * s, 38.0 * s, 38.0 * s);
+        frame.round_rect(r, 5.0 * s, c);
+        frame.round_rect(inset(r, 2.5 * s), 3.0 * s, theme::BG);
+        for (dx, dy) in [(14.0, 3.0), (14.0, 25.0), (3.0, 14.0), (25.0, 14.0)] {
+            frame.round_rect(
+                Rect::new(r.x + dx * s, r.y + dy * s, 10.0 * s, 10.0 * s),
+                2.0 * s,
+                c,
+            );
+        }
+    }
+}
+
+/// Word-wraps `text` to lines no wider than `max_w`.
+pub fn wrap(frame: &Frame<'_>, font: FontId, text: &str, px: f32, max_w: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for para in text.split('\n') {
+        let mut line = String::new();
+        for word in para.split_whitespace() {
+            let cand = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
+            if frame.measure_text(font, &cand, px)[0] <= max_w || line.is_empty() {
+                line = cand;
+            } else {
+                lines.push(std::mem::take(&mut line));
+                line = word.to_string();
+            }
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// A square icon button (◀ / ▶ in form rows), `hot` when hovered/focused.
+pub fn arrow_button(frame: &mut Frame<'_>, r: Rect, dir: Dir, enabled: bool, hot: bool) {
+    let bg = if hot && enabled {
+        theme::KEYCAP
+    } else {
+        FIELD_BTN
+    };
+    frame.round_rect(r, 14.0, bg);
+    let c = if enabled { TEXT } else { theme::FAINT };
+    tri(
+        frame,
+        [r.x + r.w * 0.5, r.y + r.h * 0.5],
+        r.h * 0.32,
+        dir,
+        c,
+    );
+}
+
+/// A text button. `primary` = pink fill, else outlined.
+#[allow(clippy::too_many_arguments)]
+pub fn text_button(
+    frame: &mut Frame<'_>,
+    f: &Fonts,
+    r: Rect,
+    text: &str,
+    px: f32,
+    primary: bool,
+    focused: bool,
+    hovered: bool,
+) {
+    let radius = (r.h * 0.24).min(20.0);
+    if primary {
+        let c = if hovered {
+            PINK.lerp(Color::WHITE, 0.12)
+        } else {
+            PINK
+        };
+        frame.round_rect(r, radius, c);
+        if focused {
+            frame.round_border(inset(r, -6.0), radius + 6.0, 4.0, TEXT);
+        }
+        label(
+            frame,
+            f.bold,
+            text,
+            r.x + r.w * 0.5,
+            r.y + r.h * 0.5,
+            px,
+            TEXT,
+            Align::Center,
+        );
+    } else {
+        let border = if focused {
+            PINK
+        } else if hovered {
+            TEXT
+        } else {
+            Color::hex(0x4A4A56)
+        };
+        if hovered {
+            frame.round_rect(r, radius, theme::CARD);
+        }
+        frame.round_border(r, radius, if focused { 4.0 } else { 3.0 }, border);
+        label(
+            frame,
+            f.bold,
+            text,
+            r.x + r.w * 0.5,
+            r.y + r.h * 0.5,
+            px,
+            theme::MUTED2.lerp(TEXT, if focused || hovered { 1.0 } else { 0.0 }),
+            Align::Center,
+        );
+    }
+}

@@ -14,6 +14,8 @@
 //! - [`background`]: background images with computed darkening.
 //! - [`assets`]: font lookup next to the exe or in the repo's `brand/fonts`.
 //! - [`testsong`]: generates a small self-authored test song.
+//! - [`shortcuts`]: `stepcraft shortcuts` (Locked / Unlocked launchers).
+//! - [`ui`]: shared drawing helpers (cards, buttons, keycaps, difficulty strips).
 
 pub mod app;
 pub mod assets;
@@ -24,8 +26,10 @@ pub mod images;
 pub mod library;
 pub mod notes;
 pub mod screens;
+pub mod shortcuts;
 pub mod songart;
 pub mod testsong;
 pub mod theme;
+pub mod ui;
 
 pub use cli::run;

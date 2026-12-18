@@ -26,12 +26,41 @@ pub const ACCENT2: Color = Color::hex(0x3CC8FF);
 pub const GOLD: Color = Color::hex(0xFFC83C);
 pub const TEXT: Color = Color::hex(0xF4F4F8);
 pub const DIM: Color = Color::hex(0x9A9AAA);
+// Launcher / settings palette (the designer's mockups).
+
+/// Launcher background.
+pub const BG: Color = Color::hex(0x0E0E12);
+/// Cards (unselected preset rows, dialogs).
+pub const CARD: Color = Color::hex(0x16161B);
+/// Selected card.
+pub const CARD_SEL: Color = Color::hex(0x1F1E26);
+/// Form field background.
+pub const FIELD: Color = Color::hex(0x1B1A20);
+/// Small buttons inside fields.
+pub const FIELD_BTN: Color = Color::hex(0x26252D);
+/// Card border / empty difficulty track.
+pub const BORDER: Color = Color::hex(0x2A2A32);
+/// Field border.
+pub const BORDER2: Color = Color::hex(0x34343E);
+/// Key-cap outline.
+pub const KEYCAP: Color = Color::hex(0x3A3A44);
+/// In-range difficulty chip.
+pub const CHIP: Color = Color::hex(0x3A3946);
+/// Secondary text.
+pub const MUTED: Color = Color::hex(0xA9A9B6);
+/// Field labels.
+pub const MUTED2: Color = Color::hex(0xC9C9D3);
+/// Faint labels (HARDER / EASIER rail).
+pub const FAINT: Color = Color::hex(0x6E6E7C);
+/// Selected mode tile.
+pub const PINK_DARK: Color = Color::hex(0x2A1023);
+
 /// Player marker colours, P1-P4.
 pub const PLAYER_COLORS: [Color; 4] = [
     Color::hex(0xEC008C),
-    Color::hex(0x3CC8FF),
-    Color::hex(0xFFC83C),
-    Color::hex(0x5BE36A),
+    Color::hex(0x3FA9FF),
+    Color::hex(0xFFB21A),
+    Color::hex(0x2ED18A),
 ];
 
 /// Marker colour of player `p` (1-based).
@@ -51,10 +80,15 @@ pub fn rgb8(c: [u8; 3]) -> Color {
 /// The loaded fonts.
 #[derive(Debug, Clone, Copy)]
 pub struct Fonts {
-    /// Titan One: titles, numbers, judgments.
+    /// Titan One: the wordmark, speed mods, judgments.
     pub heading: FontId,
     /// System sans if available, else Titan One.
     pub body: FontId,
+    /// Bold system sans if available, else `body`.
+    pub bold: FontId,
+    /// Archivo Black (OFL): heavy plain numbers (difficulty meters) and
+    /// headline labels.
+    pub heavy: FontId,
 }
 
 /// Difficulty slot colour (StepMania-style).

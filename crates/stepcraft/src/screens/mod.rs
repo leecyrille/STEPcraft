@@ -2,14 +2,18 @@
 //!
 //! ```text
 //! (no --profile) Menu --Start--> Wheel --Start--> Gameplay --end--> Results --Start--> Wheel
-//!                                  ^                 |  Back / hold Start 3 s   |
-//!                                  +-----------------+--------------------------+
-//! Back on the menu or wheel, or Back + Start anywhere: quit.
+//!                 ^                |  ^              |  Back / hold Start 3 s   |
+//!                 +------Back------+  +--------------+--------------------------+
+//! Unlocked: Menu -> Preset (new / edit) -> Menu; Menu -> Settings <-> Offset tester.
+//! Back on the menu (or on the wheel without a menu), or Back + Start anywhere: quit.
 //! ```
 
 pub mod gameplay;
 pub mod menu;
+pub mod offset;
+pub mod preset;
 pub mod results;
+pub mod settings;
 pub mod wheel;
 
 use stepcraft_config::bindings::{BindingLayer, PlayMode};
@@ -19,7 +23,10 @@ use crate::app::{Ctx, Input};
 
 pub use gameplay::{GameplayScreen, PlayRequest};
 pub use menu::MenuScreen;
+pub use offset::OffsetScreen;
+pub use preset::PresetScreen;
 pub use results::{ResultsData, ResultsScreen};
+pub use settings::{SettingsScreen, Tab};
 pub use wheel::WheelScreen;
 
 /// What a screen wants after an update.
@@ -27,6 +34,12 @@ pub use wheel::WheelScreen;
 pub enum Next {
     Stay,
     Menu,
+    /// Preset editor: None = new preset, Some(name) = edit.
+    EditPreset(Option<String>),
+    Settings,
+    /// Settings, opened on a tab.
+    SettingsTab(Tab),
+    Offset,
     Wheel,
     Play(PlayRequest),
     Results(Box<ResultsData>),
@@ -39,6 +52,9 @@ pub enum Screen {
     Wheel(Box<WheelScreen>),
     Gameplay(Box<GameplayScreen>),
     Results(Box<ResultsScreen>),
+    Preset(Box<PresetScreen>),
+    Settings(Box<SettingsScreen>),
+    Offset(Box<OffsetScreen>),
 }
 
 impl Screen {
@@ -54,6 +70,10 @@ impl Screen {
     pub fn enter(next: Next, ctx: &mut Ctx, renderer: &mut Renderer) -> Self {
         match next {
             Next::Menu => Self::menu(ctx),
+            Next::EditPreset(name) => Screen::Preset(Box::new(PresetScreen::new(ctx, name))),
+            Next::Settings => Screen::Settings(Box::new(SettingsScreen::new(ctx, None))),
+            Next::SettingsTab(t) => Screen::Settings(Box::new(SettingsScreen::new(ctx, Some(t)))),
+            Next::Offset => Screen::Offset(Box::new(OffsetScreen::new(ctx))),
             Next::Wheel | Next::Stay | Next::Quit => Self::wheel(ctx),
             Next::Play(req) => match GameplayScreen::new(ctx, renderer, req) {
                 Ok(g) => Screen::Gameplay(Box::new(g)),
@@ -89,6 +109,9 @@ impl Screen {
             Screen::Wheel(s) => s.update(ctx, inputs, renderer),
             Screen::Gameplay(s) => s.update(ctx, inputs, renderer),
             Screen::Results(s) => s.update(ctx, inputs),
+            Screen::Preset(s) => s.update(ctx, inputs),
+            Screen::Settings(s) => s.update(ctx, inputs),
+            Screen::Offset(s) => s.update(ctx, inputs),
         }
     }
 
@@ -98,6 +121,9 @@ impl Screen {
             Screen::Wheel(s) => s.draw(ctx, frame),
             Screen::Gameplay(s) => s.draw(ctx, frame),
             Screen::Results(s) => s.draw(ctx, frame),
+            Screen::Preset(s) => s.draw(ctx, frame),
+            Screen::Settings(s) => s.draw(ctx, frame),
+            Screen::Offset(s) => s.draw(ctx, frame),
         }
     }
 
@@ -106,7 +132,8 @@ impl Screen {
         match self {
             Screen::Wheel(s) => s.leave(ctx, renderer),
             Screen::Gameplay(s) => s.leave(ctx, renderer),
-            Screen::Results(_) | Screen::Menu(_) => {}
+            Screen::Offset(s) => s.leave(ctx),
+            Screen::Results(_) | Screen::Menu(_) | Screen::Preset(_) | Screen::Settings(_) => {}
         }
     }
 }
