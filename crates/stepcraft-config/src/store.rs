@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::bindings::{BindingTable, PlayMode, PlayerBinding};
 use crate::catalog::{self, Desc, SettingInfo};
-use crate::launchers::{self, Launcher, Launchers, ModeGroup, PROTECTED_LAUNCHER};
+use crate::launchers::{self, Launcher, Launchers, PROTECTED_LAUNCHER};
 use crate::profile::{Profile, Score, ScoreKey};
 use crate::settings::{MachineSettings, Settings};
 use crate::{atomic_write, current_platform, default_config_dir, ConfigError, Result};
@@ -179,9 +179,22 @@ impl ConfigStore {
         &self.launchers
     }
 
-    /// Presets grouped by play mode for the main-menu launcher (empty modes skipped).
-    pub fn launcher_groups(&self) -> Vec<ModeGroup<'_>> {
-        self.launchers.by_mode()
+    /// Presets easiest first (the main-menu launcher shows them bottom-up).
+    pub fn launchers_sorted(&self) -> Vec<&Launcher> {
+        self.launchers.sorted()
+    }
+
+    /// The preset the main menu starts on: `settings.launcher.default_preset`
+    /// if it names an existing preset, else the protected 1X.
+    pub fn default_launcher(&self) -> &Launcher {
+        self.settings
+            .launcher
+            .default_preset
+            .as_deref()
+            .and_then(|n| self.launchers.get(n))
+            .or_else(|| self.launchers.get(PROTECTED_LAUNCHER))
+            .or_else(|| self.launchers.launchers.first())
+            .expect("the 1X preset always exists")
     }
 
     pub fn bindings(&self) -> &BindingTable {
@@ -251,7 +264,9 @@ impl ConfigStore {
                 self.launchers = l;
             }
             ConfigFile::Bindings => {
-                let b: BindingTable = parse_toml(&text).map_err(parse_err)?;
+                let mut b: BindingTable = parse_toml(&text).map_err(parse_err)?;
+                // Tables saved before an action existed get its defaults.
+                dirty = b.add_missing_defaults(crate::bindings::Action::ToggleFilter);
                 if let Some(bad) = b.bindings.iter().find(|b| !(1..=4).contains(&b.player)) {
                     return Err(parse_err(format!(
                         "binding player must be 1-4, got {}",
@@ -428,6 +443,7 @@ impl ConfigStore {
                     (Some(self.platform.clone()), rel, d)
                 }
             };
+        let value = normalize_setting(&rel, value);
         (desc.kind)()
             .check(&value)
             .map_err(|m| ConfigError::invalid(path, m))?;
@@ -543,7 +559,7 @@ impl ConfigStore {
     }
 
     /// Change some fields of a preset. `patch` maps field names (see
-    /// [`Launcher`]) to new values; `play_mode` also accepts labels like `"2P"`.
+    /// [`Launcher`]) to new values.
     /// The 1X preset can't be renamed and keeps its 1X speed and 3 / 4 / 5 range.
     pub fn launcher_update(&mut self, name: &str, patch: &Map<String, Value>) -> Result<Launcher> {
         let idx = self
@@ -848,12 +864,26 @@ fn check_collection(name: &str) -> Result<String> {
     Ok(n.to_string())
 }
 
-fn normalize_launcher_field(field: &str, value: Value) -> Value {
-    if field == "play_mode" {
-        if let Some(m) = value.as_str().and_then(PlayMode::parse) {
-            return Value::from(m.key());
-        }
+/// Play mode settings accept labels ("2P DOUBLE") as well as keys.
+fn normalize_setting(rel: &str, value: Value) -> Value {
+    let key = |v: &Value| -> Option<Value> {
+        v.as_str()
+            .and_then(PlayMode::parse)
+            .map(|m| Value::from(m.key()))
+    };
+    match rel {
+        "launcher.default_mode" => key(&value).unwrap_or(value),
+        "launcher.hidden_modes" => match value {
+            Value::Array(items) => {
+                Value::Array(items.into_iter().map(|v| key(&v).unwrap_or(v)).collect())
+            }
+            v => v,
+        },
+        _ => value,
     }
+}
+
+fn normalize_launcher_field(field: &str, value: Value) -> Value {
     if field == "speed_mod" {
         if let Some(s) = value
             .as_str()

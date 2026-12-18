@@ -1,8 +1,7 @@
 //! Results: grade, percent, judgment counts, max combo, FAILED tag.
 
 use stepcraft_chart::Difficulty;
-use stepcraft_config::bindings::Action;
-use stepcraft_config::Launcher;
+use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_gameplay::{Grade, JudgmentCounts, TapJudgment};
 use stepcraft_render::{Align, Color, Frame, Rect};
 
@@ -26,14 +25,15 @@ pub struct PlayerResult {
     pub counts: JudgmentCounts,
     pub max_combo: u32,
     pub failed: bool,
+    pub difficulty: Difficulty,
+    pub meter: i32,
+    pub speed_mod: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct ResultsData {
     pub meta: SongMeta,
-    pub difficulty: Difficulty,
-    pub meter: i32,
-    pub preset: Launcher,
+    pub mode: PlayMode,
     pub players: Vec<PlayerResult>,
     pub autoplay: bool,
     pub request: PlayRequest,
@@ -88,19 +88,34 @@ impl ResultsScreen {
             [W * 0.5, 130.0],
             &style(52.0, TEXT, Align::Center),
         );
-        let dc = difficulty_color(d.difficulty);
-        frame.text(
-            f.body,
-            &format!(
+        let sub = match d.players.as_slice() {
+            [p] => format!(
                 "{}  -  {} {}  -  {}  {}",
                 d.meta.summary.artist,
-                d.difficulty.as_str(),
-                d.meter,
-                d.preset.speed_mod,
-                d.preset.play_mode.label()
+                p.difficulty.as_str(),
+                p.meter,
+                p.speed_mod,
+                d.mode.label()
             ),
+            _ => format!("{}  -  {}", d.meta.summary.artist, d.mode.label()),
+        };
+        let dc = d
+            .players
+            .first()
+            .map_or(TEXT, |p| difficulty_color(p.difficulty));
+        frame.text(
+            f.body,
+            &sub,
             [W * 0.5, 200.0],
-            &plain(32.0, dc.lerp(TEXT, 0.4), Align::Center),
+            &plain(
+                32.0,
+                if d.players.len() == 1 {
+                    dc.lerp(TEXT, 0.4)
+                } else {
+                    DIM
+                },
+                Align::Center,
+            ),
         );
 
         let n = d.players.len().max(1);
@@ -116,20 +131,31 @@ impl ResultsScreen {
                     f.heading,
                     &format!("P{}", i + 1),
                     [x + 24.0, y + 16.0],
-                    &style(40.0, ACCENT, Align::Left),
+                    &style(40.0, theme::player_color(i + 1), Align::Left),
+                );
+                frame.text(
+                    f.body,
+                    &format!("{} {}   {}", p.difficulty.as_str(), p.meter, p.speed_mod),
+                    [x + 100.0, y + 24.0],
+                    &plain(28.0, difficulty_color(p.difficulty), Align::Left),
                 );
             }
-            let big = if n > 2 { 140.0 } else { 200.0 };
+            // Multiplayer panels carry a P tag and chart line on top.
+            let (gy, big) = match n {
+                1 => (y + 10.0, 200.0),
+                2 => (y + 96.0, 150.0),
+                _ => (y + 96.0, 120.0),
+            };
             frame.text(
                 f.heading,
                 p.grade.label(),
-                [cx, y + 10.0],
+                [cx, gy],
                 &style(big, grade_color(p.grade), Align::Center).shadow(Color::BLACK, [6.0, 6.0]),
             );
             frame.text(
                 f.heading,
                 &format!("{:.2}%", p.percent * 100.0),
-                [cx, y + 10.0 + big + 10.0],
+                [cx, gy + big + 10.0],
                 &style(72.0, TEXT, Align::Center),
             );
             if p.failed {
@@ -162,7 +188,7 @@ impl ResultsScreen {
             ];
             let small = n > 2;
             let row_h = if small { 34.0 } else { 38.0 };
-            let ty = y + big + 110.0;
+            let ty = gy + big + 100.0;
             let px = if small { 26.0 } else { 30.0 };
             for (k, (label, v, col)) in rows.iter().enumerate() {
                 let ry = ty + k as f32 * row_h;

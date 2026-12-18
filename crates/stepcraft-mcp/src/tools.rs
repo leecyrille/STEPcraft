@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
-use stepcraft_config::{ConfigFile, ConfigStore, ExportOptions, ImportOptions, Launcher, PlayMode};
+use stepcraft_config::{ConfigFile, ConfigStore, ExportOptions, ImportOptions, Launcher};
 
 use crate::GameControl;
 
@@ -59,12 +59,6 @@ fn launcher_props() -> Value {
         "nominal": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Preferred meter: the chart closest to it is picked (ties go to the lower meter). Need not be centred, e.g. min 5, nominal 9, max 11." },
         "max": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Highest difficulty meter shown on the wheel." },
         "fail": { "type": "boolean", "description": "Fail On (default true)." },
-        "play_mode": {
-            "type": "string",
-            "enum": ["solo", "doubles", "two_player", "three_player", "four_player", "two_player_double",
-                     "SOLO", "DOUBLES", "2P", "3P", "4P", "2P DOUBLE"],
-            "description": "Play mode (default solo)."
-        },
         "background_brightness": { "type": "number", "minimum": 0, "maximum": 1, "description": "0 = black, 1 = full (default 1)." }
     })
 }
@@ -98,7 +92,7 @@ fn binding_schema() -> Value {
             "layer": { "type": "string", "enum": ["game", "menu"], "description": "Default game. Menu falls back to game when unset." },
             "action": {
                 "type": "string",
-                "enum": ["left", "down", "up", "right", "start", "back", "prev_group", "next_group", "random"]
+                "enum": ["left", "down", "up", "right", "start", "back", "prev_group", "next_group", "random", "toggle_filter"]
             },
             "device": {
                 "type": "object",
@@ -202,7 +196,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "launcher_list",
         "List launcher presets",
-        "Launcher presets, grouped by play mode in main-menu order (SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE; empty modes left out), with each preset's MIN-MAX range label.",
+        "Launcher presets in main-menu order, top to bottom (hardest first, easiest at the bottom), with each preset's MIN-MAX range label, plus the play modes the preset tiles offer (settings.launcher.default_mode / hidden_modes).",
         RO,
         none,
     ),
@@ -584,31 +578,36 @@ fn resolve(store: &ConfigStore, p: &str) -> PathBuf {
 fn launcher_json(l: &Launcher) -> Value {
     let mut v = json!(l);
     v["range_label"] = json!(l.range_label());
-    v["play_mode_label"] = json!(l.play_mode.label());
     v
 }
 
+/// Presets in main-menu order, top to bottom (hardest first; the easiest
+/// sits at the bottom), plus the play modes the tiles offer.
 fn launcher_list(store: &ConfigStore) -> Value {
-    let groups: Vec<Value> = store
-        .launcher_groups()
+    let launchers: Vec<Value> = store
+        .launchers_sorted()
         .iter()
-        .map(|g| {
-            json!({
-                "mode": g.mode,
-                "label": g.label,
-                "launchers": g.launchers.iter().map(|l| launcher_json(l)).collect::<Vec<_>>()
-            })
-        })
+        .rev()
+        .map(|l| launcher_json(l))
         .collect();
-    json!({ "groups": groups, "protected": stepcraft_config::launchers::PROTECTED_LAUNCHER })
+    let ls = &store.settings().launcher;
+    let modes: Vec<Value> = ls
+        .visible_modes()
+        .into_iter()
+        .map(|m| json!({ "mode": m, "label": m.label() }))
+        .collect();
+    json!({
+        "launchers": launchers,
+        "order": "top to bottom as shown in the main menu: hardest first (by nominal, min, max, then speed; xN counts as N x 150 and beats an equal CN)",
+        "modes": modes,
+        "default_mode": ls.default_mode,
+        "default_preset": store.default_launcher().name,
+        "protected": stepcraft_config::launchers::PROTECTED_LAUNCHER
+    })
 }
 
 fn parse_launcher(args: &Value) -> Result<Launcher, String> {
-    let mut v = args.as_object().cloned().unwrap_or_default();
-    if let Some(m) = v.get("play_mode").and_then(Value::as_str) {
-        let mode = PlayMode::parse(m).ok_or_else(|| format!("unknown play_mode {m:?}"))?;
-        v.insert("play_mode".into(), json!(mode));
-    }
+    let v = args.as_object().cloned().unwrap_or_default();
     let l: Launcher = serde_json::from_value(Value::Object(v)).map_err(err)?;
     l.validate()?;
     Ok(l)

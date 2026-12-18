@@ -32,6 +32,10 @@ pub enum ValueKind {
     },
     /// A list of strings.
     TextList,
+    /// A list of distinct values, each one of `values`.
+    ChoiceList {
+        values: Vec<Value>,
+    },
 }
 
 impl ValueKind {
@@ -77,6 +81,23 @@ impl ValueKind {
                 .filter(|a| a.iter().all(Value::is_string))
                 .map(|_| ())
                 .ok_or_else(|| format!("expected a list of strings, got {v}")),
+            ValueKind::ChoiceList { values } => {
+                let items = v
+                    .as_array()
+                    .ok_or_else(|| format!("expected a list, got {v}"))?;
+                for (i, item) in items.iter().enumerate() {
+                    if !values.contains(item) {
+                        return Err(format!(
+                            "each item must be one of {}, got {item}",
+                            Value::Array(values.clone())
+                        ));
+                    }
+                    if items[..i].contains(item) {
+                        return Err(format!("{item} is listed twice"));
+                    }
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -122,6 +143,17 @@ fn judge_k() -> ValueKind {
 }
 fn list_n_k() -> ValueKind {
     ValueKind::Integer { min: 1, max: 500 }
+}
+fn mode_values() -> Vec<Value> {
+    crate::bindings::PlayMode::ALL
+        .into_iter()
+        .map(|m| Value::from(m.key()))
+        .collect()
+}
+fn mode_k() -> ValueKind {
+    ValueKind::Choice {
+        values: mode_values(),
+    }
 }
 fn offset_k() -> ValueKind {
     ValueKind::Number {
@@ -197,6 +229,26 @@ pub(crate) const SHARED: &[Desc] = &[
         "gameplay.debounce_release_ms",
         || ValueKind::Integer { min: 0, max: 100 },
         "Release debounce in ms; presses are never delayed.",
+    ),
+    d(
+        "launcher.default_mode",
+        mode_k,
+        "Play mode the preset tiles start on (solo, doubles, two_player, three_player, four_player, two_player_double; labels like \"2P\" are accepted).",
+    ),
+    d(
+        "launcher.hidden_modes",
+        || ValueKind::ChoiceList {
+            values: mode_values(),
+        },
+        "Play modes left out of the preset tile's mode selector (default: none hidden). The default mode is always shown.",
+    ),
+    d(
+        "launcher.default_preset",
+        || ValueKind::Text {
+            format: Some("a launcher preset name"),
+            nullable: true,
+        },
+        "Preset the main-menu cursor starts on (null = the 1X preset).",
     ),
     d(
         "mcp.http_enabled",
@@ -303,16 +355,6 @@ pub(crate) const LAUNCHER: &[Desc] = &[
         "Fail On: stop the song when the life bar empties.",
     ),
     d(
-        "play_mode",
-        || ValueKind::Choice {
-            values: crate::bindings::PlayMode::ALL
-                .into_iter()
-                .map(|m| Value::from(m.key()))
-                .collect(),
-        },
-        "Play mode (labels like \"2P DOUBLE\" are accepted too).",
-    ),
-    d(
         "background_brightness",
         || ValueKind::Number {
             min: 0.0,
@@ -352,5 +394,10 @@ mod tests {
         assert!(w.check(&json!(9)).is_ok());
         assert!(w.check(&json!(0)).is_err());
         assert!(w.check(&json!(100)).is_err());
+        let l = (find(SHARED, "launcher.hidden_modes").unwrap().kind)();
+        assert!(l.check(&json!(["doubles", "four_player"])).is_ok());
+        assert!(l.check(&json!([])).is_ok());
+        assert!(l.check(&json!(["5P"])).is_err());
+        assert!(l.check(&json!(["solo", "solo"])).is_err());
     }
 }

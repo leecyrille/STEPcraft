@@ -19,8 +19,8 @@
 //! let mut store = ConfigStore::open_default()?;
 //! store.set("settings.audio.global_offset_ms", serde_json::json!(-12.0))?;
 //! store.set("launchers.C450.max", serde_json::json!(12))?;
-//! for group in store.launchers().by_mode() {
-//!     println!("{}: {} presets", group.label, group.launchers.len());
+//! for preset in store.launchers_sorted().iter().rev() {
+//!     println!("{} {}", preset.name, preset.range_label());
 //! }
 //! # Ok::<(), stepcraft_config::ConfigError>(())
 //! ```
@@ -43,9 +43,9 @@ pub use bindings::{BindingTable, PlayMode};
 pub use bundle::{BundleManifest, ExportOptions, ImportOptions, ImportReport};
 pub use catalog::{SettingInfo, ValueKind};
 pub use fsutil::{atomic_write, current_platform, default_config_dir, now_unix, rfc3339, HOME_ENV};
-pub use launchers::{Launcher, Launchers, ModeGroup};
+pub use launchers::{preset_order, Launcher, Launchers};
 pub use profile::{Profile, Score, ScoreEntry, ScoreKey, SongStats};
-pub use settings::{MachineSettings, Quality, Resolution, Settings};
+pub use settings::{LauncherSettings, MachineSettings, Quality, Resolution, Settings};
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};
 

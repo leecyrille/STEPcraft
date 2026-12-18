@@ -28,7 +28,7 @@ use crate::event::{ActionEvent, RawEvent};
 use crate::time::Timestamp;
 
 /// Every action, for indexing. (Mirrors `stepcraft_config::bindings::Action`.)
-pub const ALL_ACTIONS: [Action; 9] = [
+pub const ALL_ACTIONS: [Action; 10] = [
     Action::Left,
     Action::Down,
     Action::Up,
@@ -38,6 +38,7 @@ pub const ALL_ACTIONS: [Action; 9] = [
     Action::PrevGroup,
     Action::NextGroup,
     Action::Random,
+    Action::ToggleFilter,
 ];
 
 /// Where a binding sends its input: a player, a pad side and an action.

@@ -12,7 +12,7 @@ pub mod menu;
 pub mod results;
 pub mod wheel;
 
-use stepcraft_config::bindings::BindingLayer;
+use stepcraft_config::bindings::{BindingLayer, PlayMode};
 use stepcraft_render::{Frame, Renderer};
 
 use crate::app::{Ctx, Input};
@@ -35,7 +35,7 @@ pub enum Next {
 
 /// The current screen.
 pub enum Screen {
-    Menu(MenuScreen),
+    Menu(Box<MenuScreen>),
     Wheel(Box<WheelScreen>),
     Gameplay(Box<GameplayScreen>),
     Results(Box<ResultsScreen>),
@@ -43,7 +43,7 @@ pub enum Screen {
 
 impl Screen {
     pub fn menu(ctx: &mut Ctx) -> Self {
-        Screen::Menu(MenuScreen::new(ctx))
+        Screen::Menu(Box::new(MenuScreen::new(ctx)))
     }
 
     pub fn wheel(ctx: &mut Ctx) -> Self {
@@ -66,6 +66,15 @@ impl Screen {
         }
     }
 
+    /// How inputs are routed to players: the menu decides while players pick
+    /// presets; everything else uses the session's mode.
+    pub fn input_mode(&self, ctx: &Ctx) -> PlayMode {
+        match self {
+            Screen::Menu(m) => m.input_mode(),
+            _ => ctx.mode(),
+        }
+    }
+
     /// Menu bindings on menus, game bindings while playing.
     pub fn layer(&self) -> BindingLayer {
         match self {
@@ -77,7 +86,7 @@ impl Screen {
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], renderer: &mut Renderer) -> Next {
         match self {
             Screen::Menu(s) => s.update(ctx, inputs),
-            Screen::Wheel(s) => s.update(ctx, inputs),
+            Screen::Wheel(s) => s.update(ctx, inputs, renderer),
             Screen::Gameplay(s) => s.update(ctx, inputs, renderer),
             Screen::Results(s) => s.update(ctx, inputs),
         }
@@ -95,7 +104,7 @@ impl Screen {
     /// Called before switching away: stop sounds, free textures.
     pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
         match self {
-            Screen::Wheel(s) => s.leave(ctx),
+            Screen::Wheel(s) => s.leave(ctx, renderer),
             Screen::Gameplay(s) => s.leave(ctx, renderer),
             Screen::Results(_) | Screen::Menu(_) => {}
         }

@@ -14,6 +14,8 @@ use std::str::FromStr;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::bindings::PlayMode;
+
 /// The whole `settings.toml` file.
 ///
 /// `Settings::default()` holds no per-machine blocks; [`crate::ConfigStore`]
@@ -23,6 +25,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub struct Settings {
     pub video: VideoSettings,
     pub gameplay: GameplaySettings,
+    pub launcher: LauncherSettings,
     pub mcp: McpSettings,
     /// Per-machine values keyed by platform ("windows", "linux", "android", ...).
     pub machine: BTreeMap<String, MachineSettings>,
@@ -124,6 +127,31 @@ impl JudgeWindows {
         ("hold_ms", 250.0),
         ("roll_ms", 500.0),
     ];
+}
+
+/// Main-menu launcher settings: which play modes the preset tiles offer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LauncherSettings {
+    /// Mode the preset tiles start on.
+    pub default_mode: PlayMode,
+    /// Modes left out of the tile's mode selector (all are shown by default).
+    /// The default mode is always offered.
+    pub hidden_modes: Vec<PlayMode>,
+    /// Preset the menu cursor starts on (None = the 1X preset).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_preset: Option<String>,
+}
+
+impl LauncherSettings {
+    /// Modes offered on a preset tile, in SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE
+    /// order. Never empty: the default mode is always included.
+    pub fn visible_modes(&self) -> Vec<PlayMode> {
+        PlayMode::ALL
+            .into_iter()
+            .filter(|m| *m == self.default_mode || !self.hidden_modes.contains(m))
+            .collect()
+    }
 }
 
 /// Local MCP server settings.
@@ -323,6 +351,27 @@ mod tests {
             MachineSettings::default_for("android").video.quality,
             Quality::Low
         );
+    }
+
+    #[test]
+    fn launcher_modes() {
+        let s: Settings = toml::from_str(
+            "[launcher]\ndefault_mode = \"doubles\"\nhidden_modes = [\"doubles\", \"four_player\"]\n",
+        )
+        .unwrap();
+        assert_eq!(s.launcher.default_mode, PlayMode::Doubles);
+        assert_eq!(
+            s.launcher.visible_modes(),
+            [
+                PlayMode::Solo,
+                PlayMode::Doubles,
+                PlayMode::TwoPlayer,
+                PlayMode::ThreePlayer,
+                PlayMode::TwoPlayerDouble
+            ]
+        );
+        assert_eq!(Settings::default().launcher.visible_modes().len(), 6);
+        assert_eq!(Settings::default().launcher.default_mode, PlayMode::Solo);
     }
 
     #[test]

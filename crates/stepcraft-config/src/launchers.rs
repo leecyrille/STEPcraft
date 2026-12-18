@@ -1,9 +1,11 @@
 //! `launchers.toml`: launcher presets (`stepcraft --profile <name>`).
 
+use std::cmp::Ordering;
+
 use schemars::JsonSchema;
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use crate::bindings::PlayMode;
 use crate::speed::SpeedMod;
 
 /// Allowed difficulty meters for min / nominal / max.
@@ -13,9 +15,11 @@ pub const PROTECTED_LAUNCHER: &str = "1X";
 /// Longest allowed preset name.
 pub const MAX_NAME_LEN: usize = 32;
 
-/// One launcher preset.
+/// One launcher preset. The play mode is not part of a preset: it is picked
+/// on the preset tile (see `settings.launcher`). Older files that still
+/// name a mode load fine; the old field is ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "LauncherFile")]
 pub struct Launcher {
     /// Unique name, used by `stepcraft --profile <name>`.
     pub name: String,
@@ -31,11 +35,42 @@ pub struct Launcher {
     /// Fail On stops the song when the life bar empties.
     #[serde(default = "yes")]
     pub fail: bool,
-    #[serde(default)]
-    pub play_mode: PlayMode,
     /// Background brightness, 0 (black) to 1 (full).
     #[serde(default = "full")]
     pub background_brightness: f32,
+}
+
+/// What a preset looks like on disk: [`Launcher`] plus legacy fields that are
+/// accepted and dropped. Unknown fields are still errors.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LauncherFile {
+    name: String,
+    speed_mod: SpeedMod,
+    min: u8,
+    nominal: u8,
+    max: u8,
+    #[serde(default = "yes")]
+    fail: bool,
+    #[serde(default = "full")]
+    background_brightness: f32,
+    /// Presets used to carry their play mode; it now lives on the menu tile.
+    #[serde(default, rename = "play_mode", alias = "mode")]
+    _play_mode: Option<IgnoredAny>,
+}
+
+impl From<LauncherFile> for Launcher {
+    fn from(f: LauncherFile) -> Self {
+        Launcher {
+            name: f.name,
+            speed_mod: f.speed_mod,
+            min: f.min,
+            nominal: f.nominal,
+            max: f.max,
+            fail: f.fail,
+            background_brightness: f.background_brightness,
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -46,7 +81,7 @@ fn full() -> f32 {
 }
 
 impl Launcher {
-    /// A preset with default fail (on), mode (SOLO) and brightness (1.0).
+    /// A preset with default fail (on) and brightness (1.0).
     pub fn new(name: &str, speed_mod: SpeedMod, min: u8, nominal: u8, max: u8) -> Self {
         Launcher {
             name: name.into(),
@@ -55,7 +90,6 @@ impl Launcher {
             nominal,
             max,
             fail: true,
-            play_mode: PlayMode::Solo,
             background_brightness: 1.0,
         }
     }
@@ -71,6 +105,15 @@ impl Launcher {
             self.min.to_string()
         } else {
             format!("{}-{}", self.min, self.max)
+        }
+    }
+
+    /// Speed as a comparable number: CN counts as N, xN as N x 150 (a
+    /// multiplier read at 150 BPM, so 3X = 450 = C450).
+    pub fn speed_value(&self) -> f32 {
+        match self.speed_mod {
+            SpeedMod::X(x) => x * 150.0,
+            SpeedMod::C(c) => c as f32,
         }
     }
 
@@ -128,6 +171,21 @@ pub fn validate_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Difficulty order of presets, easiest first: by nominal, then min, then
+/// max, then speed ([`Launcher::speed_value`]). On equal speed an xN mod ranks
+/// higher (harder) than a CN mod, because it speeds up with the BPM. Names
+/// break any remaining tie so the order is stable.
+pub fn preset_order(a: &Launcher, b: &Launcher) -> Ordering {
+    let is_x = |l: &Launcher| matches!(l.speed_mod, SpeedMod::X(_));
+    a.nominal
+        .cmp(&b.nominal)
+        .then(a.min.cmp(&b.min))
+        .then(a.max.cmp(&b.max))
+        .then(a.speed_value().total_cmp(&b.speed_value()))
+        .then(is_x(a).cmp(&is_x(b)))
+        .then_with(|| a.name.cmp(&b.name))
+}
+
 /// The whole `launchers.toml` file. Order is the order shown in pickers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -142,14 +200,6 @@ impl Default for Launchers {
             launchers: Launchers::builtins(),
         }
     }
-}
-
-/// One group of the main-menu launcher: a play mode and its presets.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ModeGroup<'a> {
-    pub mode: PlayMode,
-    pub label: &'static str,
-    pub launchers: Vec<&'a Launcher>,
 }
 
 impl Launchers {
@@ -187,24 +237,12 @@ impl Launchers {
             .any(|(i, l)| Some(i) != except && l.name.eq_ignore_ascii_case(name))
     }
 
-    /// Presets grouped for the main-menu launcher, in the order SOLO, DOUBLES,
-    /// 2P, 3P, 4P, 2P DOUBLE. Modes with no presets are left out.
-    pub fn by_mode(&self) -> Vec<ModeGroup<'_>> {
-        PlayMode::ALL
-            .into_iter()
-            .filter_map(|mode| {
-                let launchers: Vec<&Launcher> = self
-                    .launchers
-                    .iter()
-                    .filter(|l| l.play_mode == mode)
-                    .collect();
-                (!launchers.is_empty()).then(|| ModeGroup {
-                    mode,
-                    label: mode.label(),
-                    launchers,
-                })
-            })
-            .collect()
+    /// Presets sorted easiest first (see [`preset_order`]). The main-menu
+    /// launcher draws them bottom-up, so the easiest sits at the bottom.
+    pub fn sorted(&self) -> Vec<&Launcher> {
+        let mut v: Vec<&Launcher> = self.launchers.iter().collect();
+        v.sort_by(|a, b| preset_order(a, b));
+        v
     }
 
     /// Validate every preset, unique names, and that the protected 1X exists.
@@ -273,18 +311,64 @@ mod tests {
     }
 
     #[test]
-    fn groups_skip_empty_modes_in_order() {
-        let mut l = Launchers::default();
-        let mut d = Launcher::new("2PD", SpeedMod::C(300), 4, 5, 6);
-        d.play_mode = PlayMode::TwoPlayerDouble;
-        l.launchers.insert(0, d);
-        let mut dbl = Launcher::new("DBL", SpeedMod::C(300), 4, 5, 6);
-        dbl.play_mode = PlayMode::Doubles;
-        l.launchers.push(dbl);
-        let groups = l.by_mode();
-        let labels: Vec<_> = groups.iter().map(|g| g.label).collect();
-        assert_eq!(labels, ["SOLO", "DOUBLES", "2P DOUBLE"]);
-        assert_eq!(groups[0].launchers.len(), 3);
+    fn preset_sort_order() {
+        let l = |name: &str, speed: &str, min, nom, max| {
+            Launcher::new(name, speed.parse().unwrap(), min, nom, max)
+        };
+        // Same range: speed decides; 3X (=450) ties C450 and ranks above it,
+        // 2X (=300) sits below C450.
+        let mut v = [
+            l("3X", "3X", 7, 9, 11),
+            l("C450", "C450", 7, 9, 11),
+            l("2X", "2X", 7, 9, 11),
+            l("C500", "C500", 7, 9, 11),
+        ];
+        v.sort_by(preset_order);
+        let names: Vec<_> = v.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["2X", "C450", "3X", "C500"]);
+
+        // Nominal first, then min, then max, then speed.
+        let mut v = [
+            l("hard", "C200", 7, 9, 11),
+            l("wide", "C900", 2, 4, 9),
+            l("easy", "C900", 3, 4, 5),
+            l("lowmin", "C900", 2, 4, 5),
+            l("slow", "C100", 3, 4, 5),
+        ];
+        v.sort_by(preset_order);
+        let names: Vec<_> = v.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["lowmin", "wide", "slow", "easy", "hard"]);
+
+        let d = Launchers::default();
+        let names: Vec<_> = d.sorted().iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["C150", "1X", "C450"]);
+    }
+
+    #[test]
+    fn legacy_play_mode_is_ignored() {
+        let text = "[[launcher]]
+name = \"Duo\"
+speed_mod = \"C400\"
+min = 5
+nominal = 6
+max = 7
+play_mode = \"two_player\"
+
+[[launcher]]
+name = \"Old\"
+speed_mod = \"2X\"
+min = 5
+nominal = 6
+max = 7
+mode = \"solo\"
+";
+        let l: Launchers = toml::from_str(text).unwrap();
+        assert_eq!(l.launchers.len(), 2);
+        assert_eq!(l.launchers[0].nominal, 6);
+        let out = toml::to_string(&l).unwrap();
+        assert!(!out.contains("mode"), "{out}");
+        // Unknown fields are still rejected.
+        assert!(toml::from_str::<Launchers>(&text.replace("mode = ", "colour = ")).is_err());
     }
 
     #[test]

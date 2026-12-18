@@ -274,16 +274,21 @@ fn settings_tools() {
 fn launcher_tools() {
     let mut h = Harness::new();
     let v = h.ok("launcher_list", json!({}));
-    assert_eq!(v["groups"].as_array().unwrap().len(), 1);
-    assert_eq!(v["groups"][0]["label"], "SOLO");
-    assert_eq!(v["groups"][0]["launchers"][0]["range_label"], "7-11");
-    assert_eq!(v["groups"][0]["launchers"][0]["nominal"], 9);
+    // Hardest first: C450, 1X, C150.
+    assert_eq!(v["launchers"].as_array().unwrap().len(), 3);
+    assert_eq!(v["launchers"][0]["range_label"], "7-11");
+    assert_eq!(v["launchers"][0]["nominal"], 9);
+    assert_eq!(v["launchers"][2]["name"], "C150");
+    assert_eq!(v["modes"].as_array().unwrap().len(), 6);
+    assert_eq!(v["default_mode"], "solo");
+    assert_eq!(v["default_preset"], "1X");
 
     let v = h.ok(
         "launcher_create",
-        json!({ "name": "Team", "speed_mod": "C400", "min": 6, "nominal": 8, "max": 9, "play_mode": "2P DOUBLE" }),
+        json!({ "name": "Team", "speed_mod": "C400", "min": 6, "nominal": 8, "max": 9 }),
     );
-    assert_eq!(v["created"]["play_mode"], "two_player_double");
+    assert_eq!(v["created"]["nominal"], 8);
+    assert!(v["created"].get("play_mode").is_none());
     h.fails(
         "launcher_create",
         json!({ "name": "Team", "speed_mod": "C400", "min": 6, "nominal": 8, "max": 9 }),
@@ -303,18 +308,23 @@ fn launcher_tools() {
     );
     let v = h.ok(
         "launcher_update",
-        json!({ "name": "Duo", "changes": { "play_mode": "2P", "min": 5, "max": 11 } }),
+        json!({ "name": "Duo", "changes": { "min": 5, "max": 11 } }),
     );
     assert_eq!(v["updated"]["range_label"], "5-11");
+    h.fails(
+        "launcher_update",
+        json!({ "name": "Duo", "changes": { "play_mode": "2P" } }),
+    );
 
+    // Duo (5/8/11) sorts between C450 (nominal 9) and Team (6/8/9).
     let v = h.ok("launcher_list", json!({}));
-    let labels: Vec<_> = v["groups"]
+    let names: Vec<_> = v["launchers"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|g| g["label"].as_str().unwrap().to_string())
+        .map(|l| l["name"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(labels, ["SOLO", "2P", "2P DOUBLE"]);
+    assert_eq!(names, ["C450", "Team", "Duo", "1X", "C150"]);
 
     let e = h.fails("launcher_delete", json!({ "name": "1X" }));
     assert!(e.contains("1X"), "{e}");

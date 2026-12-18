@@ -1026,6 +1026,16 @@ impl Frame<'_> {
         build_notefield(view, &self.r.shapes, &mut self.r.draw);
     }
 
+    /// Size `[w, h]` of text in canvas pixels.
+    pub fn measure_text(&self, font: FontId, text: &str, px: f32) -> [f32; 2] {
+        self.r.measure_text(font, text, px)
+    }
+
+    /// Size of a texture in pixels.
+    pub fn texture_size(&self, id: TextureId) -> Option<[u32; 2]> {
+        self.r.texture_size(id)
+    }
+
     /// Instances recorded so far.
     pub fn instance_count(&self) -> usize {
         self.r.draw.instances.len()

@@ -26,6 +26,9 @@ pub enum Action {
     NextGroup,
     /// Song wheel only: jump to a random song (gamepad R3 by default).
     Random,
+    /// Song wheel only: show all songs / back to the difficulty range filter
+    /// (keyboard Tab and gamepad L3 by default).
+    ToggleFilter,
 }
 
 impl Action {
@@ -235,6 +238,22 @@ impl BindingTable {
         }
     }
 
+    /// Adds the default bindings of `action` if the table has none for it in
+    /// any slot (tables saved before the action existed). Returns true if
+    /// anything was added.
+    pub fn add_missing_defaults(&mut self, action: Action) -> bool {
+        if self.bindings.iter().any(|b| b.action == action) {
+            return false;
+        }
+        let defaults = BindingTable::defaults();
+        let mut added = false;
+        for b in defaults.bindings.into_iter().filter(|b| b.action == action) {
+            self.bindings.push(b);
+            added = true;
+        }
+        added
+    }
+
     pub fn add(&mut self, player: u8, layer: BindingLayer, action: Action, binding: Binding) {
         let pb = PlayerBinding {
             player,
@@ -247,8 +266,9 @@ impl BindingTable {
         }
     }
 
-    /// Defaults from the spec: P1 keyboard arrows + WASD, Enter = Start, Esc = Back;
-    /// XInput slot N drives player N+1 with D-pad + X/A/B/Y, Start, Back, shoulders, R3;
+    /// Defaults from the spec: P1 keyboard arrows + WASD, Enter = Start, Esc = Back,
+    /// Tab = show all songs; XInput slot N drives player N+1 with D-pad + X/A/B/Y,
+    /// Start, Back, shoulders, R3 (random), L3 (show all songs);
     /// the L-TEK EX PRO 2 (03EB:8041) drives P1.
     pub fn defaults() -> Self {
         use Action::*;
@@ -269,6 +289,7 @@ impl BindingTable {
         }
         t.add(1, BindingLayer::Game, Start, key("Return"));
         t.add(1, BindingLayer::Game, Back, key("Escape"));
+        t.add(1, BindingLayer::Game, ToggleFilter, key("Tab"));
 
         for slot in 0..4u8 {
             let pad = |b: PadButton| Binding {
@@ -287,6 +308,7 @@ impl BindingTable {
                 (PrevGroup, vec![P::LeftShoulder, P::LeftTrigger]),
                 (NextGroup, vec![P::RightShoulder, P::RightTrigger]),
                 (Random, vec![P::RightStick]),
+                (ToggleFilter, vec![P::LeftStick]),
             ] {
                 for b in btns {
                     t.add(p, BindingLayer::Game, a, pad(b));
@@ -328,6 +350,22 @@ mod tests {
             t.for_action(1, BindingLayer::Game, Action::Start)
         );
         assert!(!t.for_action(1, BindingLayer::Menu, Action::Left).is_empty());
+    }
+
+    #[test]
+    fn toggle_filter_defaults_and_migration() {
+        let t = BindingTable::defaults();
+        let tf = |t: &BindingTable, p| {
+            t.for_action(p, BindingLayer::Game, Action::ToggleFilter)
+                .len()
+        };
+        assert_eq!(tf(&t, 1), 2); // Tab + XInput slot 0 L3
+        assert_eq!(tf(&t, 4), 1);
+        let mut old = t.clone();
+        old.bindings.retain(|b| b.action != Action::ToggleFilter);
+        assert!(old.add_missing_defaults(Action::ToggleFilter));
+        assert_eq!(tf(&old, 1), 2);
+        assert!(!old.add_missing_defaults(Action::ToggleFilter));
     }
 
     #[test]

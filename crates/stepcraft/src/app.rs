@@ -8,7 +8,7 @@ use anyhow::{anyhow, Context, Result};
 use sdl3::event::{Event, WindowEvent};
 use sdl3::keyboard::Keycode;
 use stepcraft_audio::{AudioConfig, AudioEngine};
-use stepcraft_config::{ConfigFile, ConfigStore, Launcher};
+use stepcraft_config::{preset_order, ConfigFile, ConfigStore, Launcher, PlayMode};
 use stepcraft_gameplay::DifficultyRange;
 use stepcraft_input::backend::sdl::SdlBackend;
 use stepcraft_input::{footer_hint, ActionEvent, InputBackend, InputPipeline, Timestamp};
@@ -33,11 +33,55 @@ pub struct Input {
     pub age: f64,
 }
 
-/// Where the wheel was, so it comes back to the same song and range.
+/// Where the wheel was, so it comes back to the same song, range and filter.
 #[derive(Debug, Clone, Default)]
 pub struct WheelMemory {
     pub song_id: Option<String>,
+    /// The filter range (the lowest player's, after any double-tap shifts).
     pub range: Option<DifficultyRange>,
+    /// Range filter off ("show all songs").
+    pub show_all: bool,
+}
+
+/// Who is playing: the play mode picked on the menu tile and one preset per
+/// player (P1 first).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub mode: PlayMode,
+    pub presets: Vec<Launcher>,
+}
+
+impl Session {
+    /// `presets` is padded with P1's preset (or cut) to the mode's player count.
+    pub fn new(mode: PlayMode, mut presets: Vec<Launcher>) -> Self {
+        let n = usize::from(mode.players());
+        let first = presets
+            .first()
+            .cloned()
+            .unwrap_or_else(stepcraft_config::Launchers::protected_default);
+        presets.truncate(n);
+        while presets.len() < n {
+            presets.push(first.clone());
+        }
+        Session { mode, presets }
+    }
+
+    pub fn players(&self) -> usize {
+        self.presets.len()
+    }
+
+    /// Player 1's preset (drives the wheel and saves scores).
+    pub fn p1(&self) -> &Launcher {
+        &self.presets[0]
+    }
+
+    /// The player with the easiest preset (by the menu's preset order); the
+    /// wheel filters by their range so everyone has something to play.
+    pub fn lowest(&self) -> usize {
+        (0..self.presets.len())
+            .min_by(|&a, &b| preset_order(&self.presets[a], &self.presets[b]))
+            .unwrap_or(0)
+    }
 }
 
 /// State shared by all screens.
@@ -47,8 +91,8 @@ pub struct Ctx {
     pub library: SongLibrary,
     pub fonts: Fonts,
     pub args: PlayArgs,
-    /// The preset in use (None on the main menu).
-    pub preset: Option<Launcher>,
+    /// Mode and presets in use (None before the main menu picked one).
+    pub session: Option<Session>,
     pub wheel_memory: WheelMemory,
     /// Footer quit hint built from live bindings.
     pub footer: String,
@@ -70,17 +114,55 @@ impl Ctx {
         self.seed
     }
 
-    /// Re-reads the preset by name after a config change.
+    /// Re-reads the presets by name after a config change.
     fn refresh_preset(&mut self) {
-        if let Some(p) = &self.preset {
+        let Some(s) = &mut self.session else { return };
+        let mut changed = false;
+        for p in &mut s.presets {
             if let Some(newer) = self.store.launchers().get(&p.name) {
                 if newer != p {
-                    self.preset = Some(newer.clone());
-                    self.wheel_memory.range = None;
+                    *p = newer.clone();
+                    changed = true;
                 }
             }
         }
+        if changed {
+            self.wheel_memory.range = None;
+        }
     }
+
+    /// The play mode in use (SOLO before one is picked).
+    pub fn mode(&self) -> PlayMode {
+        self.session.as_ref().map_or(PlayMode::Solo, |s| s.mode)
+    }
+}
+
+/// One synthetic press from `--inject`: (seconds after start, player,
+/// action, hold seconds).
+type Injected = (f64, u8, stepcraft_config::bindings::Action, f64);
+
+/// Parses `SECS:ACTION[:PLAYER[:HOLD]]`.
+fn parse_inject(spec: &str) -> Result<Injected> {
+    let parts: Vec<&str> = spec.split(':').collect();
+    let bad = || anyhow!("bad --inject {spec:?}: use SECS:ACTION[:PLAYER[:HOLD]]");
+    let t: f64 = parts.first().and_then(|t| t.parse().ok()).ok_or_else(bad)?;
+    let action: stepcraft_config::bindings::Action = parts
+        .get(1)
+        .and_then(|a| serde_json::from_value(serde_json::json!(a.to_ascii_lowercase())).ok())
+        .ok_or_else(bad)?;
+    let player: u8 = match parts.get(2) {
+        Some(p) => p
+            .parse()
+            .ok()
+            .filter(|p| (1..=4).contains(p))
+            .ok_or_else(bad)?,
+        None => 1,
+    };
+    let hold: f64 = match parts.get(3) {
+        Some(h) => h.parse().map_err(|_| bad())?,
+        None => 0.06,
+    };
+    Ok((t, player, action, hold))
 }
 
 /// Seconds on the SDL tick clock (the clock input timestamps use).
@@ -146,9 +228,10 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let store = open_store(args.config_dir.as_ref())?;
     log::info!("config in {}", store.dir().display());
 
-    // Validate --profile early.
-    let preset = match &args.profile {
-        Some(name) => Some(store.launchers().get(name).cloned().ok_or_else(|| {
+    // Validate --profile / --mode early.
+    let mut presets = Vec::new();
+    for name in &args.profile {
+        presets.push(store.launchers().get(name).cloned().ok_or_else(|| {
             let names: Vec<&str> = store
                 .launchers()
                 .launchers
@@ -156,9 +239,15 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 .map(|l| l.name.as_str())
                 .collect();
             anyhow!("no launcher preset {name:?}; have {}", names.join(", "))
-        })?),
-        None => None,
+        })?);
+    }
+    let mode = match &args.mode {
+        Some(m) => PlayMode::parse(m).ok_or_else(|| {
+            anyhow!("unknown mode {m:?}; use SOLO, DOUBLES, 2P, 3P, 4P or \"2P DOUBLE\"")
+        })?,
+        None => store.settings().launcher.default_mode,
     };
+    let session = (!presets.is_empty()).then(|| Session::new(mode, presets));
 
     let t_scan = Instant::now();
     let roots = song_roots(&store, &args.songs);
@@ -205,21 +294,25 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let audio = open_audio(&store);
     apply_audio_settings(&store, &audio);
 
-    let mode = preset.as_ref().map(|p| p.play_mode).unwrap_or_default();
+    let mode = session.as_ref().map_or(PlayMode::Solo, |s| s.mode);
     let mut pipeline = InputPipeline::new(store.bindings().clone(), mode);
     pipeline.debouncer = stepcraft_input::Debouncer::new(Duration::from_millis(u64::from(
         store.settings().gameplay.debounce_release_ms,
     )));
     let footer = footer_hint(store.bindings(), mode, input.devices());
 
+    let show_all = args.show_all;
     let mut ctx = Ctx {
         store,
         audio,
         library,
         fonts,
         args,
-        preset,
-        wheel_memory: WheelMemory::default(),
+        session,
+        wheel_memory: WheelMemory {
+            show_all,
+            ..WheelMemory::default()
+        },
         footer,
         now: 0.0,
         dt: 0.0,
@@ -231,7 +324,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
             ^ u64::from(std::process::id()),
     };
 
-    let mut screen = match &ctx.preset {
+    ctx.now = sdl_seconds();
+    let mut screen = match &ctx.session {
         Some(_) => Screen::wheel(&mut ctx),
         None => Screen::menu(&mut ctx),
     };
@@ -248,6 +342,14 @@ pub fn run(args: PlayArgs) -> Result<()> {
         .collect();
     shots.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut shot_pending: Option<PathBuf> = None;
+    // Synthetic presses and releases: (time after start, player, action, pressed).
+    let mut injected: Vec<(f64, u8, stepcraft_config::bindings::Action, bool)> = Vec::new();
+    for spec in &ctx.args.inject {
+        let (t, p, a, hold) = parse_inject(spec)?;
+        injected.push((t, p, a, true));
+        injected.push((t + hold.max(0.0), p, a, false));
+    }
+    injected.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut last_reload = 0.0;
     let mut last_frame = sdl_seconds();
     let mut actions: Vec<ActionEvent> = Vec::new();
@@ -300,6 +402,18 @@ pub fn run(args: PlayArgs) -> Result<()> {
             }
         }));
 
+        while injected.first().is_some_and(|(t, ..)| elapsed >= *t) {
+            let (t, player, action, pressed) = injected.remove(0);
+            inputs.push(Input {
+                player,
+                side: 0,
+                action,
+                pressed,
+                time: t0 + t,
+                age: (elapsed - t).max(0.0),
+            });
+        }
+
         // ---- config hot reload --------------------------------------------------
         ctx.launchers_changed = false;
         if frame_start - last_reload >= 1.0 {
@@ -323,7 +437,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                             _ => {}
                         }
                     }
-                    let mode = ctx.preset.as_ref().map(|p| p.play_mode).unwrap_or_default();
+                    let mode = screen.input_mode(&ctx);
                     pipeline.resolver.set_mode(mode);
                     ctx.footer = footer_hint(ctx.store.bindings(), mode, input.devices());
                 }
@@ -340,11 +454,15 @@ pub fn run(args: PlayArgs) -> Result<()> {
             other => {
                 screen.leave(&mut ctx, &mut renderer);
                 screen = Screen::enter(other, &mut ctx, &mut renderer);
-                let mode = ctx.preset.as_ref().map(|p| p.play_mode).unwrap_or_default();
-                pipeline.resolver.set_mode(mode);
                 pipeline.resolver.set_layer(screen.layer());
-                ctx.footer = footer_hint(ctx.store.bindings(), mode, input.devices());
             }
+        }
+        // The menu switches routing when players pick presets; other screens
+        // use the session's mode.
+        let mode = screen.input_mode(&ctx);
+        if mode != pipeline.resolver.mode() {
+            pipeline.resolver.set_mode(mode);
+            ctx.footer = footer_hint(ctx.store.bindings(), mode, input.devices());
         }
 
         // ---- draw -----------------------------------------------------------------

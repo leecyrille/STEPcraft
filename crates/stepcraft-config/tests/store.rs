@@ -164,11 +164,34 @@ fn launcher_crud() {
     assert!(store.set("launchers.C450.nominal", json!(13)).is_err());
     assert!(store.set("launchers.C450.min", json!(0)).is_err());
     assert_eq!(store.launchers().get("C450").unwrap().nominal, 9);
-    store.set("launchers.C450.play_mode", json!("2P")).unwrap();
+    // Presets no longer carry a play mode.
+    assert!(store.set("launchers.C450.play_mode", json!("2P")).is_err());
+    // The mode is a launcher setting; labels are accepted.
     assert_eq!(
-        store.launchers().get("C450").unwrap().play_mode,
-        PlayMode::TwoPlayer
+        store
+            .set("settings.launcher.default_mode", json!("2P"))
+            .unwrap(),
+        json!("two_player")
     );
+    assert_eq!(store.settings().launcher.default_mode, PlayMode::TwoPlayer);
+    assert_eq!(
+        store
+            .set("settings.launcher.hidden_modes", json!(["4P", "doubles"]))
+            .unwrap(),
+        json!(["four_player", "doubles"])
+    );
+    assert!(store
+        .set("settings.launcher.hidden_modes", json!(["5P"]))
+        .is_err());
+    assert_eq!(store.default_launcher().name, "1X");
+    store
+        .set("settings.launcher.default_preset", json!("C450"))
+        .unwrap();
+    assert_eq!(store.default_launcher().name, "C450");
+    assert!(store
+        .list()
+        .iter()
+        .any(|i| i.path == "settings.launcher.hidden_modes"));
     store
         .set("launchers.C450.speed_mod", json!("c500"))
         .unwrap();
@@ -180,8 +203,7 @@ fn launcher_crud() {
         .set("launchers.C450.speed_mod", json!("1.1X"))
         .is_err());
 
-    let mut l = Launcher::new("Doubles 8", SpeedMod::C(400), 6, 8, 10);
-    l.play_mode = PlayMode::Doubles;
+    let l = Launcher::new("Doubles 8", SpeedMod::C(400), 6, 8, 10);
     store.launcher_create(l.clone()).unwrap();
     assert!(matches!(
         store.launcher_create(l),
@@ -192,7 +214,7 @@ fn launcher_crud() {
         .is_err());
 
     let dup = store.launcher_duplicate("Doubles 8", "Doubles 9").unwrap();
-    assert_eq!(dup.play_mode, PlayMode::Doubles);
+    assert_eq!(dup.nominal, 8);
     let mut patch = Map::new();
     // Moving the whole range at once works even though setting nominal 13
     // alone would break min <= nominal <= max.
@@ -210,12 +232,12 @@ fn launcher_crud() {
     assert!(store.launcher_update("D9", &bad).is_err());
     assert!(store.launchers().get("Doubles 9").is_none());
 
-    let groups: Vec<_> = store
-        .launcher_groups()
+    let order: Vec<_> = store
+        .launchers_sorted()
         .iter()
-        .map(|g| (g.label, g.launchers.len()))
+        .map(|l| l.name.as_str())
         .collect();
-    assert_eq!(groups, [("SOLO", 2), ("DOUBLES", 2), ("2P", 1)]);
+    assert_eq!(order, ["C150", "1X", "Doubles 8", "C450", "D9"]);
 
     store.launcher_delete("D9").unwrap();
     assert!(matches!(
@@ -407,5 +429,9 @@ fn schemas_generate() {
         );
     }
     let s = ConfigStore::json_schema(ConfigFile::Launchers).to_string();
+    assert!(s.contains("nominal"));
+    assert!(!s.contains("play_mode"));
+    let s = ConfigStore::json_schema(ConfigFile::Settings).to_string();
     assert!(s.contains("two_player_double"));
+    assert!(s.contains("hidden_modes"));
 }

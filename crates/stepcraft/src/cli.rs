@@ -20,9 +20,14 @@ pub struct Cli {
 #[derive(Debug, Clone, Default, Args)]
 pub struct PlayArgs {
     /// Launcher preset to boot straight into the song wheel with (e.g. C450).
-    /// Without it the main-menu preset picker is shown.
+    /// Repeat for each player in multiplayer modes (P1 first; missing players
+    /// use P1's). Without it the main-menu preset picker is shown.
     #[arg(long, global = true)]
-    pub profile: Option<String>,
+    pub profile: Vec<String>,
+    /// Play mode with --profile: SOLO, DOUBLES, 2P, 3P, 4P or "2P DOUBLE"
+    /// (default: settings.launcher.default_mode).
+    #[arg(long)]
+    pub mode: Option<String>,
     /// Config directory (default: $STEPCRAFT_HOME or the OS config dir).
     #[arg(long, global = true, value_name = "PATH")]
     pub config_dir: Option<PathBuf>,
@@ -43,6 +48,15 @@ pub struct PlayArgs {
     /// Where to save the screenshot(s) (PNG).
     #[arg(long, value_name = "PATH")]
     pub screenshot_path: Vec<PathBuf>,
+    /// Synthetic input for captures and tests: `SECS:ACTION[:PLAYER[:HOLD]]`,
+    /// e.g. `2.5:start`, `3:right:2`, `4:down:1:3.0` (hold Down 3 s).
+    /// ACTION is left, down, up, right, start, back, prev_group, next_group,
+    /// random or toggle_filter. Repeatable.
+    #[arg(long, hide = true, value_name = "SPEC")]
+    pub inject: Vec<String>,
+    /// Open the wheel with the range filter off (all songs shown).
+    #[arg(long, hide = true)]
+    pub show_all: bool,
     /// Quit this many seconds after start.
     #[arg(long, value_name = "SECS")]
     pub quit_after: Option<f64>,
@@ -66,7 +80,7 @@ pub enum Command {
     },
     /// Run the MCP server on stdin/stdout (game-control tools are unavailable).
     Mcp,
-    /// Write the generated test song (self-authored audio and charts) into DIR/Test/.
+    /// Write the generated test songs (self-authored audio, charts and banners) into DIR/<Pack>/.
     #[command(hide = true)]
     GenTestSong { dir: PathBuf },
 }
@@ -143,8 +157,9 @@ pub fn run() -> Result<()> {
             Ok(())
         }
         Some(Command::GenTestSong { dir }) => {
-            let p = crate::testsong::write_test_song(&dir)?;
-            println!("wrote {}", p.display());
+            for p in crate::testsong::write_test_songs(&dir)? {
+                println!("wrote {}", p.display());
+            }
             Ok(())
         }
     }

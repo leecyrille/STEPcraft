@@ -39,12 +39,12 @@ const PREFERRED_SPACING: f32 = 128.0;
 const JUDGMENT_SECONDS: f64 = 0.7;
 
 /// What to play: indices from the wheel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayRequest {
     /// Index into the song library.
     pub song: usize,
-    /// Simfile chart index.
-    pub chart: usize,
+    /// Simfile chart index per player (P1 first).
+    pub charts: Vec<usize>,
 }
 
 enum State {
@@ -58,6 +58,11 @@ enum State {
 }
 
 struct Player {
+    preset: Launcher,
+    chart: Chart,
+    timing: TimingData,
+    notes: Vec<FieldNote>,
+    speed: SpeedMod,
     session: PlayerSession,
     auto: Option<AutoPlayer>,
     lanes: Vec<LaneView>,
@@ -70,11 +75,7 @@ struct Player {
 pub struct GameplayScreen {
     meta: SongMeta,
     request: PlayRequest,
-    preset: Launcher,
     mode: PlayMode,
-    chart: Chart,
-    timing: TimingData,
-    notes: Vec<FieldNote>,
     columns: u8,
     players: Vec<Player>,
     layout: FieldLayout,
@@ -82,8 +83,9 @@ pub struct GameplayScreen {
     state: State,
     flow: FlowController,
     bg: Option<TextureId>,
-    speed: SpeedMod,
     song_time: f64,
+    /// Earliest time the song starts (lead-in before the first note).
+    start: f64,
     visual_offset: f64,
     last_time: f64,
     has_music: bool,
@@ -121,46 +123,68 @@ impl GameplayScreen {
             .context("song index out of range")?;
         let song: Song = load_song_file(&meta.file)
             .with_context(|| format!("loading {}", meta.file.display()))?;
-        let chart = song
-            .charts
-            .get(request.chart)
-            .cloned()
-            .context("chart index out of range")?;
-        let timing = chart.timing(&song).clone();
-        let preset = ctx
-            .preset
-            .clone()
-            .unwrap_or_else(stepcraft_config::Launchers::protected_default);
-        let mode = preset.play_mode;
+        let session = ctx.session.clone().unwrap_or_else(|| {
+            crate::app::Session::new(
+                PlayMode::Solo,
+                vec![stepcraft_config::Launchers::protected_default()],
+            )
+        });
+        let mode = session.mode;
         let columns = ChartStyle::for_mode(mode).columns();
-        let fields = usize::from(mode.players());
+        let fields = session.players();
         let layout = layout_fields(W, fields, usize::from(columns), PREFERRED_SPACING, 80.0);
         let note_size = layout.spacing * 0.96;
         let s = ctx.store.settings();
-        let config = GameplayConfig {
-            windows: windows_from(&s.gameplay.judge_windows),
-            fail: if preset.fail {
-                FailMode::On
-            } else {
-                FailMode::Off
-            },
-            ..GameplayConfig::default()
-        };
         let autoplay = ctx.args.autoplay;
-        let players = (0..fields)
-            .map(|f| Player {
+        let mut players = Vec::with_capacity(fields);
+        for f in 0..fields {
+            let preset = session.presets[f].clone();
+            let index = request
+                .charts
+                .get(f)
+                .or(request.charts.first())
+                .copied()
+                .context("no chart picked")?;
+            let chart = song
+                .charts
+                .get(index)
+                .cloned()
+                .context("chart index out of range")?;
+            let timing = chart.timing(&song).clone();
+            let config = GameplayConfig {
+                windows: windows_from(&s.gameplay.judge_windows),
+                fail: if preset.fail {
+                    FailMode::On
+                } else {
+                    FailMode::Off
+                },
+                ..GameplayConfig::default()
+            };
+            let notes = notes::prepare(&chart.notes, &timing, columns);
+            players.push(Player {
                 session: PlayerSession::new(&chart.notes, &timing, columns, &config),
                 auto: autoplay
                     .then(|| AutoPlayer::new(autoplay::script(&chart.notes, &timing, columns))),
                 lanes: layout.lanes(f, usize::from(columns)),
                 judgment: None,
                 hold: None,
-            })
-            .collect();
-        let notes = notes::prepare(&chart.notes, &timing, columns);
-        let last_time = notes.iter().map(|n| n.end_time).fold(0.0_f64, f64::max);
-        let first_time = notes.first().map_or(0.0, |n| n.time);
+                speed: speed_mod(&preset),
+                preset,
+                chart,
+                timing,
+                notes,
+            });
+        }
+        let last_time = players
+            .iter()
+            .flat_map(|p| p.notes.iter().map(|n| n.end_time))
+            .fold(0.0_f64, f64::max);
+        let first_time = players
+            .iter()
+            .filter_map(|p| p.notes.first().map(|n| n.time))
+            .fold(0.0_f64, f64::min);
         let start = (-LEAD_IN).min(first_time - LEAD_IN);
+        let preset = session.p1().clone();
 
         let bg = meta.background.as_ref().and_then(|p| {
             match crate::background::load(p, preset.background_brightness) {
@@ -184,24 +208,22 @@ impl GameplayScreen {
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(s.gameplay.hold_start_exit_ms) / 1000.0,
         });
-        log::info!(
-            "playing {} [{} {}] {} {}",
-            meta.summary.title,
-            chart.difficulty.as_str(),
-            chart.meter,
-            preset.speed_mod,
-            mode.label()
-        );
+        for (i, p) in players.iter().enumerate() {
+            log::info!(
+                "P{} playing {} [{} {}] {} {}",
+                i + 1,
+                meta.summary.title,
+                p.chart.difficulty.as_str(),
+                p.chart.meter,
+                p.preset.speed_mod,
+                mode.label()
+            );
+        }
         Ok(GameplayScreen {
-            speed: speed_mod(&preset),
             visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0,
             meta,
             request,
-            preset,
             mode,
-            chart,
-            timing,
-            notes,
             columns,
             players,
             layout,
@@ -210,6 +232,7 @@ impl GameplayScreen {
             flow,
             bg,
             song_time: start,
+            start,
             last_time,
             has_music,
             views: std::cell::RefCell::new(Vec::new()),
@@ -218,7 +241,7 @@ impl GameplayScreen {
     }
 
     fn start_time(&self) -> f64 {
-        (-LEAD_IN).min(self.notes.first().map_or(0.0, |n| n.time) - LEAD_IN)
+        self.start
     }
 
     fn flow_screen(&self) -> FlowScreen {
@@ -276,6 +299,9 @@ impl GameplayScreen {
                 counts: *p.session.score.counts(),
                 max_combo: p.session.score.max_combo(),
                 failed: p.session.life.is_failed(),
+                difficulty: p.chart.difficulty,
+                meter: p.chart.meter,
+                speed_mod: p.preset.speed_mod.to_string(),
             })
             .collect();
         if !self.autoplay {
@@ -283,10 +309,11 @@ impl GameplayScreen {
             if let Err(e) = ctx.store.record_play(id) {
                 log::warn!("record play: {e}");
             }
-            if let Some(p1) = players.first() {
-                let c = &p1.counts;
+            // The profile belongs to player 1: only P1's score is saved.
+            if let (Some(r1), Some(p1)) = (players.first(), self.players.first()) {
+                let c = &r1.counts;
                 let score = Score {
-                    percent: (p1.percent * 100.0).clamp(0.0, 100.0),
+                    percent: (r1.percent * 100.0).clamp(0.0, 100.0),
                     marvelous: c.marvelous,
                     perfect: c.perfect,
                     great: c.great,
@@ -295,15 +322,15 @@ impl GameplayScreen {
                     miss: c.miss,
                     ok: c.held,
                     ng: c.let_go + c.missed_hold,
-                    max_combo: p1.max_combo,
-                    failed: p1.failed,
-                    speed_mod: Some(self.preset.speed_mod.to_string()),
+                    max_combo: r1.max_combo,
+                    failed: r1.failed,
+                    speed_mod: Some(p1.preset.speed_mod.to_string()),
                     achieved: stepcraft_config::now_unix(),
                 };
                 let key = ScoreKey {
                     song: id.clone(),
                     style: style_name(style).into(),
-                    difficulty: self.chart.difficulty.as_str().into(),
+                    difficulty: p1.chart.difficulty.as_str().into(),
                 };
                 match ctx.store.record_score(key, score) {
                     Ok(true) => log::info!("new best score"),
@@ -314,12 +341,10 @@ impl GameplayScreen {
         }
         Next::Results(Box::new(ResultsData {
             meta: self.meta.clone(),
-            difficulty: self.chart.difficulty,
-            meter: self.chart.meter,
-            preset: self.preset.clone(),
+            mode: self.mode,
             players,
             autoplay: self.autoplay,
-            request: self.request,
+            request: self.request.clone(),
         }))
     }
 
@@ -488,22 +513,22 @@ impl GameplayScreen {
             None => theme::backdrop(frame),
         }
         let field_w = self.layout.spacing * f32::from(self.columns) + 40.0;
-        let scroll = Scroll {
-            speed: self.speed,
-            receptor_y: RECEPTOR_Y,
-            px_per_beat: self.note_size,
-            bottom: H + self.note_size,
-            top: -self.note_size,
-        };
         let draw_time = self.song_time - self.visual_offset;
-        let beat = self.timing.beat_at_time(draw_time);
-        let pulse = if beat >= 0.0 {
-            (1.0 - beat.fract() as f32).powi(3)
-        } else {
-            0.0
-        };
         let mut views = self.views.borrow_mut();
         for (fi, pl) in self.players.iter().enumerate() {
+            let scroll = Scroll {
+                speed: pl.speed,
+                receptor_y: RECEPTOR_Y,
+                px_per_beat: self.note_size,
+                bottom: H + self.note_size,
+                top: -self.note_size,
+            };
+            let beat = pl.timing.beat_at_time(draw_time);
+            let pulse = if beat >= 0.0 {
+                (1.0 - beat.fract() as f32).powi(3)
+            } else {
+                0.0
+            };
             let cx = self.layout.centers[fi];
             // Screen filter behind the notefield for readability.
             frame.rect(
@@ -511,9 +536,9 @@ impl GameplayScreen {
                 Color::rgba(0.0, 0.0, 0.0, 0.45),
             );
             notes::visible_notes(
-                &self.notes,
+                &pl.notes,
                 &pl.session.judge,
-                &self.timing,
+                &pl.timing,
                 draw_time,
                 &scroll,
                 &mut views,
@@ -534,13 +559,22 @@ impl GameplayScreen {
             Color::rgba(0.0, 0.0, 0.0, 0.6),
         );
         let mut info = format!(
-            "{}  -  {}    {} {}    {}",
-            self.meta.summary.title,
-            self.meta.summary.artist,
-            self.chart.difficulty.as_str(),
-            self.chart.meter,
-            self.preset.speed_mod
+            "{}  -  {}",
+            self.meta.summary.title, self.meta.summary.artist
         );
+        for (i, p) in self.players.iter().enumerate() {
+            let tag = if self.players.len() > 1 {
+                format!("P{} ", i + 1)
+            } else {
+                String::new()
+            };
+            info.push_str(&format!(
+                "    {tag}{} {} {}",
+                p.chart.difficulty.as_str(),
+                p.chart.meter,
+                p.preset.speed_mod
+            ));
+        }
         if self.autoplay {
             info.push_str("    AUTOPLAY");
         }
@@ -648,7 +682,7 @@ impl GameplayScreen {
                 f.heading,
                 &format!("P{}", fi + 1),
                 [bx - 12.0, by - 8.0],
-                &style(34.0, ACCENT, Align::Right),
+                &style(34.0, theme::player_color(fi + 1), Align::Right),
             );
         }
         // Percent under the field.
