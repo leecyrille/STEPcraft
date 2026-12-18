@@ -189,6 +189,24 @@ pub(crate) const SHARED: &[Desc] = &[
     d("video.fullscreen", bool_k, "Run fullscreen."),
     d("video.vsync", bool_k, "Wait for vertical sync."),
     d(
+        "video.accuracy_position",
+        || ValueKind::Choice {
+            values: vec!["above".into(), "below".into(), "hidden".into()],
+        },
+        "Accuracy % in game: \"above\" the arrows at the top of each player's field (default), \"below\" the arrows near the bottom, or \"hidden\".",
+    ),
+    d(
+        "video.song_background",
+        || ValueKind::Choice {
+            values: vec![
+                "videos_or_visualizer".into(),
+                "videos_or_images".into(),
+                "visualizer_only".into(),
+            ],
+        },
+        "Song background: \"videos_or_visualizer\" (the song's video, else the visualizer; default), \"videos_or_images\" (the video, else the background image; the visualizer only when a song has neither) or \"visualizer_only\". Video playback is not implemented yet: songs with a video show their image (videos_or_images) or the visualizer.",
+    ),
+    d(
         "gameplay.judge_windows.marvelous_ms",
         judge_k,
         "Marvelous window in ms (null = default 22.5).",
@@ -236,7 +254,7 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "gameplay.double_tap_ms",
         || ValueKind::Integer { min: 50, max: 1000 },
-        "Two Up/Down presses within this many ms shift the difficulty range (min, nominal and max).",
+        "Unused (kept so older config files load): the range shift moved from double-tap Up/Down to the RangeDown/RangeUp actions (PageDown/PageUp, XInput LT/RT).",
     ),
     d(
         "gameplay.hold_start_exit_ms",
@@ -254,9 +272,9 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "gameplay.noteskin",
         || ValueKind::Choice {
-            values: vec!["cel".into(), "classic".into()],
+            values: vec!["cyber".into(), "flat".into(), "classic".into()],
         },
-        "Note skin: \"cel\" (flat cel-shaded arrows, the default) or \"classic\" (the original gradient arrows). Arrows are coloured by rhythm quantization in both.",
+        "Note skin: \"cyber\" (Cyber by LightningXCE, the default), \"flat\" (STEPcraft's own flat outlined arrows; \"cel\" is accepted as an old name) or \"classic\" (the original gradient arrows). Arrows are coloured by rhythm quantization in all of them.",
     ),
     d(
         "launcher.default_mode",

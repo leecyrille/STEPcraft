@@ -57,6 +57,10 @@ impl Settings {
 pub struct VideoSettings {
     pub fullscreen: bool,
     pub vsync: bool,
+    /// Where each player's accuracy % sits during a song.
+    pub accuracy_position: AccuracyPosition,
+    /// What plays behind the notefields during a song.
+    pub song_background: SongBackground,
 }
 
 impl Default for VideoSettings {
@@ -64,8 +68,37 @@ impl Default for VideoSettings {
         VideoSettings {
             fullscreen: true,
             vsync: true,
+            accuracy_position: AccuracyPosition::Above,
+            song_background: SongBackground::VideosOrVisualizer,
         }
     }
+}
+
+/// Where the in-game accuracy % goes (Settings > Display "Accuracy % in game").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AccuracyPosition {
+    /// Big, at the top of each player's field, above the arrows (default).
+    #[default]
+    Above,
+    /// Near the bottom of the field, below the arrows.
+    Below,
+    /// Not shown.
+    Hidden,
+}
+
+/// Song background (Settings > Display "Song background").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SongBackground {
+    /// The song's video if it has one, else the visualizer (default).
+    #[default]
+    VideosOrVisualizer,
+    /// The song's video, else its background image; the visualizer only
+    /// when the song has neither.
+    VideosOrImages,
+    /// Always the visualizer.
+    VisualizerOnly,
 }
 
 /// Gameplay tuning shared by every machine.
@@ -78,7 +111,8 @@ pub struct GameplaySettings {
     pub most_played_n: u32,
     /// Size of the RECENTLY PLAYED wheel group.
     pub recent_n: u32,
-    /// Two Up/Down presses within this many ms shift the difficulty range.
+    /// Unused, kept so older files load: the range shift is now the
+    /// RangeDown / RangeUp actions (PageDown/PageUp, XInput LT/RT).
     pub double_tap_ms: u32,
     /// Holding Start this long exits a song.
     pub hold_start_exit_ms: u32,
@@ -92,9 +126,14 @@ pub struct GameplaySettings {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NoteSkin {
-    /// Flat cel-shaded arrows with a thick dark outline (default).
+    /// "Cyber" by LightningXCE (from ITGmania while it was MIT licensed;
+    /// textures in `assets/noteskins/cyber`). The default.
     #[default]
-    Cel,
+    Cyber,
+    /// STEPcraft's own flat arrows with a thick dark outline, drawn
+    /// procedurally. Was called "cel" (still accepted when reading).
+    #[serde(alias = "cel")]
+    Flat,
     /// The original gradient arrows.
     Classic,
 }
@@ -108,7 +147,7 @@ impl Default for GameplaySettings {
             double_tap_ms: 300,
             hold_start_exit_ms: 3000,
             debounce_release_ms: 20,
-            noteskin: NoteSkin::Cel,
+            noteskin: NoteSkin::Cyber,
         }
     }
 }

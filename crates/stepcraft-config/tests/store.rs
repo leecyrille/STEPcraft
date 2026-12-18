@@ -572,7 +572,14 @@ fn noteskin_setting() {
     let mut store = open(dir.path());
     assert_eq!(
         store.get("settings.gameplay.noteskin").unwrap(),
-        json!("cel")
+        json!("cyber")
+    );
+    store
+        .set("settings.gameplay.noteskin", json!("flat"))
+        .unwrap();
+    assert_eq!(
+        store.settings().gameplay.noteskin,
+        stepcraft_config::NoteSkin::Flat
     );
     store
         .set("settings.gameplay.noteskin", json!("classic"))
@@ -584,6 +591,46 @@ fn noteskin_setting() {
     assert!(store
         .set("settings.gameplay.noteskin", json!("metal"))
         .is_err());
+}
+
+#[test]
+fn old_cel_noteskin_name_loads_as_flat() {
+    let s: stepcraft_config::Settings = toml::from_str("[gameplay]\nnoteskin = \"cel\"\n").unwrap();
+    assert_eq!(s.gameplay.noteskin, stepcraft_config::NoteSkin::Flat);
+}
+
+#[test]
+fn display_settings_accuracy_and_background() {
+    use stepcraft_config::{AccuracyPosition, SongBackground};
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    assert_eq!(
+        store.get("settings.video.accuracy_position").unwrap(),
+        json!("above")
+    );
+    assert_eq!(
+        store.get("settings.video.song_background").unwrap(),
+        json!("videos_or_visualizer")
+    );
+    store
+        .set("settings.video.accuracy_position", json!("below"))
+        .unwrap();
+    store
+        .set("settings.video.song_background", json!("videos_or_images"))
+        .unwrap();
+    let v = &store.settings().video;
+    assert_eq!(v.accuracy_position, AccuracyPosition::Below);
+    assert_eq!(v.song_background, SongBackground::VideosOrImages);
+    assert!(store
+        .set("settings.video.accuracy_position", json!("left"))
+        .is_err());
+    assert!(store
+        .set("settings.video.song_background", json!("video"))
+        .is_err());
+    let list = store.list();
+    assert!(list
+        .iter()
+        .any(|i| i.path == "settings.video.song_background"));
 }
 
 #[test]

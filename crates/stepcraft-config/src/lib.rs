@@ -47,8 +47,8 @@ pub use fsutil::{atomic_write, current_platform, default_config_dir, now_unix, r
 pub use launchers::{preset_order, Launcher, Launchers};
 pub use profile::{Profile, Score, ScoreEntry, ScoreKey, ScoreOutcome, SongStats};
 pub use settings::{
-    InputSettings, LauncherSettings, MachineSettings, NoteSkin, Quality, Resolution, Settings,
-    SpinAxis, SpinDevice,
+    AccuracyPosition, InputSettings, LauncherSettings, MachineSettings, NoteSkin, Quality,
+    Resolution, Settings, SongBackground, SpinAxis, SpinDevice,
 };
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};

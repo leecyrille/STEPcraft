@@ -205,12 +205,12 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "theme_set",
         "Set theme colours",
-        "Change several theme colours at once: colors maps keys (see theme_get) to \"#RRGGBB\" (or \"#RGB\"), players maps p1..p4 to colours, noteskin is \"cel\" or \"classic\", reset=true restores the defaults first. Everything is checked before anything is saved; a running game picks it up live.",
+        "Change several theme colours at once: colors maps keys (see theme_get) to \"#RRGGBB\" (or \"#RGB\"), players maps p1..p4 to colours, noteskin is \"cyber\" (default), \"flat\" or \"classic\", reset=true restores the defaults first. Everything is checked before anything is saved; a running game picks it up live.",
         WRITE_IDEM,
         || obj(json!({
             "colors": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Theme colour key -> \"#RRGGBB\", e.g. {\"accent\": \"#00C060\"}." },
             "players": { "type": "object", "properties": { "p1": { "type": "string" }, "p2": { "type": "string" }, "p3": { "type": "string" }, "p4": { "type": "string" } }, "additionalProperties": false },
-            "noteskin": { "type": "string", "enum": ["cel", "classic"] },
+            "noteskin": { "type": "string", "enum": ["cyber", "flat", "classic"] },
             "reset": { "type": "boolean", "description": "Restore every theme and player colour to the defaults before applying the rest." }
         }), &[]),
     ),
@@ -737,10 +737,16 @@ fn theme_set(store: &mut ConfigStore, args: &Value) -> R {
     }
     if let Some(n) = args.get("noteskin").filter(|v| !v.is_null()) {
         match n.as_str() {
-            Some("cel" | "classic") => {
+            Some("cyber" | "flat" | "classic") => {
                 changes.push(("settings.gameplay.noteskin".into(), n.clone()))
             }
-            _ => return Err(format!("noteskin must be \"cel\" or \"classic\", got {n}")),
+            // The flat skin's old name.
+            Some("cel") => changes.push(("settings.gameplay.noteskin".into(), json!("flat"))),
+            _ => {
+                return Err(format!(
+                    "noteskin must be \"cyber\", \"flat\" or \"classic\", got {n}"
+                ))
+            }
         }
     }
     if changes.is_empty() {

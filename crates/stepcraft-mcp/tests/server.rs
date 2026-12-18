@@ -663,7 +663,7 @@ fn theme_and_player_colours_through_settings() {
 fn theme_tools_set_and_reload() {
     let mut h = Harness::new();
     let v = h.ok("theme_get", json!({}));
-    assert_eq!(v["noteskin"], "cel");
+    assert_eq!(v["noteskin"], "cyber");
     assert_eq!(v["players"]["p1"]["value"], "#EC008C");
     assert_eq!(v["players"]["p4"]["value"], "#FFB21A");
     assert_eq!(v["colors"]["background"]["value"], "#07070B");
