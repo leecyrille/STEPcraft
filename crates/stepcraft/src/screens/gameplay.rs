@@ -9,7 +9,7 @@ use stepcraft_audio::{AudioError, LoadHandle, Sound};
 use stepcraft_chart::{load_song_file, Chart, Song, TimingData};
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::settings::JudgeWindows;
-use stepcraft_config::{AccuracyPosition, SongBackground};
+use stepcraft_config::{AccuracyPosition, Quality, SongBackground};
 use stepcraft_config::{Launcher, Score, ScoreKey};
 use stepcraft_gameplay::{
     ChartStyle, FailMode, FlowCommand, FlowConfig, FlowController, GameplayConfig, HoldResult,
@@ -32,6 +32,7 @@ use crate::library::SongMeta;
 use crate::notes::{self, FieldNote, Scroll};
 use crate::theme::{self, judgment_color, pal, plain, player_color, style, H, W};
 use crate::ui;
+use crate::visualizer;
 
 /// Seconds of silence before the song's time 0 (at least).
 const LEAD_IN: f64 = 2.0;
@@ -100,7 +101,10 @@ pub struct GameplayScreen {
     state: State,
     flow: FlowController,
     /// Song background image (tone-mapped), when the setting allows images.
+    /// None: the visualizer.
     bg: Option<TextureId>,
+    /// P1's preset background brightness (drives the visualizer's tone map).
+    bg_brightness: f32,
     banner: Option<(TextureId, [u32; 2])>,
     song_time: f64,
     /// Earliest time the song starts (lead-in before the first note).
@@ -273,8 +277,9 @@ impl GameplayScreen {
         // yet, so "videos or ..." can only fall through to its second choice.
         // TODO(video): play the song's #BGCHANGES / video file when there is
         // one, for VideosOrVisualizer and VideosOrImages.
-        // TODO(projectM): the visualizer is the animated line backdrop for now.
-        let use_image = s.video.song_background == SongBackground::VideosOrImages;
+        // The visualizer is projectM where installed (High tier), else the
+        // animated line stand-in; see crate::visualizer.
+        let use_image = shows_image(s.video.song_background, ctx.store.machine().video.quality);
         // No background of its own: one from <config>/Backgrounds (picked by
         // the song's title, so a song always gets the same one).
         let song_bg = meta.background.clone().or_else(|| {
@@ -349,6 +354,7 @@ impl GameplayScreen {
             state,
             flow,
             bg,
+            bg_brightness: preset.background_brightness,
             banner,
             song_time: start,
             start,
@@ -544,6 +550,9 @@ impl GameplayScreen {
     }
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], r: &mut Renderer) -> Next {
+        if self.bg.is_none() {
+            ctx.update_visualizer(r);
+        }
         let next = self.step(ctx, inputs, r);
         self.send_signals(ctx);
         next
@@ -964,10 +973,16 @@ impl GameplayScreen {
             .players
             .first()
             .map_or(0.0, |p| p.timing.beat_at_time(draw_time));
-        match self.bg {
+        match (self.bg, ctx.visualizer.texture(ctx.now)) {
             // Brightness is already baked in by the tone map.
-            Some(t) => frame.background(t, 1.0),
-            None => visualizer(frame, p1_beat),
+            (Some(t), _) => frame.background(t, 1.0),
+            (None, Some((tex, size))) => {
+                theme::backdrop(frame);
+                frame.begin_tone_layer(visualizer::projectm_tone(self.bg_brightness));
+                visualizer::draw_frame(frame, tex, size, 1.0);
+                frame.end_tone_layer();
+            }
+            (None, None) => stand_in(frame, p1_beat, self.bg_brightness),
         }
         let mut views = self.views.borrow_mut();
         let accuracy = settings.video.accuracy_position;
@@ -2059,10 +2074,22 @@ fn gradient_fill(frame: &mut Frame<'_>, r: Rect, stops: &[(f32, Color)], span: f
     }
 }
 
-/// The visualizer stand-in during songs (TODO(projectM)): the dark line
-/// backdrop, breathing with the beat.
-fn visualizer(frame: &mut Frame<'_>, beat: f64) {
+/// Whether a song shows its background image (else the visualizer): the
+/// "videos or images" setting, and on the Low tier (no visualizer there,
+/// docs/SPEC.md "Backgrounds and visualizer") anything but "visualizer only".
+fn shows_image(setting: SongBackground, quality: Quality) -> bool {
+    match setting {
+        SongBackground::VideosOrImages => true,
+        SongBackground::VideosOrVisualizer => quality == Quality::Low,
+        SongBackground::VisualizerOnly => false,
+    }
+}
+
+/// The visualizer stand-in during songs (when projectM isn't running): the
+/// dark line backdrop, breathing with the beat, through the tone layer.
+fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32) {
     theme::backdrop(frame);
+    frame.begin_tone_layer(visualizer::stand_in_tone(brightness));
     let pulse = if beat >= 0.0 {
         (1.0 - beat.fract() as f32).powi(2)
     } else {
@@ -2075,6 +2102,7 @@ fn visualizer(frame: &mut Frame<'_>, beat: f64) {
         1.46 * (1.0 + 0.015 * pulse),
         [900.0, 210.0],
     );
+    frame.end_tone_layer();
 }
 
 #[cfg(test)]
@@ -2104,6 +2132,15 @@ mod tests {
             playable_music(&meta).unwrap_err(),
             "the song folder has no audio file"
         );
+    }
+
+    #[test]
+    fn low_tier_shows_images_instead_of_the_visualizer() {
+        use SongBackground::*;
+        assert!(!shows_image(VideosOrVisualizer, Quality::High));
+        assert!(shows_image(VideosOrVisualizer, Quality::Low));
+        assert!(shows_image(VideosOrImages, Quality::High));
+        assert!(!shows_image(VisualizerOnly, Quality::Low));
     }
 
     #[test]

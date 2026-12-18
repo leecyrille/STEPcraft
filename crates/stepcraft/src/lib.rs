@@ -37,5 +37,6 @@ pub mod testsong;
 pub mod theme;
 pub mod ui;
 pub mod uisound;
+pub mod visualizer;
 
 pub use cli::run;

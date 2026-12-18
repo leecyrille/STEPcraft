@@ -267,9 +267,20 @@ Without a `map`, the marquee, bass and pads 1-2's arrows share the strip evenly.
 colours are the player colours (pads), the theme accent (marquee) and accent 2 (bass).
 MCP: `lights_status`, `lights_test`.
 
-Song background: video playback and projectM are not implemented yet. "Videos or
-visualizer" (default) and "Visualizer only" show the built-in visualizer; "Videos
-or images" shows the song's background image (the visualizer when it has none).
+Song background: video playback is not implemented yet. "Videos or visualizer"
+(default) and "Visualizer only" show the visualizer; "Videos or images" shows the
+song's background image (the visualizer when it has none).
+
+Visualizer: on the High tier STEPcraft uses projectM (MilkDrop presets) when it is
+installed, else its built-in lines. projectM is optional and LGPL, so it is a
+separate download: put `projectM-4.dll` and `glew32.dll` next to `stepcraft.exe`
+(Linux: `libprojectM-4.so` next to the binary, or set `STEPCRAFT_PROJECTM`), and
+`.milk` presets (e.g. projectM's "Cream of the Crop" pack) in
+`<config>/Visualizer/`. A `curated.txt` there picks which presets play; without
+one the lighter half is used. Settings > Display: Visualizer, Visualizer presets
+(curated / all), Shuffle presets, Preset length. Both the visualizer and song
+backgrounds are darkened by a tone map driven by the preset's background
+brightness. Details: docs/SPEC.md "Backgrounds and visualizer".
 
 Song art: banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and
 lossless), GIF (first frame) and BMP; `*banner*` / `*bn*` images are picked up when
