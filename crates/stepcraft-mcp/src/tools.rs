@@ -588,7 +588,10 @@ pub fn call(
         }
         "song_roots_remove" => {
             let mut roots = store.machine().library.song_roots;
-            let idx = match (opt_s(args, "path"), args.get("index").and_then(Value::as_u64)) {
+            let idx = match (
+                opt_s(args, "path"),
+                args.get("index").and_then(Value::as_u64),
+            ) {
                 (Some(p), _) => roots.iter().position(|r| r == p),
                 (None, Some(i)) => (i >= 1 && (i as usize) <= roots.len()).then(|| i as usize - 1),
                 (None, None) => return Err("give path or index".into()),

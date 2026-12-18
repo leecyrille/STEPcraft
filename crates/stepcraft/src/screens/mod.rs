@@ -82,7 +82,9 @@ impl Screen {
                     Self::wheel(ctx)
                 }
             },
-            Next::Results(data) => Screen::Results(Box::new(ResultsScreen::new(ctx, renderer, *data))),
+            Next::Results(data) => {
+                Screen::Results(Box::new(ResultsScreen::new(ctx, renderer, *data)))
+            }
         }
     }
 

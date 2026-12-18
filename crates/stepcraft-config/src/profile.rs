@@ -127,9 +127,7 @@ impl Profile {
     /// better one, and say whether it is a new best and a new machine record.
     pub fn record_score(&mut self, profile: &str, key: ScoreKey, score: Score) -> ScoreOutcome {
         let previous_record = self.record(&key).map(|(p, s)| (p.to_string(), s.clone()));
-        let new_record = previous_record
-            .as_ref()
-            .is_none_or(|(_, r)| score.beats(r));
+        let new_record = previous_record.as_ref().is_none_or(|(_, r)| score.beats(r));
         let mut out = ScoreOutcome {
             new_record,
             previous_record,

@@ -541,7 +541,11 @@ impl PresetScreen {
             pal().text,
             Align::Center,
         );
-        let save = if self.original.is_some() { "Save" } else { "Add" };
+        let save = if self.original.is_some() {
+            "Save"
+        } else {
+            "Add"
+        };
         let sub = if self.editing_name {
             "Type a name \u{b7} Enter keeps it \u{b7} Esc goes back".to_string()
         } else {
@@ -554,7 +558,16 @@ impl PresetScreen {
             Some(e) => (e.clone(), pal().accent),
             None => (sub, pal().text),
         };
-        ui::label(frame, f.body, &sub, W * 0.5, 129.0, 21.0, color, Align::Center);
+        ui::label(
+            frame,
+            f.body,
+            &sub,
+            W * 0.5,
+            129.0,
+            21.0,
+            color,
+            Align::Center,
+        );
         // Back button (mouse).
         self.draw_preview(ctx, frame);
         for (i, field) in FIELDS.iter().enumerate() {
@@ -610,8 +623,28 @@ impl PresetScreen {
         let strip_w = chip_w * f32::from(track.1);
         // Header line: PRESET · SPEED · DIFFICULTY (as on the launcher).
         let hy = TILE_Y - 20.0;
-        ui::spaced(frame, f.xbold, "PRESET", X0 + 34.0, hy, 15.0, 4.0, t, Align::Left);
-        ui::spaced(frame, f.xbold, "SPEED", X0 + 34.0 + 240.0, hy, 15.0, 4.0, t, Align::Left);
+        ui::spaced(
+            frame,
+            f.xbold,
+            "PRESET",
+            X0 + 34.0,
+            hy,
+            15.0,
+            4.0,
+            t,
+            Align::Left,
+        );
+        ui::spaced(
+            frame,
+            f.xbold,
+            "SPEED",
+            X0 + 34.0 + 240.0,
+            hy,
+            15.0,
+            4.0,
+            t,
+            Align::Left,
+        );
         ui::spaced(
             frame,
             f.xbold,
@@ -627,13 +660,32 @@ impl PresetScreen {
         ui::card(frame, r, 20.0, pal().card_selected, pal().accent, 4.0);
         let cy = r.y + r.h * 0.5;
         let name = theme::fit_text(frame, f.bold, &l.name, 28.0, 230.0);
-        ui::label(frame, f.bold, &name, r.x + 30.0, cy - 13.0, 28.0, t, Align::Left);
+        ui::label(
+            frame,
+            f.bold,
+            &name,
+            r.x + 30.0,
+            cy - 13.0,
+            28.0,
+            t,
+            Align::Left,
+        );
         let sub = format!(
             "FAIL {} \u{b7} BG {}%",
             if l.fail { "ON" } else { "OFF" },
             (l.background_brightness * 100.0).round()
         );
-        ui::spaced(frame, f.bold, &sub, r.x + 30.0, cy + 21.0, 15.0, 2.0, t, Align::Left);
+        ui::spaced(
+            frame,
+            f.bold,
+            &sub,
+            r.x + 30.0,
+            cy + 21.0,
+            15.0,
+            2.0,
+            t,
+            Align::Left,
+        );
         ui::label(
             frame,
             f.heading,

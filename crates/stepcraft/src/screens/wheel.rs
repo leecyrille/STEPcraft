@@ -661,7 +661,16 @@ impl WheelScreen {
         }
         let hint = "In a song: tap Start to pause \u{b7} hold Start 3 s to exit";
         let hint = theme::fit_text(frame, f.body, hint, 19.0, W - 64.0 - x);
-        ui::label(frame, f.body, &hint, W - 64.0, cy, 19.0, pal().faint, Align::Right);
+        ui::label(
+            frame,
+            f.body,
+            &hint,
+            W - 64.0,
+            cy,
+            19.0,
+            pal().faint,
+            Align::Right,
+        );
     }
 
     /// Dark background: the selected song's background tone-mapped dark.
@@ -737,7 +746,6 @@ impl WheelScreen {
         cache.as_ref().map(|c| c.1.clone()).unwrap_or_default()
     }
 
-
     /// Top bar: LB, the group tabs, RB; the filter pill on the right.
     fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>, hits: &mut Hits) {
         let f = &ctx.fonts;
@@ -780,13 +788,32 @@ impl WheelScreen {
         );
         frame.round_border(pill, 14.0, 2.0, accent);
         let mut px = pill.x + 22.0;
-        ui::spaced(frame, f.xbold, &label, px, cy, 19.0, 2.0, accent, Align::Left);
+        ui::spaced(
+            frame,
+            f.xbold,
+            &label,
+            px,
+            cy,
+            19.0,
+            2.0,
+            accent,
+            Align::Left,
+        );
         px += lw + 14.0;
         ui::label(frame, f.body, &count, px, cy, 19.0, pal().text, Align::Left);
         px += cw + 14.0;
         let kr = Rect::new(px, cy - 15.0, kw, 30.0);
         frame.round_border(kr, 8.0, 2.0, pal().keycap);
-        ui::label(frame, f.xbold, "L3", kr.x + kw * 0.5, cy, 15.0, pal().label, Align::Center);
+        ui::label(
+            frame,
+            f.xbold,
+            "L3",
+            kr.x + kw * 0.5,
+            cy,
+            15.0,
+            pal().label,
+            Align::Center,
+        );
         hits.filter = Some(pill);
 
         // LB, tabs, RB.
@@ -798,12 +825,26 @@ impl WheelScreen {
                 frame.round_rect(r, 9.0, pal().card_selected);
             }
             frame.round_border(r, 9.0, 2.0, if hot { pal().text } else { pal().keycap });
-            ui::label(frame, f.xbold, t, r.x + w * 0.5, cy, 16.0, pal().label, Align::Center);
+            ui::label(
+                frame,
+                f.xbold,
+                t,
+                r.x + w * 0.5,
+                cy,
+                16.0,
+                pal().label,
+                Align::Center,
+            );
             r
         };
         let mut x = PANEL_X;
         let lb_w = frame.measure_text(f.xbold, "LB", 16.0)[0] + 24.0;
-        let prev = cap(frame, x, "LB", hit(ptr, Rect::new(x, cy - 17.0, lb_w, 34.0)));
+        let prev = cap(
+            frame,
+            x,
+            "LB",
+            hit(ptr, Rect::new(x, cy - 17.0, lb_w, 34.0)),
+        );
         x += prev.w + 12.0;
         let rb_w = frame.measure_text(f.xbold, "RB", 16.0)[0] + 24.0;
         let counts = self.group_counts();
@@ -859,7 +900,12 @@ impl WheelScreen {
             }
             x += w + 12.0;
         }
-        let next = cap(frame, x, "RB", hit(ptr, Rect::new(x, cy - 17.0, rb_w, 34.0)));
+        let next = cap(
+            frame,
+            x,
+            "RB",
+            hit(ptr, Rect::new(x, cy - 17.0, rb_w, 34.0)),
+        );
         hits.prev = Some(prev);
         hits.next = Some(next);
     }
@@ -892,7 +938,11 @@ impl WheelScreen {
                 x + w * 0.5,
                 y + bh * 0.5,
                 72.0,
-                if empty { pal().muted } else { pal().highlight_end },
+                if empty {
+                    pal().muted
+                } else {
+                    pal().highlight_end
+                },
                 Align::Center,
             );
             let r = self.wheel.range();
@@ -925,7 +975,16 @@ impl WheelScreen {
             None => {
                 let fg = m.text_color.map_or(pal().text, rgb8);
                 let t = theme::fit_text(frame, f.heavy, &m.summary.title, 56.0, w - 80.0);
-                ui::label(frame, f.heavy, &t, x + w * 0.5, y + bh * 0.5, 56.0, fg, Align::Center);
+                ui::label(
+                    frame,
+                    f.heavy,
+                    &t,
+                    x + w * 0.5,
+                    y + bh * 0.5,
+                    56.0,
+                    fg,
+                    Align::Center,
+                );
             }
         }
 
@@ -933,7 +992,17 @@ impl WheelScreen {
         let vx = x + 96.0 + 18.0;
         let vw = w - 114.0;
         let key = |frame: &mut Frame<'_>, s: &str, x: f32, cy: f32| {
-            ui::spaced(frame, f.xbold, s, x, cy, 14.0, 3.0, pal().muted, Align::Left)
+            ui::spaced(
+                frame,
+                f.xbold,
+                s,
+                x,
+                cy,
+                14.0,
+                3.0,
+                pal().muted,
+                Align::Left,
+            )
         };
         let mut ty = y + bh + 18.0 + 24.0;
         let title = theme::fit_text(frame, f.semi, &m.summary.title, 44.0, vw);
@@ -945,7 +1014,16 @@ impl WheelScreen {
             artist = format!("{artist}   {}", m.subtitle);
         }
         let artist = theme::fit_text(frame, f.medium, &artist, 26.0, vw);
-        ui::label(frame, f.medium, &artist, vx, ty, 26.0, pal().text, Align::Left);
+        ui::label(
+            frame,
+            f.medium,
+            &artist,
+            vx,
+            ty,
+            26.0,
+            pal().text,
+            Align::Left,
+        );
         key(frame, "ARTIST", x, ty + 3.0);
         ty += 16.0 + 6.0 + 13.0;
         key(frame, "BPM", x, ty + 2.0);
@@ -1065,7 +1143,16 @@ impl WheelScreen {
         }
         if charts.len() > max_rows {
             let more = format!("{} of {} charts", max_rows, charts.len());
-            ui::label(frame, f.body, &more, x + w, ry + 4.0, 16.0, pal().faint, Align::Right);
+            ui::label(
+                frame,
+                f.body,
+                &more,
+                x + w,
+                ry + 4.0,
+                16.0,
+                pal().faint,
+                Align::Right,
+            );
             ry += 16.0;
         }
         ry
@@ -1107,8 +1194,15 @@ impl WheelScreen {
             let pc = player_color(p + 1);
             // Rounded box with a 4 px top border in the player's colour.
             frame.round_rect(cr, 14.0, pc);
-            frame.round_rect(Rect::new(cr.x, cr.y + 4.0, cr.w, cr.h - 4.0), 12.0, pal().tile);
-            frame.rect(Rect::new(cr.x + 12.0, cr.y + 4.0, cr.w - 24.0, 12.0), pal().tile);
+            frame.round_rect(
+                Rect::new(cr.x, cr.y + 4.0, cr.w, cr.h - 4.0),
+                12.0,
+                pal().tile,
+            );
+            frame.rect(
+                Rect::new(cr.x + 12.0, cr.y + 4.0, cr.w - 24.0, 12.0),
+                pal().tile,
+            );
             let st = m.chart_stats(*c);
             let items = [
                 ("Steps", st.taps.to_string()),
@@ -1139,23 +1233,69 @@ impl WheelScreen {
             let record = key.as_ref().and_then(|k| profile.record(k));
             let by = 8.0 + rule_y + vs * 0.62;
             let mut bx = cr.x + 18.0;
-            bx += ui::spaced(frame, f.bold, "BEST", bx, by, ls, 2.0, pal().text, Align::Left) + 10.0;
+            bx += ui::spaced(
+                frame,
+                f.bold,
+                "BEST",
+                bx,
+                by,
+                ls,
+                2.0,
+                pal().text,
+                Align::Left,
+            ) + 10.0;
             match best {
                 Some(b) => {
                     let grade = if b.failed { "F" } else { b.grade.as_str() };
                     if !grade.is_empty() {
-                        bx += ui::gradient_label(frame, f.heavy, grade, bx, by, vs, 0.0, &ui::ring_hot())
-                            + 10.0;
+                        bx += ui::gradient_label(
+                            frame,
+                            f.heavy,
+                            grade,
+                            bx,
+                            by,
+                            vs,
+                            0.0,
+                            &ui::ring_hot(),
+                        ) + 10.0;
                     }
-                    ui::label(frame, f.bold, &pct(b.percent), bx, by, vs, pal().text, Align::Left);
+                    ui::label(
+                        frame,
+                        f.bold,
+                        &pct(b.percent),
+                        bx,
+                        by,
+                        vs,
+                        pal().text,
+                        Align::Left,
+                    );
                 }
                 None => {
-                    ui::label(frame, f.bold, "\u{2014}", bx, by, vs, pal().muted, Align::Left);
+                    ui::label(
+                        frame,
+                        f.bold,
+                        "\u{2014}",
+                        bx,
+                        by,
+                        vs,
+                        pal().muted,
+                        Align::Left,
+                    );
                 }
             }
             let ry = by + vs * 0.62 + ls * 0.75;
             let mut rx = cr.x + 18.0;
-            rx += ui::spaced(frame, f.bold, "RECORD", rx, ry, ls, 2.0, pal().text, Align::Left) + 10.0;
+            rx += ui::spaced(
+                frame,
+                f.bold,
+                "RECORD",
+                rx,
+                ry,
+                ls,
+                2.0,
+                pal().text,
+                Align::Left,
+            ) + 10.0;
             match record {
                 Some((who, r)) => {
                     let v = pct(r.percent);
@@ -1172,7 +1312,16 @@ impl WheelScreen {
                     ui::label(frame, f.body, &who, rx, ry, ls, pal().text, Align::Left);
                 }
                 None => {
-                    ui::label(frame, f.bold, "\u{2014}", rx, ry, ls, pal().muted, Align::Left);
+                    ui::label(
+                        frame,
+                        f.bold,
+                        "\u{2014}",
+                        rx,
+                        ry,
+                        ls,
+                        pal().muted,
+                        Align::Left,
+                    );
                 }
             }
         }
@@ -1210,8 +1359,24 @@ impl WheelScreen {
             // Glow: pink low-left and cyan high-right on the selection, a
             // faint lavender halo on the others.
             if s > 0.5 {
-                ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, pal().accent, 0.5 * al * s);
-                ui::glow(frame, r, radius, [6.0, -6.0], 18.0, pal().highlight_end, 0.4 * al * s);
+                ui::glow(
+                    frame,
+                    r,
+                    radius,
+                    [-6.0, 6.0],
+                    18.0,
+                    pal().accent,
+                    0.5 * al * s,
+                );
+                ui::glow(
+                    frame,
+                    r,
+                    radius,
+                    [6.0, -6.0],
+                    18.0,
+                    pal().highlight_end,
+                    0.4 * al * s,
+                );
             } else {
                 ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, 0.3 * al);
             }
@@ -1222,8 +1387,27 @@ impl WheelScreen {
                     let cy = r.y + r.h * 0.5;
                     let tp = 27.0 + 5.0 * s;
                     let col = pal().highlight_end.with_alpha(al);
-                    ui::label(frame, f.heavy, "?", r.x + 22.0, cy, tp + 4.0, col, Align::Left);
-                    ui::spaced(frame, f.xbold, "RANDOM", r.x + 56.0, cy, tp, 3.0, col, Align::Left);
+                    ui::label(
+                        frame,
+                        f.heavy,
+                        "?",
+                        r.x + 22.0,
+                        cy,
+                        tp + 4.0,
+                        col,
+                        Align::Left,
+                    );
+                    ui::spaced(
+                        frame,
+                        f.xbold,
+                        "RANDOM",
+                        r.x + 56.0,
+                        cy,
+                        tp,
+                        3.0,
+                        col,
+                        Align::Left,
+                    );
                 }
                 WheelEntry::Song { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
             }
@@ -1288,7 +1472,16 @@ impl WheelScreen {
         let block = tp * 1.15 + 2.0 + ap * 1.21;
         let top = r.y + (r.h - block) * 0.5;
         let title = theme::fit_text(frame, f.semi, &sum.title, tp, max_w);
-        ui::label(frame, f.semi, &title, tx, top + tp * 0.575, tp, pal().text.with_alpha(al), Align::Left);
+        ui::label(
+            frame,
+            f.semi,
+            &title,
+            tx,
+            top + tp * 0.575,
+            tp,
+            pal().text.with_alpha(al),
+            Align::Left,
+        );
         let artist = theme::fit_text(frame, f.semi, &sum.artist, ap, max_w);
         ui::label(
             frame,

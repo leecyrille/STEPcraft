@@ -763,8 +763,7 @@ impl MenuScreen {
             LIST_TOP + (avail - total) * 0.5
         } else {
             let idx = items.iter().position(|it| *it == sel).unwrap_or(0);
-            let before: f32 =
-                HEADER_H + gap + hs[..idx].iter().sum::<f32>() + gap * idx as f32;
+            let before: f32 = HEADER_H + gap + hs[..idx].iter().sum::<f32>() + gap * idx as f32;
             let want = LIST_TOP + avail * 0.5 - (before + hs[idx] * 0.5);
             want.clamp(LIST_BOTTOM - total, LIST_TOP)
         };
@@ -1021,12 +1020,30 @@ impl MenuScreen {
         let mut x = LEFT_X;
         for (k, c) in caps.iter().enumerate() {
             if k > 0 {
-                ui::label(frame, f.body, "or", x, quit_cy, 16.0, pal().muted, Align::Left);
+                ui::label(
+                    frame,
+                    f.body,
+                    "or",
+                    x,
+                    quit_cy,
+                    16.0,
+                    pal().muted,
+                    Align::Left,
+                );
                 x += frame.measure_text(f.body, "or", 16.0)[0] + 10.0;
             }
             x += ui::keycap(frame, f, x, quit_cy, Cap::Text(c), false, 0.0) + 10.0;
         }
-        ui::label(frame, f.body, "Quit", x, quit_cy, 20.0, pal().muted, Align::Left);
+        ui::label(
+            frame,
+            f.body,
+            "Quit",
+            x,
+            quit_cy,
+            20.0,
+            pal().muted,
+            Align::Left,
+        );
     }
 
     /// "◀ Back: undo last pick" under the hint while players pick.
@@ -1086,7 +1103,17 @@ impl MenuScreen {
         let x = LIST_X + 32.0;
         let c = pal().text;
         ui::spaced(frame, f.xbold, "PRESET", x, cy, 16.0, 4.0, c, Align::Left);
-        ui::spaced(frame, f.xbold, "SPEED", x + COL_NAME, cy, 16.0, 4.0, c, Align::Left);
+        ui::spaced(
+            frame,
+            f.xbold,
+            "SPEED",
+            x + COL_NAME,
+            cy,
+            16.0,
+            4.0,
+            c,
+            Align::Left,
+        );
         let n = f32::from(self.track.1 - self.track.0 + 1);
         let strip_w = self.chip_w() * n;
         let right = LIST_R - 24.0;
@@ -1149,12 +1176,30 @@ impl MenuScreen {
         let name_px = 27.0 * fk.max(0.75);
         let name = theme::fit_text(frame, f.bold, &l.name, name_px, COL_NAME - 12.0);
         let x = r.x + 30.0;
-        ui::label(frame, f.bold, &name, x, cy, name_px, pal().text, Align::Left);
+        ui::label(
+            frame,
+            f.bold,
+            &name,
+            x,
+            cy,
+            name_px,
+            pal().text,
+            Align::Left,
+        );
         let hc = speed_ramp(rb.t);
         let mod_px = 50.0 * fk;
         let m = l.speed_mod.to_string();
         let mod_txt = theme::fit_text(frame, f.heading, &m, mod_px, COL_SPEED - 6.0);
-        ui::label(frame, f.heading, &mod_txt, x + COL_NAME, cy, mod_px, hc, Align::Left);
+        ui::label(
+            frame,
+            f.heading,
+            &mod_txt,
+            x + COL_NAME,
+            cy,
+            mod_px,
+            hc,
+            Align::Left,
+        );
         let kk = fk.max(0.7);
         let chip_w = self.chip_w() * kk;
         ui::difficulty_strip(

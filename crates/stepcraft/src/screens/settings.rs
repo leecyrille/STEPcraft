@@ -339,15 +339,24 @@ impl SettingsScreen {
                             "Up to date".to_string(),
                             pal().judgment_great,
                         ),
-                        Some(_) => ("\u{2014}".to_string(), "Not found".to_string(), pal().judgment_miss),
-                        None => ("\u{2014}".to_string(), "Not scanned".to_string(), pal().judgment_perfect),
+                        Some(_) => (
+                            "\u{2014}".to_string(),
+                            "Not found".to_string(),
+                            pal().judgment_miss,
+                        ),
+                        None => (
+                            "\u{2014}".to_string(),
+                            "Not scanned".to_string(),
+                            pal().judgment_perfect,
+                        ),
                     };
                     let mut kind = folder_kind(&shown).to_string();
                     if fixed {
                         kind.push_str(" \u{b7} from the command line");
                     }
                     if let Some(i) = info.filter(|i| i.duplicates > 0) {
-                        kind = format!("{kind} \u{b7} {} hidden", plural(i.duplicates, "duplicate"));
+                        kind =
+                            format!("{kind} \u{b7} {} hidden", plural(i.duplicates, "duplicate"));
                     }
                     Kind::Folder {
                         n,
@@ -365,7 +374,13 @@ impl SettingsScreen {
                     .song_roots
                     .iter()
                     .enumerate()
-                    .map(|(i, r)| row(RowId::Root(i), "", folder(i + 1, r.clone(), dir.join(r), false)))
+                    .map(|(i, r)| {
+                        row(
+                            RowId::Root(i),
+                            "",
+                            folder(i + 1, r.clone(), dir.join(r), false),
+                        )
+                    })
                     .collect();
                 let n0 = rows.len();
                 for (i, extra) in ctx.args.songs.iter().enumerate() {
@@ -799,7 +814,11 @@ impl SettingsScreen {
                     match self.sub {
                         // Move up / down: earlier folders win duplicates.
                         0 | 1 => {
-                            let j = if self.sub == 0 { i.checked_sub(1) } else { Some(i + 1) };
+                            let j = if self.sub == 0 {
+                                i.checked_sub(1)
+                            } else {
+                                Some(i + 1)
+                            };
                             if let Some(j) = j.filter(|j| *j < roots.len()) {
                                 roots.swap(i, j);
                                 self.set_roots(ctx, roots);
@@ -997,7 +1016,10 @@ impl SettingsScreen {
                 let n = rows.len() as i32;
                 self.row = (self.row as i32 + d).clamp(0, (n - 1).max(0)) as usize;
                 // Folder rows keep the column of buttons; others start left.
-                if !matches!(rows.get(self.row).map(|r| &r.kind), Some(Kind::Folder { .. })) {
+                if !matches!(
+                    rows.get(self.row).map(|r| &r.kind),
+                    Some(Kind::Folder { .. })
+                ) {
                     self.sub = 0;
                 }
             }
@@ -1370,7 +1392,16 @@ impl SettingsScreen {
         ui::visualizer_lines(frame, [1200.0, 560.0], 1.3, [900.0, 2000.0]);
 
         // Title line.
-        ui::label(frame, f.bold, "Settings", TABS_X, 77.0, 48.0, pal().text, Align::Left);
+        ui::label(
+            frame,
+            f.bold,
+            "Settings",
+            TABS_X,
+            77.0,
+            48.0,
+            pal().text,
+            Align::Left,
+        );
         let tw = frame.measure_text(f.bold, "Settings", 48.0)[0];
         ui::label(
             frame,
@@ -1402,28 +1433,69 @@ impl SettingsScreen {
             };
             frame.round_rect(r, 12.0, fill);
             if sel {
-                ui::gradient_border(frame, r, 12.0, if focused { 3.0 } else { 2.0 }, &ui::ring_hot());
-                frame.round_rect(Rect::new(r.x + 20.0, r.y + r.h * 0.5 - 12.0, 8.0, 24.0), 4.0, pal().accent);
+                ui::gradient_border(
+                    frame,
+                    r,
+                    12.0,
+                    if focused { 3.0 } else { 2.0 },
+                    &ui::ring_hot(),
+                );
+                frame.round_rect(
+                    Rect::new(r.x + 20.0, r.y + r.h * 0.5 - 12.0, 8.0, 24.0),
+                    4.0,
+                    pal().accent,
+                );
             } else {
                 ui::gradient_border(frame, r, 12.0, 1.5, &ui::ring_quiet());
             }
-            ui::label(frame, f.semi, t.label(), r.x + 42.0, r.y + r.h * 0.5, 21.0, pal().text, Align::Left);
+            ui::label(
+                frame,
+                f.semi,
+                t.label(),
+                r.x + 42.0,
+                r.y + r.h * 0.5,
+                21.0,
+                pal().text,
+                Align::Left,
+            );
         }
 
         // The panel.
         frame.round_rect(PANEL, 16.0, pal().row.with_alpha(0.8));
         ui::gradient_border(frame, PANEL, 16.0, 1.5, &ui::ring_quiet());
         let title_cy = PANEL.y + 32.0 + 20.0;
-        ui::label(frame, f.bold, self.tab().label(), CONTENT_X, title_cy, 32.0, pal().text, Align::Left);
+        ui::label(
+            frame,
+            f.bold,
+            self.tab().label(),
+            CONTENT_X,
+            title_cy,
+            32.0,
+            pal().text,
+            Align::Left,
+        );
         if self.tab() == Tab::Library {
             let shown = ctx.library.songs.len();
             let dups: usize = ctx.library.roots.iter().map(|r| r.duplicates).sum();
             let total = if dups > 0 {
-                format!("{} \u{b7} {} hidden", plural(shown, "song"), plural(dups, "duplicate"))
+                format!(
+                    "{} \u{b7} {} hidden",
+                    plural(shown, "song"),
+                    plural(dups, "duplicate")
+                )
             } else {
                 plural(shown, "song")
             };
-            ui::label(frame, f.semi, &total, CONTENT_X + CONTENT_W, title_cy, 20.0, pal().text, Align::Right);
+            ui::label(
+                frame,
+                f.semi,
+                &total,
+                CONTENT_X + CONTENT_W,
+                title_cy,
+                20.0,
+                pal().text,
+                Align::Right,
+            );
             ui::spaced(
                 frame,
                 f.bold,
@@ -1467,7 +1539,12 @@ impl SettingsScreen {
         let cy = H - 36.0 - 17.0;
         let px = 19.0;
         let mut x = TABS_X;
-        let cap = |frame: &mut Frame<'_>, x: &mut f32, cap: &str, arrows: Option<[Dir; 2]>, filled: bool, text: &str| {
+        let cap = |frame: &mut Frame<'_>,
+                   x: &mut f32,
+                   cap: &str,
+                   arrows: Option<[Dir; 2]>,
+                   filled: bool,
+                   text: &str| {
             let cw = match arrows {
                 Some(_) => 68.0,
                 None => frame.measure_text(f.xbold, cap, px)[0] + if filled { 24.0 } else { 20.0 },
@@ -1483,7 +1560,16 @@ impl SettingsScreen {
                     ui::tri(frame, [r.x + 21.0, cy], 12.0, a, pal().text);
                     ui::tri(frame, [r.x + 47.0, cy], 12.0, b, pal().text);
                 }
-                None => ui::label(frame, f.xbold, cap, r.x + cw * 0.5, cy, px, pal().text, Align::Center),
+                None => ui::label(
+                    frame,
+                    f.xbold,
+                    cap,
+                    r.x + cw * 0.5,
+                    cy,
+                    px,
+                    pal().text,
+                    Align::Center,
+                ),
             }
             *x += cw + 10.0;
             ui::label(frame, f.body, text, *x, cy, px, pal().text, Align::Left);
@@ -1499,8 +1585,22 @@ impl SettingsScreen {
             false,
             if rows_col { "Change" } else { "Open" },
         );
-        cap(frame, &mut x, "START", None, true, if rows_col { "Select / rebind" } else { "Open" });
-        cap(frame, &mut x, "BACK", None, false, if rows_col { "Sections" } else { "Done" });
+        cap(
+            frame,
+            &mut x,
+            "START",
+            None,
+            true,
+            if rows_col { "Select / rebind" } else { "Open" },
+        );
+        cap(
+            frame,
+            &mut x,
+            "BACK",
+            None,
+            false,
+            if rows_col { "Sections" } else { "Done" },
+        );
         let (text, color) = match (&self.listen, &self.message) {
             (Some(l), _) => (
                 format!(
@@ -1538,7 +1638,16 @@ impl SettingsScreen {
             } else {
                 ui::dashed_border(frame, r, 12.0, 2.0, pal().outline);
             }
-            ui::label(frame, f.bold, label, r.x + r.w * 0.5, cy, 20.0, pal().text, Align::Center);
+            ui::label(
+                frame,
+                f.bold,
+                label,
+                r.x + r.w * 0.5,
+                cy,
+                20.0,
+                pal().text,
+                Align::Center,
+            );
             return;
         }
         match &row.kind {
@@ -1546,11 +1655,24 @@ impl SettingsScreen {
             Kind::Folder { .. } => {
                 frame.round_rect(r, 12.0, pal().tile);
                 if !focused {
-                    frame.round_border(r, 12.0, 1.5, pal().outline.with_alpha(if hot { 0.8 } else { 0.45 }));
+                    frame.round_border(
+                        r,
+                        12.0,
+                        1.5,
+                        pal().outline.with_alpha(if hot { 0.8 } else { 0.45 }),
+                    );
                 }
             }
             _ => {
-                frame.round_rect(r, 12.0, if hot && !focused { pal().tile_active } else { pal().tile });
+                frame.round_rect(
+                    r,
+                    12.0,
+                    if hot && !focused {
+                        pal().tile_active
+                    } else {
+                        pal().tile
+                    },
+                );
             }
         }
         if focused && !matches!(row.kind, Kind::Info { .. }) {
@@ -1558,7 +1680,16 @@ impl SettingsScreen {
         }
         if !row.label.is_empty() {
             let label = theme::fit_text(frame, f.semi, &row.label, 21.0, 520.0);
-            ui::label(frame, f.semi, &label, r.x + 20.0, cy, 21.0, pal().text, Align::Left);
+            ui::label(
+                frame,
+                f.semi,
+                &label,
+                r.x + 20.0,
+                cy,
+                21.0,
+                pal().text,
+                Align::Left,
+            );
         }
         match &row.kind {
             Kind::Value { value, dec, inc } => {
@@ -1580,9 +1711,17 @@ impl SettingsScreen {
                                 (a.amount / 20.0).min(1.0) * fade
                             });
                         let mx = l.x - 90.0;
-                        frame.round_rect(Rect::new(mx, cy - 5.0, 60.0, 10.0), 5.0, pal().outline.with_alpha(0.3));
+                        frame.round_rect(
+                            Rect::new(mx, cy - 5.0, 60.0, 10.0),
+                            5.0,
+                            pal().outline.with_alpha(0.3),
+                        );
                         if act > 0.0 {
-                            frame.round_rect(Rect::new(mx, cy - 5.0, 60.0 * act, 10.0), 5.0, pal().accent);
+                            frame.round_rect(
+                                Rect::new(mx, cy - 5.0, 60.0 * act, 10.0),
+                                5.0,
+                                pal().accent,
+                            );
                         }
                     }
                 }
@@ -1594,9 +1733,26 @@ impl SettingsScreen {
             }
             Kind::Item { value } => {
                 let v = theme::fit_text(frame, f.semi, value, 20.0, r.w - 200.0 - 260.0);
-                ui::label(frame, f.semi, &v, r.x + 260.0, cy, 20.0, pal().text, Align::Left);
+                ui::label(
+                    frame,
+                    f.semi,
+                    &v,
+                    r.x + 260.0,
+                    cy,
+                    20.0,
+                    pal().text,
+                    Align::Left,
+                );
                 let b = Self::right_button(r, 104.0);
-                outline_button(frame, f, b, "Remove", pal().judgment_miss, focused, hit(pointer, b));
+                outline_button(
+                    frame,
+                    f,
+                    b,
+                    "Remove",
+                    pal().judgment_miss,
+                    focused,
+                    hit(pointer, b),
+                );
             }
             Kind::Folder {
                 n,
@@ -1607,17 +1763,62 @@ impl SettingsScreen {
                 status_color,
                 fixed,
             } => {
-                ui::label(frame, f.xbold, &n.to_string(), r.x + 34.0, cy, 20.0, pal().text, Align::Center);
+                ui::label(
+                    frame,
+                    f.xbold,
+                    &n.to_string(),
+                    r.x + 34.0,
+                    cy,
+                    20.0,
+                    pal().text,
+                    Align::Center,
+                );
                 let [up, dn, rm] = Self::folder_buttons(r);
                 let status_r = up.x - 16.0;
                 let count_r = status_r - 150.0 - 16.0;
                 let path_w = count_r - 150.0 - 16.0 - (r.x + 64.0);
                 let pv = theme::fit_text(frame, f.semi, path, 20.0, path_w);
-                ui::label(frame, f.semi, &pv, r.x + 64.0, cy - 11.0, 20.0, pal().text, Align::Left);
+                ui::label(
+                    frame,
+                    f.semi,
+                    &pv,
+                    r.x + 64.0,
+                    cy - 11.0,
+                    20.0,
+                    pal().text,
+                    Align::Left,
+                );
                 let kv = theme::fit_text(frame, f.medium, kind, 16.0, path_w);
-                ui::label(frame, f.medium, &kv, r.x + 64.0, cy + 13.0, 16.0, pal().text, Align::Left);
-                ui::label(frame, f.semi, count, count_r, cy, 20.0, pal().text, Align::Right);
-                ui::label(frame, f.semi, status, status_r, cy, 17.0, *status_color, Align::Right);
+                ui::label(
+                    frame,
+                    f.medium,
+                    &kv,
+                    r.x + 64.0,
+                    cy + 13.0,
+                    16.0,
+                    pal().text,
+                    Align::Left,
+                );
+                ui::label(
+                    frame,
+                    f.semi,
+                    count,
+                    count_r,
+                    cy,
+                    20.0,
+                    pal().text,
+                    Align::Right,
+                );
+                ui::label(
+                    frame,
+                    f.semi,
+                    status,
+                    status_r,
+                    cy,
+                    17.0,
+                    *status_color,
+                    Align::Right,
+                );
                 if !*fixed {
                     let sel = |k: usize| focused && self.sub == k;
                     square_arrow(frame, up, Dir::Up, *n > 1, hit(pointer, up));
@@ -1627,7 +1828,15 @@ impl SettingsScreen {
                             frame.round_border(ui::inset(*b, -4.0), 12.0, 2.0, pal().text);
                         }
                     }
-                    outline_button(frame, f, rm, "Remove", pal().judgment_miss, sel(2), hit(pointer, rm));
+                    outline_button(
+                        frame,
+                        f,
+                        rm,
+                        "Remove",
+                        pal().judgment_miss,
+                        sel(2),
+                        hit(pointer, rm),
+                    );
                 }
             }
             Kind::Entry { value } => {
@@ -1644,16 +1853,31 @@ impl SettingsScreen {
                 } else {
                     value
                 };
-                let col = if value.is_empty() { pal().faint } else { pal().text };
+                let col = if value.is_empty() {
+                    pal().faint
+                } else {
+                    pal().text
+                };
                 let v = theme::fit_text(frame, f.body, shown, 20.0, tr.w - 30.0);
                 ui::label(frame, f.body, &v, tr.x + 14.0, cy, 20.0, col, Align::Left);
                 if !value.is_empty() && (self.now * 2.0).fract() < 0.6 {
                     let w = frame.measure_text(f.body, &v, 20.0)[0];
-                    frame.rect(Rect::new(tr.x + 16.0 + w, cy - 13.0, 2.0, 26.0), pal().accent);
+                    frame.rect(
+                        Rect::new(tr.x + 16.0 + w, cy - 13.0, 2.0, 26.0),
+                        pal().accent,
+                    );
                 }
                 let b = Self::right_button(r, 104.0);
                 let hb = hit(pointer, b);
-                frame.round_rect(b, 10.0, if hb { pal().accent.lerp(Color::WHITE, 0.12) } else { pal().accent });
+                frame.round_rect(
+                    b,
+                    10.0,
+                    if hb {
+                        pal().accent.lerp(Color::WHITE, 0.12)
+                    } else {
+                        pal().accent
+                    },
+                );
                 ui::label(
                     frame,
                     f.bold,
@@ -1685,7 +1909,11 @@ impl SettingsScreen {
                             .listen
                             .as_ref()
                             .is_some_and(|l| RowId::CtlAction(l.action) == row.id);
-                    let fill = if sel || chot { pal().tile_active } else { pal().row.lerp(pal().tile, 0.6) };
+                    let fill = if sel || chot {
+                        pal().tile_active
+                    } else {
+                        pal().row.lerp(pal().tile, 0.6)
+                    };
                     frame.round_rect(*cr, 10.0, fill);
                     let (bcol, bwid) = if sel {
                         (pal().accent, 2.5)
@@ -1703,27 +1931,66 @@ impl SettingsScreen {
                         chips[k].clone()
                     };
                     let col = if is_add { pal().accent } else { pal().text };
-                    ui::label(frame, f.semi, &text, cr.x + 16.0, cy, 18.0, col, Align::Left);
+                    ui::label(
+                        frame,
+                        f.semi,
+                        &text,
+                        cr.x + 16.0,
+                        cy,
+                        18.0,
+                        col,
+                        Align::Left,
+                    );
                     if !is_add && (sel || chot) {
                         ui::cross(frame, [cr.x + cr.w - 20.0, cy], 12.0, 3.0, pal().accent);
                     }
                 }
                 if *fallback && chips.is_empty() {
                     let x = rects.last().map_or(r.x + 400.0, |c| c.x + c.w + 20.0);
-                    ui::label(frame, f.body, "uses the Game binding", x, cy, 18.0, pal().faint, Align::Left);
+                    ui::label(
+                        frame,
+                        f.body,
+                        "uses the Game binding",
+                        x,
+                        cy,
+                        18.0,
+                        pal().faint,
+                        Align::Left,
+                    );
                 }
             }
             Kind::Swatch { hex, color } => {
                 let sw = Rect::new(r.x + 300.0, cy - 20.0, 48.0, 40.0);
                 frame.round_rect(sw, 9.0, *color);
                 frame.round_border(sw, 9.0, 2.0, Color::WHITE.with_alpha(0.35));
-                ui::label(frame, f.bold, hex, sw.x + sw.w + 20.0, cy, 19.0, pal().text, Align::Left);
+                ui::label(
+                    frame,
+                    f.bold,
+                    hex,
+                    sw.x + sw.w + 20.0,
+                    cy,
+                    19.0,
+                    pal().text,
+                    Align::Left,
+                );
                 let b = Self::right_button(r, 104.0);
                 outline_button(frame, f, b, "Edit", pal().outline, focused, hit(pointer, b));
             }
             Kind::Info { value } => {
-                for (k, line) in ui::wrap(frame, f.semi, value, 20.0, r.w - 40.0).iter().enumerate() {
-                    ui::label(frame, f.semi, line, r.x, r.y + 20.0 + k as f32 * 30.0, 20.0, pal().text, Align::Left);
+                for (k, line) in ui::wrap(frame, f.semi, value, 20.0, r.w - 40.0)
+                    .iter()
+                    .enumerate()
+                {
+                    ui::label(
+                        frame,
+                        f.semi,
+                        line,
+                        r.x,
+                        r.y + 20.0 + k as f32 * 30.0,
+                        20.0,
+                        pal().text,
+                        Align::Left,
+                    );
                 }
             }
         }
@@ -1738,10 +2005,20 @@ fn square_arrow(frame: &mut Frame<'_>, r: Rect, dir: Dir, enabled: bool, hot: bo
     if hot && enabled {
         frame.round_rect(r, 9.0, pal().tile_active);
     }
-    let c = if enabled { pal().outline } else { pal().outline.with_alpha(0.3) };
+    let c = if enabled {
+        pal().outline
+    } else {
+        pal().outline.with_alpha(0.3)
+    };
     frame.round_border(r, 9.0, 1.5, c);
     let tc = if enabled { pal().text } else { pal().faint };
-    ui::tri(frame, [r.x + r.w * 0.5, r.y + r.h * 0.5], r.h * 0.3, dir, tc);
+    ui::tri(
+        frame,
+        [r.x + r.w * 0.5, r.y + r.h * 0.5],
+        r.h * 0.3,
+        dir,
+        tc,
+    );
 }
 
 /// An outlined button in `color`; filled with it when focused.
@@ -1763,7 +2040,16 @@ fn outline_button(
         }
         frame.round_border(r, 10.0, 1.5, color);
     }
-    ui::label(frame, f.bold, text, r.x + r.w * 0.5, r.y + r.h * 0.5, 17.0, pal().text, Align::Center);
+    ui::label(
+        frame,
+        f.bold,
+        text,
+        r.x + r.w * 0.5,
+        r.y + r.h * 0.5,
+        17.0,
+        pal().text,
+        Align::Center,
+    );
 }
 
 /// "1 song", "3 songs".

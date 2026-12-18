@@ -163,7 +163,6 @@ impl ResultsScreen {
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         theme::backdrop(frame);
         ui::visualizer_lines(frame, [960.0, 560.0], 1.46, [900.0, 210.0]);
-        self.draw_header(ctx, frame);
         let n = self.data.players.len().max(1);
         let gap = 24.0;
         let pw = ((1792.0 - gap * (n as f32 - 1.0)) / n as f32)
@@ -171,6 +170,9 @@ impl ResultsScreen {
             .min(PANEL_MAX_W);
         let total = pw * n as f32 + gap * (n as f32 - 1.0);
         let x0 = (W - total) * 0.5;
+        // The header spans exactly the player boards (at least 1100 px).
+        let head_w = total.max(1100.0);
+        self.draw_header(ctx, frame, (W - head_w) * 0.5, head_w);
         let top_pct = self
             .data
             .players
@@ -190,10 +192,10 @@ impl ResultsScreen {
         self.draw_footer(ctx, frame);
     }
 
-    fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+    fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>, hx: f32, hw: f32) {
         let f = &ctx.fonts;
         let d = &self.data;
-        let br = Rect::new(64.0, 36.0, 384.0, 120.0);
+        let br = Rect::new(hx, 36.0, 384.0, 120.0);
         frame.round_rect(br, 12.0, d.meta.row_color.map_or(pal().card, theme::rgb8));
         match self.banner {
             Some((t, size)) => {
@@ -204,7 +206,16 @@ impl ResultsScreen {
             None => {
                 let t = theme::fit_text(frame, f.heavy, &d.meta.summary.title, 30.0, br.w - 24.0);
                 let fg = d.meta.text_color.map_or(pal().text, theme::rgb8);
-                ui::label(frame, f.heavy, &t, br.x + br.w * 0.5, br.y + 60.0, 30.0, fg, Align::Center);
+                ui::label(
+                    frame,
+                    f.heavy,
+                    &t,
+                    br.x + br.w * 0.5,
+                    br.y + 60.0,
+                    30.0,
+                    fg,
+                    Align::Center,
+                );
             }
         }
         ui::gradient_border(frame, br, 12.0, 1.5, &ui::ring_quiet());
@@ -223,19 +234,56 @@ impl ResultsScreen {
         // Mode pill on the right.
         let mode = d.mode.label();
         let mw = ui::spaced_width(frame, f.semi, mode, 20.0, 2.0) + 36.0;
-        let mr = Rect::new(W - 64.0 - mw, 96.0 - 23.0, mw, 46.0);
+        let mr = Rect::new(hx + hw - mw, 96.0 - 23.0, mw, 46.0);
         frame.round_rect(mr, 12.0, pal().row.with_alpha(0.8));
         frame.round_border(mr, 12.0, 1.5, pal().outline);
-        ui::spaced(frame, f.semi, mode, mr.x + 18.0, 96.0, 20.0, 2.0, pal().text, Align::Left);
+        ui::spaced(
+            frame,
+            f.semi,
+            mode,
+            mr.x + 18.0,
+            96.0,
+            20.0,
+            2.0,
+            pal().text,
+            Align::Left,
+        );
         let max_w = mr.x - 40.0 - x;
         let title = theme::fit_text(frame, f.semi, &d.meta.summary.title, 48.0, max_w);
-        ui::label(frame, f.semi, &title, x, 92.0, 48.0, pal().text, Align::Left);
+        ui::label(
+            frame,
+            f.semi,
+            &title,
+            x,
+            92.0,
+            48.0,
+            pal().text,
+            Align::Left,
+        );
         let artist = theme::fit_text(frame, f.semi, &d.meta.summary.artist, 24.0, max_w * 0.6);
-        ui::label(frame, f.semi, &artist, x, 138.0, 24.0, pal().text, Align::Left);
+        ui::label(
+            frame,
+            f.semi,
+            &artist,
+            x,
+            138.0,
+            24.0,
+            pal().text,
+            Align::Left,
+        );
         let ax = x + frame.measure_text(f.semi, &artist, 24.0)[0] + 24.0;
         let facts = format!("{} BPM \u{b7} {}", d.meta.bpm_label(), d.meta.summary.pack);
         let facts = theme::fit_text(frame, f.medium, &facts, 20.0, (x + max_w - ax).max(60.0));
-        ui::label(frame, f.medium, &facts, ax, 138.0, 20.0, pal().text, Align::Left);
+        ui::label(
+            frame,
+            f.medium,
+            &facts,
+            ax,
+            138.0,
+            20.0,
+            pal().text,
+            Align::Left,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -255,7 +303,15 @@ impl ResultsScreen {
         let radius = 16.0;
         if top {
             ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, pal().accent, 0.4);
-            ui::glow(frame, r, radius, [6.0, -6.0], 18.0, pal().highlight_end, 0.3);
+            ui::glow(
+                frame,
+                r,
+                radius,
+                [6.0, -6.0],
+                18.0,
+                pal().highlight_end,
+                0.3,
+            );
         } else {
             ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, 0.25);
         }
@@ -266,17 +322,51 @@ impl ResultsScreen {
         let cy = r.y + bar_h * 0.5;
         let tag = Rect::new(r.x, r.y, 84.0, bar_h);
         top_corner_block(frame, tag, radius, pc, true);
-        ui::label(frame, f.heavy, &format!("P{}", i + 1), tag.x + 42.0, cy, 30.0, on_pc, Align::Center);
+        ui::label(
+            frame,
+            f.heavy,
+            &format!("P{}", i + 1),
+            tag.x + 42.0,
+            cy,
+            30.0,
+            on_pc,
+            Align::Center,
+        );
         let lv = Rect::new(r.x + r.w - 64.0, r.y, 64.0, bar_h);
         top_corner_block(frame, lv, radius, pc, false);
-        ui::label(frame, f.heavy, &p.meter.to_string(), lv.x + 32.0, cy, 30.0, on_pc, Align::Center);
+        ui::label(
+            frame,
+            f.heavy,
+            &p.meter.to_string(),
+            lv.x + 32.0,
+            cy,
+            30.0,
+            on_pc,
+            Align::Center,
+        );
         let diff = p.difficulty.as_str().to_uppercase();
         let dw = ui::spaced_width(frame, f.bold, &diff, 18.0, 2.0);
-        ui::spaced(frame, f.bold, &diff, lv.x - 14.0, cy, 18.0, 2.0, pal().text, Align::Right);
+        ui::spaced(
+            frame,
+            f.bold,
+            &diff,
+            lv.x - 14.0,
+            cy,
+            18.0,
+            2.0,
+            pal().text,
+            Align::Right,
+        );
         let mut x = tag.x + tag.w + 18.0;
         let room = lv.x - 14.0 - dw - 14.0 - x;
         let speed_w = frame.measure_text(f.heading, &p.speed_mod, 28.0)[0];
-        let name = theme::fit_text(frame, f.semi, &p.preset, 24.0, (room - speed_w - 14.0).max(40.0));
+        let name = theme::fit_text(
+            frame,
+            f.semi,
+            &p.preset,
+            24.0,
+            (room - speed_w - 14.0).max(40.0),
+        );
         ui::label(frame, f.semi, &name, x, cy, 24.0, pal().text, Align::Left);
         x += frame.measure_text(f.semi, &name, 24.0)[0] + 14.0;
         ui::label(frame, f.heading, &p.speed_mod, x, cy, 28.0, pc, Align::Left);
@@ -293,7 +383,10 @@ impl ResultsScreen {
             if o.new_record {
                 tags.push(("NEW RECORD".into(), false));
             } else if o.new_best {
-                let gain = o.previous_best.as_ref().map(|b| p.percent * 100.0 - b.percent);
+                let gain = o
+                    .previous_best
+                    .as_ref()
+                    .map(|b| p.percent * 100.0 - b.percent);
                 tags.push((
                     match gain {
                         Some(g) => format!("NEW BEST +{g:.2}%"),
@@ -321,12 +414,40 @@ impl ResultsScreen {
         let full_px = if small { 84.0 } else { 112.0 };
         let gy = r.y + bar_h + 22.0;
         let gcy = gy + full_px * 0.5;
-        let gw = ui::gradient_label(frame, f.heavy, grade, r.x + 28.0, gcy, grade_px, -2.0, &ui::ring_hot());
+        let gw = ui::gradient_label(
+            frame,
+            f.heavy,
+            grade,
+            r.x + 28.0,
+            gcy,
+            grade_px,
+            -2.0,
+            &ui::ring_hot(),
+        );
         let sx = r.x + 28.0 + gw + 22.0;
         let block = 18.0 + 2.0 + score_px * 1.05 + 6.0 + 24.0;
         let by = gcy - block * 0.5;
-        ui::spaced(frame, f.bold, "SCORE", sx, by + 9.0, 15.0, 3.0, pal().text, Align::Left);
-        ui::label(frame, f.xbold, &score, sx, by + 20.0 + score_px * 0.52, score_px, pal().text, Align::Left);
+        ui::spaced(
+            frame,
+            f.bold,
+            "SCORE",
+            sx,
+            by + 9.0,
+            15.0,
+            3.0,
+            pal().text,
+            Align::Left,
+        );
+        ui::label(
+            frame,
+            f.xbold,
+            &score,
+            sx,
+            by + 20.0 + score_px * 0.52,
+            score_px,
+            pal().text,
+            Align::Left,
+        );
         let ty = by + 20.0 + score_px * 1.05 + 6.0 + 12.0;
         let mut tx = sx;
         for ((t, filled), w) in tags.into_iter().zip(tag_ws) {
@@ -352,7 +473,17 @@ impl ResultsScreen {
                 frame.round_rect(tr, 6.0, pal().row);
                 frame.round_border(tr, 6.0, 1.5, c);
             }
-            ui::spaced(frame, f.xbold, &t, tr.x + 10.0, tr.y + 12.0, 14.0, 2.0, pal().text, Align::Left);
+            ui::spaced(
+                frame,
+                f.xbold,
+                &t,
+                tr.x + 10.0,
+                tr.y + 12.0,
+                14.0,
+                2.0,
+                pal().text,
+                Align::Left,
+            );
             tx += w + 8.0;
         }
 
@@ -381,23 +512,57 @@ impl ResultsScreen {
             ("BOO", c.boo, TapJudgment::Boo),
             ("MISS", c.miss, TapJudgment::Miss),
         ];
-        let mut row = |frame: &mut Frame<'_>, name: &str, bar: Option<Color>, n: String, pcs: String, rule: bool| {
+        let mut row = |frame: &mut Frame<'_>,
+                       name: &str,
+                       bar: Option<Color>,
+                       n: String,
+                       pcs: String,
+                       rule: bool| {
             let cy = ry + row_h * 0.5;
             if let Some(bc) = bar {
                 frame.round_rect(Rect::new(lx, cy - 11.0, 6.0, 22.0), 3.0, bc);
             }
-            ui::spaced(frame, f.bold, name, lx + 18.0, cy, jpx, 2.0, pal().text, Align::Left);
-            ui::label(frame, f.xbold, &n, rx - pct_w - 12.0, cy, jpx, pal().text, Align::Right);
+            ui::spaced(
+                frame,
+                f.bold,
+                name,
+                lx + 18.0,
+                cy,
+                jpx,
+                2.0,
+                pal().text,
+                Align::Left,
+            );
+            ui::label(
+                frame,
+                f.xbold,
+                &n,
+                rx - pct_w - 12.0,
+                cy,
+                jpx,
+                pal().text,
+                Align::Right,
+            );
             if !pcs.is_empty() {
                 ui::label(frame, f.semi, &pcs, rx, cy, ppx, pal().text, Align::Right);
             }
             if rule {
-                frame.rect(Rect::new(lx, ry + row_h - 1.0, rx - lx, 1.0), pal().outline.with_alpha(0.22));
+                frame.rect(
+                    Rect::new(lx, ry + row_h - 1.0, rx - lx, 1.0),
+                    pal().outline.with_alpha(0.22),
+                );
             }
             ry += row_h;
         };
         for (name, n, j) in judg {
-            row(frame, name, Some(judgment_color(j)), n.to_string(), pc_of(n, taps), true);
+            row(
+                frame,
+                name,
+                Some(judgment_color(j)),
+                n.to_string(),
+                pc_of(n, taps),
+                true,
+            );
         }
         row(
             frame,
@@ -407,7 +572,14 @@ impl ResultsScreen {
             pc_of(c.held, holds_total),
             true,
         );
-        row(frame, "MAX COMBO", None, p.max_combo.to_string(), String::new(), false);
+        row(
+            frame,
+            "MAX COMBO",
+            None,
+            p.max_combo.to_string(),
+            String::new(),
+            false,
+        );
 
         // Judgment bar: Miss on the left ... Marvelous (white) on the right.
         let bar = Rect::new(lx, ry + 14.0, rx - lx, 20.0);
@@ -440,7 +612,11 @@ impl ResultsScreen {
                 }
                 if k == 0 {
                     let ext = radius.min(bar.x + bar.w - (bx + w) - radius).max(0.0);
-                    frame.round_rect(Rect::new(bx, bar.y, w + ext, bar.h), radius.min((w + ext) / 2.0), col);
+                    frame.round_rect(
+                        Rect::new(bx, bar.y, w + ext, bar.h),
+                        radius.min((w + ext) / 2.0),
+                        col,
+                    );
                 } else {
                     frame.rect(Rect::new(bx, bar.y, w, bar.h), col);
                 }
@@ -451,7 +627,17 @@ impl ResultsScreen {
         // Life graph at the bottom.
         let gh = 80.0;
         let gr = Rect::new(lx, r.y + r.h - 22.0 - gh, rx - lx, gh);
-        ui::spaced(frame, f.bold, "LIFE", lx, gr.y - 6.0 - 8.0, 14.0, 3.0, pal().text, Align::Left);
+        ui::spaced(
+            frame,
+            f.bold,
+            "LIFE",
+            lx,
+            gr.y - 6.0 - 8.0,
+            14.0,
+            3.0,
+            pal().text,
+            Align::Left,
+        );
         frame.round_rect(gr, 8.0, pal().text.with_alpha(0.04));
         if p.life.len() >= 2 {
             let n = p.life.len() - 1;
@@ -476,7 +662,10 @@ impl ResultsScreen {
                 let t = fi - fi.floor();
                 let v = p.life[a] + (p.life[b] - p.life[a]) * t;
                 let y = gr.y + gr.h - v.clamp(0.0, 1.0) * (gr.h - 4.0);
-                frame.rect(Rect::new(gr.x + k as f32, y, 1.0, gr.y + gr.h - y), pc.with_alpha(0.22));
+                frame.rect(
+                    Rect::new(gr.x + k as f32, y, 1.0, gr.y + gr.h - y),
+                    pc.with_alpha(0.22),
+                );
             }
             ui::polyline(frame, &pts, 2.5, pc);
         }
@@ -497,24 +686,66 @@ impl ResultsScreen {
         let sw = frame.measure_text(f.xbold, "START", 19.0)[0] + 24.0;
         let sr = Rect::new(x, cy - 15.0, sw, 30.0);
         frame.round_rect(sr, 9.0, pal().accent);
-        ui::label(frame, f.xbold, "START", sr.x + sw * 0.5, cy, 19.0, pal().text, Align::Center);
+        ui::label(
+            frame,
+            f.xbold,
+            "START",
+            sr.x + sw * 0.5,
+            cy,
+            19.0,
+            pal().text,
+            Align::Center,
+        );
         x += sw + 10.0;
-        ui::label(frame, f.body, "Next song", x, cy, 19.0, pal().text, Align::Left);
+        ui::label(
+            frame,
+            f.body,
+            "Next song",
+            x,
+            cy,
+            19.0,
+            pal().text,
+            Align::Left,
+        );
         x += frame.measure_text(f.body, "Next song", 19.0)[0] + 40.0;
         let bw = frame.measure_text(f.xbold, "BACK", 19.0)[0] + 20.0;
         let br = Rect::new(x, cy - 15.0, bw, 30.0);
         frame.round_border(br, 9.0, 2.0, pal().outline);
-        ui::label(frame, f.xbold, "BACK", br.x + bw * 0.5, cy, 19.0, pal().text, Align::Center);
+        ui::label(
+            frame,
+            f.xbold,
+            "BACK",
+            br.x + bw * 0.5,
+            cy,
+            19.0,
+            pal().text,
+            Align::Center,
+        );
         x += bw + 10.0;
-        let back = if ctx.has_launcher { "Launcher" } else { "Song wheel" };
+        let back = if ctx.has_launcher {
+            "Launcher"
+        } else {
+            "Song wheel"
+        };
         ui::label(frame, f.body, back, x, cy, 19.0, pal().text, Align::Left);
-        let left = (self.return_after() - (ctx.now - self.entered)).max(0.0).ceil() as u32;
+        let left = (self.return_after() - (ctx.now - self.entered))
+            .max(0.0)
+            .ceil() as u32;
         let right = if self.data.autoplay {
             format!("Autoplay: scores not saved \u{b7} back to the song wheel in {left} s")
         } else {
             format!("Back to the song wheel in {left} s")
         };
-        ui::label(frame, f.body, &right, W - 64.0, cy, 19.0, pal().text, Align::Right);
+        ui::label(
+            frame,
+            f.body,
+            &right,
+            W - 64.0,
+            cy,
+            19.0,
+            pal().text,
+            Align::Right,
+        );
     }
 }
 
@@ -528,4 +759,3 @@ fn top_corner_block(frame: &mut Frame<'_>, r: Rect, radius: f32, color: Color, l
     frame.rect(Rect::new(sq_x, r.y, half_w, r.h), color);
     frame.rect(Rect::new(r.x, r.y + radius, r.w, r.h - radius), color);
 }
-

@@ -412,7 +412,11 @@ pub fn difficulty_strip(
         }
         // Numbers shrink with narrow chips (crowded tracks), not below 22 / 18.
         let sr = (chip_w / k / 54.0).max(0.8);
-        let px = if is_n { (36.0 * sr).max(22.0) } else { (26.0 * sr).max(18.0) } * k;
+        let px = if is_n {
+            (36.0 * sr).max(22.0)
+        } else {
+            (26.0 * sr).max(18.0)
+        } * k;
         let fg = if is_n && luma(nominal) > 0.62 {
             Color::hex(0x111114)
         } else {
@@ -607,18 +611,32 @@ pub fn gradient_at(stops: &[(f32, Color)], t: f32) -> Color {
 /// selected song row, best results panel, selected settings section.
 pub fn ring_hot() -> [(f32, Color); 3] {
     let p = pal();
-    [(0.45, p.accent), (0.75, p.highlight_mid), (1.0, p.highlight_end)]
+    [
+        (0.45, p.accent),
+        (0.75, p.highlight_mid),
+        (1.0, p.highlight_end),
+    ]
 }
 
 /// The quiet row outline: the outline colour, darker at the left.
 pub fn ring_quiet() -> [(f32, Color); 3] {
     let o = pal().outline;
-    [(0.0, o.scale_rgb(0.6)), (0.35, o), (1.0, o.lerp(Color::WHITE, 0.06))]
+    [
+        (0.0, o.scale_rgb(0.6)),
+        (0.35, o),
+        (1.0, o.lerp(Color::WHITE, 0.06)),
+    ]
 }
 
 /// A rounded-rectangle outline `t` thick inside `r` whose colour runs left
 /// to right along `stops` (the mockups' gradient rings).
-pub fn gradient_border(frame: &mut Frame<'_>, r: Rect, radius: f32, t: f32, stops: &[(f32, Color)]) {
+pub fn gradient_border(
+    frame: &mut Frame<'_>,
+    r: Rect,
+    radius: f32,
+    t: f32,
+    stops: &[(f32, Color)],
+) {
     let rad = radius.min(r.w * 0.5).min(r.h * 0.5).max(0.0);
     let at = |x: f32| gradient_at(stops, ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0));
     // Top and bottom edges in slices.
@@ -653,14 +671,29 @@ pub fn gradient_border(frame: &mut Frame<'_>, r: Rect, radius: f32, t: f32, stop
         for i in 0..steps {
             let a = a0 + seg * (i as f32 + 0.5);
             let p = [c[0] + a.cos() * rm, c[1] + a.sin() * rm];
-            frame.shape(Shape::White, p, [len, t], a + FRAC_PI_2, at(p[0]), Blend::Alpha);
+            frame.shape(
+                Shape::White,
+                p,
+                [len, t],
+                a + FRAC_PI_2,
+                at(p[0]),
+                Blend::Alpha,
+            );
         }
     }
 }
 
 /// A soft glow around `r` (CSS box-shadow): `color` at `alpha`, offset by
 /// `off`, fading over `blur` pixels.
-pub fn glow(frame: &mut Frame<'_>, r: Rect, radius: f32, off: [f32; 2], blur: f32, color: Color, alpha: f32) {
+pub fn glow(
+    frame: &mut Frame<'_>,
+    r: Rect,
+    radius: f32,
+    off: [f32; 2],
+    blur: f32,
+    color: Color,
+    alpha: f32,
+) {
     let steps = 6;
     for i in 0..steps {
         let k = (i as f32 + 1.0) / steps as f32;
@@ -696,7 +729,15 @@ pub fn polyline(frame: &mut Frame<'_>, pts: &[[f32; 2]], t: f32, color: Color) {
 }
 
 /// An ellipse outline (radii `rx`, `ry`, rotated `deg` degrees) round `c`.
-pub fn ellipse(frame: &mut Frame<'_>, c: [f32; 2], rx: f32, ry: f32, deg: f32, t: f32, color: Color) {
+pub fn ellipse(
+    frame: &mut Frame<'_>,
+    c: [f32; 2],
+    rx: f32,
+    ry: f32,
+    deg: f32,
+    t: f32,
+    color: Color,
+) {
     let (s, co) = deg.to_radians().sin_cos();
     let n = 96;
     let pts: Vec<[f32; 2]> = (0..=n)
@@ -742,7 +783,15 @@ pub fn visualizer_lines(frame: &mut Frame<'_>, c: [f32; 2], scale: f32, curves_y
         (170.0, 90.0, 50.0, b.lerp(a, 0.2)),
     ];
     for (rx, ry, deg, col) in rings {
-        ellipse(frame, c, rx * scale, ry * scale, deg, 2.4, col.with_alpha(0.8));
+        ellipse(
+            frame,
+            c,
+            rx * scale,
+            ry * scale,
+            deg,
+            2.4,
+            col.with_alpha(0.8),
+        );
     }
     let [y1, y2] = curves_y;
     let s_curve = |y: f32| -> [[f32; 2]; 7] {
