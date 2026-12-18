@@ -16,6 +16,9 @@
 //! host = "192.168.1.50"
 //! leds = 60
 //! map = [ { light = "p1_left", start = 0, count = 15 } ]
+//!
+//! [[machine.windows.lights.drivers]]
+//! kind = "pacto"              # Pacto Game Signals to the Pacto Tech Utility
 //! ```
 
 use schemars::JsonSchema;
@@ -131,7 +134,23 @@ pub enum LightsDriver {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         map: Vec<LedRange>,
     },
+    /// Pacto Game Signals v1 (docs/PACTO_GAME_SIGNALS.md): what is happening
+    /// in the game as JSON over UDP, for the Pacto Tech Utility to light the
+    /// cabinet its own way. No LED colours or ports here.
+    Pacto {
+        /// Receiver address (the utility listens on 127.117.73.87).
+        #[serde(default = "default_pacto_host")]
+        host: String,
+        /// Receiver UDP port.
+        #[serde(default = "default_pacto_port")]
+        port: u16,
+    },
 }
+
+/// Where the Pacto Tech Utility listens for Pacto Game Signals.
+pub const PACTO_HOST: &str = "127.117.73.87";
+/// The Pacto Game Signals UDP port.
+pub const PACTO_PORT: u16 = 47_392;
 
 /// WLED realtime UDP protocol.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -185,6 +204,12 @@ fn one_u16() -> u16 {
 fn default_priority() -> u8 {
     100
 }
+fn default_pacto_host() -> String {
+    PACTO_HOST.into()
+}
+fn default_pacto_port() -> u16 {
+    PACTO_PORT
+}
 
 impl LightsDriver {
     /// One line for menus: `SextetStream · COM3`.
@@ -216,26 +241,47 @@ impl LightsDriver {
                 "E1.31 \u{b7} {} \u{b7} universe {universe} \u{b7} {leds} pixels",
                 host.as_deref().unwrap_or("multicast")
             ),
+            LightsDriver::Pacto { host, port } => {
+                format!("Pacto Game Signals \u{b7} {host}:{port}")
+            }
         }
     }
 
     /// Parse a short spec typed in Settings: `sextet:COM3`,
     /// `sextet:/dev/ttyACM0@57600`, `sextet-file:PATH`, `wled:HOST[:PORT]/LEDS`,
-    /// `e131:HOST|multicast/UNIVERSE/LEDS`.
+    /// `e131:HOST|multicast/UNIVERSE/LEDS`, `pacto` or `pacto:HOST[:PORT]`.
     pub fn parse_spec(spec: &str) -> Result<LightsDriver, String> {
-        let (kind, rest) = spec
-            .trim()
-            .split_once(':')
-            .ok_or("start with sextet:, sextet-file:, wled: or e131:")?;
-        let rest = rest.trim();
-        if rest.is_empty() {
-            return Err("missing the port, path or address".into());
-        }
         let num = |s: &str, what: &str| -> Result<u32, String> {
             s.trim()
                 .parse()
                 .map_err(|_| format!("{what} must be a number, got {s:?}"))
         };
+        let spec = spec.trim();
+        // `pacto` alone: the utility's own address and port.
+        let pacto = spec
+            .split_once(':')
+            .map_or(spec, |(k, _)| k)
+            .trim()
+            .eq_ignore_ascii_case("pacto");
+        if pacto {
+            let rest = spec.split_once(':').map_or("", |(_, r)| r).trim();
+            let (host, port) = match rest.rsplit_once(':') {
+                _ if rest.is_empty() => (PACTO_HOST, PACTO_PORT),
+                Some((h, p)) => (h.trim(), num(p, "port")?.min(65_535) as u16),
+                None => (rest, PACTO_PORT),
+            };
+            return Ok(LightsDriver::Pacto {
+                host: host.into(),
+                port,
+            });
+        }
+        let (kind, rest) = spec
+            .split_once(':')
+            .ok_or("start with sextet:, sextet-file:, wled:, e131: or pacto")?;
+        let rest = rest.trim();
+        if rest.is_empty() {
+            return Err("missing the port, path or address".into());
+        }
         match kind.trim().to_ascii_lowercase().as_str() {
             "sextet" | "sextet-serial" | "serial" => {
                 let (port, baud) = match rest.rsplit_once('@') {
@@ -280,7 +326,7 @@ impl LightsDriver {
                 })
             }
             k => Err(format!(
-                "unknown output {k:?}: use sextet, sextet-file, wled or e131"
+                "unknown output {k:?}: use sextet, sextet-file, wled, e131 or pacto"
             )),
         }
     }
@@ -319,6 +365,14 @@ mod tests {
         ));
         let back: LightsSettings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+        let p: LightsSettings = toml::from_str("[[drivers]]\nkind = \"pacto\"\n").unwrap();
+        assert_eq!(
+            p.drivers[0],
+            LightsDriver::Pacto {
+                host: PACTO_HOST.into(),
+                port: PACTO_PORT
+            }
+        );
         assert!(toml::from_str::<LightsSettings>(
             "[[drivers]]\nkind = \"wled\"\nhost = \"x\"\nleds = 3\nmap = [{ light = \"p9_up\", start = 0, count = 1 }]\n"
         )
@@ -350,6 +404,24 @@ mod tests {
                 leds: 50,
                 ..
             }
+        ));
+        assert_eq!(
+            LightsDriver::parse_spec("pacto").unwrap(),
+            LightsDriver::Pacto {
+                host: "127.117.73.87".into(),
+                port: 47_392
+            }
+        );
+        assert_eq!(
+            LightsDriver::parse_spec("PACTO:127.0.0.1:5000").unwrap(),
+            LightsDriver::Pacto {
+                host: "127.0.0.1".into(),
+                port: 5000
+            }
+        );
+        assert!(matches!(
+            LightsDriver::parse_spec("pacto:10.0.0.9").unwrap(),
+            LightsDriver::Pacto { port: 47_392, .. }
         ));
         assert!(LightsDriver::parse_spec("dmx:1").is_err());
         assert!(LightsDriver::parse_spec("wled:host").is_err());

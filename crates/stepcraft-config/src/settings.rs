@@ -15,6 +15,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::bindings::PlayMode;
+use crate::speed::SpeedMod;
 
 /// The whole `settings.toml` file.
 ///
@@ -111,8 +112,8 @@ pub struct GameplaySettings {
     pub most_played_n: u32,
     /// Size of the RECENTLY PLAYED wheel group.
     pub recent_n: u32,
-    /// Unused, kept so older files load: the range shift is now the
-    /// RangeDown / RangeUp actions (PageDown/PageUp, XInput LT/RT).
+    /// Traditional menu: how quickly a second Start press on a song opens
+    /// the player options instead of starting the song.
     pub double_tap_ms: u32,
     /// Holding Start this long exits a song.
     pub hold_start_exit_ms: u32,
@@ -208,8 +209,9 @@ impl JudgeWindows {
     ];
 }
 
-/// Main-menu launcher settings: which play modes the preset tiles offer.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// Main-menu launcher settings: which play modes the preset tiles offer,
+/// and the menu style.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct LauncherSettings {
     /// Mode the preset tiles start on.
@@ -220,9 +222,66 @@ pub struct LauncherSettings {
     /// Preset the menu cursor starts on (None = the 1X preset).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_preset: Option<String>,
+    /// Modern (preset launcher) or traditional (play style, then the wheel,
+    /// with per-player options behind a double-tap of Start).
+    pub menu_style: MenuStyle,
+    /// Traditional menu: player 1's speed mod until they change it in the
+    /// player options. Same for `default_speed_p2..p4`.
+    pub default_speed_p1: SpeedMod,
+    pub default_speed_p2: SpeedMod,
+    pub default_speed_p3: SpeedMod,
+    pub default_speed_p4: SpeedMod,
+}
+
+impl Default for LauncherSettings {
+    fn default() -> Self {
+        LauncherSettings {
+            default_mode: PlayMode::default(),
+            hidden_modes: Vec::new(),
+            default_preset: None,
+            menu_style: MenuStyle::Modern,
+            default_speed_p1: SpeedMod::X(1.0),
+            default_speed_p2: SpeedMod::X(1.0),
+            default_speed_p3: SpeedMod::X(1.0),
+            default_speed_p4: SpeedMod::X(1.0),
+        }
+    }
+}
+
+/// How the game starts (Settings > Game menus "Menu style").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MenuStyle {
+    /// The preset launcher: pick a preset (speed, difficulty range) and mode,
+    /// players join one after another (default).
+    #[default]
+    Modern,
+    /// StepMania / OutFox style: pick the play style, go straight to the
+    /// song wheel, double-tap Start on a song for per-player options.
+    Traditional,
+}
+
+impl MenuStyle {
+    /// The settings value: "modern" or "traditional".
+    pub fn key(self) -> &'static str {
+        match self {
+            MenuStyle::Modern => "modern",
+            MenuStyle::Traditional => "traditional",
+        }
+    }
 }
 
 impl LauncherSettings {
+    /// Traditional menu: player `p`'s (1..=4) starting speed mod.
+    pub fn default_speed(&self, p: u8) -> SpeedMod {
+        match p {
+            2 => self.default_speed_p2,
+            3 => self.default_speed_p3,
+            4 => self.default_speed_p4,
+            _ => self.default_speed_p1,
+        }
+    }
+
     /// Modes offered on a preset tile, in SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE
     /// order. Never empty: the default mode is always included.
     pub fn visible_modes(&self) -> Vec<PlayMode> {

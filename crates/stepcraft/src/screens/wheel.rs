@@ -14,6 +14,12 @@
 //! play, click the group tabs, chart rows and the filter button; right
 //! click goes back.
 //!
+//! Traditional menu (`settings.launcher.menu_style = "traditional"`): no
+//! range filter (every song shows, the range shift is off), Up/Down set the
+//! meter later songs start on for that player, and Start pressed twice
+//! within `gameplay.double_tap_ms` opens the player options instead of
+//! starting the song (one press starts it once that time is up).
+//!
 //! Multiplayer: player 1 drives the wheel (song, group, range, filter) and
 //! starts the song; the wheel filters by the easiest player's range and every
 //! player's Up/Down changes their own chart (each defaults to the chart
@@ -145,6 +151,14 @@ pub struct WheelScreen {
     counts: RefCell<Option<GroupCounts>>,
     /// Songs per group with the filter off.
     totals: RefCell<Vec<Option<usize>>>,
+    /// Traditional menu: when Start was tapped once on a song; a second
+    /// press within `double_tap` opens the player options, else it plays.
+    pending: Option<f64>,
+    /// Traditional menu: the double-tap window, seconds.
+    double_tap: f64,
+    /// Traditional menu: a player's difficulty changed (copy the meters
+    /// back to the session and the player options).
+    nominal_changed: bool,
 }
 
 impl WheelScreen {
@@ -175,6 +189,7 @@ impl WheelScreen {
             wheel.select_song(id);
         }
         let players = session.players();
+        let double_tap = f64::from(g.double_tap_ms) / 1000.0;
         WheelScreen {
             wheel,
             session,
@@ -197,7 +212,65 @@ impl WheelScreen {
             hits: RefCell::default(),
             counts: RefCell::default(),
             totals: RefCell::default(),
+            pending: None,
+            double_tap,
+            nominal_changed: false,
         }
+    }
+
+    /// Traditional menu: player `p`'s chart for the selected song becomes
+    /// their preferred meter, so later songs start near it.
+    fn note_nominal(&mut self, p: usize) {
+        if !self.session.traditional {
+            return;
+        }
+        let Some(song) = self.selected_song() else {
+            return;
+        };
+        let Some(index) = self.player_chart(p, song) else {
+            return;
+        };
+        let Some(meter) = self.wheel.library().songs[song]
+            .charts
+            .iter()
+            .find(|c| c.index == index)
+            .map(|c| c.meter)
+        else {
+            return;
+        };
+        let Some(preset) = self.session.presets.get_mut(p) else {
+            return;
+        };
+        preset.nominal = meter.clamp(1, 99) as u8;
+        let s = &self.session;
+        self.wheel.set_range(preset_range(&s.presets[s.lowest()]));
+        self.nominal_changed = true;
+    }
+
+    /// Traditional menu: copy the players' meters to the session and their
+    /// options for this run.
+    fn save_nominals(&mut self, ctx: &mut Ctx) {
+        if !std::mem::take(&mut self.nominal_changed) {
+            return;
+        }
+        for (p, l) in self.session.presets.iter().enumerate().take(4) {
+            ctx.player_options[p].nominal = Some(l.nominal);
+        }
+        ctx.session = Some(self.session.clone());
+        ctx.wheel_memory.range = Some(self.wheel.range());
+    }
+
+    /// The song and every player's chart, for gameplay (or the player
+    /// options first). Picks a song on the Random entry.
+    fn request(&mut self, ctx: &mut Ctx) -> Option<PlayRequest> {
+        if self.wheel.selected() == WheelEntry::Random {
+            self.select_random(ctx);
+        }
+        let song = self.selected_song()?;
+        let charts: Option<Vec<usize>> = (0..self.session.players())
+            .map(|p| self.player_chart(p, song))
+            .collect();
+        charts.map(|charts| PlayRequest { song, charts })
     }
 
     fn multi(&self) -> bool {
@@ -258,13 +331,17 @@ impl WheelScreen {
         };
         let j = (i as isize + dir).clamp(0, charts.len() as isize - 1) as usize;
         let pick = charts[j].index;
-        match self.overrides.get_mut(p) {
+        let moved = match self.overrides.get_mut(p) {
             Some(o) if j != i => {
                 *o = Some(pick);
                 true
             }
             _ => false,
+        };
+        if moved {
+            self.note_nominal(p);
         }
+        moved
     }
 
     fn scroll(&mut self, delta: isize) {
@@ -289,19 +366,25 @@ impl WheelScreen {
     }
 
     fn play(&mut self, ctx: &mut Ctx) -> Next {
-        if self.wheel.selected() == WheelEntry::Random {
-            self.select_random(ctx);
-        }
-        let Some(song) = self.selected_song() else {
-            return Next::Stay; // nothing to play
-        };
-        let charts: Option<Vec<usize>> = (0..self.session.players())
-            .map(|p| self.player_chart(p, song))
-            .collect();
-        match charts {
-            Some(charts) => {
+        self.pending = None;
+        self.save_nominals(ctx);
+        match self.request(ctx) {
+            Some(req) => {
                 self.remember(ctx);
-                Next::Play(PlayRequest { song, charts })
+                Next::Play(req)
+            }
+            None => Next::Stay, // nothing to play
+        }
+    }
+
+    /// Traditional menu: the second Start press of a double tap.
+    fn options(&mut self, ctx: &mut Ctx) -> Next {
+        self.pending = None;
+        self.save_nominals(ctx);
+        match self.request(ctx) {
+            Some(req) => {
+                self.remember(ctx);
+                Next::PlayerOptions(req)
             }
             None => Next::Stay,
         }
@@ -396,7 +479,27 @@ impl WheelScreen {
             }
         }
         let multi = self.multi();
+        let traditional = self.session.traditional;
         for i in inputs {
+            if let Some(t) = self.pending {
+                // Between the two taps of a double tap: a second Start opens
+                // the player options, Back cancels, the rest waits.
+                if i.player == 1 && i.pressed {
+                    match i.action {
+                        Action::Start if i.time - t <= self.double_tap => {
+                            return self.options(ctx);
+                        }
+                        Action::Back => {
+                            self.pending = None;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                if i.pressed {
+                    continue;
+                }
+            }
             // Player 1 starts the song and quits; in SOLO any device is P1.
             if i.player == 1 {
                 if i.action == Action::Start {
@@ -416,6 +519,15 @@ impl WheelScreen {
                             }
                             return Next::Quit;
                         }
+                        FlowCommand::PlaySong if traditional && self.double_tap > 0.0 => {
+                            // Wait for a possible second tap (options).
+                            if self.wheel.selected() == WheelEntry::Random {
+                                self.select_random(ctx);
+                            }
+                            if self.selected_song().is_some() {
+                                self.pending = Some(i.time);
+                            }
+                        }
                         FlowCommand::PlaySong => {
                             let n = self.play(ctx);
                             if !matches!(n, Next::Stay) {
@@ -428,7 +540,9 @@ impl WheelScreen {
             }
             match i.action {
                 Action::Up | Action::Down | Action::Left | Action::Right => self.arrow(i),
-                Action::RangeDown | Action::RangeUp if i.pressed && (!multi || i.player == 1) => {
+                Action::RangeDown | Action::RangeUp
+                    if i.pressed && (!multi || i.player == 1) && !traditional =>
+                {
                     if i.action == Action::RangeUp {
                         self.wheel.raise_range();
                     } else {
@@ -453,6 +567,13 @@ impl WheelScreen {
                 _ => {}
             }
         }
+        if self.pending.is_some_and(|t| ctx.now - t > self.double_tap) {
+            let n = self.play(ctx);
+            if !matches!(n, Next::Stay) {
+                return n;
+            }
+        }
+        self.save_nominals(ctx);
         let n = self.update_mouse(ctx);
         if !matches!(n, Next::Stay) {
             return n;
@@ -664,7 +785,36 @@ impl WheelScreen {
         self.draw_header(ctx, frame, &mut hits);
         self.draw_footer(ctx, frame);
         self.draw_notice(ctx, frame);
+        self.draw_double_tap(ctx, frame);
         *self.hits.borrow_mut() = hits;
+    }
+
+    /// Traditional menu: between the two taps of a double tap.
+    fn draw_double_tap(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        if self.pending.is_none() {
+            return;
+        }
+        let f = &ctx.fonts;
+        let w = 640.0;
+        let r = Rect::new((W - w) * 0.5, H - 200.0, w, 72.0);
+        ui::card(
+            frame,
+            r,
+            18.0,
+            pal().card.with_alpha(0.97),
+            pal().accent,
+            3.0,
+        );
+        ui::label(
+            frame,
+            f.bold,
+            "Press START again for player options",
+            W * 0.5,
+            r.y + r.h * 0.5,
+            26.0,
+            pal().text,
+            Align::Center,
+        );
     }
 
     /// A song that couldn't be played: what went wrong, over the wheel.
@@ -713,17 +863,26 @@ impl WheelScreen {
         let f = &ctx.fonts;
         let cy = H - 45.0;
         let mut x = PANEL_X;
-        let items: [(Cap<'_>, bool, &str); 5] = [
-            (Cap::LeftRight, false, "Song"),
-            (Cap::UpDown, false, "Your difficulty"),
-            (Cap::Text("PGUP/PGDN \u{b7} LT/RT"), false, "Range"),
-            (Cap::Text("START"), true, "Play"),
-            (
-                Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
-                false,
-                "Show all",
-            ),
-        ];
+        let items: Vec<(Cap<'_>, bool, &str)> = if self.session.traditional {
+            vec![
+                (Cap::LeftRight, false, "Song"),
+                (Cap::UpDown, false, "Your difficulty"),
+                (Cap::Text("START"), true, "Play"),
+                (Cap::Text("START \u{d7}2"), true, "Player options"),
+            ]
+        } else {
+            vec![
+                (Cap::LeftRight, false, "Song"),
+                (Cap::UpDown, false, "Your difficulty"),
+                (Cap::Text("PGUP/PGDN \u{b7} LT/RT"), false, "Range"),
+                (Cap::Text("START"), true, "Play"),
+                (
+                    Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
+                    false,
+                    "Show all",
+                ),
+            ]
+        };
         for (cap, filled, text) in items {
             x += ui::keycap(frame, f, x, cy, cap, filled, 68.0) + 10.0;
             ui::label(frame, f.body, text, x, cy, 19.0, pal().muted, Align::Left);
@@ -828,6 +987,8 @@ impl WheelScreen {
         let all = self.wheel.show_all();
         let label = if all {
             "SHOWING ALL".to_string()
+        } else if self.session.traditional {
+            "ALL SONGS".to_string()
         } else {
             format!("FILTERED {}-{}", r.min(), r.max())
         };
@@ -1629,6 +1790,8 @@ impl WheelScreen {
                     self.overrides_song = Some(song);
                 }
                 self.overrides[0] = Some(*chart);
+                self.note_nominal(0);
+                self.save_nominals(ctx);
                 if ctx.pointer.double {
                     return self.play(ctx);
                 }

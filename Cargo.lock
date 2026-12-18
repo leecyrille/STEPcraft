@@ -2608,6 +2608,7 @@ dependencies = [
  "libc",
  "log",
  "serde",
+ "serde_json",
  "serialport",
  "stepcraft-config",
  "tempfile",

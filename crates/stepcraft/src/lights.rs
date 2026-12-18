@@ -1,14 +1,18 @@
 //! Lights wiring: which pad a player's presses belong to, held buttons,
-//! the menus' attract chase, and keeping the lights runtime configured
-//! from `settings.lights` and the theme colours.
+//! the menus' attract chase, keeping the lights runtime configured from
+//! `settings.lights` and the theme colours, and the Pacto Game Signals
+//! (screen, held panels, music levels, menu moves) sent every frame.
 
 use std::path::Path;
 
+use stepcraft_audio::MusicMeter;
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::{LightsSettings, ThemeSettings};
-use stepcraft_lights::{button, pattern, LightState, Lights, Palette};
+use stepcraft_lights::pgs::{Event, GameScreen};
+use stepcraft_lights::{button, pattern, GameSignals, LightState, Lights, Palette};
 
-use crate::app::Input;
+use crate::app::{Ctx, Input};
+use crate::screens::Screen;
 
 /// The pad (0-3) for a player (1-based) and side in a play mode: SOLO
 /// is pad 1, DOUBLES pads 1-2, 2P-4P one pad each, 2P DOUBLE two each.
@@ -111,9 +115,79 @@ impl Configured {
     }
 }
 
+/// Sends the Pacto Game Signals each frame: the screen (with a `screen`
+/// event when it changes), held panels, the music analyser's levels,
+/// gameplay's own signals, and `menu_move` / `menu_pick` for arrow and
+/// Start presses outside gameplay.
+#[derive(Default)]
+pub struct Signals {
+    meter: MusicMeter,
+    screen: Option<GameScreen>,
+}
+
+impl Signals {
+    pub fn update(&mut self, ctx: &mut Ctx, screen: &Screen, held: &Held, inputs: &[Input]) {
+        self.meter.update(ctx.dt as f32, &ctx.audio.levels());
+        let kind = screen.signal_screen();
+        let mut s = GameSignals {
+            screen: Some(kind),
+            held: held.state().pads,
+            ..GameSignals::default()
+        };
+        if self.meter.live() {
+            s.music.bands = Some(self.meter.bands());
+            s.music.level = Some(self.meter.level());
+        }
+        screen.signals(&mut s);
+        ctx.lights.signals(s);
+        if self.screen != Some(kind) {
+            self.screen = Some(kind);
+            ctx.lights.event(Event::Screen { screen: kind });
+        }
+        if kind != GameScreen::Gameplay && !ctx.text_active {
+            for e in inputs.iter().filter(|i| i.pressed).filter_map(menu_event) {
+                ctx.lights.event(e);
+            }
+        }
+    }
+}
+
+/// A menu press as a signal: arrows move, Start picks.
+fn menu_event(i: &Input) -> Option<Event> {
+    let player = i.player.max(1);
+    match i.action {
+        Action::Left | Action::Down | Action::Up | Action::Right => {
+            Some(Event::MenuMove { player })
+        }
+        Action::Start => Some(Event::MenuPick { player }),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_presses_become_signals() {
+        let input = |action| Input {
+            player: 2,
+            side: 0,
+            action,
+            pressed: true,
+            time: 0.0,
+            age: 0.0,
+        };
+        assert_eq!(
+            menu_event(&input(Action::Up)),
+            Some(Event::MenuMove { player: 2 })
+        );
+        assert_eq!(
+            menu_event(&input(Action::Start)),
+            Some(Event::MenuPick { player: 2 })
+        );
+        assert_eq!(menu_event(&input(Action::Back)), None);
+    }
 
     #[test]
     fn pads_by_mode() {

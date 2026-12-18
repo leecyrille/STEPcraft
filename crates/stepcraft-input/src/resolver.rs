@@ -15,6 +15,9 @@
 //!   except a device that some binding names by instance ("pinned"): once a
 //!   pad is pinned, generic bindings no longer apply to it. This is what keeps
 //!   two identical pads apart in DOUBLES.
+//! * A DirectInput gamepad (HID key, [`Control::Pad`] buttons) that no binding
+//!   names by its VID/PID yet plays as player 1's gamepad, so a new pad works
+//!   out of the box; once any binding names its VID/PID, only those apply.
 //! * A held control remembers what it pressed, so its release always undoes
 //!   exactly that, even if the layer, mode or table changed in between.
 
@@ -63,6 +66,8 @@ pub struct Resolver {
     index: HashMap<ControlKey, Vec<Target>>,
     /// HID keys named with an explicit instance somewhere in the table.
     pinned: HashSet<DeviceKey>,
+    /// VID/PIDs named by any HID binding (bound DirectInput devices).
+    bound_hid: HashSet<(u16, u16)>,
     /// Held control → the targets its press activated.
     held: HashMap<ControlKey, Vec<Target>>,
     /// How many held controls keep each target down.
@@ -77,6 +82,7 @@ impl Resolver {
             layer: BindingLayer::Game,
             index: HashMap::new(),
             pinned: HashSet::new(),
+            bound_hid: HashSet::new(),
             held: HashMap::new(),
             counts: HashMap::new(),
         };
@@ -142,6 +148,12 @@ impl Resolver {
                     pid: *pid,
                     instance: None,
                 });
+            }
+        }
+        // An unbound DirectInput gamepad plays as player 1's gamepad.
+        if let (DeviceKey::Hid { vid, pid, .. }, Control::Pad(_)) = (device, control) {
+            if !self.bound_hid.contains(&(*vid, *pid)) {
+                add(&DeviceKey::XInput { slot: 0 });
             }
         }
         out
@@ -242,6 +254,15 @@ impl Resolver {
                 )
             })
             .cloned()
+            .collect();
+        self.bound_hid = self
+            .table
+            .bindings
+            .iter()
+            .filter_map(|b| match &b.binding.device {
+                DeviceKey::Hid { vid, pid, .. } => Some((*vid, *pid)),
+                _ => None,
+            })
             .collect();
         let mut slots: Vec<u8> = self.table.bindings.iter().map(|b| b.player).collect();
         slots.sort_unstable();
@@ -600,6 +621,62 @@ mod tests {
             ]
         );
         assert!(!r.is_down(1, 0, Action::Left));
+    }
+
+    /// A DirectInput gamepad is matched by VID/PID: once bound, it drives
+    /// its own player whatever its plug-in order, and unbound ones play P1.
+    #[test]
+    fn directinput_gamepads_by_vid_pid() {
+        let ps = |inst: &str| DeviceKey::Hid {
+            vid: 0x054C,
+            pid: 0x09CC,
+            instance: Some(inst.into()),
+        };
+        let other = DeviceKey::Hid {
+            vid: 0x2DC8,
+            pid: 0x6006,
+            instance: None,
+        };
+        let mut t = BindingTable::defaults();
+        t.add(
+            3,
+            BindingLayer::Game,
+            Action::Left,
+            Binding {
+                device: DeviceKey::Hid {
+                    vid: 0x054C,
+                    pid: 0x09CC,
+                    instance: None,
+                },
+                control: Control::Pad(PadButton::DpadLeft),
+            },
+        );
+        let mut r = Resolver::new(t, PlayMode::FourPlayer);
+        let out = run(
+            &mut r,
+            &[
+                raw(&ps("A"), Control::Pad(PadButton::DpadLeft), true, 0),
+                // Bound by VID/PID: its other buttons do nothing (not P1).
+                raw(&ps("A"), Control::Pad(PadButton::DpadRight), true, 1),
+                // Unbound DirectInput gamepad: plays as P1's gamepad.
+                raw(&other, Control::Pad(PadButton::DpadRight), true, 2),
+                // XInput slot 1 is still P2, untouched by DirectInput pads.
+                raw(
+                    &DeviceKey::XInput { slot: 1 },
+                    Control::Pad(PadButton::DpadUp),
+                    true,
+                    3,
+                ),
+            ],
+        );
+        assert_eq!(
+            out,
+            vec![
+                act(3, 0, Action::Left, true, 0),
+                act(1, 0, Action::Right, true, 2),
+                act(2, 0, Action::Up, true, 3),
+            ]
+        );
     }
 
     #[test]

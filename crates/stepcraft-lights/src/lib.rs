@@ -6,7 +6,11 @@
 //! - [`sextet`]: StepMania's SextetStream lines, to a file / named pipe
 //!   or a serial port (LitBoard, Arduino sketches);
 //! - [`wled`]: WLED's UDP realtime protocol (DRGB / DNRGB / WARLS);
-//! - [`e131`]: E1.31 / sACN, unicast or multicast.
+//! - [`e131`]: E1.31 / sACN, unicast or multicast;
+//! - [`pgs`]: Pacto Game Signals, JSON over UDP for the Pacto Tech
+//!   Utility: the lamps plus what the game is doing ([`GameSignals`], via
+//!   [`Lights::signals`]) and what just happened ([`Event`], via
+//!   [`Lights::event`]). Other outputs ignore signals and events.
 //!
 //! LED strips map lights to LED ranges ([`leds`]) and colour them with the
 //! theme's player and accent colours ([`Palette`]).
@@ -15,6 +19,7 @@ pub mod e131;
 pub mod leds;
 mod output;
 pub mod pattern;
+pub mod pgs;
 pub mod sextet;
 pub mod state;
 pub mod wled;
@@ -30,6 +35,7 @@ use stepcraft_config::LightsSettings;
 
 pub use leds::Palette;
 pub use output::{default_sextet_path, OutputStatus};
+pub use pgs::{Event, GameSignals};
 pub use state::{button, cabinet, light_index, LightState, LIGHT_COUNT};
 
 /// What the lights are doing, for Settings and MCP.
@@ -48,6 +54,8 @@ pub struct LightsStatus {
 enum Msg {
     Configure(LightsSettings, Palette, PathBuf),
     Set(LightState),
+    Signals(Box<GameSignals>),
+    Event(Event),
     Test(f32),
 }
 
@@ -58,6 +66,7 @@ pub struct Lights {
     status: Arc<Mutex<LightsStatus>>,
     worker: Option<JoinHandle<()>>,
     last_set: LightState,
+    last_signals: GameSignals,
 }
 
 impl Default for Lights {
@@ -69,6 +78,7 @@ impl Default for Lights {
 impl Lights {
     /// Start the worker, with no outputs until [`Lights::configure`].
     pub fn new() -> Lights {
+        pgs::start_clock();
         let (tx, rx) = mpsc::channel();
         let status = Arc::new(Mutex::new(LightsStatus::default()));
         let st = status.clone();
@@ -81,6 +91,7 @@ impl Lights {
             status,
             worker,
             last_set: LightState::OFF,
+            last_signals: GameSignals::default(),
         }
     }
 
@@ -106,6 +117,21 @@ impl Lights {
             self.last_set = state;
             self.send(Msg::Set(state));
         }
+    }
+
+    /// What the game is doing now, for Pacto Game Signals outputs. Cheap
+    /// when unchanged.
+    pub fn signals(&mut self, signals: GameSignals) {
+        if signals != self.last_signals {
+            self.last_signals = signals.clone();
+            self.send(Msg::Signals(Box::new(signals)));
+        }
+    }
+
+    /// Something that just happened, sent at once to Pacto Game Signals
+    /// outputs (while lights are enabled).
+    pub fn event(&self, event: Event) {
+        self.send(Msg::Event(event));
     }
 
     /// Run the test pattern for `seconds` on every output, even when
@@ -151,6 +177,7 @@ fn run(rx: Receiver<Msg>, status: Arc<Mutex<LightsStatus>>) {
     let mut palette = Palette::default();
     let mut outputs: Vec<output::Output> = Vec::new();
     let mut state = LightState::OFF;
+    let mut signals = GameSignals::default();
     let mut test: Option<(Instant, f32)> = None;
     let mut open = false;
     loop {
@@ -179,6 +206,16 @@ fn run(rx: Receiver<Msg>, status: Arc<Mutex<LightsStatus>>) {
                     palette = p;
                 }
                 Msg::Set(s) => state = s,
+                Msg::Signals(s) => signals = *s,
+                Msg::Event(e) => {
+                    if settings.enabled {
+                        let now = Instant::now();
+                        for o in &mut outputs {
+                            o.event(&e, now);
+                        }
+                        open = true;
+                    }
+                }
                 Msg::Test(secs) => test = (secs > 0.0).then(|| (Instant::now(), secs)),
             }
         }
@@ -197,7 +234,7 @@ fn run(rx: Receiver<Msg>, status: Arc<Mutex<LightsStatus>>) {
         };
         if settings.enabled || testing.is_some() {
             for o in &mut outputs {
-                o.update(&shown, &palette, now);
+                o.update(&shown, &signals, &palette, now);
             }
             open = true;
         } else if open {
@@ -272,5 +309,53 @@ mod tests {
         drop(lights);
         let text = std::fs::read_to_string(dir.path().join("out.txt")).unwrap();
         assert!(text.contains("@@@@@@@@@A@@@\n"), "{text}");
+    }
+
+    #[test]
+    fn signals_and_events_reach_a_pacto_output_and_bye_ends_it() {
+        let rx = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut lights = Lights::new();
+        lights.configure(
+            &LightsSettings {
+                enabled: true,
+                ahead_ms: 50,
+                drivers: vec![LightsDriver::Pacto {
+                    host: "127.0.0.1".into(),
+                    port: rx.local_addr().unwrap().port(),
+                }],
+            },
+            Palette::default(),
+            Path::new("."),
+        );
+        lights.signals(GameSignals {
+            screen: Some(pgs::GameScreen::Results),
+            ..GameSignals::default()
+        });
+        let mut buf = [0u8; 2048];
+        let mut next = || {
+            let n = rx.recv(&mut buf).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&buf[..n]).unwrap()
+        };
+        let mut v = next();
+        while v["screen"] != "results" {
+            v = next();
+        }
+        assert_eq!(v["type"], "state");
+        lights.event(Event::MenuPick { player: 2 });
+        let mut e = next();
+        while e["type"] != "event" {
+            e = next();
+        }
+        assert_eq!(
+            (e["ev"].clone(), e["player"].clone()),
+            ("menu_pick".into(), 2.into())
+        );
+        drop(lights);
+        let mut last = next();
+        while last["type"] == "state" {
+            last = next();
+        }
+        assert_eq!(last["ev"], "bye");
     }
 }

@@ -48,13 +48,20 @@ does not promise them.
 | stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
 | stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
 | stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
-| stepcraft-lights | cabinet / pad lights: one light state, SextetStream (file, pipe, serial), WLED UDP and E1.31 / sACN outputs |
+| stepcraft-lights | cabinet / pad lights: one light state, SextetStream (file, pipe, serial), WLED UDP, E1.31 / sACN and Pacto Game Signals outputs |
 | stepcraft | the game binary: screens/flow, wiring |
 
 ## Input
 Every device has a stable key; bindings attach to that key, never a joystick index.
 - DirectInput / raw HID (pads, encoders): VID + PID (+ serial or port path when two identical devices).
-- XInput: slot 0-3. First XInput pad is P1, etc. DirectInput devices are never counted.
+- DirectInput gamepads (anything SDL recognises as a gamepad that isn't reached
+  through Windows' XInput: DInput pads, PlayStation pads, 8BitDo in Switch / DInput
+  mode): VID + PID like any DirectInput device, never plug-in order. They report
+  standard gamepad buttons; until a binding names their VID/PID they play as P1's
+  gamepad, and once bound only their own bindings apply.
+- XInput: slot 0-3 (the XInput user index), in their own isolated order. First XInput
+  pad is P1, second is P2, etc. DirectInput gamepads, pads and the keyboard are never
+  counted and never take an XInput slot.
   An XInput controller that also appears as DirectInput is filtered from the DInput list
   (a known dance pad, e.g. the L-TEK, is never filtered this way).
 - XInput controllers are matched by slot and ignore DirectInput dance pads and keyboard
@@ -296,12 +303,22 @@ Outputs (`settings.lights.drivers`, per machine; `lights.enabled` turns them on)
   2 s timeout so WLED returns to its own effects when the game stops.
 - `e131`: E1.31 / sACN data packets (ANSI E1.31-2018), multicast to 239.255.x.y or
   unicast, spilling into the next universes past 512 channels.
+- `pacto`: Pacto Game Signals v1 (`docs/PACTO_GAME_SIGNALS.md` is the contract): JSON
+  over UDP to the Pacto Tech Utility (default `127.117.73.87:47392`), which owns the
+  cabinet's LEDs. Sends what happens, never colours or ports: a `state` datagram (the
+  lamps above as bitmasks plus screen, held panels, music bands / level from the
+  mixer's 8-band analyser, beat phase and BPM from the chart timing, song progress,
+  each player's life, combo, danger / failed and ms to each panel's next note) on
+  change (at most 60 a second) and every 400 ms, and `event` datagrams at once
+  (beat, judgment, hold, mine, screen, song start / end, full combo, menu move /
+  pick, bye on quit). Runs alongside the SextetStream outputs, which stay as they are.
 LED outputs map lights to LED ranges (`map = [{ light, start, count, color }]`; no map
 = marquee, bass and pads 1-2's arrows split evenly along the strip) coloured with the
 player colours (pads), `accent` (marquee) and `accent2` (bass) unless a range sets
 its own. Network outputs resend every second; a failed output retries every 2 s.
 Settings > Lights: on / off, ahead time, outputs with their status (add by typing
-`sextet:COM3`, `sextet-file:PATH`, `wled:HOST/LEDS`, `e131:multicast/UNIVERSE/PIXELS`),
+`sextet:COM3`, `sextet-file:PATH`, `wled:HOST/LEDS`, `e131:multicast/UNIVERSE/PIXELS`,
+`pacto`),
 a test pattern and a live diagram of every light. MCP: `lights_status`, `lights_test`.
 
 ## Multiplayer song choice
@@ -449,6 +466,23 @@ shows a preset picker of logo tiles; a 1X 3-5 preset always exists and can't be 
 Logo range text ends with a small footprint icon.
 Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset tester
 (metronome tap-along suggests offset), CoinOps export (logo PNG + 30 s autoplay MP4).
+
+## Traditional menu
+Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
+`modern` (the preset launcher with profiles above, the default) and `traditional`,
+which works like other StepMania-style games:
+1. Style screen: pick SOLO, DOUBLES, 2P, 3P, 4P or 2P DOUBLE (the visible modes).
+2. Song wheel with every song (no difficulty-range filter). Up/Down picks each
+   player's difficulty; the range tracks the last chart picked.
+3. START plays the song. A second START within `settings.gameplay.double_tap_ms`
+   (300 ms) opens Player options instead.
+4. Player options, one column per player: Speed (0.25X-8X, then C100-C1000),
+   NoteSkin, Fail, Background brightness. START readies a player; the song plays
+   when all are ready. BACK returns to the wheel.
+Options and picked difficulties stay per player until the game restarts. Each
+player starts at `settings.launcher.default_speed_p1`..`p4` (xN or CN, default 1X).
+Scores are saved under "Player 1".."Player 4". The double-tap only applies in
+traditional mode; modern mode is unchanged.
 
 ## MCP / config API
 Everything lives in TOML with a JSON schema. One config API used by GUI, game and MCP.
