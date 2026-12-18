@@ -435,6 +435,28 @@ on the pause screen or in the offset tester. Volume:
 Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
 the shipped ones.
 
+## Branding
+Brand art lives in `brand/out` (DesignCraft exports; the sources stay on the
+designer's PC):
+- `STEPcraft-logo.png`: the wide logo (arrows, "STEP", the pink script "craft" in the
+  rounded pink-bordered dark frame). Big on the launcher and the Style screen; small
+  (about 46-56 px tall, full opacity, never tinted) at the right end of the Settings
+  title line and the Results header, in the song wheel's bottom-right corner next to
+  the in-song hint, and above the title of the pause card. Never on the playfield
+  itself (notefields, HUD, song backgrounds).
+- `icons/STEPcraft.ico` (16-256 px) and `icons/STEPcraft-icon-1024.png`: the app icon
+  ("STEP" over the pink "craft" in the same rounded square). `build.rs` embeds the ICO
+  in `stepcraft.exe` as icon 1 with version info (product name STEPcraft, the crate
+  version), using `windres` (mingw-w64, also when cross-compiling from Linux) or the
+  Windows SDK's `rc.exe` (MSVC). SDL takes the exe's icon for the window on Windows;
+  elsewhere (or an exe built without a resource compiler) the window icon is the
+  PNG at 256 px.
+- `icons/favicon.ico` and `icons/STEPcraft-favicon-1024.png`: the four arrows alone in
+  the same square, for web pages and other tiny uses.
+Shortcuts: Windows `.lnk` files take the exe's embedded icon (`stepcraft.exe,0`);
+Linux `.desktop` files point `Icon=` at the app icon installed as a 256 px PNG next to
+the config (`stepcraft.png`).
+
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
 - **STEPcraft Locked** (kiosk): presets and the mode selector only. No new preset,

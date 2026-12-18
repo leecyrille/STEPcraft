@@ -1857,6 +1857,17 @@ impl SettingsScreen {
             Align::Left,
         );
 
+        // The logo, small, at the right end of the title line.
+        ui::brand_logo(
+            frame,
+            ctx.logo,
+            PANEL.x + PANEL.w,
+            77.0,
+            ui::BRAND_LOGO_H + 10.0,
+            Align::Right,
+            1.0,
+        );
+
         // Section list.
         for (i, t) in TABS.iter().enumerate() {
             let r = Self::tab_rect(i);

@@ -653,9 +653,19 @@ pub(crate) fn load_fonts(
     Ok(fonts)
 }
 
-/// Sets the window icon to the logo on a transparent square.
-fn set_window_icon(window: &mut sdl3::video::Window, logo: &image::RgbaImage) {
-    let mut icon = crate::logo::square_icon(logo, 256);
+/// Sets the window icon to the app icon (`brand/out/icons`), at 256 px.
+///
+/// A Windows exe that carries the icon resource (`build.rs`) keeps that:
+/// SDL registers its window class with the exe's first icon group and
+/// Windows picks the hand-made 16-48 px sizes for the title bar and taskbar,
+/// sharper than a scaled PNG.
+fn set_window_icon(window: &mut sdl3::video::Window) {
+    if cfg!(stepcraft_exe_icon) {
+        return;
+    }
+    let Some(mut icon) = crate::logo::find_icon(256) else {
+        return;
+    };
     let (w, h) = icon.dimensions();
     match sdl3::surface::Surface::from_data(
         &mut icon,
@@ -805,10 +815,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
         .high_pixel_density()
         .build()
         .context("creating window")?;
+    set_window_icon(&mut window);
     let logo_image = crate::logo::find();
-    if let Some(l) = &logo_image {
-        set_window_icon(&mut window, l);
-    }
     if fullscreen {
         if let Err(e) = window.set_fullscreen(true) {
             log::warn!("fullscreen: {e}");

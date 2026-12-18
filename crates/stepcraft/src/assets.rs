@@ -21,8 +21,17 @@ pub const UI_FONTS: [&str; 6] = [
     "Inter-Black.otf",
 ];
 /// The STEPcraft logo (`brand/out/STEPcraft-logo.png`, the DesignCraft
-/// export): launcher header, window and shortcut icons (see [`crate::logo`]).
+/// export): launcher header and the small logo on the other menu screens
+/// (see [`crate::logo`]).
 pub const LOGO_IMAGE: &str = "STEPcraft-logo.png";
+/// The app icon (`brand/out/icons/STEPcraft-icon-1024.png`: "STEP" over the
+/// pink "craft" in the rounded pink-bordered dark square): the SDL window
+/// icon and the Linux shortcut icon.
+pub const ICON_IMAGE: &str = "icons/STEPcraft-icon-1024.png";
+/// The same icon as a multi-size Windows icon (16-256 px). `build.rs`
+/// embeds it in `stepcraft.exe`; shortcuts fall back to this file when the
+/// exe has no icon resource.
+pub const ICON_ICO: &str = "icons/STEPcraft.ico";
 
 /// Candidate directories that may hold shipped fonts, most specific first.
 pub fn font_dirs() -> Vec<PathBuf> {
@@ -135,6 +144,8 @@ mod tests {
             assert!(find_font(f).is_some(), "{f}");
         }
         assert!(find_image(LOGO_IMAGE).is_some());
+        assert!(find_image(ICON_IMAGE).is_some());
+        assert!(find_image(ICON_ICO).is_some());
         let cyber = find_noteskin("cyber").expect("assets/noteskins/cyber");
         assert!(cyber.join("CREDITS.md").is_file());
     }

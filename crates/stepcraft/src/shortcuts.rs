@@ -3,10 +3,14 @@
 //!
 //! * Windows: `STEPcraft Locked.lnk` / `STEPcraft Unlocked.lnk` on the
 //!   desktop and in the Start menu, made by PowerShell's `WScript.Shell`
-//!   COM object (no unsafe code, nothing to link). The icon is written as a
-//!   PNG-in-ICO next to the config.
+//!   COM object (no unsafe code, nothing to link). Their icon is the one
+//!   embedded in `stepcraft.exe` (`stepcraft.exe,0`, see `build.rs`); an exe
+//!   built without it gets `brand/out/icons/STEPcraft.ico` copied next to
+//!   the config instead.
 //! * Linux and others: freedesktop `.desktop` files in the applications menu
-//!   (`$XDG_DATA_HOME/applications`) and on the desktop.
+//!   (`$XDG_DATA_HOME/applications`) and on the desktop, with `Icon=` the
+//!   app icon installed as a 256 px PNG next to the config
+//!   (`<config>/stepcraft.png`, from `brand/out/icons/STEPcraft-icon-1024.png`).
 
 use std::path::{Path, PathBuf};
 
@@ -55,10 +59,10 @@ pub fn png_to_ico(png: &[u8], size: u32) -> Vec<u8> {
     out
 }
 
-/// The STEPcraft logo on a transparent `size` x `size` square as a PNG, if
-/// the logo is installed.
+/// The app icon as a `size` x `size` PNG, if installed (see
+/// [`crate::logo::find_icon`]).
 fn icon_png(size: u32) -> Option<Vec<u8>> {
-    let img = crate::logo::square_icon(&crate::logo::find()?, size);
+    let img = crate::logo::find_icon(size)?;
     let mut bytes = Vec::new();
     img.write_to(
         &mut std::io::Cursor::new(&mut bytes),
@@ -68,17 +72,35 @@ fn icon_png(size: u32) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Writes the icon into `cfg_dir` (`stepcraft.ico` on Windows, else
-/// `stepcraft.png`). `None` if the logo isn't installed.
+/// The Windows shortcut icon file: none when the exe carries the icon
+/// (the shortcuts then use `stepcraft.exe,0`), else the shipped multi-size
+/// `STEPcraft.ico` (or the PNG icon wrapped in an ICO).
+fn windows_icon_file(exe_has_icon: bool) -> Option<Vec<u8>> {
+    if exe_has_icon {
+        return None;
+    }
+    crate::assets::find_image(crate::assets::ICON_ICO)
+        .and_then(|p| std::fs::read(p).ok())
+        .or_else(|| icon_png(256).map(|png| png_to_ico(&png, 256)))
+}
+
+/// Writes the shortcut icon into `cfg_dir` (`stepcraft.ico` on Windows, else
+/// `stepcraft.png`). `None` if there is nothing to write: the Windows exe
+/// has its own icon, or no icon is installed.
 fn write_icon(cfg_dir: &Path, windows: bool) -> Option<PathBuf> {
-    let png = icon_png(256)?;
     let (name, bytes) = if windows {
-        ("stepcraft.ico", png_to_ico(&png, 256))
+        (
+            "stepcraft.ico",
+            windows_icon_file(cfg!(stepcraft_exe_icon))?,
+        )
     } else {
-        ("stepcraft.png", png)
+        ("stepcraft.png", icon_png(256)?)
     };
     let p = cfg_dir.join(name);
     match std::fs::write(&p, bytes) {
+        // `.desktop` files need an absolute path (canonicalize would give
+        // Windows a `\\?\` path, which shortcuts don't take).
+        Ok(()) if !windows => Some(std::fs::canonicalize(&p).unwrap_or(p)),
         Ok(()) => Some(p),
         Err(e) => {
             log::warn!("icon {}: {e}", p.display());
@@ -317,6 +339,22 @@ mod tests {
         assert!(e.contains("Name=STEPcraft Locked\n"));
         assert!(e.contains("Icon=/x/stepcraft.png\n"));
         assert_eq!(exec_quote("a$b\"c%"), "\"a\\$b\\\"c%%\"");
+    }
+
+    #[test]
+    fn shortcut_icons() {
+        // An exe with the embedded icon needs no icon file.
+        assert!(windows_icon_file(true).is_none());
+        // Otherwise the shipped multi-size ICO (7 sizes, 16-256 px).
+        let ico = windows_icon_file(false).expect("brand/out/icons/STEPcraft.ico");
+        assert_eq!(&ico[..4], &[0, 0, 1, 0]);
+        assert_eq!(u16::from_le_bytes([ico[4], ico[5]]), 7);
+        // Linux: the app icon as a 256 px PNG with an absolute path.
+        let dir = tempfile::tempdir().unwrap();
+        let p = write_icon(dir.path(), false).expect("icon written");
+        assert!(p.is_absolute() && p.ends_with("stepcraft.png"), "{p:?}");
+        let img = image::open(&p).unwrap();
+        assert_eq!((img.width(), img.height()), (256, 256));
     }
 
     #[test]
