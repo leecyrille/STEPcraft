@@ -42,6 +42,7 @@ stepcraft-input = { path = "crates/stepcraft-input" }
 stepcraft-audio = { path = "crates/stepcraft-audio", default-features = false }
 stepcraft-render = { path = "crates/stepcraft-render" }
 stepcraft-mcp = { path = "crates/stepcraft-mcp" }
+stepcraft-lights = { path = "crates/stepcraft-lights" }
 
 [profile.release]
 lto = "thin"

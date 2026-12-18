@@ -1,0 +1,22 @@
+[package]
+name = "stepcraft-lights"
+description = "Cabinet and pad lights: SextetStream, WLED and E1.31 / sACN outputs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+stepcraft-config.workspace = true
+log.workspace = true
+serde.workspace = true
+# Serial ports for SextetStream (Arduino / LitBoard). No libudev: ports are
+# opened by name, never enumerated through udev.
+serialport = { version = "4", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+# O_NONBLOCK, so opening a FIFO with no reader fails instead of blocking.
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true
