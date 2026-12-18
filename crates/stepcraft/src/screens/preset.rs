@@ -13,11 +13,11 @@ use serde_json::{json, Map, Value};
 use stepcraft_config::bindings::Action;
 use stepcraft_config::launchers::{validate_name, MAX_NAME_LEN, PROTECTED_LAUNCHER};
 use stepcraft_config::{Launcher, SpeedMod};
-use stepcraft_render::{Align, Color, Frame, Rect};
+use stepcraft_render::{Align, Frame, Rect};
 
 use super::Next;
 use crate::app::{Ctx, Input, TextKey};
-use crate::theme::{self, BORDER2, CARD_SEL, FAINT, FIELD, H, MUTED2, PINK, TEXT, W};
+use crate::theme::{self, pal, H, W};
 use crate::ui::{self, hit, Dir};
 
 const X0: f32 = 310.0;
@@ -521,7 +521,10 @@ impl PresetScreen {
 
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         let f = &ctx.fonts;
-        frame.rect(Rect::new(0.0, 0.0, W, H), Color::hex(0x111115));
+        frame.rect(
+            Rect::new(0.0, 0.0, W, H),
+            pal().menu_background.lerp(pal().card, 0.4),
+        );
         let title = if self.original.is_some() {
             format!("Edit {}", self.original.as_deref().unwrap_or(""))
         } else {
@@ -531,7 +534,7 @@ impl PresetScreen {
             f.bold,
             &title,
             [W * 0.5, 44.0],
-            &ui::ts(48.0, TEXT, Align::Center),
+            &ui::ts(48.0, pal().text, Align::Center),
         );
         let sub = if self.editing_name {
             "Type a name \u{b7} Enter keeps it \u{b7} Esc goes back"
@@ -545,7 +548,7 @@ impl PresetScreen {
             W * 0.5,
             128.0,
             21.0,
-            TEXT,
+            pal().text,
             Align::Center,
         );
         // Back button (mouse).
@@ -584,7 +587,16 @@ impl PresetScreen {
         if let Some(e) = &self.error {
             let y =
                 FIELDS_Y + FIELDS.len() as f32 * (FIELD_H + FIELD_GAP) + 36.0 + BUTTONS_H + 34.0;
-            ui::label(frame, f.bold, e, W * 0.5, y, 22.0, PINK, Align::Center);
+            ui::label(
+                frame,
+                f.bold,
+                e,
+                W * 0.5,
+                y,
+                22.0,
+                pal().accent,
+                Align::Center,
+            );
         }
     }
 
@@ -598,11 +610,11 @@ impl PresetScreen {
             TILE_Y - 22.0,
             16.0,
             4.0,
-            TEXT,
+            pal().text,
             Align::Left,
         );
         let r = Rect::new(X0, TILE_Y, FORM_W, TILE_H);
-        ui::card(frame, r, 20.0, CARD_SEL, PINK, 4.0);
+        ui::card(frame, r, 20.0, pal().card_selected, pal().accent, 4.0);
         let l = &self.draft;
         let cy = r.y + r.h * 0.5;
         let name = theme::fit_text(frame, f.bold, &l.name, 28.0, 230.0);
@@ -613,11 +625,11 @@ impl PresetScreen {
             r.x + 30.0,
             cy - 14.0,
             28.0,
-            TEXT,
+            pal().text,
             Align::Left,
         );
         let sub = format!(
-            "FAIL {}  \u{b7}  BG {}%",
+            "FAIL {}  \u{b7}  pal().menu_background {}%",
             if l.fail { "ON" } else { "OFF" },
             (l.background_brightness * 100.0).round()
         );
@@ -629,7 +641,7 @@ impl PresetScreen {
             cy + 22.0,
             15.0,
             2.0,
-            TEXT,
+            pal().text,
             Align::Left,
         );
         ui::label(
@@ -639,7 +651,7 @@ impl PresetScreen {
             r.x + 30.0 + 240.0,
             cy,
             52.0,
-            PINK,
+            pal().accent,
             Align::Left,
         );
         let track = (1, l.max.max(11));
@@ -663,7 +675,7 @@ impl PresetScreen {
             cy,
             16.0,
             3.0,
-            TEXT,
+            pal().text,
             Align::Right,
         );
     }
@@ -675,13 +687,13 @@ impl PresetScreen {
         let hot = hit(ctx.pointer.pos, r);
         let locked = self.locked(field);
         let (bc, bw) = if focused {
-            (PINK, 5.0)
+            (pal().accent, 5.0)
         } else if hot {
-            (theme::KEYCAP, 3.0)
+            (pal().keycap, 3.0)
         } else {
-            (BORDER2, 3.0)
+            (pal().border_strong, 3.0)
         };
-        ui::card(frame, r, 20.0, FIELD, bc, bw);
+        ui::card(frame, r, 20.0, pal().field, bc, bw);
         let label = match field {
             Field::Name => "Name",
             Field::Speed => "Speed",
@@ -699,7 +711,7 @@ impl PresetScreen {
             r.x + 32.0,
             cy,
             24.0,
-            MUTED2,
+            pal().label,
             Align::Left,
         );
         let (lb, rb) = Self::arrows(r);
@@ -730,11 +742,11 @@ impl PresetScreen {
         };
         let cx = (lb.x + lb.w + rb.x) * 0.5;
         let color = if locked {
-            FAINT
+            pal().faint
         } else if pink {
-            PINK
+            pal().accent
         } else {
-            TEXT
+            pal().text
         };
         let font = match field {
             Field::Speed => f.heading,
@@ -749,25 +761,28 @@ impl PresetScreen {
             frame.round_rect(
                 Rect::new(cx - w * 0.5 - 6.0, cy - 22.0, w + 12.0, 44.0),
                 6.0,
-                PINK.with_alpha(0.35),
+                pal().accent.with_alpha(0.35),
             );
         }
         if field == Field::Name && self.editing_name {
             // Caret after the text.
             let w = frame.measure_text(font, &value, px)[0];
             if (self.now * 2.0).fract() < 0.6 {
-                frame.rect(Rect::new(cx + w * 0.5 + 4.0, cy - 18.0, 3.0, 36.0), PINK);
+                frame.rect(
+                    Rect::new(cx + w * 0.5 + 4.0, cy - 18.0, 3.0, 36.0),
+                    pal().accent,
+                );
             }
         }
         if field == Field::Brightness {
             // A small bar showing the level.
             let bw = 180.0;
             let bx = rb.x - 40.0 - bw;
-            frame.round_rect(Rect::new(bx, cy - 4.0, bw, 8.0), 4.0, theme::BORDER);
+            frame.round_rect(Rect::new(bx, cy - 4.0, bw, 8.0), 4.0, pal().border);
             frame.round_rect(
                 Rect::new(bx, cy - 4.0, bw * l.background_brightness, 8.0),
                 4.0,
-                MUTED2,
+                pal().label,
             );
         }
         if locked && focused {
@@ -778,7 +793,7 @@ impl PresetScreen {
                 rb.x - 20.0,
                 cy,
                 18.0,
-                FAINT,
+                pal().faint,
                 Align::Right,
             );
         }

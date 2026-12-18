@@ -8,12 +8,12 @@
 use serde_json::json;
 use stepcraft_audio::Metronome;
 use stepcraft_config::bindings::Action;
-use stepcraft_render::{Align, Color, Frame, Rect};
+use stepcraft_render::{Align, Frame, Rect};
 
 use super::settings::Tab;
 use super::Next;
 use crate::app::{Ctx, Input, Request};
-use crate::theme::{BG, BORDER, CARD, FAINT, H, MUTED, MUTED2, PINK, TEXT, W};
+use crate::theme::{pal, H, W};
 use crate::ui::{self, hit, Dir};
 
 const BPM: f64 = 100.0;
@@ -168,15 +168,19 @@ impl OffsetScreen {
 
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         let f = &ctx.fonts;
-        frame.rect(Rect::new(0.0, 0.0, W, H), BG);
+        frame.rect(Rect::new(0.0, 0.0, W, H), pal().menu_background);
         let bb = Self::back_button();
         let hot = hit(ctx.pointer.pos, bb);
         ui::card(
             frame,
             bb,
             12.0,
-            if hot { CARD } else { BG },
-            if hot { TEXT } else { BORDER },
+            if hot {
+                pal().card
+            } else {
+                pal().menu_background
+            },
+            if hot { pal().text } else { pal().border },
             2.0,
         );
         ui::chevron(
@@ -184,7 +188,7 @@ impl OffsetScreen {
             [bb.x + 26.0, bb.y + 25.0],
             16.0,
             Dir::Left,
-            TEXT,
+            pal().text,
             3.0,
         );
         ui::label(
@@ -194,14 +198,14 @@ impl OffsetScreen {
             bb.x + 44.0,
             bb.y + 25.0,
             20.0,
-            TEXT,
+            pal().text,
             Align::Left,
         );
         frame.text(
             f.bold,
             "Offset tester",
             [270.0, 34.0],
-            &ui::ts(52.0, TEXT, Align::Left),
+            &ui::ts(52.0, pal().text, Align::Left),
         );
 
         ui::label(
@@ -211,7 +215,7 @@ impl OffsetScreen {
             W * 0.5,
             220.0,
             28.0,
-            MUTED2,
+            pal().label,
             Align::Center,
         );
 
@@ -223,8 +227,12 @@ impl OffsetScreen {
             frame,
             area,
             24.0,
-            if hot { CARD } else { Color::hex(0x121217) },
-            BORDER,
+            if hot {
+                pal().card
+            } else {
+                pal().card.scale_rgb(0.82)
+            },
+            pal().border,
             2.0,
         );
         let beat = ((song - LEAD_IN) / Self::period()).floor();
@@ -242,9 +250,11 @@ impl OffsetScreen {
                 140.0,
             );
             let c = if k == lit {
-                PINK.lerp(Color::hex(0x2A1023), (phase as f32 * 1.6).min(1.0))
+                pal()
+                    .accent
+                    .lerp(pal().selection, (phase as f32 * 1.6).min(1.0))
             } else {
-                Color::hex(0x1F1E26)
+                pal().card_selected
             };
             frame.round_rect(r, 18.0, c);
         }
@@ -253,12 +263,15 @@ impl OffsetScreen {
         let sx = area.x + 90.0;
         let sw = area.w - 180.0;
         let sy = area.y + 290.0;
-        frame.rect(Rect::new(sx, sy, sw, 3.0), BORDER);
-        frame.rect(Rect::new(sx + sw * 0.5 - 1.5, sy - 22.0, 3.0, 47.0), MUTED);
+        frame.rect(Rect::new(sx, sy, sw, 3.0), pal().border);
+        frame.rect(
+            Rect::new(sx + sw * 0.5 - 1.5, sy - 22.0, 3.0, 47.0),
+            pal().muted,
+        );
         for (v, t) in [(-100.0, "-100 ms  early"), (100.0, "late  +100 ms")] {
             let x = sx + sw * (0.5 + v as f32 / 200.0);
             let al = if v < 0.0 { Align::Left } else { Align::Right };
-            ui::label(frame, f.body, t, x, sy + 46.0, 20.0, FAINT, al);
+            ui::label(frame, f.body, t, x, sy + 46.0, 20.0, pal().faint, al);
         }
         let n = self.taps.len();
         for (i, e) in self.taps.iter().enumerate() {
@@ -268,7 +281,7 @@ impl OffsetScreen {
             frame.round_rect(
                 Rect::new(x - 5.0, sy - 16.0, 10.0, 35.0),
                 4.0,
-                TEXT.with_alpha(fade),
+                pal().text.with_alpha(fade),
             );
         }
 
@@ -299,7 +312,7 @@ impl OffsetScreen {
                 y - 26.0,
                 15.0,
                 3.0,
-                MUTED,
+                pal().muted,
                 Align::Center,
             );
             ui::label(
@@ -309,7 +322,7 @@ impl OffsetScreen {
                 cx,
                 y + 16.0,
                 38.0,
-                if i == 2 { PINK } else { TEXT },
+                if i == 2 { pal().accent } else { pal().text },
                 Align::Center,
             );
         }
@@ -329,7 +342,10 @@ impl OffsetScreen {
             );
             if let Some(t) = self.start_down {
                 let k = ((ctx.now - t) / HOLD_APPLY).clamp(0.0, 1.0) as f32;
-                frame.rect(Rect::new(ab.x, ab.y + ab.h + 10.0, ab.w * k, 5.0), TEXT);
+                frame.rect(
+                    Rect::new(ab.x, ab.y + ab.h + 10.0, ab.w * k, 5.0),
+                    pal().text,
+                );
             }
         }
         let foot = if self.applied.is_some_and(|t| ctx.now - t < 4.0) {
@@ -339,7 +355,7 @@ impl OffsetScreen {
         } else {
             "Back: settings"
         };
-        frame.rect(Rect::new(0.0, H - 72.0, W, 72.0), Color::hex(0x0A0A0E));
+        frame.rect(Rect::new(0.0, H - 72.0, W, 72.0), pal().background);
         ui::label(
             frame,
             f.body,
@@ -347,7 +363,7 @@ impl OffsetScreen {
             W * 0.5,
             H - 36.0,
             24.0,
-            MUTED,
+            pal().muted,
             Align::Center,
         );
     }

@@ -16,8 +16,8 @@ use stepcraft_gameplay::{
 };
 use stepcraft_input::column;
 use stepcraft_render::{
-    layout_fields, Align, Color, FieldLayout, Frame, LaneView, NoteView, NotefieldView, Rect,
-    Renderer, TextureId,
+    layout_fields, Align, Color, FieldLayout, Frame, LaneView, NoteSkin, NoteView, NotefieldView,
+    Rect, Renderer, TextureId,
 };
 
 use super::results::{PlayerResult, ResultsData};
@@ -27,7 +27,7 @@ use crate::app::{Ctx, Input};
 use crate::autoplay::{self, AutoPlayer};
 use crate::library::SongMeta;
 use crate::notes::{self, FieldNote, Scroll};
-use crate::theme::{self, judgment_color, plain, style, ACCENT, DIM, H, TEXT, W};
+use crate::theme::{self, judgment_color, pal, plain, style, H, W};
 
 /// Seconds of silence before the song's time 0 (at least).
 const LEAD_IN: f64 = 2.0;
@@ -279,7 +279,7 @@ impl GameplayScreen {
                     if ok {
                         if let Some(l) = pl.lanes.get_mut(usize::from(column)) {
                             l.flash = 1.0;
-                            l.flash_color = Color::hex(0x8CFF8C);
+                            l.flash_color = pal().hold_ok;
                         }
                     }
                 }
@@ -515,6 +515,10 @@ impl GameplayScreen {
         let field_w = self.layout.spacing * f32::from(self.columns) + 40.0;
         let draw_time = self.song_time - self.visual_offset;
         let mut views = self.views.borrow_mut();
+        let skin = match ctx.store.settings().gameplay.noteskin {
+            stepcraft_config::NoteSkin::Cel => NoteSkin::Cel,
+            stepcraft_config::NoteSkin::Classic => NoteSkin::Classic,
+        };
         for (fi, pl) in self.players.iter().enumerate() {
             let scroll = Scroll {
                 speed: pl.speed,
@@ -535,6 +539,13 @@ impl GameplayScreen {
                 Rect::new(cx - field_w * 0.5, 0.0, field_w, H),
                 Color::rgba(0.0, 0.0, 0.0, 0.45),
             );
+            // Each player's field carries their colour along the top.
+            if self.players.len() > 1 {
+                frame.rect(
+                    Rect::new(cx - field_w * 0.5, 0.0, field_w, 6.0),
+                    theme::player_color(fi + 1),
+                );
+            }
             notes::visible_notes(
                 &pl.notes,
                 &pl.session.judge,
@@ -550,8 +561,8 @@ impl GameplayScreen {
                 notes: &views,
                 beat_pulse: pulse,
                 alpha: 1.0,
-                skin: stepcraft_render::NoteSkin::Classic,
-                accent: Color::WHITE,
+                skin,
+                accent: theme::player_color(fi + 1),
             });
             self.draw_hud(ctx, frame, fi, pl, cx, field_w);
         }
@@ -584,12 +595,15 @@ impl GameplayScreen {
             f.body,
             &info,
             [W * 0.5, H - 46.0],
-            &plain(30.0, DIM, Align::Center),
+            &plain(30.0, pal().text_dim, Align::Center),
         );
         // Progress bar.
         if self.last_time > 0.0 {
             let p = (self.song_time / self.last_time).clamp(0.0, 1.0) as f32;
-            frame.rect(Rect::new(0.0, H - 6.0, W * p, 6.0), ACCENT.with_alpha(0.8));
+            frame.rect(
+                Rect::new(0.0, H - 6.0, W * p, 6.0),
+                pal().accent.with_alpha(0.8),
+            );
         }
 
         match self.state {
@@ -599,13 +613,13 @@ impl GameplayScreen {
                     f.heading,
                     &self.meta.summary.title,
                     [W * 0.5, 420.0],
-                    &style(80.0, TEXT, Align::Center),
+                    &style(80.0, pal().text, Align::Center),
                 );
                 frame.text(
                     f.body,
                     "Loading...",
                     [W * 0.5, 540.0],
-                    &plain(40.0, DIM, Align::Center),
+                    &plain(40.0, pal().text_dim, Align::Center),
                 );
             }
             State::Paused => {
@@ -617,7 +631,7 @@ impl GameplayScreen {
                     f.heading,
                     "FAILED",
                     [W * 0.5, 440.0],
-                    &style(160.0, Color::hex(0xFF4A4A), Align::Center),
+                    &style(160.0, pal().judgment_miss, Align::Center),
                 );
             }
             _ => {
@@ -635,7 +649,7 @@ impl GameplayScreen {
             f.heading,
             "Hold Start to exit song",
             [W * 0.5, y],
-            &style(64.0, TEXT, Align::Center),
+            &style(64.0, pal().text, Align::Center),
         );
         let (bw, bh) = (720.0, 28.0);
         let bx = (W - bw) * 0.5;
@@ -645,7 +659,7 @@ impl GameplayScreen {
             Color::rgba(1.0, 1.0, 1.0, 0.6),
         );
         frame.rect(Rect::new(bx, by, bw, bh), Color::rgba(0.05, 0.05, 0.1, 1.0));
-        frame.rect(Rect::new(bx, by, bw * p, bh), ACCENT);
+        frame.rect(Rect::new(bx, by, bw * p, bh), pal().accent);
     }
 
     fn draw_hud(
@@ -664,14 +678,15 @@ impl GameplayScreen {
         let bx = cx - bw * 0.5;
         let by = 40.0;
         let life = s.life.life() as f32;
+        let p = pal();
         let col = if s.life.is_failed() {
-            Color::hex(0x555555)
+            p.life_failed
         } else if s.life.is_hot() {
-            Color::hex(0xFFF27A)
+            p.life_hot
         } else if s.life.is_danger() {
-            Color::hex(0xFF4A4A)
+            p.life_danger
         } else {
-            Color::hex(0x4AD8FF)
+            p.life_normal
         };
         frame.rect(
             Rect::new(bx - 3.0, by - 3.0, bw + 6.0, bh + 6.0),
@@ -692,14 +707,14 @@ impl GameplayScreen {
             f.heading,
             &format!("{:.2}%", s.score.percent() * 100.0),
             [cx, H - 140.0],
-            &style(56.0, TEXT, Align::Center),
+            &style(56.0, pal().text, Align::Center),
         );
         if s.life.is_failed() {
             frame.text(
                 f.heading,
                 "FAILED",
                 [cx, by + 36.0],
-                &style(36.0, Color::hex(0xFF4A4A), Align::Center),
+                &style(36.0, pal().judgment_miss, Align::Center),
             );
         }
         // Judgment and combo.
@@ -724,13 +739,13 @@ impl GameplayScreen {
                 f.heading,
                 &combo.to_string(),
                 [cx, 570.0],
-                &style(64.0, TEXT.with_alpha(0.9), Align::Center),
+                &style(64.0, pal().text.with_alpha(0.9), Align::Center),
             );
             frame.text(
                 f.body,
                 "COMBO",
                 [cx, 646.0],
-                &plain(26.0, DIM, Align::Center),
+                &plain(26.0, pal().text_dim, Align::Center),
             );
         }
         if let Some((ok, at)) = pl.hold {
@@ -741,11 +756,7 @@ impl GameplayScreen {
                     [cx, 400.0],
                     &style(
                         44.0,
-                        if ok {
-                            Color::hex(0x8CFF8C)
-                        } else {
-                            Color::hex(0xFF6A6A)
-                        },
+                        if ok { pal().hold_ok } else { pal().hold_ng },
                         Align::Center,
                     ),
                 );

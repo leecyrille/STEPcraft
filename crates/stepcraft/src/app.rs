@@ -594,6 +594,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     )));
     let footer = footer_hint(store.bindings(), mode, input.devices());
 
+    crate::theme::apply(&store.settings().theme);
     let show_all = args.show_all;
     let mut ctx = Ctx {
         store,
@@ -1004,6 +1005,11 @@ pub fn run(args: PlayArgs) -> Result<()> {
         if mode != pipeline.resolver.mode() {
             pipeline.resolver.set_mode(mode);
             ctx.footer = footer_hint(ctx.store.bindings(), mode, input.devices());
+        }
+
+        // Theme colours follow the config (Settings screen, MCP, hand edits).
+        if crate::theme::apply(&ctx.store.settings().theme) {
+            log::info!("theme colours updated");
         }
 
         // ---- draw -----------------------------------------------------------------

@@ -9,10 +9,7 @@ use super::gameplay::PlayRequest;
 use super::Next;
 use crate::app::{Ctx, Input};
 use crate::library::SongMeta;
-use crate::theme::{
-    self, difficulty_color, grade_color, judgment_color, plain, style, ACCENT, DIM, H, PANEL, TEXT,
-    W,
-};
+use crate::theme::{self, difficulty_color, grade_color, judgment_color, pal, plain, style, H, W};
 
 /// Autoplay returns to the wheel after this long.
 const AUTOPLAY_RETURN: f64 = 6.0;
@@ -80,13 +77,13 @@ impl ResultsScreen {
             f.heading,
             "RESULTS",
             [W * 0.5, 24.0],
-            &style(84.0, ACCENT, Align::Center),
+            &style(84.0, pal().accent, Align::Center),
         );
         frame.text(
             f.heading,
             &theme::ellipsize(&d.meta.summary.title, 40),
             [W * 0.5, 130.0],
-            &style(52.0, TEXT, Align::Center),
+            &style(52.0, pal().text, Align::Center),
         );
         let sub = match d.players.as_slice() {
             [p] => format!(
@@ -102,7 +99,7 @@ impl ResultsScreen {
         let dc = d
             .players
             .first()
-            .map_or(TEXT, |p| difficulty_color(p.difficulty));
+            .map_or(pal().text, |p| difficulty_color(p.difficulty));
         frame.text(
             f.body,
             &sub,
@@ -110,9 +107,9 @@ impl ResultsScreen {
             &plain(
                 32.0,
                 if d.players.len() == 1 {
-                    dc.lerp(TEXT, 0.4)
+                    dc.lerp(pal().text, 0.4)
                 } else {
-                    DIM
+                    pal().text_dim
                 },
                 Align::Center,
             ),
@@ -125,7 +122,7 @@ impl ResultsScreen {
             let cx = (i as f32 + 0.5) * slot;
             let x = cx - pw * 0.5;
             let y = 270.0;
-            frame.rect(Rect::new(x, y, pw, 690.0), PANEL);
+            frame.rect(Rect::new(x, y, pw, 690.0), pal().panel);
             if n > 1 {
                 frame.text(
                     f.heading,
@@ -156,14 +153,14 @@ impl ResultsScreen {
                 f.heading,
                 &format!("{:.2}%", p.percent * 100.0),
                 [cx, gy + big + 10.0],
-                &style(72.0, TEXT, Align::Center),
+                &style(72.0, pal().text, Align::Center),
             );
             if p.failed {
                 frame.text(
                     f.heading,
                     "FAILED",
                     [x + pw - 24.0, y + 20.0],
-                    &style(44.0, Color::hex(0xFF4A4A), Align::Right),
+                    &style(44.0, pal().judgment_miss, Align::Right),
                 );
             }
             let c = &p.counts;
@@ -182,9 +179,9 @@ impl ResultsScreen {
                 ("Good".into(), c.good, judgment_color(TapJudgment::Good)),
                 ("Boo".into(), c.boo, judgment_color(TapJudgment::Boo)),
                 ("Miss".into(), c.miss, judgment_color(TapJudgment::Miss)),
-                ("OK".into(), c.held, Color::hex(0x8CFF8C)),
-                ("NG".into(), c.let_go + c.missed_hold, Color::hex(0xFF6A6A)),
-                ("Max Combo".into(), p.max_combo, TEXT),
+                ("OK".into(), c.held, pal().hold_ok),
+                ("NG".into(), c.let_go + c.missed_hold, pal().hold_ng),
+                ("Max Combo".into(), p.max_combo, pal().text),
             ];
             let small = n > 2;
             let row_h = if small { 34.0 } else { 38.0 };
@@ -197,7 +194,7 @@ impl ResultsScreen {
                     f.body,
                     &v.to_string(),
                     [x + pw - 40.0, ry],
-                    &plain(px, TEXT, Align::Right),
+                    &plain(px, pal().text, Align::Right),
                 );
             }
         }
@@ -210,7 +207,7 @@ impl ResultsScreen {
             f.body,
             &hint,
             [W * 0.5, H - 70.0],
-            &plain(32.0, DIM, Align::Center),
+            &plain(32.0, pal().text_dim, Align::Center),
         );
     }
 }

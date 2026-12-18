@@ -7,7 +7,7 @@
 use stepcraft_config::PlayMode;
 use stepcraft_render::{Align, Blend, Color, FontId, Frame, Rect, Shape, TextStyle};
 
-use crate::theme::{self, Fonts, BORDER, CHIP, FIELD_BTN, KEYCAP, PINK, TEXT};
+use crate::theme::{self, pal, Fonts};
 
 /// True if `p` (the pointer, canvas pixels) is inside `r`.
 pub fn hit(p: Option<[f32; 2]>, r: Rect) -> bool {
@@ -261,19 +261,34 @@ pub fn keycap(
     };
     let r = Rect::new(x, cy - h * 0.5, w, h);
     if filled {
-        frame.round_rect(r, 10.0, PINK);
+        frame.round_rect(r, 10.0, pal().accent);
     } else {
-        frame.round_border(r, 10.0, 2.0, KEYCAP);
+        frame.round_border(r, 10.0, 2.0, pal().keycap);
     }
     match (cap, text) {
-        (_, Some((t, px))) => label(frame, f.bold, t, x + w * 0.5, cy, px, TEXT, Align::Center),
+        (_, Some((t, px))) => label(
+            frame,
+            f.bold,
+            t,
+            x + w * 0.5,
+            cy,
+            px,
+            pal().text,
+            Align::Center,
+        ),
         (Cap::UpDown, _) => {
-            tri(frame, [x + w * 0.5 - 13.0, cy], 14.0, Dir::Up, TEXT);
-            tri(frame, [x + w * 0.5 + 13.0, cy], 14.0, Dir::Down, TEXT);
+            tri(frame, [x + w * 0.5 - 13.0, cy], 14.0, Dir::Up, pal().text);
+            tri(frame, [x + w * 0.5 + 13.0, cy], 14.0, Dir::Down, pal().text);
         }
         (Cap::LeftRight, _) => {
-            tri(frame, [x + w * 0.5 - 13.0, cy], 14.0, Dir::Left, TEXT);
-            tri(frame, [x + w * 0.5 + 13.0, cy], 14.0, Dir::Right, TEXT);
+            tri(frame, [x + w * 0.5 - 13.0, cy], 14.0, Dir::Left, pal().text);
+            tri(
+                frame,
+                [x + w * 0.5 + 13.0, cy],
+                14.0,
+                Dir::Right,
+                pal().text,
+            );
         }
         _ => {}
     }
@@ -368,13 +383,13 @@ pub fn difficulty_strip(
         let in_r = (lo..=hi).contains(&m);
         if !in_r {
             let h = 4.0 * k;
-            frame.round_rect(Rect::new(x, cy - h * 0.5, cw, h), 2.0, BORDER);
+            frame.round_rect(Rect::new(x, cy - h * 0.5, cw, h), 2.0, pal().border);
             continue;
         }
         let is_n = m == nom;
         let h = if is_n { 64.0 } else { 46.0 } * k;
         let r = Rect::new(x, cy - h * 0.5, cw, h);
-        let color = if is_n { PINK } else { CHIP };
+        let color = if is_n { pal().accent } else { pal().chip };
         if is_n {
             frame.round_rect(r, 12.0 * k, color);
         } else {
@@ -402,7 +417,7 @@ pub fn difficulty_strip(
             x + cw * 0.5,
             cy,
             px,
-            TEXT,
+            pal().text,
             Align::Center,
         );
     }
@@ -434,7 +449,7 @@ pub fn pad_diagram(frame: &mut Frame<'_>, x: f32, y: f32, s: f32, mode: PlayMode
         let c = theme::player_color(p + 1);
         let r = Rect::new(x + px * s, y + py * s, 38.0 * s, 38.0 * s);
         frame.round_rect(r, 5.0 * s, c);
-        frame.round_rect(inset(r, 2.5 * s), 3.0 * s, theme::BG);
+        frame.round_rect(inset(r, 2.5 * s), 3.0 * s, pal().menu_background);
         for (dx, dy) in [(14.0, 3.0), (14.0, 25.0), (3.0, 14.0), (25.0, 14.0)] {
             frame.round_rect(
                 Rect::new(r.x + dx * s, r.y + dy * s, 10.0 * s, 10.0 * s),
@@ -471,12 +486,12 @@ pub fn wrap(frame: &Frame<'_>, font: FontId, text: &str, px: f32, max_w: f32) ->
 /// A square icon button (◀ / ▶ in form rows), `hot` when hovered/focused.
 pub fn arrow_button(frame: &mut Frame<'_>, r: Rect, dir: Dir, enabled: bool, hot: bool) {
     let bg = if hot && enabled {
-        theme::KEYCAP
+        pal().keycap
     } else {
-        FIELD_BTN
+        pal().field_button
     };
     frame.round_rect(r, 14.0, bg);
-    let c = if enabled { TEXT } else { theme::FAINT };
+    let c = if enabled { pal().text } else { pal().faint };
     tri(
         frame,
         [r.x + r.w * 0.5, r.y + r.h * 0.5],
@@ -501,13 +516,13 @@ pub fn text_button(
     let radius = (r.h * 0.24).min(20.0);
     if primary {
         let c = if hovered {
-            PINK.lerp(Color::WHITE, 0.12)
+            pal().accent.lerp(Color::WHITE, 0.12)
         } else {
-            PINK
+            pal().accent
         };
         frame.round_rect(r, radius, c);
         if focused {
-            frame.round_border(inset(r, -6.0), radius + 6.0, 4.0, TEXT);
+            frame.round_border(inset(r, -6.0), radius + 6.0, 4.0, pal().text);
         }
         label(
             frame,
@@ -516,19 +531,19 @@ pub fn text_button(
             r.x + r.w * 0.5,
             r.y + r.h * 0.5,
             px,
-            TEXT,
+            pal().text,
             Align::Center,
         );
     } else {
         let border = if focused {
-            PINK
+            pal().accent
         } else if hovered {
-            TEXT
+            pal().text
         } else {
             Color::hex(0x4A4A56)
         };
         if hovered {
-            frame.round_rect(r, radius, theme::CARD);
+            frame.round_rect(r, radius, pal().card);
         }
         frame.round_border(r, radius, if focused { 4.0 } else { 3.0 }, border);
         label(
@@ -538,7 +553,9 @@ pub fn text_button(
             r.x + r.w * 0.5,
             r.y + r.h * 0.5,
             px,
-            theme::MUTED2.lerp(TEXT, if focused || hovered { 1.0 } else { 0.0 }),
+            pal()
+                .label
+                .lerp(pal().text, if focused || hovered { 1.0 } else { 0.0 }),
             Align::Center,
         );
     }

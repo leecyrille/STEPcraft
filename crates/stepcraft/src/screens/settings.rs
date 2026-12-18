@@ -1,5 +1,6 @@
 //! Settings (Unlocked launcher only): audio, video, song folders, controls,
-//! mice / spinner, and the offset tester. Every change goes through the
+//! mice / spinner, theme (note skin, player and theme colours as hex) and
+//! the offset tester. Every change goes through the
 //! config store (the same get/set-by-path API the MCP server uses) and is
 //! applied at once.
 //!
@@ -13,16 +14,13 @@ use serde_json::json;
 use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
-use stepcraft_config::{Quality, Resolution, SpinAxis, SpinDevice};
+use stepcraft_config::{NoteSkin, Quality, Resolution, SpinAxis, SpinDevice, ThemeColors};
 use stepcraft_input::{control_name, known_device};
 use stepcraft_render::{Align, Color, Frame, Rect};
 
 use super::Next;
 use crate::app::{Ctx, Input, Request, TextKey};
-use crate::theme::{
-    self, BG, BORDER, BORDER2, CARD, CARD_SEL, FAINT, FIELD, H, KEYCAP, MUTED, MUTED2, PINK, TEXT,
-    W,
-};
+use crate::theme::{self, pal, H, W};
 use crate::ui::{self, hit, Dir};
 
 const TABS_X: f32 = 80.0;
@@ -46,15 +44,17 @@ pub enum Tab {
     Library,
     Controls,
     Mice,
+    Theme,
     Offset,
 }
 
-const TABS: [Tab; 6] = [
+const TABS: [Tab; 7] = [
     Tab::Audio,
     Tab::Video,
     Tab::Library,
     Tab::Controls,
     Tab::Mice,
+    Tab::Theme,
     Tab::Offset,
 ];
 
@@ -66,6 +66,7 @@ impl Tab {
             Tab::Library => "Song folders",
             Tab::Controls => "Controls",
             Tab::Mice => "Mice & spinner",
+            Tab::Theme => "Theme & colours",
             Tab::Offset => "Offset tester",
         }
     }
@@ -94,7 +95,26 @@ enum RowId {
     MouseAxis(usize),
     MouseInvert(usize),
     Stale(usize),
+    NoteSkin,
+    /// Player colour, 1-4.
+    PlayerColor(u8),
+    /// Theme colour: index into [`ThemeColors::KEYS`].
+    ThemeColor(usize),
+    ResetColors,
     Info,
+}
+
+impl RowId {
+    /// Config path of a colour row.
+    fn color_path(self) -> Option<String> {
+        match self {
+            RowId::PlayerColor(p) => Some(format!("settings.theme.players.p{p}")),
+            RowId::ThemeColor(i) => ThemeColors::KEYS
+                .get(i)
+                .map(|(k, _, _)| format!("settings.theme.colors.{k}")),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -111,6 +131,8 @@ enum Kind {
     Entry { value: String },
     /// Plain information.
     Info { value: String },
+    /// A colour swatch with its hex value and an Edit button.
+    Swatch { hex: String, color: Color },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -141,8 +163,10 @@ pub struct SettingsScreen {
     slot: u8,
     layer: BindingLayer,
     listen: Option<Listen>,
-    /// Folder being typed (Library "+ Add folder").
+    /// Text being typed: a folder (Library "+ Add folder") or a colour.
     entry: Option<String>,
+    /// The row the text goes to (`AddRoot` or a colour row).
+    entry_row: RowId,
     devices: Vec<(Option<String>, String)>,
     message: Option<(String, f64, bool)>,
     confirm_reset: bool,
@@ -179,6 +203,7 @@ impl SettingsScreen {
             layer: BindingLayer::Game,
             listen: None,
             entry: None,
+            entry_row: RowId::AddRoot,
             devices,
             message: None,
             confirm_reset: false,
@@ -295,20 +320,26 @@ impl SettingsScreen {
                         )
                     })
                     .collect();
-                rows.push(match &self.entry {
-                    Some(t) => row(
-                        RowId::AddRoot,
-                        "New folder",
-                        Kind::Entry { value: t.clone() },
-                    ),
-                    None => row(
-                        RowId::AddRoot,
-                        "",
-                        Kind::Button {
-                            label: "+ Add folder".into(),
-                        },
-                    ),
-                });
+                rows.push(
+                    match self
+                        .entry
+                        .as_ref()
+                        .filter(|_| self.entry_row == RowId::AddRoot)
+                    {
+                        Some(t) => row(
+                            RowId::AddRoot,
+                            "New folder",
+                            Kind::Entry { value: t.clone() },
+                        ),
+                        None => row(
+                            RowId::AddRoot,
+                            "",
+                            Kind::Button {
+                                label: "+ Add folder".into(),
+                            },
+                        ),
+                    },
+                );
                 rows.push(row(
                     RowId::Rescan,
                     &format!("{} songs", ctx.library.songs.len()),
@@ -430,6 +461,54 @@ impl SettingsScreen {
                 }
                 rows
             }
+            Tab::Theme => {
+                let swatch = |id: RowId, label: &str, c: stepcraft_config::Rgb| -> Row {
+                    match &self.entry {
+                        Some(t) if self.entry_row == id => {
+                            row(id, label, Kind::Entry { value: t.clone() })
+                        }
+                        _ => row(
+                            id,
+                            label,
+                            Kind::Swatch {
+                                hex: c.to_string(),
+                                color: theme::rgb8(c.bytes()),
+                            },
+                        ),
+                    }
+                };
+                let mut rows = vec![row(
+                    RowId::NoteSkin,
+                    "Note skin",
+                    v(match s.gameplay.noteskin {
+                        NoteSkin::Cel => "Cel (flat, outlined)".into(),
+                        NoteSkin::Classic => "Classic (gradient)".into(),
+                    }),
+                )];
+                for (k, c) in s.theme.players.all().into_iter().enumerate() {
+                    rows.push(swatch(
+                        RowId::PlayerColor(k as u8 + 1),
+                        &format!("Player {}", k + 1),
+                        c,
+                    ));
+                }
+                for (i, (key, _, _)) in ThemeColors::KEYS.iter().enumerate() {
+                    let c = s.theme.colors.get(key).unwrap_or(stepcraft_config::Rgb(0));
+                    rows.push(swatch(RowId::ThemeColor(i), &color_label(key), c));
+                }
+                rows.push(row(
+                    RowId::ResetColors,
+                    if self.confirm_reset {
+                        "Press again to reset every colour"
+                    } else {
+                        "All colours"
+                    },
+                    Kind::Button {
+                        label: "Reset to defaults".into(),
+                    },
+                ));
+                rows
+            }
             Tab::Offset => vec![row(
                 RowId::OffsetTester,
                 "Tap along to a metronome",
@@ -473,6 +552,12 @@ impl SettingsScreen {
     // ---- actions ----------------------------------------------------------------------
 
     fn change(&mut self, ctx: &mut Ctx, id: RowId, dir: i32, step: u32) {
+        if id == RowId::NoteSkin {
+            if step == 0 {
+                self.toggle_noteskin(ctx);
+            }
+            return;
+        }
         let m = ctx.store.machine();
         let s = ctx.store.settings().clone();
         match id {
@@ -609,6 +694,36 @@ impl SettingsScreen {
         }
     }
 
+    fn toggle_noteskin(&mut self, ctx: &mut Ctx) {
+        let next = match ctx.store.settings().gameplay.noteskin {
+            NoteSkin::Cel => "classic",
+            NoteSkin::Classic => "cel",
+        };
+        self.set(ctx, "settings.gameplay.noteskin", json!(next));
+    }
+
+    fn reset_colors(&mut self, ctx: &mut Ctx) {
+        let d = stepcraft_config::ThemeSettings::default();
+        let mut ok = true;
+        for (p, c) in d.players.all().into_iter().enumerate() {
+            ok &= self.set(
+                ctx,
+                &format!("settings.theme.players.p{}", p + 1),
+                json!(c.to_string()),
+            );
+        }
+        for (k, v, _) in ThemeColors::KEYS {
+            ok &= self.set(
+                ctx,
+                &format!("settings.theme.colors.{k}"),
+                json!(stepcraft_config::Rgb(*v).to_string()),
+            );
+        }
+        if ok {
+            self.say("Colours reset to the defaults", false);
+        }
+    }
+
     fn store_spinners(&mut self, ctx: &mut Ctx, list: &[SpinDevice]) {
         let v = serde_json::to_value(list).unwrap_or_else(|_| json!([]));
         self.set(ctx, "settings.input.spin_devices", v);
@@ -633,7 +748,25 @@ impl SettingsScreen {
             }
             (RowId::AddRoot, Kind::Button { .. }) => {
                 self.entry = Some(String::new());
+                self.entry_row = RowId::AddRoot;
                 ctx.set_text_input(true);
+            }
+            (RowId::PlayerColor(_) | RowId::ThemeColor(_), Kind::Swatch { hex, .. }) => {
+                self.entry = Some(hex.clone());
+                self.entry_row = row.id;
+                ctx.set_text_input(true);
+            }
+            (RowId::PlayerColor(_) | RowId::ThemeColor(_), Kind::Entry { .. }) => {
+                self.finish_entry(ctx, true)
+            }
+            (RowId::NoteSkin, _) => self.toggle_noteskin(ctx),
+            (RowId::ResetColors, _) => {
+                if self.confirm_reset {
+                    self.confirm_reset = false;
+                    self.reset_colors(ctx);
+                } else {
+                    self.confirm_reset = true;
+                }
             }
             (RowId::AddRoot, Kind::Entry { .. }) => self.finish_entry(ctx, true),
             (RowId::Rescan, _) => {
@@ -692,6 +825,22 @@ impl SettingsScreen {
         ctx.set_text_input(false);
         let t = text.trim();
         if !keep || t.is_empty() {
+            return;
+        }
+        if let Some(path) = self.entry_row.color_path() {
+            if self.set(ctx, &path, json!(t)) {
+                self.say(
+                    format!(
+                        "{} is now {}",
+                        path.trim_start_matches("settings."),
+                        ctx.store
+                            .get(&path)
+                            .map(|v| v.as_str().unwrap_or_default().to_string())
+                            .unwrap_or_default()
+                    ),
+                    false,
+                );
+            }
             return;
         }
         let path = std::path::Path::new(t);
@@ -1012,7 +1161,7 @@ impl SettingsScreen {
             let on_entry = self
                 .rows(ctx)
                 .iter()
-                .position(|r| r.id == RowId::AddRoot)
+                .position(|r| r.id == self.entry_row)
                 .and_then(|i| self.row_rect(i))
                 .is_some_and(|r| r.contains(c));
             if !on_entry {
@@ -1022,7 +1171,7 @@ impl SettingsScreen {
                 if let Some(r) = self
                     .rows(ctx)
                     .iter()
-                    .position(|r| r.id == RowId::AddRoot)
+                    .position(|r| r.id == self.entry_row)
                     .and_then(|i| self.row_rect(i))
                 {
                     if Self::right_button(r, 160.0).contains(c) {
@@ -1076,6 +1225,11 @@ impl SettingsScreen {
                         return self.activate(ctx, row);
                     }
                 }
+                Kind::Swatch { .. } => {
+                    if c[0] > r.x + 240.0 {
+                        return self.activate(ctx, row);
+                    }
+                }
                 Kind::Bindings { .. } => {
                     // Chip widths depend on measured text: use the last draw's.
                     let rects = self
@@ -1103,7 +1257,7 @@ impl SettingsScreen {
 
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         let f = &ctx.fonts;
-        frame.rect(Rect::new(0.0, 0.0, W, H), BG);
+        frame.rect(Rect::new(0.0, 0.0, W, H), pal().menu_background);
         // Back button and title.
         let bb = Self::back_button();
         let hot = hit(ctx.pointer.pos, bb);
@@ -1111,8 +1265,8 @@ impl SettingsScreen {
             frame,
             bb,
             12.0,
-            if hot { CARD_SEL } else { CARD },
-            if hot { TEXT } else { KEYCAP },
+            if hot { pal().card_selected } else { pal().card },
+            if hot { pal().text } else { pal().keycap },
             2.0,
         );
         ui::chevron(
@@ -1120,7 +1274,7 @@ impl SettingsScreen {
             [bb.x + 26.0, bb.y + 25.0],
             16.0,
             Dir::Left,
-            TEXT,
+            pal().text,
             3.0,
         );
         ui::label(
@@ -1130,7 +1284,7 @@ impl SettingsScreen {
             bb.x + 44.0,
             bb.y + 25.0,
             20.0,
-            TEXT,
+            pal().text,
             Align::Left,
         );
         let tx = TABS_X + 164.0;
@@ -1141,12 +1295,12 @@ impl SettingsScreen {
             tx,
             bb.y + 25.0,
             52.0,
-            TEXT,
+            pal().text,
             Align::Left,
         );
         let bx = tx + frame.measure_text(f.bold, "Settings", 52.0)[0] + 24.0;
         let bw = ui::spaced_width(frame, f.bold, "UNLOCKED", 15.0, 3.0) + 20.0;
-        frame.round_rect(Rect::new(bx, bb.y + 9.0, bw, 32.0), 8.0, TEXT);
+        frame.round_rect(Rect::new(bx, bb.y + 9.0, bw, 32.0), 8.0, pal().text);
         ui::spaced(
             frame,
             f.bold,
@@ -1155,7 +1309,7 @@ impl SettingsScreen {
             bb.y + 25.0,
             15.0,
             3.0,
-            BG,
+            pal().menu_background,
             Align::Left,
         );
 
@@ -1165,18 +1319,18 @@ impl SettingsScreen {
             let focused = sel && self.column == Column::Tabs;
             let hot = hit(ctx.pointer.pos, r);
             let fill = if sel {
-                CARD_SEL
+                pal().card_selected
             } else if hot {
-                CARD
+                pal().card
             } else {
-                BG
+                pal().menu_background
             };
             let (bc, bw) = if focused {
-                (PINK, 4.0)
+                (pal().accent, 4.0)
             } else if sel {
-                (TEXT, 2.0)
+                (pal().text, 2.0)
             } else {
-                (BORDER, 2.0)
+                (pal().border, 2.0)
             };
             ui::card(frame, r, 16.0, fill, bc, bw);
             ui::label(
@@ -1186,7 +1340,7 @@ impl SettingsScreen {
                 r.x + 28.0,
                 r.y + r.h * 0.5,
                 24.0,
-                if sel { TEXT } else { MUTED2 },
+                if sel { pal().text } else { pal().label },
                 Align::Left,
             );
             if sel {
@@ -1195,7 +1349,7 @@ impl SettingsScreen {
                     [r.x + r.w - 30.0, r.y + r.h * 0.5],
                     14.0,
                     Dir::Right,
-                    if focused { PINK } else { MUTED },
+                    if focused { pal().accent } else { pal().muted },
                     3.0,
                 );
             }
@@ -1209,7 +1363,7 @@ impl SettingsScreen {
             TOP - 30.0,
             16.0,
             4.0,
-            MUTED,
+            pal().muted,
             Align::Left,
         );
 
@@ -1227,14 +1381,14 @@ impl SettingsScreen {
                 6.0,
                 per as f32 * (ROW_H + ROW_GAP) - ROW_GAP,
             );
-            frame.round_rect(track, 3.0, BORDER);
+            frame.round_rect(track, 3.0, pal().border);
             let h = track.h * per as f32 / rows.len() as f32;
             let y = track.y + (track.h - h) * self.scroll as f32 / (rows.len() - per) as f32;
-            frame.round_rect(Rect::new(track.x, y, 6.0, h), 3.0, MUTED);
+            frame.round_rect(Rect::new(track.x, y, 6.0, h), 3.0, pal().muted);
         }
 
         // Footer: hints or a message.
-        frame.rect(Rect::new(0.0, H - 72.0, W, 72.0), Color::hex(0x0A0A0E));
+        frame.rect(Rect::new(0.0, H - 72.0, W, 72.0), pal().background);
         let (text, color) = match (&self.listen, &self.message) {
             (Some(l), _) => (
                 format!(
@@ -1243,15 +1397,15 @@ impl SettingsScreen {
                     action_label(l.action),
                     (LISTEN_SECS - (self.now - l.since)).max(0.0).ceil()
                 ),
-                PINK,
+                pal().accent,
             ),
-            (None, Some((m, _, err))) => (m.clone(), if *err { PINK } else { TEXT }),
+            (None, Some((m, _, err))) => (m.clone(), if *err { pal().accent } else { pal().text }),
             (None, None) => (
                 match self.column {
                     Column::Tabs => "Up/Down: section   Right / Start: open   Back: launcher".to_string(),
                     Column::Rows => "Up/Down: choose   Left/Right: change   Start: select / remove / add   Back: sections".to_string(),
                 },
-                MUTED,
+                pal().muted,
             ),
         };
         ui::label(
@@ -1271,14 +1425,14 @@ impl SettingsScreen {
         let focused = self.column == Column::Rows && i == self.row;
         let hot = hit(ctx.pointer.pos, r);
         let (bc, bw) = if focused {
-            (PINK, 4.0)
+            (pal().accent, 4.0)
         } else if hot {
-            (KEYCAP, 2.0)
+            (pal().keycap, 2.0)
         } else {
-            (BORDER2, 2.0)
+            (pal().border_strong, 2.0)
         };
         if !matches!(row.kind, Kind::Info { .. }) {
-            ui::card(frame, r, 18.0, FIELD, bc, bw);
+            ui::card(frame, r, 18.0, pal().field, bc, bw);
         }
         let cy = r.y + r.h * 0.5;
         let label = theme::fit_text(frame, f.body, &row.label, 22.0, 420.0);
@@ -1289,7 +1443,7 @@ impl SettingsScreen {
             r.x + 28.0,
             cy,
             22.0,
-            MUTED2,
+            pal().label,
             Align::Left,
         );
         match &row.kind {
@@ -1299,7 +1453,7 @@ impl SettingsScreen {
                 ui::arrow_button(frame, rr, Dir::Right, *inc, hit(ctx.pointer.pos, rr));
                 let cx = (l.x + l.w + rr.x) * 0.5;
                 let v = theme::fit_text(frame, f.bold, value, 24.0, rr.x - l.x - l.w - 30.0);
-                ui::label(frame, f.bold, &v, cx, cy, 24.0, TEXT, Align::Center);
+                ui::label(frame, f.bold, &v, cx, cy, 24.0, pal().text, Align::Center);
                 // Live motion meter for mice.
                 if let RowId::Mouse(m) = row.id {
                     if let Some(mouse) = ctx.mice.get(m) {
@@ -1312,9 +1466,13 @@ impl SettingsScreen {
                                 (a.amount / 20.0).min(1.0) * fade
                             });
                         let mx = r.x + 440.0 - 70.0;
-                        frame.round_rect(Rect::new(mx, cy - 5.0, 60.0, 10.0), 5.0, BORDER);
+                        frame.round_rect(Rect::new(mx, cy - 5.0, 60.0, 10.0), 5.0, pal().border);
                         if act > 0.0 {
-                            frame.round_rect(Rect::new(mx, cy - 5.0, 60.0 * act, 10.0), 5.0, PINK);
+                            frame.round_rect(
+                                Rect::new(mx, cy - 5.0, 60.0 * act, 10.0),
+                                5.0,
+                                pal().accent,
+                            );
                         }
                     }
                 }
@@ -1326,33 +1484,54 @@ impl SettingsScreen {
             }
             Kind::Item { value } => {
                 let v = theme::fit_text(frame, f.bold, value, 22.0, r.w - 200.0 - 260.0);
-                ui::label(frame, f.bold, &v, r.x + 260.0, cy, 22.0, TEXT, Align::Left);
+                ui::label(
+                    frame,
+                    f.bold,
+                    &v,
+                    r.x + 260.0,
+                    cy,
+                    22.0,
+                    pal().text,
+                    Align::Left,
+                );
                 let b = Self::right_button(r, 160.0);
                 let bh = hit(ctx.pointer.pos, b);
                 ui::text_button(frame, f, b, "Remove", 19.0, false, focused, bh);
             }
             Kind::Entry { value } => {
                 let tr = Rect::new(r.x + 250.0, r.y + 8.0, r.w - 250.0 - 190.0, r.h - 16.0);
-                frame.round_rect(tr, 10.0, BG);
-                frame.round_border(tr, 10.0, 2.0, PINK);
+                frame.round_rect(tr, 10.0, pal().menu_background);
+                frame.round_border(tr, 10.0, 2.0, pal().accent);
+                let colour = row.id.color_path().is_some();
                 let shown = if value.is_empty() {
-                    "Type a folder path, Enter adds it"
+                    if colour {
+                        "Type a colour like #EC008C, Enter saves it"
+                    } else {
+                        "Type a folder path, Enter adds it"
+                    }
                 } else {
                     value
                 };
-                let col = if value.is_empty() { FAINT } else { TEXT };
+                let col = if value.is_empty() {
+                    pal().faint
+                } else {
+                    pal().text
+                };
                 let v = theme::fit_text(frame, f.body, shown, 22.0, tr.w - 30.0);
                 ui::label(frame, f.body, &v, tr.x + 14.0, cy, 22.0, col, Align::Left);
                 if !value.is_empty() && (self.now * 2.0).fract() < 0.6 {
                     let w = frame.measure_text(f.body, &v, 22.0)[0];
-                    frame.rect(Rect::new(tr.x + 16.0 + w, cy - 14.0, 2.0, 28.0), PINK);
+                    frame.rect(
+                        Rect::new(tr.x + 16.0 + w, cy - 14.0, 2.0, 28.0),
+                        pal().accent,
+                    );
                 }
                 let b = Self::right_button(r, 160.0);
                 ui::text_button(
                     frame,
                     f,
                     b,
-                    "Add",
+                    if colour { "Save" } else { "Add" },
                     19.0,
                     true,
                     false,
@@ -1379,8 +1558,16 @@ impl SettingsScreen {
                             .listen
                             .as_ref()
                             .is_some_and(|l| RowId::CtlAction(l.action) == row.id);
-                    let fill = if sel || chot { CARD_SEL } else { CARD };
-                    let (bcol, bwid) = if sel { (PINK, 3.0) } else { (KEYCAP, 2.0) };
+                    let fill = if sel || chot {
+                        pal().card_selected
+                    } else {
+                        pal().card
+                    };
+                    let (bcol, bwid) = if sel {
+                        (pal().accent, 3.0)
+                    } else {
+                        (pal().keycap, 2.0)
+                    };
                     ui::card(frame, *cr, 12.0, fill, bcol, bwid);
                     let text = if listening {
                         "Press...".to_string()
@@ -1389,7 +1576,7 @@ impl SettingsScreen {
                     } else {
                         chips[k].clone()
                     };
-                    let col = if is_add { PINK } else { TEXT };
+                    let col = if is_add { pal().accent } else { pal().text };
                     ui::label(
                         frame,
                         f.body,
@@ -1401,7 +1588,7 @@ impl SettingsScreen {
                         Align::Left,
                     );
                     if !is_add && (sel || chot) {
-                        ui::cross(frame, [cr.x + cr.w - 20.0, cy], 12.0, 3.0, PINK);
+                        ui::cross(frame, [cr.x + cr.w - 20.0, cy], 12.0, 3.0, pal().accent);
                     }
                 }
                 if *fallback && chips.is_empty() {
@@ -1413,10 +1600,28 @@ impl SettingsScreen {
                         x,
                         cy,
                         18.0,
-                        FAINT,
+                        pal().faint,
                         Align::Left,
                     );
                 }
+            }
+            Kind::Swatch { hex, color } => {
+                let sw = Rect::new(r.x + 260.0, r.y + 12.0, 80.0, r.h - 24.0);
+                frame.round_rect(sw, 8.0, *color);
+                frame.round_border(sw, 8.0, 2.0, pal().keycap);
+                ui::label(
+                    frame,
+                    f.bold,
+                    hex,
+                    sw.x + sw.w + 24.0,
+                    cy,
+                    24.0,
+                    pal().text,
+                    Align::Left,
+                );
+                let b = Self::right_button(r, 160.0);
+                let bh = hit(ctx.pointer.pos, b);
+                ui::text_button(frame, f, b, "Edit", 19.0, focused, false, bh);
             }
             Kind::Info { value } => {
                 for (k, line) in ui::wrap(frame, f.body, value, 22.0, r.w - 40.0)
@@ -1430,12 +1635,22 @@ impl SettingsScreen {
                         r.x + 10.0,
                         r.y + 20.0 + k as f32 * 32.0,
                         22.0,
-                        MUTED,
+                        pal().muted,
                         Align::Left,
                     );
                 }
             }
         }
+    }
+}
+
+/// "judgment_miss" -> "Judgment miss".
+fn color_label(key: &str) -> String {
+    let t = key.replace('_', " ");
+    let mut c = t.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => t,
     }
 }
 

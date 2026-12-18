@@ -1,6 +1,9 @@
 //! Colours, fonts and small drawing helpers shared by the screens.
 
+use std::sync::RwLock;
+
 use stepcraft_chart::Difficulty;
+use stepcraft_config::{Rgb, ThemeSettings};
 use stepcraft_gameplay::{Grade, TapJudgment};
 use stepcraft_render::{Align, Color, FontId, Frame, Rect, TextStyle};
 
@@ -9,63 +12,121 @@ pub const W: f32 = 1920.0;
 pub const H: f32 = 1080.0;
 
 // Flat, hard-edged palette from the logo: ink, white and the STEPcraft pink.
+// Every colour comes from `settings.theme` (hot-reloaded): screens read the
+// live palette through [`pal`].
 
-/// Screen background (the logo's outline ink).
-pub const INK: Color = Color::hex(0x0A0A0E);
-/// Panels and unselected tiles.
-pub const PANEL: Color = Color::hex(0x18181E);
-/// Raised / focused panels.
-pub const PANEL_HI: Color = Color::hex(0x26262F);
-/// Thin rules and empty slots.
-pub const LINE: Color = Color::hex(0x34343E);
-/// The logo's "craft" pink: selection, focus, highlights.
-pub const PINK: Color = Color::hex(0xEC008C);
-pub const ACCENT: Color = PINK;
-pub const ACCENT2: Color = Color::hex(0x3CC8FF);
-/// Warm highlight for numbers that need to pop (nominal difficulty).
-pub const GOLD: Color = Color::hex(0xFFC83C);
-pub const TEXT: Color = Color::hex(0xF4F4F8);
-pub const DIM: Color = Color::hex(0x9A9AAA);
-// Launcher / settings palette (the designer's mockups).
+/// Declares [`Palette`] with one [`Color`] per `settings.theme.colors` key.
+macro_rules! palette {
+    ($( $field:ident ),* $(,)?) => {
+        /// The live theme palette (see `stepcraft_config::ThemeColors` for
+        /// what each colour is for) plus the player colours.
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        pub struct Palette {
+            $( pub $field: Color, )*
+            /// Player marker colours, P1-P4.
+            pub players: [Color; 4],
+        }
 
-/// Launcher background.
-pub const BG: Color = Color::hex(0x0E0E12);
-/// Cards (unselected preset rows, dialogs).
-pub const CARD: Color = Color::hex(0x16161B);
-/// Selected card.
-pub const CARD_SEL: Color = Color::hex(0x1F1E26);
-/// Form field background.
-pub const FIELD: Color = Color::hex(0x1B1A20);
-/// Small buttons inside fields.
-pub const FIELD_BTN: Color = Color::hex(0x26252D);
-/// Card border / empty difficulty track.
-pub const BORDER: Color = Color::hex(0x2A2A32);
-/// Field border.
-pub const BORDER2: Color = Color::hex(0x34343E);
-/// Key-cap outline.
-pub const KEYCAP: Color = Color::hex(0x3A3A44);
-/// In-range difficulty chip.
-pub const CHIP: Color = Color::hex(0x3A3946);
-/// Secondary text.
-pub const MUTED: Color = Color::hex(0xA9A9B6);
-/// Field labels.
-pub const MUTED2: Color = Color::hex(0xC9C9D3);
-/// Faint labels (HARDER / EASIER rail).
-pub const FAINT: Color = Color::hex(0x6E6E7C);
-/// Selected mode tile.
-pub const PINK_DARK: Color = Color::hex(0x2A1023);
+        impl Palette {
+            /// The palette for a `[theme]` config section.
+            pub fn from_config(t: &ThemeSettings) -> Self {
+                Palette {
+                    $( $field: rgb(t.colors.$field), )*
+                    players: t.players.all().map(rgb),
+                }
+            }
+        }
+    };
+}
 
-/// Player marker colours, P1-P4.
-pub const PLAYER_COLORS: [Color; 4] = [
-    Color::hex(0xEC008C),
-    Color::hex(0x3FA9FF),
-    Color::hex(0xFFB21A),
-    Color::hex(0x2ED18A),
-];
+palette!(
+    background,
+    menu_background,
+    panel,
+    panel_raised,
+    card,
+    card_selected,
+    field,
+    field_button,
+    line,
+    border,
+    border_strong,
+    keycap,
+    chip,
+    text,
+    text_dim,
+    muted,
+    label,
+    faint,
+    accent,
+    selection,
+    accent2,
+    highlight,
+    judgment_marvelous,
+    judgment_perfect,
+    judgment_great,
+    judgment_good,
+    judgment_boo,
+    judgment_miss,
+    hold_ok,
+    hold_ng,
+    life_normal,
+    life_hot,
+    life_danger,
+    life_failed,
+    grade_aaaa,
+    grade_aaa,
+    grade_aa,
+    grade_a,
+    grade_b,
+    grade_c,
+    grade_d,
+    grade_f,
+    difficulty_beginner,
+    difficulty_easy,
+    difficulty_medium,
+    difficulty_hard,
+    difficulty_challenge,
+    difficulty_edit,
+);
+
+fn rgb(c: Rgb) -> Color {
+    rgb8(c.bytes())
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Palette::from_config(&ThemeSettings::default())
+    }
+}
+
+static PALETTE: RwLock<Option<Palette>> = RwLock::new(None);
+
+/// The live palette.
+pub fn pal() -> Palette {
+    if let Some(p) = *PALETTE.read().unwrap_or_else(|e| e.into_inner()) {
+        return p;
+    }
+    let p = Palette::default();
+    *PALETTE.write().unwrap_or_else(|e| e.into_inner()) = Some(p);
+    p
+}
+
+/// Switches to the colours in `t` (on start and whenever the config changes).
+/// Returns true if anything changed.
+pub fn apply(t: &ThemeSettings) -> bool {
+    let p = Palette::from_config(t);
+    let mut cur = PALETTE.write().unwrap_or_else(|e| e.into_inner());
+    if *cur == Some(p) {
+        return false;
+    }
+    *cur = Some(p);
+    true
+}
 
 /// Marker colour of player `p` (1-based).
 pub fn player_color(p: usize) -> Color {
-    PLAYER_COLORS[(p.max(1) - 1) % PLAYER_COLORS.len()]
+    pal().players[(p.max(1) - 1) % 4]
 }
 
 /// An sRGB byte triple as a colour.
@@ -93,45 +154,48 @@ pub struct Fonts {
 
 /// Difficulty slot colour (StepMania-style).
 pub fn difficulty_color(d: Difficulty) -> Color {
+    let p = pal();
     match d {
-        Difficulty::Beginner => Color::hex(0x6CE0FF),
-        Difficulty::Easy => Color::hex(0x5BE36A),
-        Difficulty::Medium => Color::hex(0xFFE04A),
-        Difficulty::Hard => Color::hex(0xFF5A5A),
-        Difficulty::Challenge => Color::hex(0xC77DFF),
-        Difficulty::Edit => Color::hex(0xB0B0B0),
+        Difficulty::Beginner => p.difficulty_beginner,
+        Difficulty::Easy => p.difficulty_easy,
+        Difficulty::Medium => p.difficulty_medium,
+        Difficulty::Hard => p.difficulty_hard,
+        Difficulty::Challenge => p.difficulty_challenge,
+        Difficulty::Edit => p.difficulty_edit,
     }
 }
 
 /// Judgment text colour.
 pub fn judgment_color(j: TapJudgment) -> Color {
+    let p = pal();
     match j {
-        TapJudgment::Marvelous => Color::hex(0xA8F0FF),
-        TapJudgment::Perfect => Color::hex(0xFFE45A),
-        TapJudgment::Great => Color::hex(0x6CF078),
-        TapJudgment::Good => Color::hex(0x5AA8FF),
-        TapJudgment::Boo => Color::hex(0xC88CFF),
-        TapJudgment::Miss => Color::hex(0xFF4A4A),
+        TapJudgment::Marvelous => p.judgment_marvelous,
+        TapJudgment::Perfect => p.judgment_perfect,
+        TapJudgment::Great => p.judgment_great,
+        TapJudgment::Good => p.judgment_good,
+        TapJudgment::Boo => p.judgment_boo,
+        TapJudgment::Miss => p.judgment_miss,
     }
 }
 
 /// Grade colour.
 pub fn grade_color(g: Grade) -> Color {
+    let p = pal();
     match g {
-        Grade::AAAA => Color::hex(0xA8F0FF),
-        Grade::AAA => Color::hex(0xFFE45A),
-        Grade::AA => Color::hex(0xFFD070),
-        Grade::A => Color::hex(0x6CF078),
-        Grade::B => Color::hex(0x5AA8FF),
-        Grade::C => Color::hex(0xC88CFF),
-        Grade::D => Color::hex(0xB0B0B0),
-        Grade::F => Color::hex(0xFF4A4A),
+        Grade::AAAA => p.grade_aaaa,
+        Grade::AAA => p.grade_aaa,
+        Grade::AA => p.grade_aa,
+        Grade::A => p.grade_a,
+        Grade::B => p.grade_b,
+        Grade::C => p.grade_c,
+        Grade::D => p.grade_d,
+        Grade::F => p.grade_f,
     }
 }
 
 /// Flat ink backdrop (no gradients: clean, sharp layout like the logo).
 pub fn backdrop(frame: &mut Frame<'_>) {
-    frame.rect(Rect::new(0.0, 0.0, W, H), INK);
+    frame.rect(Rect::new(0.0, 0.0, W, H), pal().background);
 }
 
 /// A rectangle outline `t` pixels thick, drawn inside `r`.
@@ -167,12 +231,12 @@ pub fn foot(frame: &mut Frame<'_>, pos: [f32; 2], h: f32, color: Color) {
 /// "STEPcraft" wordmark: STEP in white, craft in pink, left-aligned at `pos`.
 pub fn wordmark(frame: &mut Frame<'_>, font: FontId, pos: [f32; 2], px: f32) {
     let step_w = frame.measure_text(font, "STEP", px)[0];
-    frame.text(font, "STEP", pos, &style(px, TEXT, Align::Left));
+    frame.text(font, "STEP", pos, &style(px, pal().text, Align::Left));
     frame.text(
         font,
         "craft",
         [pos[0] + step_w + px * 0.08, pos[1]],
-        &style(px, PINK, Align::Left),
+        &style(px, pal().accent, Align::Left),
     );
 }
 
@@ -222,5 +286,25 @@ pub fn ellipsize(s: &str, max: usize) -> String {
         let mut t: String = s.chars().take(max.saturating_sub(3)).collect();
         t.push_str("...");
         t
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_follows_config() {
+        let mut t = ThemeSettings::default();
+        let d = Palette::from_config(&t);
+        assert_eq!(d.accent.to_rgba8(), [0xEC, 0x00, 0x8C, 0xFF]);
+        assert_eq!(d.players[1].to_rgba8(), [0x3F, 0xA9, 0xFF, 0xFF]);
+        assert_eq!(d.players[2].to_rgba8(), [0x2E, 0xD1, 0x8A, 0xFF]);
+        t.colors.accent = Rgb(0x00FF00);
+        t.players.p4 = Rgb(0x112233);
+        let p = Palette::from_config(&t);
+        assert_eq!(p.accent.to_rgba8(), [0, 255, 0, 255]);
+        assert_eq!(p.players[3].to_rgba8(), [0x11, 0x22, 0x33, 0xFF]);
+        assert_ne!(p, d);
     }
 }

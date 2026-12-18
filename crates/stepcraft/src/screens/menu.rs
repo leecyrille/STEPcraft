@@ -8,9 +8,13 @@
 //! mode, Start goes. Every row also shows the preset's difficulty on a
 //! shared 1-11 track: the band as a bar and the nominal as a taller block.
 //!
-//! Multiplayer modes: players pick in turn on the same list. On each turn
-//! player 1 or that player moves the cursor and presses Start; Back steps
-//! back a turn. Then player 1 picks the song.
+//! Multiplayer modes: players join one after another on the same list. P1
+//! picks first, then P2 (then P3 / P4 as the mode needs): whoever's turn it
+//! is moves the cursor with any controller (their own or someone else's) and
+//! presses Start, or clicks a preset with the mouse (one click picks). A
+//! "P2: pick your preset" prompt in that player's colour says whose turn it
+//! is, and chosen presets carry "P1 ✓" markers. Back (or right click) undoes
+//! the last pick. Then player 1 picks the song.
 //!
 //! **Locked** (`--locked`, the default) only picks presets. **Unlocked**
 //! (`--unlocked`) adds a "+ New preset" row under the easiest preset, a
@@ -30,10 +34,7 @@ use stepcraft_render::{Align, Color, Frame, Rect, Sprite};
 
 use super::Next;
 use crate::app::{Ctx, Input, Session};
-use crate::theme::{
-    self, player_color, BG, BORDER, BORDER2, CARD, CARD_SEL, FAINT, H, KEYCAP, MUTED, MUTED2, PINK,
-    PINK_DARK, TEXT, W,
-};
+use crate::theme::{self, pal, player_color, H, W};
 use crate::ui::{self, hit, Cap, Dir};
 
 // Layout (1920 x 1080 canvas), from the mockup.
@@ -303,9 +304,12 @@ impl MenuScreen {
         Next::Stay
     }
 
+    /// Undoes the last pick (P1's pick leaves the multiplayer pick).
     fn pick_back(&mut self) {
         if let Some(pick) = self.pick.as_mut() {
             if pick.turn <= 1 {
+                // Back on P1's preset, still in the same mode.
+                self.cursor = Item::Preset(pick.cursors[0]);
                 self.pick = None;
             } else {
                 pick.turn -= 1;
@@ -313,16 +317,30 @@ impl MenuScreen {
         }
     }
 
+    /// A mode tile clicked while players pick: keeps the picks that still
+    /// fit; SOLO leaves the pick.
+    fn pick_set_mode(&mut self, m: PlayMode) {
+        self.mode = m;
+        let Some(p) = self.pick.as_mut() else { return };
+        let n = usize::from(m.players());
+        if n <= 1 {
+            self.cursor = Item::Preset(p.cursors[0]);
+            self.pick = None;
+            return;
+        }
+        let first = p.cursors[0];
+        p.mode = m;
+        p.cursors.resize(n, first);
+        p.turn = p.turn.min(n - 1);
+    }
+
     fn update_pick(&mut self, ctx: &mut Ctx, i: &Input) -> Next {
         let n_presets = self.presets.len();
         let Some(pick) = self.pick.as_mut() else {
             return Next::Stay;
         };
-        // Player 1 or the player whose turn it is.
+        // Any device drives whoever's turn it is.
         let turn = pick.turn;
-        if i.player != 1 && usize::from(i.player) != turn + 1 {
-            return Next::Stay;
-        }
         if let Some(cmd) = self
             .flow
             .input(FlowScreen::Wheel, i.player, i.action, i.pressed, i.time)
@@ -612,12 +630,21 @@ impl MenuScreen {
             if !rb.rect.contains(click) {
                 continue;
             }
-            if let Some(p) = self.pick.as_mut() {
-                if let Item::Preset(i) = rb.item {
-                    if p.cursors[p.turn] == i {
-                        return self.pick_lock_in(ctx);
+            if self.pick.is_some() {
+                if rb.open {
+                    if let Some((m, _)) = self
+                        .mode_tiles(rb.rect)
+                        .into_iter()
+                        .find(|(_, r)| r.contains(click))
+                    {
+                        self.pick_set_mode(m);
+                        return Next::Stay;
                     }
+                }
+                // One click picks the preset for whoever's turn it is.
+                if let (Item::Preset(i), Some(p)) = (rb.item, self.pick.as_mut()) {
                     p.cursors[p.turn] = i;
+                    return self.pick_lock_in(ctx);
                 }
                 return Next::Stay;
             }
@@ -646,8 +673,10 @@ impl MenuScreen {
                     }
                 }
             }
-            // "+ New preset" is a button: one click opens it.
-            if self.cursor == rb.item || ctx.pointer.double || rb.item == Item::New {
+            // "+ New preset" is a button: one click opens it. In a
+            // multiplayer mode one click is P1's pick.
+            let multi = self.current_mode().players() > 1 && matches!(rb.item, Item::Preset(_));
+            if self.cursor == rb.item || ctx.pointer.double || rb.item == Item::New || multi {
                 self.cursor = rb.item;
                 return self.activate(ctx);
             }
@@ -735,7 +764,7 @@ impl MenuScreen {
     // ---- drawing --------------------------------------------------------------------
 
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
-        frame.rect(Rect::new(0.0, 0.0, W, H), BG);
+        frame.rect(Rect::new(0.0, 0.0, W, H), pal().menu_background);
         self.draw_left(ctx, frame);
         self.draw_rail(ctx, frame);
         let rows = self.layout(ctx);
@@ -773,18 +802,57 @@ impl MenuScreen {
             None => theme::wordmark(frame, f.heading, [LEFT_X, PAD_TOP], 96.0),
         }
         let mut y = self.left_header_y();
-        frame.text(
-            f.bold,
-            "Pick your preset",
-            [LEFT_X, y],
-            &ui::ts(44.0, TEXT, Align::Left),
-        );
+        // Whose turn it is, in their colour.
+        let (turn, players) = match &self.pick {
+            Some(p) => (Some(p.turn), p.cursors.len()),
+            None => {
+                let n = usize::from(self.current_mode().players());
+                ((n > 1).then_some(0), n)
+            }
+        };
+        match turn {
+            Some(t) => {
+                let c = player_color(t + 1);
+                let tag = format!("P{}", t + 1);
+                let tw = frame.measure_text(f.bold, &tag, 32.0)[0] + 24.0;
+                let pill = Rect::new(LEFT_X, y - 2.0, tw, 50.0);
+                frame.round_rect(pill, 12.0, c);
+                ui::label(
+                    frame,
+                    f.bold,
+                    &tag,
+                    pill.x + tw * 0.5,
+                    pill.y + 25.0,
+                    32.0,
+                    pal().menu_background,
+                    Align::Center,
+                );
+                let text =
+                    theme::fit_text(frame, f.bold, "pick your preset", 30.0, LEFT_W - tw - 14.0);
+                ui::label(
+                    frame,
+                    f.bold,
+                    &text,
+                    LEFT_X + tw + 14.0,
+                    pill.y + 25.0,
+                    30.0,
+                    c,
+                    Align::Left,
+                );
+            }
+            None => frame.text(
+                f.bold,
+                "Pick your preset",
+                [LEFT_X, y],
+                &ui::ts(44.0, pal().text, Align::Left),
+            ),
+        }
         y += 62.0;
         if ctx.unlocked {
             // UNLOCKED badge + Settings button.
             let bw = ui::spaced_width(frame, f.bold, "UNLOCKED", 15.0, 3.0) + 20.0;
             let badge = Rect::new(LEFT_X, y + 4.0, bw, 34.0);
-            frame.round_rect(badge, 8.0, TEXT);
+            frame.round_rect(badge, 8.0, pal().text);
             ui::spaced(
                 frame,
                 f.bold,
@@ -793,7 +861,7 @@ impl MenuScreen {
                 badge.y + 17.0,
                 15.0,
                 3.0,
-                BG,
+                pal().menu_background,
                 Align::Left,
             );
             let sb = self.settings_button();
@@ -803,16 +871,16 @@ impl MenuScreen {
                 frame,
                 sb,
                 12.0,
-                if hot { theme::CARD_SEL } else { CARD },
-                if focused { PINK } else { TEXT },
+                if hot { pal().card_selected } else { pal().card },
+                if focused { pal().accent } else { pal().text },
                 if focused { 4.0 } else { 2.0 },
             );
             ui::gear(
                 frame,
                 [sb.x + 28.0, sb.y + 22.0],
                 11.0,
-                TEXT,
-                if hot { theme::CARD_SEL } else { CARD },
+                pal().text,
+                if hot { pal().card_selected } else { pal().card },
             );
             ui::label(
                 frame,
@@ -821,15 +889,25 @@ impl MenuScreen {
                 sb.x + 48.0,
                 sb.y + 22.0,
                 19.0,
-                TEXT,
+                pal().text,
                 Align::Left,
             );
             y += 58.0;
         }
-        let hint = match &self.pick {
-            Some(p) if p.turn < p.cursors.len() => format!(
-                "P1 is locked in. Now it is P{n}'s turn: P{n} or P1 picks P{n}'s preset and presses Start. Then Player 1 picks the song and everyone picks their own difficulty.",
-                n = p.turn + 1
+        let hint = match (&self.pick, turn) {
+            (Some(p), Some(t)) => {
+                let done: Vec<String> = (0..t)
+                    .map(|k| format!("P{} {}", k + 1, self.presets[p.cursors[k]].name))
+                    .collect();
+                format!(
+                    "Picked: {}. P{n}: click a preset, or move with Up/Down on any controller and press Start. Back undoes the last pick.",
+                    done.join(", "),
+                    n = t + 1
+                )
+            }
+            (None, Some(_)) => format!(
+                "{} players pick one after another, P1 first: click a preset, or press Start on it. Then Player 1 picks the song.",
+                players
             ),
             _ => "Hardest presets at the top, easiest at the bottom. Start takes you to the song wheel.".to_string(),
         };
@@ -839,7 +917,7 @@ impl MenuScreen {
                 f.body,
                 &line,
                 [LEFT_X, y],
-                &ui::ts(21.0, MUTED, Align::Left),
+                &ui::ts(21.0, pal().muted, Align::Left),
             );
             y += 32.0;
         }
@@ -848,9 +926,11 @@ impl MenuScreen {
         let mut rows: Vec<(Cap<'_>, bool, &str)> = vec![
             (Cap::UpDown, false, "Preset"),
             (Cap::LeftRight, false, "Play mode"),
-            (Cap::Text("START"), true, "Go / lock in"),
+            (Cap::Text("START"), true, "Go / pick"),
         ];
-        if ctx.unlocked {
+        if self.pick.is_some() {
+            rows[1] = (Cap::Text("BACK"), false, "Undo last pick");
+        } else if ctx.unlocked {
             rows.push((Cap::Text("HOLD START"), false, "Edit preset"));
             rows.push((Cap::Text("HOLD BACK"), false, "Delete preset"));
         }
@@ -874,13 +954,22 @@ impl MenuScreen {
                 LEFT_X + col + 14.0,
                 ry,
                 20.0,
-                MUTED,
+                pal().muted,
                 Align::Left,
             );
             ry += 50.0;
         }
         for line in &quit_lines {
-            ui::label(frame, f.body, line, LEFT_X, cy, 18.0, MUTED, Align::Left);
+            ui::label(
+                frame,
+                f.body,
+                line,
+                LEFT_X,
+                cy,
+                18.0,
+                pal().muted,
+                Align::Left,
+            );
             cy += 26.0;
         }
     }
@@ -905,7 +994,7 @@ impl MenuScreen {
                     f.bold,
                     g,
                     [cx - mid, y],
-                    &ui::ts(14.0, FAINT, Align::Left),
+                    &ui::ts(14.0, pal().faint, Align::Left),
                     angle,
                 );
                 y -= w + 3.0;
@@ -920,7 +1009,7 @@ impl MenuScreen {
                 2.0,
                 bottom - easier - 14.0 - (top + harder + 14.0),
             ),
-            BORDER,
+            pal().border,
         );
     }
 
@@ -934,11 +1023,11 @@ impl MenuScreen {
         // Whose cursor / lock-in is on this row.
         let mut tags: Vec<(String, Color)> = Vec::new();
         let mut border = if on {
-            (PINK, 4.0)
+            (pal().accent, 4.0)
         } else if hovered {
-            (KEYCAP, 2.0)
+            (pal().keycap, 2.0)
         } else {
-            (BORDER, 2.0)
+            (pal().border, 2.0)
         };
         match &self.pick {
             Some(p) => {
@@ -956,10 +1045,10 @@ impl MenuScreen {
                     }
                 }
             }
-            None if on => tags.push(("P1".into(), PINK)),
+            None if on => tags.push(("P1".into(), player_color(1))),
             None => {}
         }
-        let fill = if on { CARD_SEL } else { CARD };
+        let fill = if on { pal().card_selected } else { pal().card };
         ui::card(frame, r, 20.0, fill, border.0, border.1);
 
         // Top line: name, speed mod, DIFFICULTY strip.
@@ -974,7 +1063,7 @@ impl MenuScreen {
             r.x + 30.0,
             cy,
             name_px,
-            TEXT,
+            pal().text,
             Align::Left,
         );
         let mod_px = 50.0 * fk;
@@ -987,7 +1076,7 @@ impl MenuScreen {
             r.x + 30.0 + 220.0,
             cy,
             mod_px,
-            PINK,
+            pal().accent,
             Align::Left,
         );
         let kk = fk.max(0.7);
@@ -1014,7 +1103,7 @@ impl MenuScreen {
             cy,
             label_px,
             3.0,
-            TEXT,
+            pal().text,
             Align::Right,
         );
 
@@ -1028,11 +1117,11 @@ impl MenuScreen {
                 let sel = m == mode;
                 let hot = hit(ctx.pointer.pos, t) && self.pick.is_none();
                 let (bg, bc, bw) = if sel {
-                    (PINK_DARK, PINK, 3.0)
+                    (pal().selection, pal().accent, 3.0)
                 } else if hot {
-                    (CARD_SEL, KEYCAP, 2.0)
+                    (pal().card_selected, pal().keycap, 2.0)
                 } else {
-                    (Color::hex(0x121217), BORDER2, 2.0)
+                    (pal().card.scale_rgb(0.82), pal().border_strong, 2.0)
                 };
                 ui::card(frame, t, 16.0, bg, bc, bw);
                 ui::pad_diagram(frame, t.x + (t.w - 84.0) * 0.5, t.y + 14.0, 1.0, m);
@@ -1049,13 +1138,13 @@ impl MenuScreen {
                     t.y + t.h - 24.0,
                     16.0,
                     1.0,
-                    if sel { TEXT } else { MUTED2 },
+                    if sel { pal().text } else { pal().label },
                     Align::Center,
                 );
             }
             // Hold progress (Unlocked): edit / delete.
             if ctx.unlocked && self.pick.is_none() {
-                for (h, c) in [(&self.start, PINK), (&self.back, TEXT)] {
+                for (h, c) in [(&self.start, pal().accent), (&self.back, pal().text)] {
                     if let (Some(since), false) = (h.since, h.consumed) {
                         let p = ((self.now - since) / HOLD).clamp(0.0, 1.0) as f32;
                         if p > 0.15 {
@@ -1072,17 +1161,17 @@ impl MenuScreen {
         // Player tags at the top-left corner.
         let mut tx = r.x - 14.0;
         for (t, c) in &tags {
-            let w = frame.measure_text(f.bold, t, 15.0)[0] + 18.0;
-            let tr = Rect::new(tx, r.y - 14.0, w, 26.0);
-            frame.round_rect(tr, 8.0, *c);
+            let w = frame.measure_text(f.bold, t, 18.0)[0] + 22.0;
+            let tr = Rect::new(tx, r.y - 16.0, w, 32.0);
+            frame.round_rect(tr, 9.0, *c);
             ui::label(
                 frame,
                 f.bold,
                 t,
                 tr.x + w * 0.5,
-                tr.y + 13.0,
-                15.0,
-                BG,
+                tr.y + 16.0,
+                18.0,
+                pal().menu_background,
                 Align::Center,
             );
             tx += w + 6.0;
@@ -1096,22 +1185,31 @@ impl MenuScreen {
                 let protected = danger && l.name == PROTECTED_LAUNCHER;
                 let bg = if hot && !protected {
                     if danger {
-                        PINK
+                        pal().accent
                     } else {
-                        TEXT
+                        pal().text
                     }
                 } else {
-                    theme::FIELD_BTN
+                    pal().field_button
                 };
                 let fg = if hot && !protected && !danger {
-                    BG
+                    pal().menu_background
                 } else if protected {
-                    FAINT
+                    pal().faint
                 } else {
-                    TEXT
+                    pal().text
                 };
                 frame.round_rect(b, 9.0, bg);
-                frame.round_border(b, 9.0, 2.0, if protected { BORDER2 } else { KEYCAP });
+                frame.round_border(
+                    b,
+                    9.0,
+                    2.0,
+                    if protected {
+                        pal().border_strong
+                    } else {
+                        pal().keycap
+                    },
+                );
                 ui::spaced(
                     frame,
                     f.bold,
@@ -1133,17 +1231,17 @@ impl MenuScreen {
         let focused = self.cursor == Item::New;
         let hovered = hit(ctx.pointer.pos, r);
         if focused || hovered {
-            frame.round_rect(r, 20.0, CARD);
+            frame.round_rect(r, 20.0, pal().card);
         }
         if focused {
-            frame.round_border(r, 20.0, 4.0, PINK);
+            frame.round_border(r, 20.0, 4.0, pal().accent);
         } else {
-            ui::dashed_border(frame, r, 20.0, 3.0, TEXT);
+            ui::dashed_border(frame, r, 20.0, 3.0, pal().text);
         }
         let tw = frame.measure_text(f.bold, "New preset", 24.0)[0];
         let x0 = r.x + (r.w - tw - 46.0) * 0.5;
         let cy = r.y + r.h * 0.5;
-        ui::plus(frame, [x0 + 15.0, cy], 26.0, 6.0, PINK);
+        ui::plus(frame, [x0 + 15.0, cy], 26.0, 6.0, pal().accent);
         ui::label(
             frame,
             f.bold,
@@ -1151,7 +1249,7 @@ impl MenuScreen {
             x0 + 46.0,
             cy,
             24.0,
-            TEXT,
+            pal().text,
             Align::Left,
         );
     }
@@ -1160,7 +1258,7 @@ impl MenuScreen {
         let f = &ctx.fonts;
         let w = frame.measure_text(f.body, msg, 22.0)[0] + 56.0;
         let r = Rect::new((W - w) * 0.5, H - 60.0 - 60.0, w, 60.0);
-        ui::card(frame, r, 16.0, CARD, PINK, 2.0);
+        ui::card(frame, r, 16.0, pal().card, pal().accent, 2.0);
         ui::label(
             frame,
             f.body,
@@ -1168,21 +1266,18 @@ impl MenuScreen {
             W * 0.5,
             r.y + 30.0,
             22.0,
-            TEXT,
+            pal().text,
             Align::Center,
         );
     }
 
     fn draw_confirm(&self, ctx: &Ctx, frame: &mut Frame<'_>, c: &Confirm) {
         let f = &ctx.fonts;
-        frame.rect(
-            Rect::new(0.0, 0.0, W, H),
-            Color::hex(0x0A0A0E).with_alpha(0.85),
-        );
+        frame.rect(Rect::new(0.0, 0.0, W, H), pal().background.with_alpha(0.85));
         let dw = 820.0;
         let top = H * 0.5 - 250.0;
         let d = Rect::new((W - dw) * 0.5, top - 40.0, dw, 560.0);
-        ui::card(frame, d, 36.0, CARD, PINK, 6.0);
+        ui::card(frame, d, 36.0, pal().card, pal().accent, 6.0);
         let l = self.presets.iter().find(|l| l.name == c.name);
         ui::label(
             frame,
@@ -1191,7 +1286,7 @@ impl MenuScreen {
             W * 0.5,
             top + 30.0,
             40.0,
-            TEXT,
+            pal().text,
             Align::Center,
         );
         if let Some(l) = l {
@@ -1207,7 +1302,7 @@ impl MenuScreen {
                 W * 0.5,
                 top + 90.0,
                 24.0,
-                TEXT,
+                pal().text,
                 Align::Center,
             );
         }
@@ -1218,7 +1313,7 @@ impl MenuScreen {
             W * 0.5,
             top + 150.0,
             22.0,
-            MUTED2,
+            pal().label,
             Align::Center,
         );
         let (keys, cancel) = self.confirm_rects();
@@ -1227,13 +1322,13 @@ impl MenuScreen {
             let cur = k == c.step;
             let hot = hit(ctx.pointer.pos, *r);
             let bg = if done {
-                PINK
+                pal().accent
             } else if hot {
-                CARD_SEL
+                pal().card_selected
             } else {
-                BG
+                pal().menu_background
             };
-            frame.round_rect(*r, 24.0, if cur { TEXT } else { BORDER2 });
+            frame.round_rect(*r, 24.0, if cur { pal().text } else { pal().border_strong });
             frame.round_rect(ui::inset(*r, 4.0), 20.0, bg);
             let dir = match CONFIRM_KEYS[k] {
                 Action::Left => Dir::Left,
@@ -1241,7 +1336,7 @@ impl MenuScreen {
                 _ => Dir::Down,
             };
             let col = if k <= c.step {
-                TEXT
+                pal().text
             } else {
                 Color::hex(0x5A5A66)
             };
@@ -1253,7 +1348,7 @@ impl MenuScreen {
         frame.round_rect(
             Rect::new(bar.x, bar.y, bar.w * (left / CONFIRM_SECS) as f32, bar.h),
             5.0,
-            PINK,
+            pal().accent,
         );
         ui::label(
             frame,
@@ -1265,7 +1360,7 @@ impl MenuScreen {
             W * 0.5,
             top + 392.0,
             20.0,
-            MUTED2,
+            pal().label,
             Align::Center,
         );
         let hot = hit(ctx.pointer.pos, cancel);
