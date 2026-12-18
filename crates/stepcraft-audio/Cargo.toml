@@ -9,3 +9,5 @@ repository.workspace = true
 [dependencies]
 log.workspace = true
 thiserror.workspace = true
+cpal.workspace = true
+symphonia.workspace = true

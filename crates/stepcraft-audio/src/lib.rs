@@ -1,1 +1,27 @@
-//! stepcraft-audio. See docs/SPEC.md.
+//! stepcraft-audio: decoding, output, mixing and the song clock. See docs/SPEC.md.
+//!
+//! * [`Sound`] / [`load_async`]: symphonia decode (OGG, MP3, FLAC, WAV) of a whole
+//!   song on a background thread, resampled to the device rate.
+//! * [`AudioEngine`]: output through an [`AudioBackend`] (cpal by default,
+//!   [`NullBackend`] for tests), with the song transport, one-shot effects, a
+//!   metronome and song-wheel previews.
+//! * [`AudioEngine::song_time`]: the audio-device song clock every note is drawn from.
+
+mod backend;
+mod clock;
+mod cpal_backend;
+mod engine;
+mod error;
+mod mixer;
+pub mod resample;
+mod sound;
+mod synth;
+
+pub use backend::{AudioBackend, NullBackend, RenderFn};
+pub use clock::{RawPosition, SongClock, CORRECTION_TAU, SNAP_THRESHOLD};
+pub use cpal_backend::{list_output_devices, AudioConfig, CpalBackend, OutputDevice};
+pub use engine::AudioEngine;
+pub use error::{AudioError, Result};
+pub use mixer::{CallbackTiming, PreviewConfig, Volumes, MAX_SFX_VOICES};
+pub use sound::{load_async, LoadHandle, Sound};
+pub use synth::{click_sample, tick, Metronome, CLICK_SECONDS};
