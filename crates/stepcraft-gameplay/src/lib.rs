@@ -26,6 +26,7 @@ pub use score::{Grade, GradeConfig, JudgmentCounts, ScoreKeeper, ScoreWeights};
 pub use session::{GameplayConfig, PlayerSession};
 pub use speed::{scroll_offset, SpeedMod, SpeedModError};
 pub use wheel::{
-    pick_chart, ChartStyle, ChartSummary, Collection, DifficultyRange, DoubleTap, GroupKind,
-    Library, RangeError, SongSummary, Wheel, WheelConfig, WheelEntry,
+    charts_by_meter, nearest_chart, pick_chart, ChartStyle, ChartSummary, Collection,
+    DifficultyRange, DoubleTap, GroupKind, Library, RangeError, SongSummary, Wheel, WheelConfig,
+    WheelEntry,
 };

@@ -242,6 +242,29 @@ pub fn pick_chart(
         .min_by_key(|c| ((c.meter - range.nominal()).abs(), c.meter, c.difficulty))
 }
 
+/// The `style` chart closest to `nominal`, ignoring min / max: smallest
+/// `|meter - nominal|`, ties to the lower meter (then the easier slot). Used
+/// for each player's default chart in multiplayer and for songs outside the
+/// range when the filter is off.
+pub fn nearest_chart(
+    charts: &[ChartSummary],
+    style: ChartStyle,
+    nominal: i32,
+) -> Option<&ChartSummary> {
+    charts
+        .iter()
+        .filter(|c| c.style == style)
+        .min_by_key(|c| ((c.meter - nominal).abs(), c.meter, c.difficulty))
+}
+
+/// The `style` charts of a song easiest first (meter, then slot): the order
+/// a player steps through when changing difficulty.
+pub fn charts_by_meter(charts: &[ChartSummary], style: ChartStyle) -> Vec<&ChartSummary> {
+    let mut v: Vec<&ChartSummary> = charts.iter().filter(|c| c.style == style).collect();
+    v.sort_by_key(|c| (c.meter, c.difficulty, c.index));
+    v
+}
+
 /// A user collection.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Collection {
@@ -316,6 +339,9 @@ pub struct Wheel {
     /// Songs sorted by title (indices into `lib.songs`).
     by_title: Vec<usize>,
     id_index: HashMap<String, usize>,
+    /// Range filter off: every song of the style is listed; songs outside
+    /// the range use [`nearest_chart`].
+    show_all: bool,
 }
 
 impl Wheel {
@@ -360,6 +386,7 @@ impl Wheel {
             selected: 0,
             by_title,
             id_index,
+            show_all: false,
         };
         w.entries = w.build(0);
         w.selected = if w.entries.len() > 1 { 1 } else { 0 };
@@ -467,6 +494,32 @@ impl Wheel {
         self.range = range;
         self.entries = self.build(self.group);
         self.reselect(keep, &old_order);
+    }
+
+    /// True when the range filter is off (every song listed).
+    pub fn show_all(&self) -> bool {
+        self.show_all
+    }
+
+    /// Turns the range filter off (`true`) or back on, keeping the selected
+    /// song if still listed, else the nearest one.
+    pub fn set_show_all(&mut self, on: bool) {
+        if on == self.show_all {
+            return;
+        }
+        let keep = self.selected_song_index();
+        let old_order = self.base_order(self.group);
+        self.show_all = on;
+        self.entries = self.build(self.group);
+        self.reselect(keep, &old_order);
+    }
+
+    /// True if `song` (index into the library) has a chart inside the range.
+    pub fn in_range(&self, song: usize) -> bool {
+        self.lib
+            .songs
+            .get(song)
+            .is_some_and(|s| pick_chart(&s.charts, self.style, self.range).is_some())
     }
 
     /// Double-tap Up: min, nominal and max + 1.
@@ -605,7 +658,12 @@ impl Wheel {
             self.base_order(group)
                 .into_iter()
                 .filter_map(|song| {
-                    let c = pick_chart(&self.lib.songs[song].charts, self.style, self.range)?;
+                    let charts = &self.lib.songs[song].charts;
+                    let c = pick_chart(charts, self.style, self.range).or_else(|| {
+                        self.show_all
+                            .then(|| nearest_chart(charts, self.style, self.range.nominal()))
+                            .flatten()
+                    })?;
                     Some(WheelEntry::Song {
                         song,
                         chart: c.index,
@@ -937,6 +995,50 @@ mod tests {
         assert_eq!(w.selected(), WheelEntry::Random);
         w.set_range(sym(4));
         assert_eq!(w.selected(), WheelEntry::Random);
+    }
+
+    #[test]
+    fn nearest_chart_ignores_range_and_ties_low() {
+        let s = song("x", "X", &[3, 5, 7, 12]);
+        let near = |n| {
+            nearest_chart(&s.charts, ChartStyle::Single, n)
+                .unwrap()
+                .meter
+        };
+        assert_eq!(near(4), 3); // 3 and 5 tie: lower wins
+        assert_eq!(near(6), 5);
+        assert_eq!(near(9), 7);
+        assert_eq!(near(11), 12);
+        assert!(nearest_chart(&s.charts, ChartStyle::Double, 4).is_none());
+        let order: Vec<i32> = charts_by_meter(&s.charts, ChartStyle::Single)
+            .iter()
+            .map(|c| c.meter)
+            .collect();
+        assert_eq!(order, [3, 5, 7, 12]);
+    }
+
+    #[test]
+    fn show_all_lists_everything_and_keeps_selection() {
+        let mut w = Wheel::new(
+            library(),
+            ChartStyle::Single,
+            sym(8),
+            WheelConfig::default(),
+        );
+        assert!(w.select_song("b"));
+        w.set_show_all(true);
+        assert!(w.show_all());
+        assert_eq!(titles(&w), vec!["?", "a", "b", "c", "e"]);
+        assert_eq!(w.selected_song().unwrap().0.id, "b");
+        assert!(w.select_song("c"));
+        // c only has a 10: out of range, picked as the nearest chart.
+        assert_eq!(w.selected_song().unwrap().1.meter, 10);
+        assert!(!w.in_range(2));
+        assert!(w.in_range(0));
+        w.set_show_all(false);
+        assert_eq!(titles(&w), vec!["?", "a", "b", "e"]);
+        // c is hidden again: nearest neighbour in title order.
+        assert_eq!(w.selected_song().unwrap().0.id, "e");
     }
 
     #[test]
