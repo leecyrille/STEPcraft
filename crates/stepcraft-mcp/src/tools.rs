@@ -6,7 +6,9 @@ use serde_json::{json, Map, Value};
 use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
-use stepcraft_config::{ConfigFile, ConfigStore, ExportOptions, ImportOptions, Launcher};
+use stepcraft_config::{
+    ConfigFile, ConfigStore, ExportOptions, ImportOptions, Launcher, PlayerColors, Rgb, ThemeColors,
+};
 
 use crate::GameControl;
 
@@ -192,6 +194,25 @@ pub const TOOLS: &[ToolDef] = &[
         "JSON schema of a config file (settings, launchers, bindings or profile).",
         RO,
         || obj(json!({ "file": { "type": "string", "enum": ["settings", "launchers", "bindings", "profile"] } }), &["file"]),
+    ),
+    tool(
+        "theme_get",
+        "Get theme colours",
+        "The note skin, the player colours (P1-P4) and every theme colour as \"#RRGGBB\" with what it is used for. Each is also a settings path: settings.theme.colors.<key>, settings.theme.players.p1..p4, settings.gameplay.noteskin.",
+        RO,
+        none,
+    ),
+    tool(
+        "theme_set",
+        "Set theme colours",
+        "Change several theme colours at once: colors maps keys (see theme_get) to \"#RRGGBB\" (or \"#RGB\"), players maps p1..p4 to colours, noteskin is \"cel\" or \"classic\", reset=true restores the defaults first. Everything is checked before anything is saved; a running game picks it up live.",
+        WRITE_IDEM,
+        || obj(json!({
+            "colors": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Theme colour key -> \"#RRGGBB\", e.g. {\"accent\": \"#00C060\"}." },
+            "players": { "type": "object", "properties": { "p1": { "type": "string" }, "p2": { "type": "string" }, "p3": { "type": "string" }, "p4": { "type": "string" } }, "additionalProperties": false },
+            "noteskin": { "type": "string", "enum": ["cel", "classic"] },
+            "reset": { "type": "boolean", "description": "Restore every theme and player colour to the defaults before applying the rest." }
+        }), &[]),
     ),
     tool(
         "launcher_list",
@@ -439,6 +460,8 @@ pub fn call(
                 .collect();
             Ok(json!({ "platform": store.platform(), "settings": items }))
         }
+        "theme_get" => Ok(theme_get(store)),
+        "theme_set" => theme_set(store, args),
         "config_schema" => {
             let file = match s(args, "file")? {
                 "settings" => ConfigFile::Settings,
@@ -564,6 +587,108 @@ pub fn call(
         }
         other => Err(format!("unknown tool {other:?}")),
     }
+}
+
+fn theme_get(store: &ConfigStore) -> Value {
+    let t = &store.settings().theme;
+    let colors: Map<String, Value> = ThemeColors::KEYS
+        .iter()
+        .map(|(k, default, desc)| {
+            let v = t.colors.get(k).unwrap_or(Rgb(*default));
+            (
+                (*k).to_string(),
+                json!({ "value": v.to_string(), "default": Rgb(*default).to_string(), "description": desc }),
+            )
+        })
+        .collect();
+    let d = PlayerColors::default().all();
+    let players: Map<String, Value> = t
+        .players
+        .all()
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            (
+                format!("p{}", i + 1),
+                json!({ "value": c.to_string(), "default": d[i].to_string() }),
+            )
+        })
+        .collect();
+    json!({
+        "noteskin": store.get("settings.gameplay.noteskin").unwrap_or(Value::Null),
+        "players": players,
+        "colors": colors,
+    })
+}
+
+fn theme_set(store: &mut ConfigStore, args: &Value) -> R {
+    let parse = |what: &str, v: &Value| -> Result<Rgb, String> {
+        v.as_str()
+            .ok_or_else(|| format!("{what}: expected a \"#RRGGBB\" string, got {v}"))?
+            .parse::<Rgb>()
+            .map_err(|e| format!("{what}: {e}"))
+    };
+    // Check everything first so a bad entry changes nothing.
+    let mut changes: Vec<(String, Value)> = Vec::new();
+    if args.get("reset").and_then(Value::as_bool) == Some(true) {
+        for (k, d, _) in ThemeColors::KEYS {
+            changes.push((
+                format!("settings.theme.colors.{k}"),
+                json!(Rgb(*d).to_string()),
+            ));
+        }
+        for (i, c) in PlayerColors::default().all().iter().enumerate() {
+            changes.push((
+                format!("settings.theme.players.p{}", i + 1),
+                json!(c.to_string()),
+            ));
+        }
+    }
+    if let Some(c) = args.get("colors").filter(|v| !v.is_null()) {
+        let map = c.as_object().ok_or("colors must be an object")?;
+        for (k, v) in map {
+            if ThemeColors::default().get(k).is_none() {
+                let keys: Vec<&str> = ThemeColors::KEYS.iter().map(|k| k.0).collect();
+                return Err(format!(
+                    "unknown theme colour {k:?}; keys: {}",
+                    keys.join(", ")
+                ));
+            }
+            let rgb = parse(k, v)?;
+            changes.push((format!("settings.theme.colors.{k}"), json!(rgb.to_string())));
+        }
+    }
+    if let Some(p) = args.get("players").filter(|v| !v.is_null()) {
+        let map = p.as_object().ok_or("players must be an object")?;
+        for (k, v) in map {
+            if !matches!(k.as_str(), "p1" | "p2" | "p3" | "p4") {
+                return Err(format!("unknown player {k:?}; use p1..p4"));
+            }
+            let rgb = parse(k, v)?;
+            changes.push((
+                format!("settings.theme.players.{k}"),
+                json!(rgb.to_string()),
+            ));
+        }
+    }
+    if let Some(n) = args.get("noteskin").filter(|v| !v.is_null()) {
+        match n.as_str() {
+            Some("cel" | "classic") => {
+                changes.push(("settings.gameplay.noteskin".into(), n.clone()))
+            }
+            _ => return Err(format!("noteskin must be \"cel\" or \"classic\", got {n}")),
+        }
+    }
+    if changes.is_empty() {
+        return Err("nothing to change: give colors, players, noteskin or reset".into());
+    }
+    let n = changes.len();
+    for (path, v) in changes {
+        store.set(&path, v).map_err(err)?;
+    }
+    let mut out = theme_get(store);
+    out["changed"] = json!(n);
+    Ok(out)
 }
 
 fn resolve(store: &ConfigStore, p: &str) -> PathBuf {

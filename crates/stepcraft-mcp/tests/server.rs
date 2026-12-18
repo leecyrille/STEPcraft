@@ -208,6 +208,8 @@ fn tools_listed_with_schemas_and_annotations() {
         "songs_list",
         "songs_rescan",
         "calibration_run",
+        "theme_get",
+        "theme_set",
     ] {
         assert!(names.contains(&n), "{n} missing");
     }
@@ -569,4 +571,131 @@ fn binary_speaks_stdio() {
         .collect();
     assert_eq!(lines[1]["result"]["structuredContent"]["value"], 30);
     assert!(dir.path().join("launchers.toml").exists());
+}
+
+#[test]
+fn theme_and_player_colours_through_settings() {
+    let mut h = Harness::new();
+    // Listed with a colour schema and a description.
+    let v = h.ok("settings_list", json!({ "prefix": "settings.theme" }));
+    let items = v["settings"].as_array().unwrap();
+    assert!(items.len() > 40, "{}", items.len());
+    for i in items {
+        assert_eq!(i["type"], "color", "{i}");
+        assert!(i["value"].as_str().unwrap().starts_with('#'));
+        assert!(i["description"].as_str().unwrap().len() > 5);
+        assert_eq!(i["per_machine"], false);
+    }
+    let p2 = items
+        .iter()
+        .find(|i| i["path"] == "settings.theme.players.p2")
+        .unwrap();
+    assert_eq!(p2["value"], "#3FA9FF");
+    // Get / set by path; normalized; bad values refused.
+    let v = h.ok(
+        "settings_set",
+        json!({ "path": "settings.theme.colors.accent", "value": "#0c6" }),
+    );
+    assert_eq!(v["value"], "#00CC66");
+    let v = h.ok(
+        "settings_get",
+        json!({ "path": "settings.theme.colors.accent" }),
+    );
+    assert_eq!(v["value"], "#00CC66");
+    let e = h.fails(
+        "settings_set",
+        json!({ "path": "settings.theme.colors.accent", "value": "green" }),
+    );
+    assert!(e.contains("not a colour"), "{e}");
+    h.ok(
+        "settings_set",
+        json!({ "path": "settings.theme.players.p3", "value": "#00FF00" }),
+    );
+    assert_eq!(h.server.store().settings().theme.players.p3.0, 0x00FF00);
+    // The schema documents the theme section.
+    let s = h.ok("config_schema", json!({ "file": "settings" }));
+    let text = s["schema"].to_string();
+    assert!(text.contains("ThemeColors") && text.contains("PlayerColors"));
+    // Noteskin and the round-3 settings are reachable too.
+    let v = h.ok("settings_list", json!({}));
+    let paths: Vec<&str> = v["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["path"].as_str().unwrap())
+        .collect();
+    for p in [
+        "settings.gameplay.noteskin",
+        "settings.input.spin_devices",
+        "settings.launcher.default_mode",
+        "settings.launcher.hidden_modes",
+        "settings.launcher.default_preset",
+    ] {
+        assert!(paths.contains(&p), "{p} not listed");
+    }
+    h.ok(
+        "settings_set",
+        json!({ "path": "settings.input.spin_devices", "value": [{ "vid": "046D", "pid": "C408", "speed": 2.0 }] }),
+    );
+    h.ok(
+        "settings_set",
+        json!({ "path": "settings.launcher.default_preset", "value": "C450" }),
+    );
+    h.ok(
+        "settings_set",
+        json!({ "path": "settings.gameplay.noteskin", "value": "classic" }),
+    );
+    h.fails(
+        "settings_set",
+        json!({ "path": "settings.gameplay.noteskin", "value": "metal" }),
+    );
+}
+
+#[test]
+fn theme_tools_set_and_reload() {
+    let mut h = Harness::new();
+    let v = h.ok("theme_get", json!({}));
+    assert_eq!(v["noteskin"], "cel");
+    assert_eq!(v["players"]["p1"]["value"], "#EC008C");
+    assert_eq!(v["players"]["p4"]["value"], "#FFD21A");
+    assert_eq!(v["colors"]["background"]["value"], "#0A0A0E");
+    assert!(v["colors"]["judgment_miss"]["description"].is_string());
+
+    let v = h.ok(
+        "theme_set",
+        json!({ "colors": { "accent": "#00c060", "text": "#fff" }, "players": { "p2": "#123456" }, "noteskin": "classic" }),
+    );
+    assert_eq!(v["changed"], 4);
+    assert_eq!(v["colors"]["accent"]["value"], "#00C060");
+    assert_eq!(v["colors"]["text"]["value"], "#FFFFFF");
+    assert_eq!(v["players"]["p2"]["value"], "#123456");
+    assert_eq!(v["noteskin"], "classic");
+
+    // A bad entry changes nothing.
+    let e = h.fails(
+        "theme_set",
+        json!({ "colors": { "accent": "#111111", "nope": "#000000" } }),
+    );
+    assert!(e.contains("unknown theme colour"), "{e}");
+    let e = h.fails("theme_set", json!({ "colors": { "accent": "red" } }));
+    assert!(e.contains("accent"), "{e}");
+    h.fails("theme_set", json!({ "players": { "p5": "#000000" } }));
+    h.fails("theme_set", json!({}));
+    assert_eq!(h.server.store().settings().theme.colors.accent.0, 0x00C060);
+
+    // Saved to disk: a second store (the running game) reloads it.
+    let dir = h.server.store().dir().to_path_buf();
+    let mut game = ConfigStore::open_with_platform(&dir, "windows").unwrap();
+    assert_eq!(game.settings().theme.colors.accent.0, 0x00C060);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    h.ok("theme_set", json!({ "colors": { "accent": "#ABCDEF" } }));
+    let changed = game.reload_if_changed().unwrap();
+    assert_eq!(changed, vec![stepcraft_config::ConfigFile::Settings]);
+    assert_eq!(game.settings().theme.colors.accent.0, 0xABCDEF);
+    assert_eq!(game.settings().theme.players.p2.0, 0x123456);
+
+    // Reset restores the defaults.
+    let v = h.ok("theme_set", json!({ "reset": true }));
+    assert_eq!(v["colors"]["accent"]["value"], "#EC008C");
+    assert_eq!(v["players"]["p2"]["value"], "#3FA9FF");
 }

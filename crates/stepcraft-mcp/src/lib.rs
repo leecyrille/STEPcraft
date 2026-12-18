@@ -62,7 +62,8 @@ const INSTRUCTIONS: &str =
     "STEPcraft dance game configuration. Use settings_list to discover every \
 settable path (with type, allowed values and current value), then settings_get / settings_set. \
 Launcher presets (speed mod, min / nominal / max difficulty, play mode) have launcher_* tools; input bindings \
-have bindings_list / binding_add / binding_remove. Changes are saved immediately and a running \
+have bindings_list / binding_add / binding_remove. Theme colours, player colours and the note skin are \
+settings (settings.theme.*, settings.gameplay.noteskin) with theme_get / theme_set as shortcuts. Changes are saved immediately and a running \
 game reloads them live. Game-control tools only work while the game is running.";
 
 /// Live game hooks, implemented by the game when it embeds the server.
