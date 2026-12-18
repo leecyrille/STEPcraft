@@ -205,14 +205,43 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "theme_set",
         "Set theme colours",
-        "Change several theme colours at once: colors maps keys (see theme_get) to \"#RRGGBB\" (or \"#RGB\"), players maps p1..p4 to colours, noteskin is \"cyber\" (default), \"flat\" or \"classic\", reset=true restores the defaults first. Everything is checked before anything is saved; a running game picks it up live.",
+        "Change several theme colours at once: colors maps keys (see theme_get) to \"#RRGGBB\" (or \"#RGB\"), players maps p1..p4 to colours, noteskin is a name from noteskins_list (\"cyber\" is the default; \"flat\", \"classic\" or a StepMania skin folder name) for everyone, or for one player with noteskin_player (2-4; null noteskin = same as P1), reset=true restores the default colours first. Everything is checked before anything is saved; a running game picks it up live.",
         WRITE_IDEM,
         || obj(json!({
             "colors": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Theme colour key -> \"#RRGGBB\", e.g. {\"accent\": \"#00C060\"}." },
             "players": { "type": "object", "properties": { "p1": { "type": "string" }, "p2": { "type": "string" }, "p3": { "type": "string" }, "p4": { "type": "string" } }, "additionalProperties": false },
-            "noteskin": { "type": "string", "enum": ["cyber", "flat", "classic"] },
+            "noteskin": { "type": ["string", "null"], "description": "A note skin name from noteskins_list." },
+            "noteskin_player": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Set the note skin for this player only (1 = player 1, the default for everyone)." },
             "reset": { "type": "boolean", "description": "Restore every theme and player colour to the defaults before applying the rest." }
         }), &[]),
+    ),
+    tool(
+        "noteskins_list",
+        "List note skins",
+        "Every note skin that can be picked, by name: STEPcraft's procedural flat and classic, the bundled cyber (default), StepMania 5 / ITGmania / OutFox dance skins in <config>/NoteSkins/dance/<name>/ and in the folders of settings.library.noteskin_dirs (e.g. an ITGmania install). Also which skin each player uses and the folders searched. Set one with theme_set {noteskin} or settings_set settings.gameplay.noteskin (noteskin_p2..p4 per player).",
+        RO,
+        none,
+    ),
+    tool(
+        "theme_parts_list",
+        "List drop-in theme parts",
+        "Judgment sheets (<config>/Judgments, set settings.theme.judgment), fonts (<config>/Fonts, set settings.theme.fonts.heading / body / numbers) and backgrounds (<config>/Backgrounds, shown when a song has none), with the folder paths.",
+        RO,
+        none,
+    ),
+    tool(
+        "lights_status",
+        "Lights status",
+        "Cabinet / pad lights: settings.lights (enabled, ahead_ms, drivers: SextetStream file or serial, WLED, E1.31), each output's connection state and errors, and which lights are on. Outputs are live only while the game runs; without it this lists the configuration.",
+        RO,
+        none,
+    ),
+    tool(
+        "lights_test",
+        "Lights test pattern",
+        "Run the test pattern (every light alone in turn: marquee UL, UR, LL, LR, bass L, R, then each pad's Left, Down, Up, Right, Start; then all on) on every configured output, even when lights are disabled, and report each output's status. Waits for the pattern to finish. If the game is running and holds a serial port, use Settings > Lights > Test pattern instead.",
+        WRITE,
+        || obj(json!({ "seconds": { "type": "number", "minimum": 1, "maximum": 30, "description": "How long (default 5)." } }), &[]),
     ),
     tool(
         "launcher_list",
@@ -483,6 +512,10 @@ pub fn call(
             Ok(json!({ "platform": store.platform(), "settings": items }))
         }
         "theme_get" => Ok(theme_get(store)),
+        "noteskins_list" => Ok(noteskins_list(store)),
+        "theme_parts_list" => Ok(theme_parts_list(store)),
+        "lights_status" => Ok(lights_status(store, game)),
+        "lights_test" => lights_test(store, game, args),
         "theme_set" => theme_set(store, args),
         "config_schema" => {
             let file = match s(args, "file")? {
@@ -678,10 +711,90 @@ fn theme_get(store: &ConfigStore) -> Value {
             )
         })
         .collect();
+    let g = &store.settings().gameplay;
+    let t = &store.settings().theme;
     json!({
         "noteskin": store.get("settings.gameplay.noteskin").unwrap_or(Value::Null),
+        "noteskins_per_player": (1..=4).map(|p| g.noteskin_for(p).to_string()).collect::<Vec<_>>(),
         "players": players,
         "colors": colors,
+        "judgment": t.judgment,
+        "fonts": t.fonts,
+    })
+}
+
+fn noteskins_list(store: &ConfigStore) -> Value {
+    let g = &store.settings().gameplay;
+    let extra = store.machine().library.noteskin_dirs;
+    let roots: Vec<String> = stepcraft_config::assets::skin_roots(store.dir(), &extra)
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    json!({
+        "noteskins": store.noteskins(),
+        "selected": {
+            "p1": g.noteskin_for(1), "p2": g.noteskin_for(2),
+            "p3": g.noteskin_for(3), "p4": g.noteskin_for(4),
+        },
+        "folders": roots,
+        "bundled": stepcraft_config::assets::bundled_skins_root().map(|p| p.display().to_string()),
+    })
+}
+
+fn lights_palette(store: &ConfigStore) -> stepcraft_lights::Palette {
+    stepcraft_lights::Palette::from_theme(&store.settings().theme)
+}
+
+fn lights_status(store: &ConfigStore, game: Option<&mut Box<dyn GameControl>>) -> Value {
+    let cfg = store.machine().lights;
+    let live = game.and_then(|g| g.call("lights_status", &json!({})).ok().flatten());
+    json!({
+        "settings": cfg,
+        "drivers": cfg.drivers.iter().map(|d| d.summary()).collect::<Vec<_>>(),
+        "live": live,
+        "running": live.is_some(),
+    })
+}
+
+fn lights_test(store: &ConfigStore, game: Option<&mut Box<dyn GameControl>>, args: &Value) -> R {
+    let seconds = args
+        .get("seconds")
+        .and_then(Value::as_f64)
+        .unwrap_or(5.0)
+        .clamp(1.0, 30.0) as f32;
+    if let Some(g) = game {
+        if let Some(v) = g.call("lights_test", &json!({ "seconds": seconds }))? {
+            return Ok(v);
+        }
+    }
+    let cfg = store.machine().lights;
+    if cfg.drivers.is_empty() {
+        return Err("no lights outputs configured: add one to settings.lights.drivers (Settings > Lights > Add output)".into());
+    }
+    let status = stepcraft_lights::run_test(&cfg, lights_palette(store), store.dir(), seconds);
+    Ok(json!({ "seconds": seconds, "status": status }))
+}
+
+fn theme_parts_list(store: &ConfigStore) -> Value {
+    use stepcraft_config::assets;
+    let dir = store.dir();
+    let folder = |w: &str| assets::user_dir(dir, w).display().to_string();
+    json!({
+        "judgments": {
+            "folder": folder("Judgments"),
+            "available": assets::list_judgments(dir).into_iter().map(|(n, p)| json!({ "name": n, "file": p.display().to_string() })).collect::<Vec<_>>(),
+            "selected": store.settings().theme.judgment,
+        },
+        "fonts": {
+            "folder": folder("Fonts"),
+            "available": assets::list_fonts(dir),
+            "selected": store.settings().theme.fonts,
+        },
+        "backgrounds": {
+            "folder": folder("Backgrounds"),
+            "available": assets::list_backgrounds(dir).iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        },
+        "noteskins_folder": folder("NoteSkins"),
     })
 }
 
@@ -735,19 +848,37 @@ fn theme_set(store: &mut ConfigStore, args: &Value) -> R {
             ));
         }
     }
-    if let Some(n) = args.get("noteskin").filter(|v| !v.is_null()) {
-        match n.as_str() {
-            Some("cyber" | "flat" | "classic") => {
-                changes.push(("settings.gameplay.noteskin".into(), n.clone()))
-            }
-            // The flat skin's old name.
-            Some("cel") => changes.push(("settings.gameplay.noteskin".into(), json!("flat"))),
-            _ => {
-                return Err(format!(
-                    "noteskin must be \"cyber\", \"flat\" or \"classic\", got {n}"
-                ))
-            }
+    let player = args
+        .get("noteskin_player")
+        .and_then(Value::as_u64)
+        .unwrap_or(1);
+    if !(1..=4).contains(&player) {
+        return Err("noteskin_player must be 1-4".into());
+    }
+    let skin_path = if player == 1 {
+        "settings.gameplay.noteskin".to_string()
+    } else {
+        format!("settings.gameplay.noteskin_p{player}")
+    };
+    match args.get("noteskin") {
+        Some(Value::Null) if player > 1 => changes.push((skin_path, Value::Null)),
+        Some(n) if !n.is_null() => {
+            let name = n.as_str().ok_or("noteskin must be a name")?;
+            let found = stepcraft_config::assets::find_skin(
+                store.dir(),
+                &store.machine().library.noteskin_dirs,
+                name,
+            )
+            .ok_or_else(|| {
+                let names: Vec<String> = store.noteskins().into_iter().map(|s| s.name).collect();
+                format!(
+                    "no note skin named {name:?}; available: {}",
+                    names.join(", ")
+                )
+            })?;
+            changes.push((skin_path, json!(found.name)));
         }
+        _ => {}
     }
     if changes.is_empty() {
         return Err("nothing to change: give colors, players, noteskin or reset".into());

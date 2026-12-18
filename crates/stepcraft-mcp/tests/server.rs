@@ -586,9 +586,18 @@ fn theme_and_player_colours_through_settings() {
     let mut h = Harness::new();
     // Listed with a colour schema and a description.
     let v = h.ok("settings_list", json!({ "prefix": "settings.theme" }));
-    let items = v["settings"].as_array().unwrap();
+    let items: Vec<Value> = v["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| {
+            let p = i["path"].as_str().unwrap();
+            p.starts_with("settings.theme.colors") || p.starts_with("settings.theme.players")
+        })
+        .cloned()
+        .collect();
     assert!(items.len() > 40, "{}", items.len());
-    for i in items {
+    for i in &items {
         assert_eq!(i["type"], "color", "{i}");
         assert!(i["value"].as_str().unwrap().starts_with('#'));
         assert!(i["description"].as_str().unwrap().len() > 5);
@@ -745,4 +754,78 @@ fn song_root_tools() {
     assert_eq!(v["roots"].as_array().unwrap().len(), 1);
     h.fails("song_roots_remove", json!({ "path": "nope" }));
     h.fails("song_roots_remove", json!({}));
+}
+
+#[test]
+fn noteskins_from_user_folders_by_name_and_per_player() {
+    let mut h = Harness::new();
+    let dir = h.server.store().dir().to_path_buf();
+    // A skin in <config>/NoteSkins/dance and one in an "ITGmania install".
+    let mine = dir.join("NoteSkins").join("dance").join("Mine");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(mine.join("metrics.ini"), "").unwrap();
+    let itg = dir
+        .join("ITGmania")
+        .join("NoteSkins")
+        .join("dance")
+        .join("Metal");
+    std::fs::create_dir_all(&itg).unwrap();
+    std::fs::write(itg.join("NoteSkin.lua"), "return ...").unwrap();
+    let v = h.ok("noteskins_list", json!({}));
+    let names: Vec<&str> = v["noteskins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["flat", "classic", "cyber", "Mine"]);
+    assert_eq!(v["selected"]["p3"], "cyber");
+    h.ok(
+        "settings_set",
+        json!({ "path": "settings.library.noteskin_dirs", "value": ["ITGmania"] }),
+    );
+    let v = h.ok("noteskins_list", json!({}));
+    assert_eq!(v["noteskins"][4]["name"], "Metal");
+    assert_eq!(v["noteskins"][4]["source"], "folder");
+
+    let v = h.ok("theme_set", json!({ "noteskin": "mine" }));
+    assert_eq!(v["noteskin"], "Mine");
+    let v = h.ok(
+        "theme_set",
+        json!({ "noteskin": "metal", "noteskin_player": 2 }),
+    );
+    assert_eq!(
+        v["noteskins_per_player"],
+        json!(["Mine", "Metal", "Mine", "Mine"])
+    );
+    let e = h.fails("theme_set", json!({ "noteskin": "nope" }));
+    assert!(e.contains("available"), "{e}");
+    let v = h.ok(
+        "theme_set",
+        json!({ "noteskin": null, "noteskin_player": 2 }),
+    );
+    assert_eq!(v["noteskins_per_player"][1], "Mine");
+    let v = h.ok("theme_parts_list", json!({}));
+    assert!(v["fonts"]["folder"].as_str().unwrap().ends_with("Fonts"));
+}
+
+#[test]
+fn lights_status_and_test_without_the_game() {
+    let mut h = Harness::new();
+    let v = h.ok("lights_status", json!({}));
+    assert_eq!(v["settings"]["enabled"], false);
+    assert_eq!(v["running"], false);
+    let e = h.fails("lights_test", json!({}));
+    assert!(e.contains("no lights outputs"), "{e}");
+    h.ok(
+        "settings_set",
+        json!({ "path": "settings.lights.drivers", "value": [{ "kind": "sextet_file", "path": "lights.out" }] }),
+    );
+    let v = h.ok("lights_status", json!({}));
+    assert!(v["drivers"][0].as_str().unwrap().contains("lights.out"));
+    let v = h.ok("lights_test", json!({ "seconds": 1 }));
+    assert_eq!(v["status"]["outputs"][0]["connected"], true, "{v}");
+    let dir = h.server.store().dir().to_path_buf();
+    let text = std::fs::read_to_string(dir.join("lights.out")).unwrap();
+    assert!(text.starts_with("A@@@@@@@@@@@@\nB@@@@@@@@@@@@\n"), "{text}");
 }
