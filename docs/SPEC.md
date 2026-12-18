@@ -150,6 +150,11 @@ Runs a bundled LGPL FFmpeg build as a separate process (never linked).
 - Non-destructive: writes to a copy, shows the size saved, keeps originals until the
   user confirms.
 
+## Images
+Banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and lossless), GIF
+(first frame) and BMP. Banner autodetection also accepts .webp/.jpg. The pack
+optimizer outputs Opus + WebP + H.264/AV1 MP4, all of which the engine plays.
+
 ## Song folder layout
 Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,
 audio, banner, background and video side by side, so packs move between those games
@@ -164,6 +169,24 @@ Default to a curated set of lighter presets.
 Darkening is computed, not a flat dim: backgrounds go through a tone-map post pass
 (lower exposure/gamma, saturation kept, blacks crushed) so they read dark and rich
 instead of faded. The background brightness setting drives that pass.
+
+## Locked and Unlocked launchers
+One launcher UI, two shortcuts with the same icon and logo:
+- **STEPcraft Locked** (kiosk): presets and the mode selector only. No new preset,
+  no settings, no edit. Runs `stepcraft --locked`.
+- **STEPcraft Unlocked**: the same screen plus a "+ New preset" row and a Settings
+  button (controls, audio/video, offset tester, library, pack optimizer, edit/delete
+  presets). Runs `stepcraft --unlocked`.
+The in-game Unlocked screens replace the separate Tauri GUI; everything stays reachable
+from MCP too.
+
+## Mouse
+The whole interface works with a mouse: click tiles, mode arrows, buttons, wheel rows;
+all settings screens are mouse-friendly. The scroll wheel rips through the song wheel
+(accelerating with scroll speed). A specific mouse/trackball can be mapped by VID/PID
+(raw HID) to song-wheel spin, with an adjustable speed, so a trackball spins the wheel
+like an arcade spinner. Other mice keep normal behaviour. In Locked mode the mouse can
+still pick presets and songs but can't reach settings.
 
 ## Launchers
 Preset: name, speed mod (xN/CN), min / nominal / max difficulty, fail on/off,
