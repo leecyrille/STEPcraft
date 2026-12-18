@@ -542,6 +542,38 @@ impl Wheel {
         self.step_group(-1);
     }
 
+    /// Index of the group being shown (into [`groups`](Self::groups)).
+    pub fn group_index(&self) -> usize {
+        self.group
+    }
+
+    /// Songs group `g` would show with the current range and filter.
+    pub fn group_len(&self, g: usize) -> usize {
+        if g >= self.groups.len() {
+            return 0;
+        }
+        self.build(g).len().saturating_sub(1)
+    }
+
+    /// Shows group `g` (ALL, or any non-empty group), keeping the selected
+    /// song when it is there. Returns false if it was left unchanged.
+    pub fn set_group(&mut self, g: usize) -> bool {
+        if g >= self.groups.len() || g == self.group {
+            return false;
+        }
+        let entries = self.build(g);
+        if g != 0 && entries.len() <= 1 {
+            return false;
+        }
+        let keep = self.selected_song_index();
+        self.group = g;
+        self.entries = entries;
+        self.selected = keep
+            .and_then(|k| self.position_of(k))
+            .unwrap_or(if self.entries.len() > 1 { 1 } else { 0 });
+        true
+    }
+
     fn step_group(&mut self, dir: isize) {
         let n = self.groups.len() as isize;
         let keep = self.selected_song_index();
@@ -930,6 +962,24 @@ mod tests {
             WheelConfig::default(),
         );
         assert_eq!(titles(&d), vec!["?", "d"]);
+    }
+
+    #[test]
+    fn set_group_jumps_and_skips_empty() {
+        let mut w = Wheel::new(
+            library(),
+            ChartStyle::Single,
+            sym(8),
+            WheelConfig::default(),
+        );
+        assert_eq!(w.group_len(1), 1); // favorites: b only (c out of range)
+        assert!(w.set_group(1));
+        assert_eq!(w.group(), &GroupKind::Favorites);
+        assert_eq!(w.group_index(), 1);
+        assert!(!w.set_group(1)); // already there
+        assert!(!w.set_group(99));
+        assert!(w.set_group(0));
+        assert_eq!(w.group(), &GroupKind::All);
     }
 
     #[test]

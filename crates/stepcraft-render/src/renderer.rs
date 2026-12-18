@@ -1113,8 +1113,24 @@ impl Frame<'_> {
 
     /// Draw text with its anchor (per [`TextStyle::align`]) at `pos`; `pos.y` is the top of the first line.
     pub fn text(&mut self, font: FontId, text: &str, pos: [f32; 2], style: &TextStyle) {
+        self.text_rotated(font, text, pos, style, 0.0);
+    }
+
+    /// Like [`Frame::text`] but turned `angle` radians clockwise about `pos`
+    /// (e.g. `-PI / 2` for a label reading bottom to top).
+    pub fn text_rotated(
+        &mut self,
+        font: FontId,
+        text: &str,
+        pos: [f32; 2],
+        style: &TextStyle,
+        angle: f32,
+    ) {
+        let (s, c) = angle.sin_cos();
+        let rot = |d: [f32; 2]| [d[0] * c - d[1] * s, d[0] * s + d[1] * c];
         if let Some((color, off)) = style.shadow {
-            self.text_pass(font, text, [pos[0] + off[0], pos[1] + off[1]], style, color);
+            let o = rot(off);
+            self.text_pass(font, text, pos, [o[0], o[1]], style, color, angle);
         }
         if let Some((color, w)) = style.outline {
             const DIRS: [[f32; 2]; 8] = [
@@ -1128,25 +1144,22 @@ impl Frame<'_> {
                 [0.707, -0.707],
             ];
             for d in DIRS {
-                self.text_pass(
-                    font,
-                    text,
-                    [pos[0] + d[0] * w, pos[1] + d[1] * w],
-                    style,
-                    color,
-                );
+                self.text_pass(font, text, pos, [d[0] * w, d[1] * w], style, color, angle);
             }
         }
-        self.text_pass(font, text, pos, style, style.color);
+        self.text_pass(font, text, pos, [0.0, 0.0], style, style.color, angle);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn text_pass(
         &mut self,
         font: FontId,
         text: &str,
         pos: [f32; 2],
+        offset: [f32; 2],
         style: &TextStyle,
         color: Color,
+        angle: f32,
     ) {
         let Renderer {
             text: ts,
@@ -1158,12 +1171,20 @@ impl Frame<'_> {
         let Some(f) = fonts.get(font.0 as usize) else {
             return;
         };
+        let (s, c) = angle.sin_cos();
         text::layout(f, text, pos, style.px, style.align, |g, x, baseline| {
             if let Some(gl) = glyphs.get(packer, font, f, g, style.px) {
-                let center = [x + gl.xmin + gl.w * 0.5, baseline - gl.top + gl.h * 0.5];
+                let local = [
+                    x + gl.xmin + gl.w * 0.5 - pos[0],
+                    baseline - gl.top + gl.h * 0.5 - pos[1],
+                ];
+                let center = [
+                    pos[0] + offset[0] + local[0] * c - local[1] * s,
+                    pos[1] + offset[1] + local[0] * s + local[1] * c,
+                ];
                 draw.push(
                     TextureId::ATLAS,
-                    Instance::new(center, [gl.w, gl.h], 0.0, gl.uv, color, Blend::Alpha),
+                    Instance::new(center, [gl.w, gl.h], angle, gl.uv, color, Blend::Alpha),
                 );
             }
         });
@@ -1177,6 +1198,13 @@ impl Frame<'_> {
     /// Size `[w, h]` of text in canvas pixels.
     pub fn measure_text(&self, font: FontId, text: &str, px: f32) -> [f32; 2] {
         self.r.measure_text(font, text, px)
+    }
+
+    /// Distance from a text line's top to the middle of its capitals: draw
+    /// at `y = centre - cap_middle` to centre a label on `centre`.
+    pub fn cap_middle(&self, font: FontId, px: f32) -> f32 {
+        let px = text::size_key(px) as f32;
+        text::cap_middle(self.r.text.font(font), px)
     }
 
     /// Size of a texture in pixels.

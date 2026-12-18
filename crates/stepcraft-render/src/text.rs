@@ -120,7 +120,7 @@ pub(crate) struct TextSystem {
 }
 
 /// Size key: text is rasterized at whole-pixel sizes.
-fn size_key(px: f32) -> u16 {
+pub(crate) fn size_key(px: f32) -> u16 {
     px.round().clamp(1.0, 1024.0) as u16
 }
 
@@ -216,6 +216,13 @@ pub fn ascent(font: &Font, px: f32) -> f32 {
     font.horizontal_line_metrics(px)
         .map(|m| m.ascent)
         .unwrap_or(px * 0.8)
+}
+
+/// Distance from the line top to the middle of the capital letters, so
+/// labels can be centred on a line visually.
+pub fn cap_middle(font: &Font, px: f32) -> f32 {
+    let cap = font.metrics('H', px).height as f32;
+    ascent(font, px) - cap * 0.5
 }
 
 /// Width of a single line (no newlines considered).
