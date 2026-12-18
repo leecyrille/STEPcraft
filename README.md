@@ -177,6 +177,15 @@ invert = false
 On Windows the mice are read with Raw Input; on Linux from `/dev/input/event*`
 (your user needs to be in the `input` group).
 
+Raw HID pads (Windows): `input.raw_hid = true` (Settings > Controls "Read pads with
+raw HID", or MCP `settings_set`; off by default, applies at once) reads dance pads
+and other HID joysticks through Raw Input instead of SDL: pads SDL doesn't list are
+found, two identical pads are told apart by USB port, and presses are timestamped
+when Windows delivers them. XInput controllers and gamepads SDL maps (PlayStation,
+8BitDo...) stay with SDL, and no device is ever read by both. Button numbers are
+the same either way, so bindings carry over. `stepcraft-input-probe --raw-hid`
+lists what each side reads.
+
 ### Theme, player colours and note skins
 All colours are config (hot-reloaded, also from MCP with `settings_set` or the
 `theme_get` / `theme_set` shortcuts):
@@ -319,8 +328,13 @@ WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is t
 - `brand/` the STEPcraft logo: `STEPcraft-logo.designcraft` (DesignCraft source) and
   its export `out/STEPcraft-logo.png`, which the game loads at runtime (found like the
   fonts: next to the executable in `images/` or `brand/out/`, else the repo) for the
-  launcher header, the window icon and the shortcut icons, drawn from Lanczos mip
-  levels so it stays crisp at any size. `stepcraft_brand.py` makes front-end
+  launcher header and the small logo on the wheel, Settings, Results and pause
+  screens, drawn from Lanczos mip levels so it stays crisp at any size. The app icon
+  and favicon are in `out/icons/` (see "Branding" in docs/SPEC.md): `build.rs` embeds
+  `STEPcraft.ico` in `stepcraft.exe` (needs `windres` from mingw-w64, or `rc.exe`
+  from the Windows SDK for MSVC; without one the exe just has no icon), and the
+  window and Linux shortcut icons use `STEPcraft-icon-1024.png`. A packaged build
+  ships `brand/out` as `images/` (with `images/icons/`) next to the executable. `stepcraft_brand.py` makes front-end
   (CoinOps) launcher logos from it (`stepcraft coinops` draws the same layout). Bauhaus 93 and Freestyle Script are Microsoft
   fonts and are never committed.
   The UI font is Inter (`brand/fonts/Inter-*.otf`, Regular to Black, Latin / Greek /

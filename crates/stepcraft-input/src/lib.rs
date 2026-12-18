@@ -1,5 +1,5 @@
 //! stepcraft-input: device registry, binding resolution and debounce, with
-//! SDL3 (and later raw HID) backends. See "Input" and "Play modes" in
+//! SDL3 and Windows raw HID backends. See "Input" and "Play modes" in
 //! docs/SPEC.md.
 //!
 //! Data flow:

@@ -2,8 +2,11 @@
 //!
 //! ```text
 //! stepcraft-input-probe [--mode solo|doubles|2p|3p|4p|2p-double] [--menu]
-//!                       [--debounce MS] [--raw] [--no-window]
+//!                       [--debounce MS] [--raw] [--no-window] [--raw-hid]
 //! ```
+//!
+//! `--raw-hid` (Windows, feature `rawhid`) also reads pads through Raw Input,
+//! as the game does with `settings.input.raw_hid` on.
 //!
 //! Uses the default bindings. Each press prints like
 //! `P1 Left (L-TEK Dance Pad PRO 03EB:8041 button 1)`. A small window is
@@ -23,6 +26,7 @@ struct Args {
     debounce_ms: u64,
     raw: bool,
     window: bool,
+    raw_hid: bool,
 }
 
 fn parse_mode(s: &str) -> Option<PlayMode> {
@@ -41,7 +45,7 @@ fn parse_mode(s: &str) -> Option<PlayMode> {
 
 const USAGE: &str =
     "usage: stepcraft-input-probe [--mode solo|doubles|2p|3p|4p|2p-double] [--menu] \
-[--debounce MS] [--raw] [--no-window]";
+[--debounce MS] [--raw] [--no-window] [--raw-hid]";
 
 fn parse_args() -> Result<Args, String> {
     let mut a = Args {
@@ -50,6 +54,7 @@ fn parse_args() -> Result<Args, String> {
         debounce_ms: 20,
         raw: false,
         window: true,
+        raw_hid: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -76,6 +81,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--raw" => a.raw = true,
             "--no-window" => a.window = false,
+            "--raw-hid" => a.raw_hid = true,
             "-h" | "--help" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other:?}\n{USAGE}")),
         }
@@ -147,6 +153,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if args.raw_hid {
+        #[cfg(feature = "rawhid")]
+        if let Err(e) = backend.set_raw_hid(true) {
+            eprintln!("raw HID: {e}");
+        }
+        #[cfg(not(feature = "rawhid"))]
+        eprintln!("raw HID: built without the `rawhid` feature");
+    }
     let mut pump = match sdl.event_pump() {
         Ok(p) => p,
         Err(e) => {
@@ -200,7 +214,9 @@ fn main() -> ExitCode {
                 next = pump.poll_event();
             }
         }
-        if devices_changed {
+        let known = backend.devices().all_devices().len();
+        backend.poll(&mut raw);
+        if devices_changed || backend.devices().all_devices().len() != known {
             list_devices(&backend);
             println!(
                 "Wheel footer: {}",
@@ -208,7 +224,6 @@ fn main() -> ExitCode {
             );
         }
 
-        backend.poll(&mut raw);
         for ev in &raw {
             if args.raw {
                 print_raw(&backend, ev);

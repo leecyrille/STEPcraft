@@ -432,6 +432,11 @@ pub(crate) const SHARED: &[Desc] = &[
         "Song pack optimizer default: convert audio to Opus, correcting every #OFFSET so sync holds. Default true.",
     ),
     d(
+        "input.raw_hid",
+        bool_k,
+        "Windows: read HID joysticks and dance pads through Raw Input instead of SDL (pads SDL doesn't list; two identical pads told apart by USB port; timestamps at receipt). XInput controllers and gamepads SDL maps stay with SDL. Off by default; no effect on other systems. Applies at once.",
+    ),
+    d(
         "mcp.http_enabled",
         bool_k,
         "Also serve MCP over localhost HTTP.",

@@ -1170,13 +1170,32 @@ impl GameplayScreen {
         let p = self.flow.hold_progress(screen, ctx.now);
         let paused = screen == FlowScreen::Paused;
         frame.rect(Rect::new(0.0, 0.0, W, H), Color::rgba(0.0, 0.0, 0.0, 0.6));
-        let (pw, ph) = (640.0, if paused { 352.0 } else { 300.0 });
+        // Room for the small logo above the title.
+        let logo_h = if ctx.logo.is_some() {
+            ui::BRAND_LOGO_H
+        } else {
+            0.0
+        };
+        let logo_room = if logo_h > 0.0 { logo_h + 20.0 } else { 0.0 };
+        let (pw, ph) = (640.0, logo_room + if paused { 352.0 } else { 300.0 });
         let r = Rect::new((W - pw) * 0.5, (H - ph) * 0.5, pw, ph);
         ui::glow(frame, r, 18.0, [-6.0, 6.0], 18.0, pal().accent, 0.45);
         ui::glow(frame, r, 18.0, [6.0, -6.0], 18.0, pal().highlight_end, 0.35);
         frame.round_rect(r, 18.0, Color::rgba(0.0, 0.0, 0.0, 0.85));
         let cx = W * 0.5;
         let mut y = r.y + 44.0;
+        if logo_h > 0.0 {
+            ui::brand_logo(
+                frame,
+                ctx.logo,
+                cx,
+                y + logo_h * 0.5 - 8.0,
+                logo_h,
+                Align::Center,
+                1.0,
+            );
+            y += logo_room;
+        }
         let title = if paused { "PAUSED" } else { "EXIT SONG?" };
         ui::spaced(
             frame,

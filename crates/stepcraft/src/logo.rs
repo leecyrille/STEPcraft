@@ -5,9 +5,11 @@
 //! The PNG is about 2000 px wide and is shown at 100-200 px tall, so it is
 //! uploaded with a full mip chain made on the CPU with a Lanczos filter (in
 //! premultiplied alpha, so the transparent corners don't fringe) and drawn
-//! trilinearly: crisp at any size and window resolution. The same image,
-//! centred on a transparent square, is the window icon and the shortcut
-//! icon.
+//! trilinearly: crisp at any size and window resolution.
+//!
+//! The window and shortcut icon is the separate app icon
+//! (`brand/out/icons/STEPcraft-icon-1024.png`, [`find_icon`]); the logo
+//! centred on a transparent square stands in when it is missing.
 
 use std::path::Path;
 
@@ -48,6 +50,24 @@ pub fn find() -> Option<RgbaImage> {
         return None;
     };
     read(&path).map_err(|e| log::warn!("logo: {e:#}")).ok()
+}
+
+/// The app icon (`brand/out/icons/STEPcraft-icon-1024.png`) as a straight
+/// RGBA `size` x `size` square, else the logo on a transparent square, else
+/// `None` (a warning is logged).
+pub fn find_icon(size: u32) -> Option<RgbaImage> {
+    let icon = crate::assets::find_image(crate::assets::ICON_IMAGE)
+        .and_then(|p| read(&p).map_err(|e| log::warn!("icon: {e:#}")).ok());
+    match icon {
+        Some(img) => Some(square_icon(&img, size)),
+        None => {
+            log::warn!(
+                "icon {} not found next to the game or in brand/out; using the logo",
+                crate::assets::ICON_IMAGE
+            );
+            find().map(|l| square_icon(&l, size))
+        }
+    }
 }
 
 fn premultiplied(img: &RgbaImage) -> RgbaImage {
@@ -139,6 +159,19 @@ mod tests {
         assert_eq!(img.get_pixel(0, 0)[3], 0);
         let ink = img.get_pixel(100, 900).0;
         assert!(ink[0] < 40 && ink[3] == 255, "{ink:?}");
+    }
+
+    #[test]
+    fn the_real_icon_is_installed() {
+        let icon = find_icon(256).expect("brand/out/icons/STEPcraft-icon-1024.png");
+        assert_eq!(icon.dimensions(), (256, 256));
+        // Pink border at the left edge's middle, dark inside, rounded
+        // (clear) corner.
+        let edge = icon.get_pixel(2, 128).0;
+        assert!(edge[0] > 200 && edge[1] < 40 && edge[3] == 255, "{edge:?}");
+        let inside = icon.get_pixel(20, 128).0;
+        assert!(inside[0] < 50 && inside[3] == 255, "{inside:?}");
+        assert!(icon.get_pixel(0, 0)[3] < 32);
     }
 
     #[test]

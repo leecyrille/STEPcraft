@@ -13,14 +13,19 @@ use crate::time::Timestamp;
 #[cfg(target_os = "linux")]
 pub mod evdev;
 pub mod mock;
+#[cfg(feature = "rawhid")]
+pub mod rawhid;
 #[cfg(windows)]
 pub mod rawinput;
-// TODO(rawhid): optional Windows raw HID backend (cfg(windows), feature
-// `rawhid`, via `hidapi` or the `windows` crate) for timestamped pad reads that
-// bypass DirectInput. It must hide those pads from the SDL backend so the two
-// never both report one device.
 #[cfg(feature = "sdl")]
 pub mod sdl;
+
+/// Windows marks the HID face of an XInput controller with `IG_` in its
+/// device path; SDL's own XInput driver uses paths starting `XInput#`.
+pub fn looks_like_xinput(path: &str) -> bool {
+    let p = path.to_ascii_uppercase();
+    p.contains("&IG_") || p.starts_with("XINPUT#")
+}
 
 /// A source of raw input events.
 pub trait InputBackend {

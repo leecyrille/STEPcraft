@@ -5,13 +5,44 @@
 #![allow(clippy::too_many_arguments)]
 
 use stepcraft_config::PlayMode;
-use stepcraft_render::{Align, Blend, Color, FontId, Frame, Rect, Shape, TextStyle};
+use stepcraft_render::{Align, Blend, Color, FontId, Frame, Rect, Shape, Sprite, TextStyle};
 
 use crate::theme::{self, pal, Fonts};
 
 /// True if `p` (the pointer, canvas pixels) is inside `r`.
 pub fn hit(p: Option<[f32; 2]>, r: Rect) -> bool {
     p.is_some_and(|p| r.contains(p))
+}
+
+/// Height of the small STEPcraft logo on the screens after the launcher
+/// (song wheel footer, Settings and Results headers; docs/SPEC.md "Branding").
+pub const BRAND_LOGO_H: f32 = 46.0;
+
+/// Draws the STEPcraft logo `h` pixels high, vertically centred on `cy`,
+/// with `x` its left edge, centre or right edge as `align` says, at `alpha`
+/// opacity. Returns the drawn width (0 when the logo isn't installed).
+pub fn brand_logo(
+    frame: &mut Frame<'_>,
+    logo: Option<crate::logo::Logo>,
+    x: f32,
+    cy: f32,
+    h: f32,
+    align: Align,
+    alpha: f32,
+) -> f32 {
+    let Some(logo) = logo else {
+        return 0.0;
+    };
+    let w = h * logo.size[0] as f32 / logo.size[1].max(1) as f32;
+    let cx = match align {
+        Align::Left => x + w * 0.5,
+        Align::Center => x,
+        Align::Right => x - w * 0.5,
+    };
+    let mut s = Sprite::new(logo.texture, [cx, cy], [w, h]);
+    s.color = Color::WHITE.with_alpha(alpha);
+    frame.sprite(&s);
+    w
 }
 
 /// Plain text style.

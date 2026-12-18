@@ -727,9 +727,19 @@ pub(crate) fn load_fonts(
     Ok(fonts)
 }
 
-/// Sets the window icon to the logo on a transparent square.
-fn set_window_icon(window: &mut sdl3::video::Window, logo: &image::RgbaImage) {
-    let mut icon = crate::logo::square_icon(logo, 256);
+/// Sets the window icon to the app icon (`brand/out/icons`), at 256 px.
+///
+/// A Windows exe that carries the icon resource (`build.rs`) keeps that:
+/// SDL registers its window class with the exe's first icon group and
+/// Windows picks the hand-made 16-48 px sizes for the title bar and taskbar,
+/// sharper than a scaled PNG.
+fn set_window_icon(window: &mut sdl3::video::Window) {
+    if cfg!(stepcraft_exe_icon) {
+        return;
+    }
+    let Some(mut icon) = crate::logo::find_icon(256) else {
+        return;
+    };
     let (w, h) = icon.dimensions();
     match sdl3::surface::Surface::from_data(
         &mut icon,
@@ -745,6 +755,23 @@ fn set_window_icon(window: &mut sdl3::video::Window, logo: &image::RgbaImage) {
         }
         Err(e) => log::warn!("window icon: {e}"),
     };
+}
+
+/// Turns the Windows raw HID reader on or off (`settings.input.raw_hid`).
+fn set_raw_hid(input: &mut SdlBackend, on: bool) {
+    #[cfg(feature = "rawhid")]
+    match input.set_raw_hid(on) {
+        Ok(()) if on => log::info!("raw HID input on"),
+        Ok(()) => {}
+        Err(e) => log::warn!("raw HID input: {e}"),
+    }
+    #[cfg(not(feature = "rawhid"))]
+    {
+        let _ = input;
+        if on {
+            log::warn!("raw HID input: this build has no `rawhid` feature");
+        }
+    }
 }
 
 /// How long the pointer stays visible without moving.
@@ -888,10 +915,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
         .high_pixel_density()
         .build()
         .context("creating window")?;
+    set_window_icon(&mut window);
     let logo_image = crate::logo::find();
-    if let Some(l) = &logo_image {
-        set_window_icon(&mut window, l);
-    }
     if fullscreen {
         if let Err(e) = window.set_fullscreen(true) {
             log::warn!("fullscreen: {e}");
@@ -976,6 +1001,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
     // A rescan asked for by another process (MCP after the pack optimizer
     // replaced a pack).
     let mut rescan_seen = ctx.store.rescan_requested();
+    // `settings.input.raw_hid` as last applied (checked every frame, so the
+    // Settings screen and MCP both take effect at once).
+    let mut raw_hid_applied: Option<bool> = None;
     let mut last_frame = sdl_seconds();
     let mut actions: Vec<ActionEvent> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
@@ -1166,6 +1194,11 @@ pub fn run(args: PlayArgs) -> Result<()> {
         }
 
         // ---- input --------------------------------------------------------------
+        let want_raw_hid = ctx.store.settings().input.raw_hid;
+        if raw_hid_applied != Some(want_raw_hid) {
+            raw_hid_applied = Some(want_raw_hid);
+            set_raw_hid(&mut input, want_raw_hid);
+        }
         actions.clear();
         raw_events.clear();
         input.poll(&mut raw_events);

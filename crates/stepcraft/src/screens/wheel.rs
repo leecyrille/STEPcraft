@@ -863,7 +863,7 @@ impl WheelScreen {
         );
     }
 
-    /// Key hints along the bottom, the in-song hint on the right.
+    /// Key hints along the bottom, the in-song hint and the logo on the right.
     fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         let f = &ctx.fonts;
         let cy = H - 45.0;
@@ -893,13 +893,28 @@ impl WheelScreen {
             ui::label(frame, f.body, text, x, cy, 19.0, pal().muted, Align::Left);
             x += frame.measure_text(f.body, text, 19.0)[0] + 40.0;
         }
+        // The small logo in the bottom-right corner, the hint left of it.
+        let lw = ui::brand_logo(
+            frame,
+            ctx.logo,
+            W - 64.0,
+            cy,
+            ui::BRAND_LOGO_H,
+            Align::Right,
+            1.0,
+        );
+        let right = if lw > 0.0 {
+            W - 64.0 - lw - 28.0
+        } else {
+            W - 64.0
+        };
         let hint = "In a song: tap Start to pause \u{b7} hold Start 3 s to exit";
-        let hint = theme::fit_text(frame, f.body, hint, 19.0, W - 64.0 - x);
+        let hint = theme::fit_text(frame, f.body, hint, 19.0, right - x);
         ui::label(
             frame,
             f.body,
             &hint,
-            W - 64.0,
+            right,
             cy,
             19.0,
             pal().faint,
