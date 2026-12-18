@@ -1,0 +1,188 @@
+//! Finding and running the external FFmpeg and FFprobe programs.
+//!
+//! FFmpeg is run as a separate process and never linked, so STEPcraft stays
+//! MIT-licensed whichever FFmpeg build ships next to it.
+
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use anyhow::{anyhow, bail, Context, Result};
+
+/// Paths to FFmpeg and FFprobe plus the encoders that build offers.
+#[derive(Debug, Clone)]
+pub struct Ffmpeg {
+    pub ffmpeg: PathBuf,
+    pub ffprobe: PathBuf,
+    encoders: HashSet<String>,
+}
+
+fn exe(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+fn on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(exe(name)))
+        .find(|p| p.is_file())
+}
+
+/// Builds a command that does not flash a console window on Windows.
+pub fn command(program: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+impl Ffmpeg {
+    /// Finds FFmpeg in this order: the explicit path, `STEPCRAFT_FFMPEG`,
+    /// next to the running program (where STEPcraft bundles it), then `PATH`.
+    /// FFprobe is looked for beside whichever FFmpeg was found, then on `PATH`.
+    pub fn locate(explicit: Option<&Path>) -> Result<Self> {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        if let Some(p) = explicit {
+            candidates.push(p.to_path_buf());
+        }
+        if let Some(p) = std::env::var_os("STEPCRAFT_FFMPEG") {
+            candidates.push(PathBuf::from(p));
+        }
+        if let Ok(me) = std::env::current_exe() {
+            if let Some(dir) = me.parent() {
+                candidates.push(dir.join(exe("ffmpeg")));
+                candidates.push(dir.join("ffmpeg").join(exe("ffmpeg")));
+            }
+        }
+        if let Some(p) = on_path("ffmpeg") {
+            candidates.push(p);
+        }
+        let ffmpeg = candidates
+            .into_iter()
+            .find(|p| p.is_file())
+            .ok_or_else(|| {
+                anyhow!(
+                    "FFmpeg was not found. Put ffmpeg next to STEPcraft, add it to PATH, \
+                     set STEPCRAFT_FFMPEG, or pass --ffmpeg"
+                )
+            })?;
+        let beside = ffmpeg.with_file_name(exe("ffprobe"));
+        let ffprobe = if beside.is_file() {
+            beside
+        } else {
+            on_path("ffprobe")
+                .ok_or_else(|| anyhow!("FFprobe was not found next to {}", ffmpeg.display()))?
+        };
+        let out = command(&ffmpeg)
+            .args(["-hide_banner", "-encoders"])
+            .stdin(Stdio::null())
+            .output()
+            .with_context(|| format!("running {}", ffmpeg.display()))?;
+        let encoders = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| {
+                let mut parts = l.split_whitespace();
+                let flags = parts.next()?;
+                let name = parts.next()?;
+                (flags.len() == 6 && !flags.contains('=')).then(|| name.to_string())
+            })
+            .collect();
+        Ok(Ffmpeg {
+            ffmpeg,
+            ffprobe,
+            encoders,
+        })
+    }
+
+    pub fn has_encoder(&self, name: &str) -> bool {
+        self.encoders.contains(name)
+    }
+
+    /// Picks the first available encoder from a preference list.
+    pub fn pick_encoder<'a>(&self, prefs: &[&'a str]) -> Option<&'a str> {
+        prefs.iter().copied().find(|e| self.has_encoder(e))
+    }
+
+    /// Runs FFmpeg with the given arguments and fails with its error text.
+    pub fn run<I, S>(&self, args: I) -> Result<Output>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        let out = command(&self.ffmpeg)
+            .args(["-hide_banner", "-nostdin", "-v", "error", "-y"])
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .context("running ffmpeg")?;
+        if !out.status.success() {
+            bail!(
+                "ffmpeg failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(out)
+    }
+
+    /// Describes the first stream of a kind (`a` or `v`) in a file.
+    pub fn probe_stream(&self, file: &Path, kind: &str) -> Result<Option<StreamInfo>> {
+        let out = command(&self.ffprobe)
+            .args(["-v", "error", "-select_streams"])
+            .arg(format!("{kind}:0"))
+            .args([
+                "-show_entries",
+                "stream=codec_name,width,height,r_frame_rate,bit_rate:format=duration,bit_rate",
+                "-of",
+                "json",
+            ])
+            .arg(file)
+            .stdin(Stdio::null())
+            .output()
+            .context("running ffprobe")?;
+        if !out.status.success() {
+            bail!(
+                "ffprobe failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        let Some(s) = v["streams"].get(0) else {
+            return Ok(None);
+        };
+        let num = |x: &serde_json::Value| -> Option<f64> {
+            x.as_f64()
+                .or_else(|| x.as_str().and_then(|s| s.parse().ok()))
+        };
+        let fps = s["r_frame_rate"].as_str().and_then(|r| {
+            let (a, b) = r.split_once('/')?;
+            let (a, b): (f64, f64) = (a.parse().ok()?, b.parse().ok()?);
+            (b > 0.0).then(|| a / b)
+        });
+        Ok(Some(StreamInfo {
+            codec: s["codec_name"].as_str().unwrap_or("").to_string(),
+            width: s["width"].as_u64().map(|w| w as u32),
+            height: s["height"].as_u64().map(|h| h as u32),
+            fps,
+            duration: num(&v["format"]["duration"]),
+        }))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StreamInfo {
+    pub codec: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub fps: Option<f64>,
+    pub duration: Option<f64>,
+}
