@@ -22,11 +22,11 @@ use crate::ui::{self, hit, Dir};
 
 const X0: f32 = 310.0;
 const FORM_W: f32 = 1300.0;
-const TILE_Y: f32 = 196.0;
+const TILE_Y: f32 = 237.0;
 const TILE_H: f32 = 120.0;
-const FIELDS_Y: f32 = 346.0;
-const FIELD_H: f32 = 64.0;
-const FIELD_GAP: f32 = 8.0;
+const FIELDS_Y: f32 = 387.0;
+const FIELD_H: f32 = 74.0;
+const FIELD_GAP: f32 = 10.0;
 const BUTTONS_H: f32 = 84.0;
 const REPEAT_DELAY: f64 = 0.38;
 const REPEAT_EVERY: f64 = 0.06;
@@ -196,15 +196,16 @@ impl PresetScreen {
     }
 
     fn arrows(r: Rect) -> (Rect, Rect) {
-        let s = r.h - 12.0;
+        let s = 60.0;
+        let y = r.y + (r.h - s) * 0.5;
         (
-            Rect::new(r.x + 332.0, r.y + 6.0, s, s),
-            Rect::new(r.x + r.w - 16.0 - s, r.y + 6.0, s, s),
+            Rect::new(r.x + 332.0, y, s, s),
+            Rect::new(r.x + r.w - 16.0 - s, y, s, s),
         )
     }
 
     fn button_rects(&self) -> Vec<(Button, Rect)> {
-        let y = FIELDS_Y + FIELDS.len() as f32 * (FIELD_H + FIELD_GAP) + 36.0;
+        let y = FIELDS_Y + FIELDS.len() as f32 * (FIELD_H + FIELD_GAP) + 12.0;
         let bs = self.buttons();
         let small = 240.0;
         let gap = 20.0;
@@ -530,27 +531,30 @@ impl PresetScreen {
         } else {
             "New preset".to_string()
         };
-        frame.text(
-            f.bold,
-            &title,
-            [W * 0.5, 44.0],
-            &ui::ts(48.0, pal().text, Align::Center),
-        );
-        let sub = if self.editing_name {
-            "Type a name \u{b7} Enter keeps it \u{b7} Esc goes back"
-        } else {
-            "Up/Down choose a setting \u{b7} Left/Right change it \u{b7} Start on ADD saves it"
-        };
         ui::label(
             frame,
-            f.body,
-            sub,
+            f.xbold,
+            &title,
             W * 0.5,
-            128.0,
-            21.0,
+            48.0 + 29.0,
+            48.0,
             pal().text,
             Align::Center,
         );
+        let save = if self.original.is_some() { "Save" } else { "Add" };
+        let sub = if self.editing_name {
+            "Type a name \u{b7} Enter keeps it \u{b7} Esc goes back".to_string()
+        } else {
+            format!(
+                "\u{25b2} \u{25bc} choose a setting \u{b7} \u{25c0} \u{25b6} change it \u{b7} Start on {save} saves it"
+            )
+        };
+        // Errors take the subtitle's place (in the accent).
+        let (sub, color) = match &self.error {
+            Some(e) => (e.clone(), pal().accent),
+            None => (sub, pal().text),
+        };
+        ui::label(frame, f.body, &sub, W * 0.5, 129.0, 21.0, color, Align::Center);
         // Back button (mouse).
         self.draw_preview(ctx, frame);
         for (i, field) in FIELDS.iter().enumerate() {
@@ -584,80 +588,63 @@ impl PresetScreen {
                 ui::text_button(frame, f, r, text, 24.0, false, focused, hot);
             }
         }
-        if let Some(e) = &self.error {
-            let y =
-                FIELDS_Y + FIELDS.len() as f32 * (FIELD_H + FIELD_GAP) + 36.0 + BUTTONS_H + 34.0;
-            ui::label(
-                frame,
-                f.bold,
-                e,
-                W * 0.5,
-                y,
-                22.0,
-                pal().accent,
-                Align::Center,
-            );
-        }
     }
 
     fn draw_preview(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         let f = &ctx.fonts;
+        let t = pal().text;
         ui::spaced(
             frame,
-            f.bold,
+            f.xbold,
             "PREVIEW \u{b7} HOW IT SHOWS ON THE LAUNCHER",
             X0,
-            TILE_Y - 22.0,
+            TILE_Y - 49.0,
             16.0,
             4.0,
-            pal().text,
+            t,
             Align::Left,
+        );
+        let l = &self.draft;
+        let track = (1, l.max.max(11));
+        let chip_w = (800.0 / f32::from(track.1)).floor().min(54.0);
+        let strip_w = chip_w * f32::from(track.1);
+        // Header line: PRESET · SPEED · DIFFICULTY (as on the launcher).
+        let hy = TILE_Y - 20.0;
+        ui::spaced(frame, f.xbold, "PRESET", X0 + 34.0, hy, 15.0, 4.0, t, Align::Left);
+        ui::spaced(frame, f.xbold, "SPEED", X0 + 34.0 + 240.0, hy, 15.0, 4.0, t, Align::Left);
+        ui::spaced(
+            frame,
+            f.xbold,
+            "DIFFICULTY",
+            X0 + FORM_W - 26.0 - strip_w * 0.5,
+            hy,
+            15.0,
+            4.0,
+            t,
+            Align::Center,
         );
         let r = Rect::new(X0, TILE_Y, FORM_W, TILE_H);
         ui::card(frame, r, 20.0, pal().card_selected, pal().accent, 4.0);
-        let l = &self.draft;
         let cy = r.y + r.h * 0.5;
         let name = theme::fit_text(frame, f.bold, &l.name, 28.0, 230.0);
-        ui::label(
-            frame,
-            f.bold,
-            &name,
-            r.x + 30.0,
-            cy - 14.0,
-            28.0,
-            pal().text,
-            Align::Left,
-        );
+        ui::label(frame, f.bold, &name, r.x + 30.0, cy - 13.0, 28.0, t, Align::Left);
         let sub = format!(
-            "FAIL {}  \u{b7}  pal().menu_background {}%",
+            "FAIL {} \u{b7} BG {}%",
             if l.fail { "ON" } else { "OFF" },
             (l.background_brightness * 100.0).round()
         );
-        ui::spaced(
-            frame,
-            f.bold,
-            &sub,
-            r.x + 30.0,
-            cy + 22.0,
-            15.0,
-            2.0,
-            pal().text,
-            Align::Left,
-        );
+        ui::spaced(frame, f.bold, &sub, r.x + 30.0, cy + 21.0, 15.0, 2.0, t, Align::Left);
         ui::label(
             frame,
             f.heading,
             &l.speed_mod.to_string(),
             r.x + 30.0 + 240.0,
             cy,
-            52.0,
+            54.0,
             pal().accent,
             Align::Left,
         );
-        let track = (1, l.max.max(11));
-        let n = f32::from(track.1);
-        let chip_w = 54.0f32.min((r.w - 30.0 - 240.0 - 170.0 - 22.0 - 18.0 - 170.0) / n);
-        let w = ui::difficulty_strip(
+        ui::difficulty_strip(
             frame,
             f,
             r.x + r.w - 22.0,
@@ -666,17 +653,7 @@ impl PresetScreen {
             track,
             chip_w,
             64.0,
-        );
-        ui::spaced(
-            frame,
-            f.bold,
-            "DIFFICULTY",
-            r.x + r.w - 22.0 - w - 18.0,
-            cy,
-            16.0,
-            3.0,
-            pal().text,
-            Align::Right,
+            pal().accent,
         );
     }
 
@@ -748,12 +725,8 @@ impl PresetScreen {
         } else {
             pal().text
         };
-        let font = match field {
-            Field::Speed => f.heading,
-            Field::Min | Field::Nominal | Field::Max => f.heavy,
-            _ => f.body,
-        };
-        let px = if big { 40.0 } else { 28.0 };
+        let font = if big { f.heading } else { f.body };
+        let px = if big { 44.0 } else { 28.0 };
         ui::label(frame, font, &value, cx, cy, px, color, Align::Center);
         if field == Field::Name && self.editing_name && self.replace_name {
             // Whole name selected: typing replaces it.

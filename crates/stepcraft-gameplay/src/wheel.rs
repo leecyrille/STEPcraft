@@ -555,6 +555,15 @@ impl Wheel {
         self.build(g).len().saturating_sub(1)
     }
 
+    /// Songs group `g` holds with the range filter off (the "of N" in
+    /// "22 of 30").
+    pub fn group_total(&self, g: usize) -> usize {
+        if g >= self.groups.len() {
+            return 0;
+        }
+        self.build_with(g, true).len().saturating_sub(1)
+    }
+
     /// Shows group `g` (ALL, or any non-empty group), keeping the selected
     /// song when it is there. Returns false if it was left unchanged.
     pub fn set_group(&mut self, g: usize) -> bool {
@@ -680,6 +689,10 @@ impl Wheel {
     }
 
     fn build(&self, group: usize) -> Vec<WheelEntry> {
+        self.build_with(group, self.show_all)
+    }
+
+    fn build_with(&self, group: usize, show_all: bool) -> Vec<WheelEntry> {
         let limit = match self.groups[group] {
             GroupKind::MostPlayed => self.config.most_played,
             GroupKind::RecentlyPlayed => self.config.recently_played,
@@ -692,7 +705,7 @@ impl Wheel {
                 .filter_map(|song| {
                     let charts = &self.lib.songs[song].charts;
                     let c = pick_chart(charts, self.style, self.range).or_else(|| {
-                        self.show_all
+                        show_all
                             .then(|| nearest_chart(charts, self.style, self.range.nominal()))
                             .flatten()
                     })?;

@@ -129,7 +129,7 @@ macro_rules! theme_colors {
             d("theme.players.p1", color_k, "Player 1 colour: launcher picks, wheel chart tags, receptors and HUD (default pink)."),
             d("theme.players.p2", color_k, "Player 2 colour (default blue)."),
             d("theme.players.p3", color_k, "Player 3 colour (default green)."),
-            d("theme.players.p4", color_k, "Player 4 colour (default yellow)."),
+            d("theme.players.p4", color_k, "Player 4 colour (default amber)."),
         ];
     };
 }
@@ -139,7 +139,7 @@ fn color_k() -> ValueKind {
 }
 
 theme_colors! {
-    background = 0x0A0A0E: "Song wheel and gameplay background (the logo's ink).";
+    background = 0x07070B: "Song wheel, results, settings and gameplay background (the logo's ink).";
     menu_background = 0x0E0E12: "Launcher and settings background.";
     panel = 0x18181E: "Panels and unselected tiles.";
     panel_raised = 0x26262F: "Raised / focused panels.";
@@ -152,7 +152,7 @@ theme_colors! {
     border_strong = 0x34343E: "Field borders.";
     keycap = 0x3A3A44: "Key-cap outlines and hover borders.";
     chip = 0x3A3946: "In-range difficulty chips.";
-    text = 0xF4F4F8: "Main text.";
+    text = 0xFFFFFF: "Main text.";
     text_dim = 0x9A9AAA: "Dim text on the wheel and in songs.";
     muted = 0xA9A9B6: "Secondary text.";
     label = 0xC9C9D3: "Field labels.";
@@ -161,12 +161,21 @@ theme_colors! {
     selection = 0x2A1023: "Fill of the selected mode tile and pressed buttons.";
     accent2 = 0x3CC8FF: "Secondary accent (cyan).";
     highlight = 0xFFC83C: "Numbers that need to pop (nominal difficulty).";
-    judgment_marvelous = 0xA8F0FF: "Marvelous judgment text.";
-    judgment_perfect = 0xFFE45A: "Perfect judgment text.";
-    judgment_great = 0x6CF078: "Great judgment text.";
-    judgment_good = 0x5AA8FF: "Good judgment text.";
-    judgment_boo = 0xC88CFF: "Boo judgment text.";
-    judgment_miss = 0xFF4A4A: "Miss judgment text (also FAILED).";
+    highlight_mid = 0x9B5CFF: "Middle of the selection ring gradient (accent, then this, then highlight_end) and the grade gradient.";
+    highlight_end = 0x3FD4E8: "End of the selection ring gradient: the selected song row, best results panel, NEW BEST / RECORD tags.";
+    outline = 0x9EA3D8: "Row outline: thin lavender ring round wheel rows, results panels and settings cards (fades darker to the left).";
+    row = 0x000000: "Song wheel rows, results and settings panels (drawn at 80% opacity over the visualizer).";
+    tile = 0x121217: "Mode tiles, wheel chart rows and pills.";
+    tile_active = 0x1C1B24: "A wheel chart row a player has picked.";
+    border_active = 0x4A4A56: "Border of picked chart rows and the Cancel button.";
+    backdrop_line = 0x3B1D63: "Visualizer stand-in lines behind the wheel and results (purple).";
+    backdrop_line2 = 0x1B2F5E: "Visualizer stand-in lines (blue).";
+    judgment_marvelous = 0xFFFFFF: "Marvelous judgment text.";
+    judgment_perfect = 0xFFD23F: "Perfect judgment text.";
+    judgment_great = 0x4CC765: "Great judgment text.";
+    judgment_good = 0x3FA9FF: "Good judgment text.";
+    judgment_boo = 0xC21FB0: "Boo judgment text.";
+    judgment_miss = 0xEF4B3A: "Miss judgment text (also FAILED).";
     hold_ok = 0x8CFF8C: "Hold / roll OK text and flash.";
     hold_ng = 0xFF6A6A: "Hold / roll NG text.";
     life_normal = 0x4AD8FF: "Life bar fill.";
@@ -199,7 +208,7 @@ pub struct PlayerColors {
     pub p2: Rgb,
     /// Player 3 (green).
     pub p3: Rgb,
-    /// Player 4 (yellow).
+    /// Player 4 (amber).
     pub p4: Rgb,
 }
 
@@ -216,7 +225,7 @@ impl Default for PlayerColors {
             p1: Rgb(0xEC008C),
             p2: Rgb(0x3FA9FF),
             p3: Rgb(0x2ED18A),
-            p4: Rgb(0xFFD21A),
+            p4: Rgb(0xFFB21A),
         }
     }
 }

@@ -417,21 +417,33 @@ fn load_fonts(r: &mut Renderer) -> Result<Fonts> {
             .with_context(|| format!("loading {}", path.display()))
     };
     let heading = shipped(assets::HEADING_FONT)?;
-    let heavy = shipped(assets::HEAVY_FONT).unwrap_or_else(|e| {
-        log::warn!("{e:#}; using {}", assets::HEADING_FONT);
-        heading
-    });
-    let body = assets::system_body_font()
+    // Inter in six weights; a missing weight falls back to the nearest
+    // loaded one, then to the system sans, then to Titan One.
+    let mut ui: [Option<stepcraft_render::FontId>; 6] = [None; 6];
+    for (i, name) in assets::UI_FONTS.iter().enumerate() {
+        match shipped(name) {
+            Ok(f) => ui[i] = Some(f),
+            Err(e) => log::warn!("{e:#}"),
+        }
+    }
+    let fallback = assets::system_body_font()
         .and_then(|p| r.load_font(&p).ok())
         .unwrap_or(heading);
-    let bold = assets::system_bold_font()
-        .and_then(|p| r.load_font(&p).ok())
-        .unwrap_or(body);
+    let pick = |want: usize| -> stepcraft_render::FontId {
+        (0..6)
+            .flat_map(|d| [want + d, want.wrapping_sub(d)])
+            .filter_map(|i| ui.get(i).copied().flatten())
+            .next()
+            .unwrap_or(fallback)
+    };
     Ok(Fonts {
         heading,
-        body,
-        bold,
-        heavy,
+        body: pick(0),
+        medium: pick(1),
+        semi: pick(2),
+        bold: pick(3),
+        xbold: pick(4),
+        heavy: pick(5),
     })
 }
 

@@ -65,6 +65,9 @@ pub struct Score {
     pub max_combo: u32,
     /// True if the life bar emptied (with fail off).
     pub failed: bool,
+    /// Letter grade shown with it ("AAA", "AA", ...); empty if unknown.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub grade: String,
     /// Speed mod used, e.g. "C450".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed_mod: Option<String>,

@@ -62,6 +62,15 @@ palette!(
     selection,
     accent2,
     highlight,
+    highlight_mid,
+    highlight_end,
+    outline,
+    row,
+    tile,
+    tile_active,
+    border_active,
+    backdrop_line,
+    backdrop_line2,
     judgment_marvelous,
     judgment_perfect,
     judgment_great,
@@ -143,12 +152,17 @@ pub fn rgb8(c: [u8; 3]) -> Color {
 pub struct Fonts {
     /// Titan One: the wordmark, speed mods, judgments.
     pub heading: FontId,
-    /// System sans if available, else Titan One.
+    /// Inter Regular (400): body copy and hints.
     pub body: FontId,
-    /// Bold system sans if available, else `body`.
+    /// Inter Medium (500).
+    pub medium: FontId,
+    /// Inter SemiBold (600): titles, artists, group tabs.
+    pub semi: FontId,
+    /// Inter Bold (700): names, labels.
     pub bold: FontId,
-    /// Archivo Black (OFL): heavy plain numbers (difficulty meters) and
-    /// headline labels.
+    /// Inter ExtraBold (800): headings, letter-spaced captions, key caps.
+    pub xbold: FontId,
+    /// Inter Black (900): difficulty chips, level numbers, grades.
     pub heavy: FontId,
 }
 

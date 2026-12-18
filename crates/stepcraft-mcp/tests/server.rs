@@ -665,8 +665,8 @@ fn theme_tools_set_and_reload() {
     let v = h.ok("theme_get", json!({}));
     assert_eq!(v["noteskin"], "cel");
     assert_eq!(v["players"]["p1"]["value"], "#EC008C");
-    assert_eq!(v["players"]["p4"]["value"], "#FFD21A");
-    assert_eq!(v["colors"]["background"]["value"], "#0A0A0E");
+    assert_eq!(v["players"]["p4"]["value"], "#FFB21A");
+    assert_eq!(v["colors"]["background"]["value"], "#07070B");
     assert!(v["colors"]["judgment_miss"]["description"].is_string());
 
     let v = h.ok(

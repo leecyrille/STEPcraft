@@ -593,11 +593,11 @@ fn theme_hand_edit_is_reloaded() {
     let rx = store.subscribe();
     let path = store.path(ConfigFile::Settings);
     let text = std::fs::read_to_string(&path).unwrap();
-    let text = text.replace("text = \"#F4F4F8\"", "text = \"#FFFFFF\"");
+    let text = text.replace("text = \"#FFFFFF\"", "text = \"#F0F0F0\"");
     std::thread::sleep(std::time::Duration::from_millis(20));
     std::fs::write(&path, text).unwrap();
     let changed = store.reload_if_changed().unwrap();
     assert_eq!(changed, vec![ConfigFile::Settings]);
-    assert_eq!(store.settings().theme.colors.text.0, 0xFFFFFF);
+    assert_eq!(store.settings().theme.colors.text.0, 0xF0F0F0);
     assert_eq!(rx.try_recv().unwrap().file, ConfigFile::Settings);
 }

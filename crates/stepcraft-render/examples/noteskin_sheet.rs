@@ -26,7 +26,7 @@ fn main() {
             "/../../brand/fonts/TitanOne-Regular.ttf"
         ))
         .expect("font");
-    let players = [0xEC008C, 0x3FA9FF, 0x2ED18A, 0xFFD21A].map(Color::hex);
+    let players = [0xEC008C, 0x3FA9FF, 0x2ED18A, 0xFFB21A].map(Color::hex);
     let labels = [
         "4th", "8th", "12th", "16th", "24th", "32nd", "48th", "64th", "192nd",
     ];

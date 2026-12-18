@@ -22,9 +22,13 @@
 //! Back to delete one (then Left, Up, Down within 10 s to confirm). The 1X
 //! preset can't be deleted.
 //!
-//! Mouse: click a preset to select it, click it again (or double-click) to
-//! go; click a mode tile; the wheel / a spinner move the cursor; in Unlocked,
-//! hovering a row shows Edit / Delete buttons.
+//! Mouse: click a preset to select it, click it again (or double-click) or
+//! click one of its mode tiles to go (in a multiplayer mode that locks in
+//! P1); the wheel / a spinner move the cursor; in Unlocked, hovering a row
+//! shows Edit / Delete buttons.
+//!
+//! Speed mods are coloured along a ramp of the accent (darker shades up the
+//! list, lighter tints down it) and the nominal chip takes the same colour.
 
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::launchers::PROTECTED_LAUNCHER;
@@ -47,8 +51,13 @@ const LIST_X: f32 = RAIL_X + 28.0 + 20.0 + 18.0;
 const LIST_R: f32 = W - 64.0 - 4.0;
 const LIST_TOP: f32 = PAD_TOP + 18.0;
 const LIST_BOTTOM: f32 = H - PAD_BOTTOM - 6.0;
-const ROW_SEL: f32 = 260.0;
-const ROW: f32 = 104.0;
+const ROW_SEL: f32 = 250.0;
+const ROW: f32 = 98.0;
+/// The PRESET / SPEED / DIFFICULTY header line above the rows.
+const HEADER_H: f32 = 26.0;
+/// Name and speed columns (the difficulty strip takes the rest).
+const COL_NAME: f32 = 220.0;
+const COL_SPEED: f32 = 160.0;
 const ROW_NEW: f32 = 84.0;
 const GAP: f32 = 10.0;
 const TILE_W: f32 = 150.0;
@@ -100,6 +109,9 @@ struct RowBox {
     open: bool,
     /// Scale for unselected rows when the list is crowded.
     k: f32,
+    /// Position down the list, 0 (top, hardest) to 1 (bottom): the
+    /// speed-mod colour ramp.
+    t: f32,
 }
 
 pub struct MenuScreen {
@@ -118,6 +130,8 @@ pub struct MenuScreen {
     now: f64,
     /// Shared track for the difficulty strips: 1..=max(11, highest max).
     track: (u8, u8),
+    /// Bottom of the step hint as last drawn (places the undo button).
+    hint_bottom: std::cell::Cell<f32>,
 }
 
 impl MenuScreen {
@@ -136,6 +150,7 @@ impl MenuScreen {
             toast: None,
             now: ctx.now,
             track: (1, 11),
+            hint_bottom: std::cell::Cell::new(H * 0.5),
         };
         s.reload(ctx);
         s.mode = s.default_mode;
@@ -546,19 +561,20 @@ impl MenuScreen {
         ]
     }
 
+    /// Mode tiles of the open row: a centred row under its top line.
     fn mode_tiles(&self, r: Rect) -> Vec<(PlayMode, Rect)> {
+        let n = self.modes.len() as f32;
+        let total = n * TILE_W + (n - 1.0).max(0.0) * 12.0;
+        // Content box: 4 px border, 30 px left and 22 px right padding.
+        let (cx0, cx1) = (r.x + 34.0, r.x + r.w - 26.0);
+        let x0 = cx0 + ((cx1 - cx0) - total) * 0.5;
         self.modes
             .iter()
             .enumerate()
             .map(|(k, m)| {
                 (
                     *m,
-                    Rect::new(
-                        r.x + 30.0 + k as f32 * (TILE_W + 12.0),
-                        r.y + 96.0,
-                        TILE_W,
-                        TILE_H,
-                    ),
+                    Rect::new(x0 + k as f32 * (TILE_W + 12.0), r.y + 100.0, TILE_W, TILE_H),
                 )
             })
             .collect()
@@ -626,6 +642,10 @@ impl MenuScreen {
         if self.pick.is_none() && ctx.unlocked && self.settings_button().contains(click) {
             return Next::Settings;
         }
+        if self.pick.is_some() && self.undo_button().contains(click) {
+            self.pick_back();
+            return Next::Stay;
+        }
         for rb in self.layout(ctx) {
             if !rb.rect.contains(click) {
                 continue;
@@ -664,12 +684,11 @@ impl MenuScreen {
             if rb.open {
                 for (m, r) in self.mode_tiles(rb.rect) {
                     if r.contains(click) {
-                        let again = self.mode == m;
+                        // Clicking a mode on the selected preset goes (or
+                        // locks in P1 in a multiplayer mode).
                         self.mode = m;
-                        if again && ctx.pointer.double {
-                            return self.activate(ctx);
-                        }
-                        return Next::Stay;
+                        self.cursor = rb.item;
+                        return self.activate(ctx);
                     }
                 }
             }
@@ -730,7 +749,7 @@ impl MenuScreen {
                     _ => ROW * k,
                 })
                 .collect();
-            let total = hs.iter().sum::<f32>() + gap * (hs.len().saturating_sub(1)) as f32;
+            let total = hs.iter().sum::<f32>() + gap * (hs.len()) as f32 + HEADER_H;
             (hs, total)
         };
         let (mut k, mut gap) = (1.0, GAP);
@@ -744,21 +763,36 @@ impl MenuScreen {
             LIST_TOP + (avail - total) * 0.5
         } else {
             let idx = items.iter().position(|it| *it == sel).unwrap_or(0);
-            let before: f32 = hs[..idx].iter().sum::<f32>() + gap * idx as f32;
+            let before: f32 =
+                HEADER_H + gap + hs[..idx].iter().sum::<f32>() + gap * idx as f32;
             let want = LIST_TOP + avail * 0.5 - (before + hs[idx] * 0.5);
             want.clamp(LIST_BOTTOM - total, LIST_TOP)
         };
+        y += HEADER_H + gap;
         let mut out = Vec::with_capacity(items.len());
+        let last = n.saturating_sub(1).max(1) as f32;
         for (it, h) in items.iter().zip(hs) {
+            let t = match it {
+                Item::Preset(i) if n > 1 => (n - 1 - i) as f32 / last,
+                _ => 0.4,
+            };
             out.push(RowBox {
                 item: *it,
                 rect: Rect::new(LIST_X, y, LIST_R - LIST_X, h),
                 open: *it == sel && matches!(it, Item::Preset(_)),
                 k,
+                t,
             });
             y += h + gap;
         }
         out
+    }
+
+    /// Chip width on the shared difficulty track (the mockup's
+    /// `min(54, 800 / meters)`).
+    fn chip_w(&self) -> f32 {
+        let n = f32::from(self.track.1 - self.track.0 + 1);
+        (800.0 / n).floor().min(54.0)
     }
 
     // ---- drawing --------------------------------------------------------------------
@@ -768,6 +802,7 @@ impl MenuScreen {
         self.draw_left(ctx, frame);
         self.draw_rail(ctx, frame);
         let rows = self.layout(ctx);
+        self.draw_header(ctx, frame, &rows);
         for rb in &rows {
             if rb.rect.y + rb.rect.h < 0.0 || rb.rect.y > H {
                 continue;
@@ -894,39 +929,70 @@ impl MenuScreen {
             );
             y += 58.0;
         }
+        // The step hint: a 5 px bar in the colour of whoever's turn it is.
         let hint = match (&self.pick, turn) {
-            (Some(p), Some(t)) => {
-                let done: Vec<String> = (0..t)
-                    .map(|k| format!("P{} {}", k + 1, self.presets[p.cursors[k]].name))
-                    .collect();
-                format!(
-                    "Picked: {}. P{n}: click a preset, or move with Up/Down on any controller and press Start. Back undoes the last pick.",
-                    done.join(", "),
-                    n = t + 1
-                )
-            }
-            (None, Some(_)) => format!(
-                "{} players pick one after another, P1 first: click a preset, or press Start on it. Then Player 1 picks the song.",
-                players
+            (Some(_), Some(t)) => format!(
+                "P{n}\u{2019}s turn: click P{n}\u{2019}s preset. Or P{n} (or P1) moves with \u{25b2}\u{25bc} and presses Start.",
+                n = t + 1
             ),
-            _ => "Hardest presets at the top, easiest at the bottom. Start takes you to the song wheel.".to_string(),
+            (None, Some(_)) => format!(
+                "Click a preset, then click a play mode to lock in P1. Or \u{25b2}\u{25bc} to move, \u{25c0}\u{25b6} for mode, Start to lock in. Then P2{} pick{}.",
+                if players > 2 { format!("-P{players}") } else { String::new() },
+                if players > 2 { " in turn" } else { "s" }
+            ),
+            _ => "Click a preset, then click a play mode to go. Or \u{25b2}\u{25bc} to move, \u{25c0}\u{25b6} for mode, Start to go.".to_string(),
         };
-        y += 14.0;
-        for line in ui::wrap(frame, f.body, &hint, 21.0, LEFT_W) {
-            frame.text(
+        y += 4.0;
+        let bar = turn.map_or(pal().text, |t| player_color(t + 1));
+        let lines = ui::wrap(frame, f.body, &hint, 21.0, LEFT_W - 19.0);
+        let lh = 31.5;
+        frame.rect(
+            Rect::new(LEFT_X, y, 5.0, lines.len() as f32 * lh),
+            if turn.is_some() || self.pick.is_none() {
+                bar
+            } else {
+                pal().text
+            },
+        );
+        for line in &lines {
+            ui::label(
+                frame,
                 f.body,
-                &line,
-                [LEFT_X, y],
-                &ui::ts(21.0, pal().muted, Align::Left),
+                line,
+                LEFT_X + 19.0,
+                y + lh * 0.5,
+                21.0,
+                pal().text,
+                Align::Left,
             );
-            y += 32.0;
+            y += lh;
+        }
+        self.hint_bottom.set(y);
+        if self.pick.is_some() {
+            let ub = self.undo_button();
+            let hot = hit(ctx.pointer.pos, ub);
+            if hot {
+                frame.round_rect(ub, 10.0, pal().card_selected);
+            }
+            frame.round_border(ub, 10.0, 2.0, pal().text);
+            ui::label(
+                frame,
+                f.bold,
+                "\u{25c0} Back: undo last pick",
+                ub.x + ub.w * 0.5,
+                ub.y + ub.h * 0.5,
+                17.0,
+                pal().text,
+                Align::Center,
+            );
         }
 
-        // Key hints, bottom up.
+        // Key hints, bottom up: 136 px caps, 16 px apart, then the quit row
+        // built from the live bindings ("BACK + START or ESC  Quit").
         let mut rows: Vec<(Cap<'_>, bool, &str)> = vec![
             (Cap::UpDown, false, "Preset"),
             (Cap::LeftRight, false, "Play mode"),
-            (Cap::Text("START"), true, "Go / pick"),
+            (Cap::Text("START"), true, "Go / lock in"),
         ];
         if self.pick.is_some() {
             rows[1] = (Cap::Text("BACK"), false, "Undo last pick");
@@ -934,44 +1000,38 @@ impl MenuScreen {
             rows.push((Cap::Text("HOLD START"), false, "Edit preset"));
             rows.push((Cap::Text("HOLD BACK"), false, "Delete preset"));
         }
-        let quit_lines = ui::wrap(frame, f.body, &ctx.footer, 18.0, LEFT_W);
-        let mut cy = H - PAD_BOTTOM - 17.0 - (quit_lines.len() as f32 - 1.0) * 26.0;
-        let top = cy - rows.len() as f32 * 50.0;
-        let mut ry = top;
-        // One column width for every cap (the longest text sets it).
-        let col = rows.iter().fold(88.0f32, |w, (cap, _, _)| match cap {
-            Cap::Text(t) if t.chars().count() > 6 => {
-                w.max(frame.measure_text(f.bold, t, 15.0)[0] + 24.0)
-            }
-            _ => w,
-        });
+        let step = 34.0 + 16.0;
+        let quit_cy = H - PAD_BOTTOM - 17.0;
+        let mut ry = quit_cy - rows.len() as f32 * step;
         for (cap, filled, text) in rows {
-            ui::keycap(frame, f, LEFT_X, ry, cap, filled, col);
+            ui::keycap(frame, f, LEFT_X, ry, cap, filled, 136.0);
             ui::label(
                 frame,
                 f.body,
                 text,
-                LEFT_X + col + 14.0,
+                LEFT_X + 136.0 + 14.0,
                 ry,
                 20.0,
                 pal().muted,
                 Align::Left,
             );
-            ry += 50.0;
+            ry += step;
         }
-        for line in &quit_lines {
-            ui::label(
-                frame,
-                f.body,
-                line,
-                LEFT_X,
-                cy,
-                18.0,
-                pal().muted,
-                Align::Left,
-            );
-            cy += 26.0;
+        let caps = quit_caps(&ctx.footer);
+        let mut x = LEFT_X;
+        for (k, c) in caps.iter().enumerate() {
+            if k > 0 {
+                ui::label(frame, f.body, "or", x, quit_cy, 16.0, pal().muted, Align::Left);
+                x += frame.measure_text(f.body, "or", 16.0)[0] + 10.0;
+            }
+            x += ui::keycap(frame, f, x, quit_cy, Cap::Text(c), false, 0.0) + 10.0;
         }
+        ui::label(frame, f.body, "Quit", x, quit_cy, 20.0, pal().muted, Align::Left);
+    }
+
+    /// "◀ Back: undo last pick" under the hint while players pick.
+    fn undo_button(&self) -> Rect {
+        Rect::new(LEFT_X, self.hint_bottom.get() + 12.0, 250.0, 38.0)
     }
 
     fn draw_rail(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
@@ -1013,6 +1073,36 @@ impl MenuScreen {
         );
     }
 
+    /// PRESET · SPEED · DIFFICULTY above the rows (DIFFICULTY centred over
+    /// the strip).
+    fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>, rows: &[RowBox]) {
+        let Some(first) = rows.first() else { return };
+        let gap = if first.k < 1.0 { 6.0 } else { GAP };
+        let cy = first.rect.y - gap - 9.0;
+        if cy < 0.0 {
+            return;
+        }
+        let f = &ctx.fonts;
+        let x = LIST_X + 32.0;
+        let c = pal().text;
+        ui::spaced(frame, f.xbold, "PRESET", x, cy, 16.0, 4.0, c, Align::Left);
+        ui::spaced(frame, f.xbold, "SPEED", x + COL_NAME, cy, 16.0, 4.0, c, Align::Left);
+        let n = f32::from(self.track.1 - self.track.0 + 1);
+        let strip_w = self.chip_w() * n;
+        let right = LIST_R - 24.0;
+        ui::spaced(
+            frame,
+            f.xbold,
+            "DIFFICULTY",
+            right - strip_w * 0.5,
+            cy,
+            16.0,
+            4.0,
+            c,
+            Align::Center,
+        );
+    }
+
     fn draw_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, rb: &RowBox, i: usize) {
         let f = &ctx.fonts;
         let l = &self.presets[i];
@@ -1051,41 +1141,23 @@ impl MenuScreen {
         let fill = if on { pal().card_selected } else { pal().card };
         ui::card(frame, r, 20.0, fill, border.0, border.1);
 
-        // Top line: name, speed mod, DIFFICULTY strip.
-        let top_h = if on { 96.0 } else { r.h };
-        let cy = r.y + top_h * 0.5 + if on { 4.0 } else { 0.0 };
+        // Top line: name, speed mod, difficulty strip (columns from the
+        // header). Inside a 4 px (selected) or 2 px border.
+        let bw = if on { 4.0 } else { 2.0 };
+        let top_h = if on { 96.0 } else { r.h - 2.0 * bw };
+        let cy = r.y + bw + top_h * 0.5;
         let name_px = 27.0 * fk.max(0.75);
-        let name = theme::fit_text(frame, f.bold, &l.name, name_px, 210.0);
-        ui::label(
-            frame,
-            f.bold,
-            &name,
-            r.x + 30.0,
-            cy,
-            name_px,
-            pal().text,
-            Align::Left,
-        );
+        let name = theme::fit_text(frame, f.bold, &l.name, name_px, COL_NAME - 12.0);
+        let x = r.x + 30.0;
+        ui::label(frame, f.bold, &name, x, cy, name_px, pal().text, Align::Left);
+        let hc = speed_ramp(rb.t);
         let mod_px = 50.0 * fk;
         let m = l.speed_mod.to_string();
-        let mod_txt = theme::fit_text(frame, f.heading, &m, mod_px, 150.0);
-        ui::label(
-            frame,
-            f.heading,
-            &mod_txt,
-            r.x + 30.0 + 220.0,
-            cy,
-            mod_px,
-            pal().accent,
-            Align::Left,
-        );
+        let mod_txt = theme::fit_text(frame, f.heading, &m, mod_px, COL_SPEED - 6.0);
+        ui::label(frame, f.heading, &mod_txt, x + COL_NAME, cy, mod_px, hc, Align::Left);
         let kk = fk.max(0.7);
-        let n = f32::from(self.track.1 - self.track.0 + 1);
-        let label_px = 16.0 * fk.max(0.75);
-        let label_w = ui::spaced_width(frame, f.bold, "DIFFICULTY", label_px, 3.0);
-        let room = r.w - 30.0 - 220.0 - 160.0 - 22.0 - 18.0 - label_w;
-        let chip_w = (54.0 * kk).min(room / n);
-        let strip_w = ui::difficulty_strip(
+        let chip_w = self.chip_w() * kk;
+        ui::difficulty_strip(
             frame,
             f,
             r.x + r.w - 22.0,
@@ -1094,17 +1166,7 @@ impl MenuScreen {
             self.track,
             chip_w,
             64.0 * kk,
-        );
-        ui::spaced(
-            frame,
-            f.bold,
-            "DIFFICULTY",
-            r.x + r.w - 22.0 - strip_w - 18.0,
-            cy,
-            label_px,
-            3.0,
-            pal().text,
-            Align::Right,
+            hc,
         );
 
         // Mode tiles on the open row.
@@ -1121,10 +1183,11 @@ impl MenuScreen {
                 } else if hot {
                     (pal().card_selected, pal().keycap, 2.0)
                 } else {
-                    (pal().card.scale_rgb(0.82), pal().border_strong, 2.0)
+                    (pal().tile, pal().border_strong, 2.0)
                 };
                 ui::card(frame, t, 16.0, bg, bc, bw);
-                ui::pad_diagram(frame, t.x + (t.w - 84.0) * 0.5, t.y + 14.0, 1.0, m);
+                // Icon (84) + 8 + label, centred in the tile.
+                ui::pad_diagram(frame, t.x + (t.w - 84.0) * 0.5, t.y + 15.5, 1.0, m);
                 let lab = if m == PlayMode::TwoPlayerDouble {
                     "2P DBL"
                 } else {
@@ -1132,10 +1195,10 @@ impl MenuScreen {
                 };
                 ui::spaced(
                     frame,
-                    f.bold,
+                    f.xbold,
                     lab,
                     t.x + t.w * 0.5,
-                    t.y + t.h - 24.0,
+                    t.y + 117.0,
                     16.0,
                     1.0,
                     if sel { pal().text } else { pal().label },
@@ -1161,16 +1224,16 @@ impl MenuScreen {
         // Player tags at the top-left corner.
         let mut tx = r.x - 14.0;
         for (t, c) in &tags {
-            let w = frame.measure_text(f.bold, t, 18.0)[0] + 22.0;
-            let tr = Rect::new(tx, r.y - 16.0, w, 32.0);
-            frame.round_rect(tr, 9.0, *c);
+            let w = frame.measure_text(f.heavy, t, 15.0)[0] + 18.0;
+            let tr = Rect::new(tx, r.y - 14.0, w, 25.0);
+            frame.round_rect(tr, 8.0, *c);
             ui::label(
                 frame,
-                f.bold,
+                f.heavy,
                 t,
                 tr.x + w * 0.5,
-                tr.y + 16.0,
-                18.0,
+                tr.y + 12.5,
+                15.0,
                 pal().menu_background,
                 Align::Center,
             );
@@ -1226,6 +1289,7 @@ impl MenuScreen {
     }
 
     fn draw_new_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, rb: &RowBox) {
+        // 30 px plus, 16 gap, 24 px label (the mockup's "+ New preset").
         let f = &ctx.fonts;
         let r = rb.rect;
         let focused = self.cursor == Item::New;
@@ -1241,7 +1305,7 @@ impl MenuScreen {
         let tw = frame.measure_text(f.bold, "New preset", 24.0)[0];
         let x0 = r.x + (r.w - tw - 46.0) * 0.5;
         let cy = r.y + r.h * 0.5;
-        ui::plus(frame, [x0 + 15.0, cy], 26.0, 6.0, pal().accent);
+        ui::plus(frame, [x0 + 15.0, cy], 21.0, 4.5, pal().accent);
         ui::label(
             frame,
             f.bold,
@@ -1366,4 +1430,40 @@ impl MenuScreen {
         let hot = hit(ctx.pointer.pos, cancel);
         ui::text_button(frame, f, cancel, "Cancel", 19.0, false, false, hot);
     }
+}
+
+/// The speed-mod colour ramp down the preset list ("depth" of the accent):
+/// `t` = 0 at the top (hardest) to 1 at the bottom. The accent itself sits
+/// at 0.4; rows above get darker shades, rows below lighter tints.
+pub fn speed_ramp(t: f32) -> Color {
+    let a = pal().accent;
+    if t < 0.4 {
+        a.lerp(Color::BLACK, (0.4 - t) / 0.4 * 0.16)
+    } else {
+        a.lerp(Color::WHITE, (t - 0.4) / 0.6 * 0.72)
+    }
+}
+
+/// Key caps for the quit hint from the live footer
+/// (`Quit: Esc  |  Pad: Back + Start` gives `BACK + START`, `ESC`): pad
+/// combos first, like the mockup, then keys.
+fn quit_caps(footer: &str) -> Vec<String> {
+    let body = footer.strip_prefix("Quit:").unwrap_or(footer);
+    let mut pads = Vec::new();
+    let mut keys = Vec::new();
+    for part in body.split('|').map(str::trim).filter(|p| !p.is_empty()) {
+        match part.split_once(':') {
+            Some((_, combo)) => {
+                let c = combo.trim().to_uppercase();
+                if !pads.contains(&c) {
+                    pads.push(c);
+                }
+            }
+            None => keys.extend(part.split('/').map(|k| k.trim().to_uppercase())),
+        }
+    }
+    if keys.is_empty() && pads.is_empty() {
+        keys.push("ESC".into());
+    }
+    pads.into_iter().chain(keys).collect()
 }

@@ -359,9 +359,9 @@ pub fn cross(frame: &mut Frame<'_>, c: [f32; 2], size: f32, t: f32, color: Color
 
 /// The shared difficulty track: meters `track.0..=track.1` as chips; the
 /// preset's band `lo..=hi` as a bar of numbered chips and the nominal as a
-/// taller pink block (docs/SPEC.md "Launchers", the designer's mockup).
-/// Drawn right-aligned at `right`, centred on `cy`; `chip_w` x `chip_h` per
-/// meter. Returns the strip's width.
+/// taller block in `nominal` (the row's speed colour; docs/SPEC.md
+/// "Launchers", the designer's mockup). Drawn right-aligned at `right`,
+/// centred on `cy`; `chip_w` x `chip_h` per meter. Returns the strip's width.
 #[allow(clippy::too_many_arguments)]
 pub fn difficulty_strip(
     frame: &mut Frame<'_>,
@@ -372,6 +372,7 @@ pub fn difficulty_strip(
     track: (u8, u8),
     chip_w: f32,
     chip_h: f32,
+    nominal: Color,
 ) -> f32 {
     let n = usize::from(track.1.saturating_sub(track.0)) + 1;
     let w = chip_w * n as f32;
@@ -389,7 +390,7 @@ pub fn difficulty_strip(
         let is_n = m == nom;
         let h = if is_n { 64.0 } else { 46.0 } * k;
         let r = Rect::new(x, cy - h * 0.5, cw, h);
-        let color = if is_n { pal().accent } else { pal().chip };
+        let color = if is_n { nominal } else { pal().chip };
         if is_n {
             frame.round_rect(r, 12.0 * k, color);
         } else {
@@ -409,7 +410,14 @@ pub fn difficulty_strip(
                 frame.round_rect(r, 3.0 * k, color);
             }
         }
-        let px = if is_n { 36.0 } else { 26.0 } * k;
+        // Numbers shrink with narrow chips (crowded tracks), not below 22 / 18.
+        let sr = (chip_w / k / 54.0).max(0.8);
+        let px = if is_n { (36.0 * sr).max(22.0) } else { (26.0 * sr).max(18.0) } * k;
+        let fg = if is_n && luma(nominal) > 0.62 {
+            Color::hex(0x111114)
+        } else {
+            pal().text
+        };
         label(
             frame,
             f.heavy,
@@ -417,11 +425,25 @@ pub fn difficulty_strip(
             x + cw * 0.5,
             cy,
             px,
-            pal().text,
+            fg,
             Align::Center,
         );
     }
     w
+}
+
+/// Perceived brightness 0-1 (the mockups' `0.299 r + 0.587 g + 0.114 b`).
+pub fn luma(c: Color) -> f32 {
+    0.299 * c.r + 0.587 * c.g + 0.114 * c.b
+}
+
+/// Dark or white text for a fill, the way the mockups pick it.
+pub fn text_on(fill: Color, threshold: f32) -> Color {
+    if luma(fill) > threshold {
+        Color::hex(0x111114)
+    } else {
+        Color::WHITE
+    }
 }
 
 /// A pad diagram for a play mode on an 84 x 84 grid scaled by `s`, top-left
@@ -559,4 +581,211 @@ pub fn text_button(
             Align::Center,
         );
     }
+}
+
+// ---- mockup effects: gradient rings, glows, backdrop lines ---------------------------
+
+/// Colour at `t` (0..1) along gradient `stops` (position, colour), sorted.
+pub fn gradient_at(stops: &[(f32, Color)], t: f32) -> Color {
+    let Some(&(p0, c0)) = stops.first() else {
+        return Color::WHITE;
+    };
+    if t <= p0 {
+        return c0;
+    }
+    for w in stops.windows(2) {
+        let ((a, ca), (b, cb)) = (w[0], w[1]);
+        if t <= b {
+            let k = if b > a { (t - a) / (b - a) } else { 1.0 };
+            return ca.lerp(cb, k);
+        }
+    }
+    stops[stops.len() - 1].1
+}
+
+/// The selection ring gradient (accent, highlight_mid, highlight_end):
+/// selected song row, best results panel, selected settings section.
+pub fn ring_hot() -> [(f32, Color); 3] {
+    let p = pal();
+    [(0.45, p.accent), (0.75, p.highlight_mid), (1.0, p.highlight_end)]
+}
+
+/// The quiet row outline: the outline colour, darker at the left.
+pub fn ring_quiet() -> [(f32, Color); 3] {
+    let o = pal().outline;
+    [(0.0, o.scale_rgb(0.6)), (0.35, o), (1.0, o.lerp(Color::WHITE, 0.06))]
+}
+
+/// A rounded-rectangle outline `t` thick inside `r` whose colour runs left
+/// to right along `stops` (the mockups' gradient rings).
+pub fn gradient_border(frame: &mut Frame<'_>, r: Rect, radius: f32, t: f32, stops: &[(f32, Color)]) {
+    let rad = radius.min(r.w * 0.5).min(r.h * 0.5).max(0.0);
+    let at = |x: f32| gradient_at(stops, ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0));
+    // Top and bottom edges in slices.
+    let span = r.w - 2.0 * rad;
+    let n = (span / 24.0).ceil().max(1.0) as usize;
+    let sw = span / n as f32;
+    for i in 0..n {
+        let x = r.x + rad + i as f32 * sw;
+        let c = at(x + sw * 0.5);
+        frame.rect(Rect::new(x, r.y, sw + 0.5, t), c);
+        frame.rect(Rect::new(x, r.y + r.h - t, sw + 0.5, t), c);
+    }
+    frame.rect(Rect::new(r.x, r.y + rad, t, r.h - 2.0 * rad), at(r.x));
+    frame.rect(
+        Rect::new(r.x + r.w - t, r.y + rad, t, r.h - 2.0 * rad),
+        at(r.x + r.w),
+    );
+    if rad < 0.5 {
+        return;
+    }
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let rm = (rad - t * 0.5).max(0.0);
+    let steps = ((rad * 0.35).ceil() as usize).clamp(3, 16);
+    let seg = FRAC_PI_2 / steps as f32;
+    let len = 2.0 * rm * (seg * 0.5).sin() + 1.0;
+    for (c, a0) in [
+        ([r.x + rad, r.y + rad], PI),
+        ([r.x + r.w - rad, r.y + rad], 1.5 * PI),
+        ([r.x + r.w - rad, r.y + r.h - rad], 0.0),
+        ([r.x + rad, r.y + r.h - rad], 0.5 * PI),
+    ] {
+        for i in 0..steps {
+            let a = a0 + seg * (i as f32 + 0.5);
+            let p = [c[0] + a.cos() * rm, c[1] + a.sin() * rm];
+            frame.shape(Shape::White, p, [len, t], a + FRAC_PI_2, at(p[0]), Blend::Alpha);
+        }
+    }
+}
+
+/// A soft glow around `r` (CSS box-shadow): `color` at `alpha`, offset by
+/// `off`, fading over `blur` pixels.
+pub fn glow(frame: &mut Frame<'_>, r: Rect, radius: f32, off: [f32; 2], blur: f32, color: Color, alpha: f32) {
+    let steps = 6;
+    for i in 0..steps {
+        let k = (i as f32 + 1.0) / steps as f32;
+        let grow = blur * (1.0 - k);
+        let g = Rect::new(
+            r.x + off[0] - grow,
+            r.y + off[1] - grow,
+            r.w + 2.0 * grow,
+            r.h + 2.0 * grow,
+        );
+        frame.round_rect(g, radius + grow, color.with_alpha(alpha / steps as f32));
+    }
+}
+
+/// A polyline through `pts`, `t` thick.
+pub fn polyline(frame: &mut Frame<'_>, pts: &[[f32; 2]], t: f32, color: Color) {
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 0.01 {
+            continue;
+        }
+        frame.shape(
+            Shape::White,
+            [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
+            [len + t * 0.5, t],
+            dy.atan2(dx),
+            color,
+            Blend::Alpha,
+        );
+    }
+}
+
+/// An ellipse outline (radii `rx`, `ry`, rotated `deg` degrees) round `c`.
+pub fn ellipse(frame: &mut Frame<'_>, c: [f32; 2], rx: f32, ry: f32, deg: f32, t: f32, color: Color) {
+    let (s, co) = deg.to_radians().sin_cos();
+    let n = 96;
+    let pts: Vec<[f32; 2]> = (0..=n)
+        .map(|i| {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            let (x, y) = (a.cos() * rx, a.sin() * ry);
+            [c[0] + x * co - y * s, c[1] + x * s + y * co]
+        })
+        .collect();
+    polyline(frame, &pts, t, color);
+}
+
+/// A cubic Bézier from `p0` to `p3`.
+pub fn bezier(frame: &mut Frame<'_>, p: [[f32; 2]; 4], t: f32, color: Color) {
+    let n = 48;
+    let pts: Vec<[f32; 2]> = (0..=n)
+        .map(|i| {
+            let u = i as f32 / n as f32;
+            let v = 1.0 - u;
+            let (a, b, c, d) = (v * v * v, 3.0 * v * v * u, 3.0 * v * u * u, u * u * u);
+            [
+                a * p[0][0] + b * p[1][0] + c * p[2][0] + d * p[3][0],
+                a * p[0][1] + b * p[1][1] + c * p[2][1] + d * p[3][1],
+            ]
+        })
+        .collect();
+    polyline(frame, &pts, t, color);
+}
+
+/// The dark visualizer stand-in behind the wheel, results and settings: a
+/// few rotated ellipses round `c` and slow curves across the screen in the
+/// backdrop colours (the mockups' placeholder for the projectM visualizer).
+pub fn visualizer_lines(frame: &mut Frame<'_>, c: [f32; 2], scale: f32, curves_y: [f32; 2]) {
+    let p = pal();
+    let (a, b) = (p.backdrop_line, p.backdrop_line2);
+    let mid = a.lerp(p.accent, 0.12);
+    let rings: [(f32, f32, f32, Color); 6] = [
+        (520.0, 300.0, -18.0, a),
+        (460.0, 250.0, -6.0, a.scale_rgb(0.72)),
+        (400.0, 210.0, 8.0, mid),
+        (330.0, 170.0, 22.0, b),
+        (250.0, 130.0, 36.0, mid.lerp(p.accent, 0.1)),
+        (170.0, 90.0, 50.0, b.lerp(a, 0.2)),
+    ];
+    for (rx, ry, deg, col) in rings {
+        ellipse(frame, c, rx * scale, ry * scale, deg, 2.4, col.with_alpha(0.8));
+    }
+    let [y1, y2] = curves_y;
+    let s_curve = |y: f32| -> [[f32; 2]; 7] {
+        [
+            [0.0, y],
+            [300.0, y - 120.0],
+            [520.0, y + 140.0],
+            [820.0, y],
+            [1120.0, y - 140.0],
+            [1400.0, y - 120.0],
+            [1920.0, y + 40.0],
+        ]
+    };
+    for (y, col) in [(y1, a.scale_rgb(0.95)), (y2, b)] {
+        let q = s_curve(y);
+        bezier(frame, [q[0], q[1], q[2], q[3]], 2.4, col.with_alpha(0.8));
+        bezier(frame, [q[3], q[4], q[5], q[6]], 2.4, col.with_alpha(0.8));
+    }
+}
+
+/// Text whose glyphs take colours along `stops` left to right (the
+/// mockups' gradient grades). Left-aligned, vertically centred on `cy`;
+/// returns the width.
+#[allow(clippy::too_many_arguments)]
+pub fn gradient_label(
+    frame: &mut Frame<'_>,
+    font: FontId,
+    s: &str,
+    x: f32,
+    cy: f32,
+    px: f32,
+    spacing: f32,
+    stops: &[(f32, Color)],
+) -> f32 {
+    let total = spaced_width(frame, font, s, px, spacing).max(1.0);
+    let mut cx = x;
+    let mut buf = [0u8; 4];
+    for ch in s.chars() {
+        let g = ch.encode_utf8(&mut buf);
+        let w = frame.measure_text(font, g, px)[0];
+        let c = gradient_at(stops, ((cx + w * 0.5 - x) / total).clamp(0.0, 1.0));
+        label(frame, font, g, cx, cy, px, c, Align::Left);
+        cx += w + spacing;
+    }
+    total
 }

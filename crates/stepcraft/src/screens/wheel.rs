@@ -32,23 +32,25 @@ use super::{Next, PlayRequest};
 use crate::app::{Ctx, Input, Session};
 use crate::images::{Decode, ImageLoader, Job, TextureCache};
 use crate::library::SongMeta;
-use crate::theme::{self, difficulty_color, pal, player_color, rgb8, H, W};
-use crate::ui::{self, hit, Cap, Dir};
+use crate::theme::{self, pal, player_color, rgb8, H, W};
+use crate::ui::{self, hit, Cap};
 
 /// Rows drawn on each side of the selection (plus one for the scroll).
-const HALF_ROWS: i32 = 6;
-const ROW_H: f32 = 82.0;
-const SEL_H: f32 = 118.0;
+const HALF_ROWS: i32 = 5;
+const ROW_H: f32 = 80.0;
+const SEL_H: f32 = 112.0;
 const ROW_GAP: f32 = 10.0;
-/// Unselected rows start this far right; the selection pokes out left.
-const INDENT: f32 = 40.0;
+/// The selection pokes out this far left and right of the other rows.
+const POKE_L: f32 = 42.0;
+const POKE_R: f32 = 6.0;
 const LIST_X: f32 = 848.0;
 const LIST_R: f32 = W - 64.0;
 const LIST_CY: f32 = 558.0;
-const LIST_TOP: f32 = 124.0;
-const LIST_BOTTOM: f32 = 994.0;
-/// Banners wider than this many row heights are scaled down to fit.
-const MAX_BANNER_ASPECT: f32 = 3.0;
+const LIST_TOP: f32 = 128.0;
+const LIST_BOTTOM: f32 = 988.0;
+/// Row banners show at full row height up to this aspect (standard 3.2:1
+/// banners fill the box); wider logos scale down to fit it.
+const BANNER_ASPECT: f32 = 3.2;
 /// Left info panel.
 const PANEL_X: f32 = 64.0;
 const PANEL_W: f32 = 720.0;
@@ -137,6 +139,8 @@ pub struct WheelScreen {
     hits: RefCell<Hits>,
     /// Songs per group, keyed by the range and filter they were counted for.
     counts: RefCell<Option<GroupCounts>>,
+    /// Songs per group with the filter off.
+    totals: RefCell<Vec<Option<usize>>>,
 }
 
 impl WheelScreen {
@@ -189,6 +193,7 @@ impl WheelScreen {
             start_held: false,
             hits: RefCell::default(),
             counts: RefCell::default(),
+            totals: RefCell::default(),
         }
     }
 
@@ -633,7 +638,7 @@ impl WheelScreen {
         *self.hits.borrow_mut() = hits;
     }
 
-    /// Key hints along the bottom, quit hint on the right.
+    /// Key hints along the bottom, the in-song hint on the right.
     fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         let f = &ctx.fonts;
         let cy = H - 45.0;
@@ -641,7 +646,7 @@ impl WheelScreen {
         let lr = if self.multi() {
             "Your difficulty"
         } else {
-            "Double-tap: range"
+            "Double-tap \u{25b2}\u{25bc}: range"
         };
         let items: [(Cap<'_>, bool, &str); 4] = [
             (Cap::UpDown, false, "Song"),
@@ -650,21 +655,13 @@ impl WheelScreen {
             (Cap::Text("TAB \u{b7} L3"), false, "Show all"),
         ];
         for (cap, filled, text) in items {
-            x += ui::keycap(frame, f, x, cy, cap, filled, 72.0) + 12.0;
+            x += ui::keycap(frame, f, x, cy, cap, filled, 68.0) + 10.0;
             ui::label(frame, f.body, text, x, cy, 19.0, pal().muted, Align::Left);
             x += frame.measure_text(f.body, text, 19.0)[0] + 40.0;
         }
-        let quit = theme::fit_text(frame, f.body, &ctx.footer, 19.0, W - 64.0 - x);
-        ui::label(
-            frame,
-            f.body,
-            &quit,
-            W - 64.0,
-            cy,
-            19.0,
-            pal().faint,
-            Align::Right,
-        );
+        let hint = "In a song: tap Start to pause \u{b7} hold Start 3 s to exit";
+        let hint = theme::fit_text(frame, f.body, hint, 19.0, W - 64.0 - x);
+        ui::label(frame, f.body, &hint, W - 64.0, cy, 19.0, pal().faint, Align::Right);
     }
 
     /// Dark background: the selected song's background tone-mapped dark.
@@ -687,6 +684,7 @@ impl WheelScreen {
         if let Some((song, _)) = self.backdrop.shown {
             self.draw_cover(frame, ImgKey::Background(song), alpha_now);
         }
+        ui::visualizer_lines(frame, [560.0, 560.0], 1.0, [820.0, 870.0]);
     }
 
     fn draw_cover(&self, frame: &mut Frame<'_>, key: ImgKey, alpha: f32) {
@@ -726,219 +724,6 @@ impl WheelScreen {
         w
     }
 
-    /// Top bar: back (with a launcher), group tabs with arrows, the preset,
-    /// MIN / NOMINAL / MAX and the show-all filter button.
-    fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>, hits: &mut Hits) {
-        let f = &ctx.fonts;
-        let ptr = ctx.pointer.pos;
-        let cy = 72.0;
-        let mut x = PANEL_X;
-        if ctx.has_launcher {
-            let r = Rect::new(x, cy - 24.0, 48.0, 48.0);
-            let hot = hit(ptr, r);
-            ui::card(
-                frame,
-                r,
-                12.0,
-                if hot { pal().card_selected } else { pal().card },
-                if hot { pal().text } else { pal().keycap },
-                2.0,
-            );
-            ui::chevron(frame, [r.x + 22.0, cy], 16.0, Dir::Left, pal().text, 3.0);
-            hits.back = Some(r);
-            x += 48.0 + 24.0;
-        }
-
-        // Right side first (fixed), so the tabs know how much room they have.
-        let r = self.wheel.range();
-        let songs = self.wheel.entries().len().saturating_sub(1);
-        let all = self.wheel.show_all();
-        let label = if all {
-            "SHOWING ALL".to_string()
-        } else {
-            format!("FILTERED {}-{}", r.min(), r.max())
-        };
-        let mut count = format!("{songs} song{}", if songs == 1 { "" } else { "s" });
-        if self.multi() && !all {
-            count.push_str(&format!(" \u{b7} lowest P{}", self.session.lowest() + 1));
-        }
-        let lw = ui::spaced_width(frame, f.bold, &label, 19.0, 2.0);
-        let cw = frame.measure_text(f.body, &count, 19.0)[0];
-        let kw = frame.measure_text(f.bold, "TAB", 15.0)[0] + 18.0;
-        let pw = 20.0 + lw + 14.0 + cw + 14.0 + kw + 20.0;
-        let pill = Rect::new(W - 64.0 - pw, cy - 25.0, pw, 50.0);
-        let hot = hit(ptr, pill);
-        let accent = if all { pal().text } else { pal().accent };
-        frame.round_rect(
-            pill,
-            14.0,
-            if hot {
-                pal().card_selected
-            } else {
-                pal().card.scale_rgb(0.82)
-            },
-        );
-        frame.round_border(pill, 14.0, 2.0, accent);
-        let mut px = pill.x + 20.0;
-        ui::spaced(
-            frame,
-            f.bold,
-            &label,
-            px,
-            cy,
-            19.0,
-            2.0,
-            accent,
-            Align::Left,
-        );
-        px += lw + 14.0;
-        ui::label(frame, f.body, &count, px, cy, 19.0, pal().text, Align::Left);
-        px += cw + 14.0;
-        let kr = Rect::new(px, cy - 14.0, kw, 28.0);
-        frame.round_border(kr, 8.0, 2.0, pal().keycap);
-        ui::label(
-            frame,
-            f.bold,
-            "TAB",
-            kr.x + kw * 0.5,
-            cy,
-            15.0,
-            pal().label,
-            Align::Center,
-        );
-        hits.filter = Some(pill);
-
-        // MIN  NOMINAL  MAX, then the preset(s) to its left.
-        let mut rx = pill.x - 36.0;
-        let (smin, snom, smax) = (
-            r.min().to_string(),
-            r.nominal().to_string(),
-            r.max().to_string(),
-        );
-        for (s, px, c) in [
-            (&smax, 26.0, pal().muted),
-            (&snom, 46.0, pal().accent),
-            (&smin, 26.0, pal().muted),
-        ] {
-            ui::label(frame, f.heavy, s, rx, cy, px, c, Align::Right);
-            rx -= frame.measure_text(f.heavy, s, px)[0] + 14.0;
-        }
-        rx -= 14.0;
-        if self.multi() {
-            for (p, l) in self.session.presets.iter().enumerate().rev() {
-                let t = format!("P{} {}", p + 1, l.name);
-                let w = frame.measure_text(f.bold, &t, 18.0)[0] + 20.0;
-                let cr = Rect::new(rx - w, cy - 16.0, w, 32.0);
-                frame.round_rect(cr, 8.0, player_color(p + 1));
-                ui::label(
-                    frame,
-                    f.bold,
-                    &t,
-                    cr.x + 10.0,
-                    cy,
-                    18.0,
-                    pal().menu_background,
-                    Align::Left,
-                );
-                rx -= w + 8.0;
-            }
-        } else {
-            let p = self.session.p1();
-            ui::label(
-                frame,
-                f.heading,
-                &p.speed_mod.to_string(),
-                rx,
-                cy,
-                30.0,
-                pal().accent,
-                Align::Right,
-            );
-            rx -= frame.measure_text(f.heading, &p.speed_mod.to_string(), 30.0)[0] + 14.0;
-            if p.name != p.speed_mod.to_string() {
-                let name = theme::fit_text(frame, f.bold, &p.name, 22.0, 220.0);
-                ui::label(frame, f.bold, &name, rx, cy, 22.0, pal().text, Align::Right);
-                rx -= frame.measure_text(f.bold, &name, 22.0)[0] + 14.0;
-            }
-        }
-
-        // Group tabs between the arrows.
-        let limit = rx - 36.0;
-        let arrow = 44.0;
-        let prev = Rect::new(x, cy - arrow * 0.5, arrow, arrow);
-        x += arrow + 12.0;
-        let counts = self.group_counts();
-        let cur = self.wheel.group_index();
-        let groups = self.wheel.groups();
-        let tab_w = |frame: &Frame<'_>, g: usize| {
-            ui::spaced_width(frame, f.bold, &self.wheel.group_name(&groups[g]), 20.0, 2.0) + 36.0
-        };
-        // Start at the first group, or late enough that the current one fits.
-        let room = limit - arrow - 12.0 - x;
-        let mut start = 0;
-        loop {
-            let used: f32 = (start..=cur).map(|g| tab_w(frame, g) + 6.0).sum();
-            if used <= room || start >= cur {
-                break;
-            }
-            start += 1;
-        }
-        let mut tx = x;
-        for (g, group) in groups.iter().enumerate().skip(start) {
-            let w = tab_w(frame, g);
-            if tx + w > limit - arrow - 12.0 {
-                break;
-            }
-            let tr = Rect::new(tx, cy - 22.0, w, 44.0);
-            let sel = g == cur;
-            let empty = g != 0 && counts.get(g).copied().unwrap_or(0) == 0;
-            let hot = hit(ptr, tr) && !empty;
-            if sel {
-                frame.round_rect(tr, 12.0, pal().accent);
-            } else if hot {
-                frame.round_rect(tr, 12.0, pal().card_selected);
-            }
-            let col = if sel {
-                pal().text
-            } else if empty {
-                pal().faint
-            } else if hot {
-                pal().text
-            } else {
-                pal().muted
-            };
-            ui::spaced(
-                frame,
-                f.bold,
-                &self.wheel.group_name(group),
-                tr.x + 18.0,
-                cy,
-                20.0,
-                2.0,
-                col,
-                Align::Left,
-            );
-            if !empty {
-                hits.tabs.push((tr, g));
-            }
-            tx += w + 6.0;
-        }
-        let next = Rect::new(tx + 6.0, cy - arrow * 0.5, arrow, arrow);
-        for (r, d) in [(prev, Dir::Left), (next, Dir::Right)] {
-            let hot = hit(ptr, r);
-            frame.round_border(r, 10.0, 2.0, if hot { pal().text } else { pal().keycap });
-            ui::tri(
-                frame,
-                [r.x + r.w * 0.5, cy],
-                14.0,
-                d,
-                if hot { pal().text } else { pal().label },
-            );
-        }
-        hits.prev = Some(prev);
-        hits.next = Some(next);
-    }
-
     /// Songs per group for the current range and filter (cached).
     fn group_counts(&self) -> Vec<usize> {
         let key = (self.wheel.range(), self.wheel.show_all());
@@ -952,16 +737,154 @@ impl WheelScreen {
         cache.as_ref().map(|c| c.1.clone()).unwrap_or_default()
     }
 
+
+    /// Top bar: LB, the group tabs, RB; the filter pill on the right.
+    fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>, hits: &mut Hits) {
+        let f = &ctx.fonts;
+        let ptr = ctx.pointer.pos;
+        let cy = 72.0;
+
+        // Filter pill first (fixed width), so the tabs know their room.
+        let r = self.wheel.range();
+        let shown = self.wheel.entries().len().saturating_sub(1);
+        let all = self.wheel.show_all();
+        let label = if all {
+            "SHOWING ALL".to_string()
+        } else {
+            format!("FILTERED {}-{}", r.min(), r.max())
+        };
+        let total = self.group_total();
+        let count = if all {
+            format!("{total} song{}", if total == 1 { "" } else { "s" })
+        } else {
+            let mut c = format!("{shown} of {total}");
+            if self.multi() {
+                c.push_str(&format!(
+                    " \u{b7} lowest player (P{})",
+                    self.session.lowest() + 1
+                ));
+            }
+            c
+        };
+        let lw = ui::spaced_width(frame, f.xbold, &label, 19.0, 2.0);
+        let cw = frame.measure_text(f.body, &count, 19.0)[0];
+        let kw = frame.measure_text(f.xbold, "L3", 15.0)[0] + 20.0;
+        let pw = 22.0 + lw + 14.0 + cw + 14.0 + kw + 22.0;
+        let pill = Rect::new(W - 64.0 - pw, cy - 25.0, pw, 50.0);
+        let hot = hit(ptr, pill);
+        let accent = if all { pal().text } else { pal().accent };
+        frame.round_rect(
+            pill,
+            14.0,
+            if hot { pal().card_selected } else { pal().tile },
+        );
+        frame.round_border(pill, 14.0, 2.0, accent);
+        let mut px = pill.x + 22.0;
+        ui::spaced(frame, f.xbold, &label, px, cy, 19.0, 2.0, accent, Align::Left);
+        px += lw + 14.0;
+        ui::label(frame, f.body, &count, px, cy, 19.0, pal().text, Align::Left);
+        px += cw + 14.0;
+        let kr = Rect::new(px, cy - 15.0, kw, 30.0);
+        frame.round_border(kr, 8.0, 2.0, pal().keycap);
+        ui::label(frame, f.xbold, "L3", kr.x + kw * 0.5, cy, 15.0, pal().label, Align::Center);
+        hits.filter = Some(pill);
+
+        // LB, tabs, RB.
+        let limit = pill.x - 24.0;
+        let cap = |frame: &mut Frame<'_>, x: f32, t: &str, hot: bool| -> Rect {
+            let w = frame.measure_text(f.xbold, t, 16.0)[0] + 24.0;
+            let r = Rect::new(x, cy - 17.0, w, 34.0);
+            if hot {
+                frame.round_rect(r, 9.0, pal().card_selected);
+            }
+            frame.round_border(r, 9.0, 2.0, if hot { pal().text } else { pal().keycap });
+            ui::label(frame, f.xbold, t, r.x + w * 0.5, cy, 16.0, pal().label, Align::Center);
+            r
+        };
+        let mut x = PANEL_X;
+        let lb_w = frame.measure_text(f.xbold, "LB", 16.0)[0] + 24.0;
+        let prev = cap(frame, x, "LB", hit(ptr, Rect::new(x, cy - 17.0, lb_w, 34.0)));
+        x += prev.w + 12.0;
+        let rb_w = frame.measure_text(f.xbold, "RB", 16.0)[0] + 24.0;
+        let counts = self.group_counts();
+        let cur = self.wheel.group_index();
+        let groups = self.wheel.groups();
+        let tab_w = |frame: &Frame<'_>, g: usize| {
+            ui::spaced_width(frame, f.semi, &self.wheel.group_name(&groups[g]), 20.0, 2.0) + 36.0
+        };
+        // Start at the first group, or late enough that the current one fits.
+        let room = limit - rb_w - 12.0 - x;
+        let mut start = 0;
+        loop {
+            let used: f32 = (start..=cur).map(|g| tab_w(frame, g) + 12.0).sum();
+            if used <= room || start >= cur {
+                break;
+            }
+            start += 1;
+        }
+        for (g, group) in groups.iter().enumerate().skip(start) {
+            let w = tab_w(frame, g);
+            if x + w > limit - rb_w - 12.0 {
+                break;
+            }
+            let tr = Rect::new(x, cy - 22.0, w, 44.0);
+            let sel = g == cur;
+            let empty = g != 0 && counts.get(g).copied().unwrap_or(0) == 0;
+            let hot = hit(ptr, tr) && !empty;
+            if sel {
+                frame.round_rect(tr, 12.0, pal().accent);
+            } else if hot {
+                frame.round_rect(tr, 12.0, pal().card_selected);
+            }
+            let col = if sel || hot {
+                pal().text
+            } else if empty {
+                pal().faint
+            } else {
+                pal().muted
+            };
+            ui::spaced(
+                frame,
+                f.semi,
+                &self.wheel.group_name(group),
+                tr.x + 18.0,
+                cy,
+                20.0,
+                2.0,
+                col,
+                Align::Left,
+            );
+            if !empty {
+                hits.tabs.push((tr, g));
+            }
+            x += w + 12.0;
+        }
+        let next = cap(frame, x, "RB", hit(ptr, Rect::new(x, cy - 17.0, rb_w, 34.0)));
+        hits.prev = Some(prev);
+        hits.next = Some(next);
+    }
+
+    /// Songs in the current group with the range filter off (cached per group).
+    fn group_total(&self) -> usize {
+        let g = self.wheel.group_index();
+        let mut cache = self.totals.borrow_mut();
+        if cache.len() <= g {
+            cache.resize(g + 1, None);
+        }
+        *cache[g].get_or_insert_with(|| self.wheel.group_total(g))
+    }
+
     /// Left column: banner, song facts, the chart list and step counts.
     fn draw_info(&self, ctx: &Ctx, frame: &mut Frame<'_>, hits: &mut Hits) {
         let f = &ctx.fonts;
         let (x, w) = (PANEL_X, PANEL_W);
         let y = 136.0;
-        let bh = 225.0;
+        let bh = 200.0;
         let Some(song) = self.selected_song() else {
             let empty = self.wheel.entries().len() <= 1;
             let br = Rect::new(x, y, w, bh);
-            frame.round_rect(br, 20.0, pal().card.scale_rgb(0.82).with_alpha(0.92));
+            frame.round_rect(br, 20.0, pal().tile.with_alpha(0.92));
+            frame.round_border(br, 20.0, 1.5, pal().outline.with_alpha(0.6));
             ui::label(
                 frame,
                 f.heavy,
@@ -969,7 +892,7 @@ impl WheelScreen {
                 x + w * 0.5,
                 y + bh * 0.5,
                 72.0,
-                if empty { pal().muted } else { pal().accent2 },
+                if empty { pal().muted } else { pal().highlight_end },
                 Align::Center,
             );
             let r = self.wheel.range();
@@ -983,8 +906,8 @@ impl WheelScreen {
                 "Start plays a random song from this group.".to_string()
             };
             let mut ty = y + bh + 50.0;
-            for line in ui::wrap(frame, f.body, &msg, 28.0, w) {
-                ui::label(frame, f.body, &line, x, ty, 28.0, pal().text, Align::Left);
+            for line in ui::wrap(frame, f.medium, &msg, 28.0, w) {
+                ui::label(frame, f.medium, &line, x, ty, 28.0, pal().text, Align::Left);
                 ty += 42.0;
             }
             return;
@@ -1002,66 +925,48 @@ impl WheelScreen {
             None => {
                 let fg = m.text_color.map_or(pal().text, rgb8);
                 let t = theme::fit_text(frame, f.heavy, &m.summary.title, 56.0, w - 80.0);
-                ui::label(
-                    frame,
-                    f.heavy,
-                    &t,
-                    x + w * 0.5,
-                    y + bh * 0.5,
-                    56.0,
-                    fg,
-                    Align::Center,
-                );
+                ui::label(frame, f.heavy, &t, x + w * 0.5, y + bh * 0.5, 56.0, fg, Align::Center);
             }
         }
 
-        // SONG / ARTIST / BPM grid.
-        let vx = x + 114.0;
+        // SONG / ARTIST / BPM · PACK grid (96 px label column, 18 gap).
+        let vx = x + 96.0 + 18.0;
         let vw = w - 114.0;
-        let mut ty = y + bh + 42.0;
         let key = |frame: &mut Frame<'_>, s: &str, x: f32, cy: f32| {
-            ui::spaced(frame, f.bold, s, x, cy, 14.0, 3.0, pal().muted, Align::Left)
+            ui::spaced(frame, f.xbold, s, x, cy, 14.0, 3.0, pal().muted, Align::Left)
         };
-        key(frame, "SONG", x, ty);
-        let title = theme::fit_text(frame, f.bold, &m.summary.title, 40.0, vw);
-        ui::label(frame, f.bold, &title, vx, ty, 40.0, pal().text, Align::Left);
-        ty += 50.0;
-        key(frame, "ARTIST", x, ty);
+        let mut ty = y + bh + 18.0 + 24.0;
+        let title = theme::fit_text(frame, f.semi, &m.summary.title, 44.0, vw);
+        ui::label(frame, f.semi, &title, vx, ty, 44.0, pal().text, Align::Left);
+        key(frame, "SONG", x, ty + 9.0);
+        ty += 24.0 + 6.0 + 16.0;
         let mut artist = m.summary.artist.clone();
         if !m.subtitle.is_empty() {
             artist = format!("{artist}   {}", m.subtitle);
         }
-        let artist = theme::fit_text(frame, f.body, &artist, 26.0, vw);
-        ui::label(
-            frame,
-            f.body,
-            &artist,
-            vx,
-            ty,
-            26.0,
-            pal().text,
-            Align::Left,
-        );
-        ty += 42.0;
-        key(frame, "BPM", x, ty);
+        let artist = theme::fit_text(frame, f.medium, &artist, 26.0, vw);
+        ui::label(frame, f.medium, &artist, vx, ty, 26.0, pal().text, Align::Left);
+        key(frame, "ARTIST", x, ty + 3.0);
+        ty += 16.0 + 6.0 + 13.0;
+        key(frame, "BPM", x, ty + 2.0);
         let mut cx = vx;
         let bpm = m.bpm_label();
         ui::label(frame, f.bold, &bpm, cx, ty, 22.0, pal().text, Align::Left);
         cx += frame.measure_text(f.bold, &bpm, 22.0)[0] + 28.0;
-        cx += key(frame, "LENGTH", cx, ty) + 14.0;
+        cx += key(frame, "LENGTH", cx, ty + 2.0) + 14.0;
         let len = m.length_label();
-        ui::label(frame, f.bold, &len, cx, ty, 22.0, pal().text, Align::Left);
-        cx += frame.measure_text(f.bold, &len, 22.0)[0] + 28.0;
-        cx += key(frame, "PACK", cx, ty) + 14.0;
-        let pack = theme::fit_text(frame, f.body, &m.summary.pack, 22.0, (x + w - cx).max(40.0));
-        ui::label(frame, f.body, &pack, cx, ty, 22.0, pal().text, Align::Left);
-        ty += 36.0;
+        ui::label(frame, f.semi, &len, cx, ty, 22.0, pal().text, Align::Left);
+        cx += frame.measure_text(f.semi, &len, 22.0)[0] + 28.0;
+        cx += key(frame, "PACK", cx, ty + 2.0) + 14.0;
+        let pack = theme::fit_text(frame, f.semi, &m.summary.pack, 22.0, (x + w - cx).max(40.0));
+        ui::label(frame, f.semi, &pack, cx, ty, 22.0, pal().text, Align::Left);
+        ty += 13.0 + 18.0;
 
         let picks: Vec<Option<usize>> = (0..self.session.players())
             .map(|p| self.player_chart(p, song))
             .collect();
         let ty = self.draw_difficulties(ctx, frame, hits, song, &picks, ty);
-        self.draw_stats(ctx, frame, song, m, &picks, ty + 12.0);
+        self.draw_stats(ctx, frame, song, m, &picks, ty + 18.0 - 6.0);
     }
 
     /// Every chart of the style, easiest first, with each player's tag.
@@ -1089,96 +994,85 @@ impl WheelScreen {
             .saturating_sub(max_rows - 1)
             .min(charts.len().saturating_sub(max_rows));
         let n = picks.len();
-        let slot_w = (300.0 - 8.0 * (n as f32 - 1.0)) / n as f32;
+        let slot_w = ((300.0 - 8.0 * (n as f32 - 1.0)) / n as f32).floor();
         let mut ry = y;
         for c in charts.iter().skip(skip).take(max_rows) {
-            let rr = Rect::new(x, ry, w, 50.0);
+            let rr = Rect::new(x, ry, w, 44.0);
             let any = picks.contains(&Some(c.index));
             let hot = hit(ctx.pointer.pos, rr);
-            frame.round_rect(
-                rr,
-                12.0,
-                if any || hot {
-                    pal().card_selected.scale_rgb(0.9)
-                } else {
-                    pal().card.scale_rgb(0.82)
-                }
-                .with_alpha(0.94),
-            );
+            let fill = if any {
+                pal().tile_active
+            } else if hot {
+                pal().card_selected
+            } else {
+                pal().tile
+            };
+            frame.round_rect(rr, 12.0, fill.with_alpha(0.94));
             if any {
-                frame.round_border(rr, 12.0, 2.0, Color::hex(0x4A4A56));
+                frame.round_border(rr, 12.0, 2.0, pal().border_active);
             } else if hot {
                 frame.round_border(rr, 12.0, 2.0, pal().border_strong);
             }
-            let on = r.contains(c.meter);
-            let col = difficulty_color(c.difficulty);
-            let name_col = if on {
-                col.lerp(pal().text, 0.25)
-            } else {
-                col.lerp(pal().faint, 0.7)
-            };
-            let cy = ry + 25.0;
+            let on = r.contains(c.meter) || self.wheel.show_all();
+            let text = if on { pal().text } else { pal().muted };
+            let cy = ry + 22.0;
             ui::spaced(
                 frame,
-                f.bold,
+                f.semi,
                 &c.difficulty.as_str().to_uppercase(),
-                x + 20.0,
+                x + 22.0,
                 cy,
                 20.0,
                 2.0,
-                name_col,
+                text,
                 Align::Left,
             );
-            let slots_x = x + w - 8.0 - 300.0;
+            // [name 1fr][level 60][slots 300], 16 apart, 8 px right padding.
+            let slots_x = x + w - 2.0 - 8.0 - 300.0;
+            let level_r = slots_x - 16.0;
             ui::label(
                 frame,
                 f.heavy,
                 &c.meter.to_string(),
-                slots_x - 16.0,
+                level_r - 26.0,
                 cy,
-                30.0,
-                if on { pal().text } else { pal().muted },
-                Align::Right,
+                24.0,
+                text,
+                Align::Center,
             );
             for (p, pick) in picks.iter().enumerate() {
                 if *pick != Some(c.index) {
                     continue;
                 }
                 let sr = Rect::new(slots_x + p as f32 * (slot_w + 8.0), cy - 17.0, slot_w, 34.0);
-                frame.round_rect(sr, 8.0, player_color(p + 1));
+                let pc = player_color(p + 1);
+                frame.round_rect(sr, 8.0, pc);
                 let px = if n <= 2 { 22.0 } else { 18.0 };
-                ui::label(
+                ui::spaced(
                     frame,
                     f.heavy,
                     &format!("P{}", p + 1),
                     sr.x + slot_w * 0.5,
                     cy,
                     px,
+                    1.0,
                     pal().menu_background,
                     Align::Center,
                 );
             }
             hits.charts.push((rr, c.index));
-            ry += 56.0;
+            ry += 50.0;
         }
         if charts.len() > max_rows {
             let more = format!("{} of {} charts", max_rows, charts.len());
-            ui::label(
-                frame,
-                f.body,
-                &more,
-                x + w,
-                ry + 6.0,
-                16.0,
-                pal().faint,
-                Align::Right,
-            );
-            ry += 18.0;
+            ui::label(frame, f.body, &more, x + w, ry + 4.0, 16.0, pal().faint, Align::Right);
+            ry += 16.0;
         }
         ry
     }
 
-    /// Step counts per player (and P1's best score).
+    /// Per player: step counts, their BEST on the chart (grade + percent)
+    /// and the machine RECORD with the preset that set it.
     fn draw_stats(
         &self,
         ctx: &Ctx,
@@ -1192,13 +1086,16 @@ impl WheelScreen {
         let (x, w) = (PANEL_X, PANEL_W);
         let n = picks.len();
         let cols = if n == 1 { 1 } else { 2 };
-        let (ls, vs, ch) = match n {
-            1 => (20.0, 36.0, 96.0),
-            2 => (17.0, 28.0, 84.0),
-            _ => (15.0, 24.0, 70.0),
+        let (ls, vs) = match n {
+            1 => (20.0, 36.0),
+            2 => (17.0, 28.0),
+            _ => (15.0, 24.0),
         };
+        // 12 padding, label + value, 8 + 1 + 8 rule, BEST, RECORD, 12.
+        let ch = 12.0 + ls * 1.25 + vs * 1.2 + 17.0 + vs * 1.25 + ls * 1.4 + 12.0;
         let cw = (w - 14.0 * (cols as f32 - 1.0)) / cols as f32;
         let s = &self.wheel.library().songs[song];
+        let profile = ctx.store.profile();
         for (p, pick) in picks.iter().enumerate() {
             let Some(c) = pick else { continue };
             let cr = Rect::new(
@@ -1207,73 +1104,90 @@ impl WheelScreen {
                 cw,
                 ch,
             );
-            frame.round_rect(cr, 14.0, player_color(p + 1));
-            frame.round_rect(
-                Rect::new(cr.x, cr.y + 4.0, cr.w, cr.h - 4.0),
-                14.0,
-                pal().card.scale_rgb(0.82),
-            );
-            frame.rect(
-                Rect::new(cr.x, cr.y + 4.0, cr.w, 14.0),
-                pal().card.scale_rgb(0.82),
-            );
+            let pc = player_color(p + 1);
+            // Rounded box with a 4 px top border in the player's colour.
+            frame.round_rect(cr, 14.0, pc);
+            frame.round_rect(Rect::new(cr.x, cr.y + 4.0, cr.w, cr.h - 4.0), 12.0, pal().tile);
+            frame.rect(Rect::new(cr.x + 12.0, cr.y + 4.0, cr.w - 24.0, 12.0), pal().tile);
             let st = m.chart_stats(*c);
-            let mut items = vec![
+            let items = [
                 ("Steps", st.taps.to_string()),
                 ("Jumps", st.jumps.to_string()),
                 ("Holds", st.holds.to_string()),
                 ("Mines", st.mines.to_string()),
             ];
-            if n == 1 {
-                let best = s.charts.iter().find(|k| k.index == *c).and_then(|k| {
-                    let key = ScoreKey {
-                        song: s.id.clone(),
-                        style: style_name(self.style).into(),
-                        difficulty: k.difficulty.as_str().into(),
-                    };
-                    ctx.store
-                        .profile()
-                        .best_for("", &key)
-                        .map(|b| format!("{:.2}%{}", b.percent, if b.failed { " F" } else { "" }))
-                });
-                items.push(("Best", best.unwrap_or_else(|| "-".into())));
-            }
-            let iw = (cw - 36.0) / items.len() as f32;
+            let iw = (cw - 36.0) / 4.0;
+            let ly = cr.y + 4.0 + 12.0 + ls * 0.62;
+            let vy = ly + ls * 0.62 + vs * 0.62;
             for (i, (k, v)) in items.iter().enumerate() {
                 let ix = cr.x + 18.0 + i as f32 * iw;
-                ui::label(
-                    frame,
-                    f.body,
-                    k,
-                    ix,
-                    cr.y + 12.0 + ls * 0.6,
-                    ls,
-                    pal().label,
-                    Align::Left,
-                );
-                ui::label(
-                    frame,
-                    f.bold,
-                    v,
-                    ix,
-                    cr.y + ch - 12.0 - vs * 0.5,
-                    vs,
-                    pal().text,
-                    Align::Left,
-                );
+                ui::label(frame, f.body, k, ix, ly, ls, pal().label, Align::Left);
+                ui::label(frame, f.bold, v, ix, vy, vs, pal().text, Align::Left);
+            }
+            let rule_y = vy + vs * 0.6 + 8.0;
+            frame.rect(
+                Rect::new(cr.x + 18.0, rule_y, cr.w - 36.0, 1.0),
+                pal().outline.with_alpha(0.3),
+            );
+            let key = s.charts.iter().find(|k| k.index == *c).map(|k| ScoreKey {
+                song: s.id.clone(),
+                style: style_name(self.style).into(),
+                difficulty: k.difficulty.as_str().into(),
+            });
+            let preset = &self.session.presets[p].name;
+            let best = key.as_ref().and_then(|k| profile.best_for(preset, k));
+            let record = key.as_ref().and_then(|k| profile.record(k));
+            let by = 8.0 + rule_y + vs * 0.62;
+            let mut bx = cr.x + 18.0;
+            bx += ui::spaced(frame, f.bold, "BEST", bx, by, ls, 2.0, pal().text, Align::Left) + 10.0;
+            match best {
+                Some(b) => {
+                    let grade = if b.failed { "F" } else { b.grade.as_str() };
+                    if !grade.is_empty() {
+                        bx += ui::gradient_label(frame, f.heavy, grade, bx, by, vs, 0.0, &ui::ring_hot())
+                            + 10.0;
+                    }
+                    ui::label(frame, f.bold, &pct(b.percent), bx, by, vs, pal().text, Align::Left);
+                }
+                None => {
+                    ui::label(frame, f.bold, "\u{2014}", bx, by, vs, pal().muted, Align::Left);
+                }
+            }
+            let ry = by + vs * 0.62 + ls * 0.75;
+            let mut rx = cr.x + 18.0;
+            rx += ui::spaced(frame, f.bold, "RECORD", rx, ry, ls, 2.0, pal().text, Align::Left) + 10.0;
+            match record {
+                Some((who, r)) => {
+                    let v = pct(r.percent);
+                    ui::label(frame, f.bold, &v, rx, ry, ls, pal().text, Align::Left);
+                    rx += frame.measure_text(f.bold, &v, ls)[0] + 10.0;
+                    let who = if who == preset.as_str() {
+                        "(you)".to_string()
+                    } else if who.is_empty() {
+                        String::new()
+                    } else {
+                        who.to_string()
+                    };
+                    let who = theme::fit_text(frame, f.body, &who, ls, cr.x + cr.w - 18.0 - rx);
+                    ui::label(frame, f.body, &who, rx, ry, ls, pal().text, Align::Left);
+                }
+                None => {
+                    ui::label(frame, f.bold, "\u{2014}", rx, ry, ls, pal().muted, Align::Left);
+                }
             }
         }
     }
 
     /// Where row `t` (rows from the selection; fractional while animating)
     /// sits, how selected it looks (0..1) and its fade at the list's ends.
+    /// The selection pokes out 42 px left (and 6 px right).
     fn row_rect(t: f32) -> (Rect, f32, f32) {
         let a = t.abs().min(1.0);
         let s = 1.0 - a;
         let h = ROW_H + (SEL_H - ROW_H) * s;
         let cy = LIST_CY + t * (ROW_H + ROW_GAP) + t.clamp(-1.0, 1.0) * (SEL_H - ROW_H) * 0.5;
-        let x = LIST_X + INDENT * a;
-        let r = Rect::new(x, cy - h * 0.5, LIST_R - x, h);
+        let x = LIST_X - POKE_L * s;
+        let r = Rect::new(x, cy - h * 0.5, LIST_R + POKE_R * s - x, h);
         let fade = ((r.y - LIST_TOP) / 24.0 + 1.0)
             .min((LIST_BOTTOM - r.y - r.h) / 24.0 + 1.0)
             .clamp(0.0, 1.0);
@@ -1284,117 +1198,111 @@ impl WheelScreen {
         let f = &ctx.fonts;
         let entries = self.wheel.entries();
         let mut rows = self.visible_rows();
-        // Selected last so its thick border sits on top.
+        // Selected last so its ring and glow sit on top.
         rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
         for (k, idx) in rows {
             let (r, s, al) = Self::row_rect(k as f32 + self.anim);
             if al <= 0.0 {
                 continue;
             }
-            let radius = 16.0;
-            let bw = 2.0 + 3.0 * s;
+            let radius = 12.0;
             let hot = hit(ctx.pointer.pos, r);
+            // Glow: pink low-left and cyan high-right on the selection, a
+            // faint lavender halo on the others.
+            if s > 0.5 {
+                ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, pal().accent, 0.5 * al * s);
+                ui::glow(frame, r, radius, [6.0, -6.0], 18.0, pal().highlight_end, 0.4 * al * s);
+            } else {
+                ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, 0.3 * al);
+            }
+            let fill = pal().row.lerp(pal().accent, 0.03 * s);
+            frame.round_rect(r, radius, fill.with_alpha(0.8 * al));
             match entries[idx] {
                 WheelEntry::Random => {
-                    frame.round_rect(r, radius, Color::BLACK.with_alpha(0.5 * al));
                     let cy = r.y + r.h * 0.5;
-                    ui::label(
-                        frame,
-                        f.heavy,
-                        "?",
-                        r.x + 52.0,
-                        cy,
-                        34.0 + 10.0 * s,
-                        pal().accent2.with_alpha(al),
-                        Align::Center,
-                    );
-                    ui::spaced(
-                        frame,
-                        f.bold,
-                        "RANDOM",
-                        r.x + 96.0,
-                        cy,
-                        28.0 + 8.0 * s,
-                        3.0,
-                        pal().accent2.with_alpha(al),
-                        Align::Left,
-                    );
+                    let tp = 27.0 + 5.0 * s;
+                    let col = pal().highlight_end.with_alpha(al);
+                    ui::label(frame, f.heavy, "?", r.x + 22.0, cy, tp + 4.0, col, Align::Left);
+                    ui::spaced(frame, f.xbold, "RANDOM", r.x + 56.0, cy, tp, 3.0, col, Align::Left);
                 }
                 WheelEntry::Song { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
             }
-            // White border (pink under the pointer); on a light row the
-            // selection's border turns pink so it still shows.
-            let light = match entries[idx] {
-                WheelEntry::Song { song, .. } => {
-                    ctx.library.songs[song].row_color.is_some_and(|c| {
-                        0.299 * f32::from(c[0]) + 0.587 * f32::from(c[1]) + 0.114 * f32::from(c[2])
-                            > 170.0
-                    })
-                }
-                WheelEntry::Random => false,
-            };
-            let border = if (hot && s < 0.5) || (light && s > 0.5) {
-                pal().accent
+            let bw = 1.5 + 1.5 * s;
+            if s > 0.5 {
+                let stops = ui::ring_hot().map(|(p, c)| (p, c.with_alpha(al)));
+                ui::gradient_border(frame, r, radius, bw, &stops);
             } else {
-                pal().text
-            };
-            frame.round_border(r, radius, bw, border.with_alpha(al));
+                let mut stops = ui::ring_quiet().map(|(p, c)| (p, c.with_alpha(al)));
+                if hot {
+                    stops = [(0.0, pal().text.with_alpha(al)); 3];
+                }
+                ui::gradient_border(frame, r, radius, bw, &stops);
+            }
         }
     }
 
-    /// One song row: title and artist on the left, the banner right-aligned
-    /// and fitted to the row, on the banner's left-edge colour.
+    /// One song row: title and artist on the left; each player's level as
+    /// a chip in their colour; the banner flush right, fitted to the row
+    /// height (up to 3.2:1; wider logos scale down to fit that box).
     fn draw_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, s: f32, al: f32, song: usize) {
         let f = &ctx.fonts;
-        let m = &ctx.library.songs[song];
         let sum = &self.wheel.library().songs[song];
-        let bg = m.row_color.map_or(Color::BLACK.with_alpha(0.5), rgb8);
-        let fg = m.text_color.map_or(pal().text, rgb8);
-        frame.round_rect(r, 16.0, bg.with_alpha(bg.a * al));
-        let inset = 7.0 + 3.0 * s;
-        let inner = r.h - 2.0 * inset;
+        let bw = 1.5 + 1.5 * s;
+        let inner = r.h - 2.0 * bw;
+        let right = r.x + r.w - bw;
         let banner_w = match self.textures.peek(&ImgKey::Banner(song)) {
-            Some(tex) => Self::draw_banner(
-                frame,
-                tex,
-                r.x + r.w - inset - 4.0,
-                r.y + inset,
-                inner,
-                MAX_BANNER_ASPECT,
-                al,
-            ),
+            Some(tex) => Self::draw_banner(frame, tex, right, r.y + bw, inner, BANNER_ASPECT, al),
             None => 0.0,
         };
-        let tx = r.x + 28.0;
-        let max_w = (r.x + r.w - banner_w - 24.0 - tx).max(60.0);
-        let tp = 30.0 + 8.0 * s;
-        let ap = 22.0 + 2.0 * s;
-        let cy = r.y + r.h * 0.5;
-        let title = theme::fit_text(frame, f.bold, &sum.title, tp, max_w);
+        // Level chips, one per player, left of the banner.
+        let cw = 60.0 + 14.0 * s;
+        let cfs = 28.0 + 6.0 * s;
+        let n = self.session.players();
+        let chips_x = right - banner_w - cw * n as f32;
+        for p in 0..n {
+            let Some(c) = self.player_chart(p, song) else {
+                continue;
+            };
+            let Some(meter) = sum.charts.iter().find(|k| k.index == c).map(|k| k.meter) else {
+                continue;
+            };
+            let pc = player_color(p + 1);
+            let cr = Rect::new(chips_x + p as f32 * cw, r.y + bw, cw, inner);
+            frame.rect(cr, pc.with_alpha(al));
+            ui::label(
+                frame,
+                f.heavy,
+                &meter.to_string(),
+                cr.x + cw * 0.5,
+                r.y + r.h * 0.5,
+                cfs,
+                ui::text_on(pc, 0.5).with_alpha(al),
+                Align::Center,
+            );
+        }
+        // Title (27 / 32 px) over artist (20 / 22 px), centred as a block.
+        let tx = r.x + 22.0;
+        let max_w = (chips_x - 14.0 - tx).clamp(60.0, 400.0 + 42.0 * s);
+        let tp = 27.0 + 5.0 * s;
+        let ap = 20.0 + 2.0 * s;
+        let block = tp * 1.15 + 2.0 + ap * 1.21;
+        let top = r.y + (r.h - block) * 0.5;
+        let title = theme::fit_text(frame, f.semi, &sum.title, tp, max_w);
+        ui::label(frame, f.semi, &title, tx, top + tp * 0.575, tp, pal().text.with_alpha(al), Align::Left);
+        let artist = theme::fit_text(frame, f.semi, &sum.artist, ap, max_w);
         ui::label(
             frame,
-            f.bold,
-            &title,
-            tx,
-            cy - tp * 0.45,
-            tp,
-            fg.with_alpha(al),
-            Align::Left,
-        );
-        let artist = theme::fit_text(frame, f.body, &sum.artist, ap, max_w);
-        ui::label(
-            frame,
-            f.body,
+            f.semi,
             &artist,
             tx,
-            cy + ap * 0.85,
+            top + tp * 1.15 + 2.0 + ap * 0.6,
             ap,
-            fg.with_alpha(0.85 * al),
+            pal().text.lerp(pal().label, 0.15).with_alpha(al),
             Align::Left,
         );
         // Outside the range (filter off): dimmed.
         if self.wheel.show_all() && !self.wheel.in_range(song) {
-            frame.round_rect(r, 16.0, pal().background.with_alpha(0.62 * al));
+            frame.round_rect(r, 12.0, pal().background.with_alpha(0.62 * al));
         }
     }
 
@@ -1491,6 +1399,11 @@ struct Hits {
     tabs: Vec<(Rect, usize)>,
     /// Chart rows of the selected song: (rect, simfile chart index).
     charts: Vec<(Rect, usize)>,
+}
+
+/// A percent score as shown on the wheel and results ("97.84%").
+pub fn pct(p: f64) -> String {
+    format!("{p:.2}%")
 }
 
 /// Profile style key for a chart style.

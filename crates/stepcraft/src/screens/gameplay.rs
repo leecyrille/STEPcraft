@@ -341,6 +341,7 @@ impl GameplayScreen {
                     ng: c.let_go + c.missed_hold,
                     max_combo: r.max_combo,
                     failed: r.failed,
+                    grade: r.grade.label().to_string(),
                     speed_mod: Some(p.preset.speed_mod.to_string()),
                     achieved: stepcraft_config::now_unix(),
                 };
