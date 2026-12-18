@@ -14,7 +14,10 @@ use serde_json::json;
 use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
-use stepcraft_config::{NoteSkin, Quality, Resolution, SpinAxis, SpinDevice, ThemeColors};
+use stepcraft_config::{
+    AccuracyPosition, NoteSkin, Quality, Resolution, SongBackground, SpinAxis, SpinDevice,
+    ThemeColors,
+};
 use stepcraft_input::{control_name, known_device};
 use stepcraft_render::{Align, Color, Frame, Rect};
 
@@ -93,6 +96,8 @@ enum RowId {
     Vsync,
     Resolution,
     Quality,
+    SongBackground,
+    AccuracyPosition,
     Root(usize),
     /// A `--songs` folder from the command line (shown, not editable).
     ExtraRoot(usize),
@@ -328,6 +333,20 @@ impl SettingsScreen {
                         Quality::Low => "Low: still backgrounds (Pi, TV sticks)".into(),
                     }),
                 ),
+                row(
+                    RowId::SongBackground,
+                    "Song background",
+                    v(song_background_label(s.video.song_background).into()),
+                ),
+                row(
+                    RowId::AccuracyPosition,
+                    "Accuracy % in game",
+                    v(match s.video.accuracy_position {
+                        AccuracyPosition::Above => "Above arrows".into(),
+                        AccuracyPosition::Below => "Below arrows".into(),
+                        AccuracyPosition::Hidden => "Hidden".into(),
+                    }),
+                ),
             ],
             Tab::Library => {
                 let infos = &ctx.library.roots;
@@ -457,6 +476,13 @@ impl SettingsScreen {
                         },
                     },
                 ));
+                rows.push(row(
+                    RowId::Info,
+                    "",
+                    Kind::Info {
+                        value: XINPUT_NOTE.into(),
+                    },
+                ));
                 rows
             }
             Tab::Mice => {
@@ -551,7 +577,8 @@ impl SettingsScreen {
                     RowId::NoteSkin,
                     "Note skin",
                     v(match s.gameplay.noteskin {
-                        NoteSkin::Cel => "Cel (flat, outlined)".into(),
+                        NoteSkin::Cyber => "Cyber (by LightningXCE)".into(),
+                        NoteSkin::Flat => "Flat (outlined)".into(),
                         NoteSkin::Classic => "Classic (gradient)".into(),
                     }),
                 )];
@@ -604,6 +631,8 @@ impl SettingsScreen {
                 Action::NextGroup,
                 Action::Random,
                 Action::ToggleFilter,
+                Action::RangeDown,
+                Action::RangeUp,
             ]);
         }
         v
@@ -624,7 +653,7 @@ impl SettingsScreen {
     fn change(&mut self, ctx: &mut Ctx, id: RowId, dir: i32, step: u32) {
         if id == RowId::NoteSkin {
             if step == 0 {
-                self.toggle_noteskin(ctx);
+                self.cycle_noteskin(ctx, dir);
             }
             return;
         }
@@ -708,6 +737,30 @@ impl SettingsScreen {
                 };
                 self.set(ctx, "settings.video.quality", json!(q));
             }
+            RowId::SongBackground => {
+                const ALL: [&str; 3] = [
+                    "videos_or_visualizer",
+                    "videos_or_images",
+                    "visualizer_only",
+                ];
+                let i = match s.video.song_background {
+                    SongBackground::VideosOrVisualizer => 0,
+                    SongBackground::VideosOrImages => 1,
+                    SongBackground::VisualizerOnly => 2,
+                };
+                let next = ALL[(i + dir).rem_euclid(3) as usize];
+                self.set(ctx, "settings.video.song_background", json!(next));
+            }
+            RowId::AccuracyPosition => {
+                const ALL: [&str; 3] = ["above", "below", "hidden"];
+                let i = match s.video.accuracy_position {
+                    AccuracyPosition::Above => 0,
+                    AccuracyPosition::Below => 1,
+                    AccuracyPosition::Hidden => 2,
+                };
+                let next = ALL[(i + dir).rem_euclid(3) as usize];
+                self.set(ctx, "settings.video.accuracy_position", json!(next));
+            }
             RowId::CtlSlot => {
                 self.slot = ((i32::from(self.slot) - 1 + dir).rem_euclid(4) + 1) as u8;
             }
@@ -764,11 +817,14 @@ impl SettingsScreen {
         }
     }
 
-    fn toggle_noteskin(&mut self, ctx: &mut Ctx) {
-        let next = match ctx.store.settings().gameplay.noteskin {
-            NoteSkin::Cel => "classic",
-            NoteSkin::Classic => "cel",
+    fn cycle_noteskin(&mut self, ctx: &mut Ctx, dir: i32) {
+        const ALL: [&str; 3] = ["cyber", "flat", "classic"];
+        let i = match ctx.store.settings().gameplay.noteskin {
+            NoteSkin::Cyber => 0,
+            NoteSkin::Flat => 1,
+            NoteSkin::Classic => 2,
         };
+        let next = ALL[(i + dir).rem_euclid(3) as usize];
         self.set(ctx, "settings.gameplay.noteskin", json!(next));
     }
 
@@ -846,7 +902,7 @@ impl SettingsScreen {
             (RowId::PlayerColor(_) | RowId::ThemeColor(_), Kind::Entry { .. }) => {
                 self.finish_entry(ctx, true)
             }
-            (RowId::NoteSkin, _) => self.toggle_noteskin(ctx),
+            (RowId::NoteSkin, _) => self.cycle_noteskin(ctx, 1),
             (RowId::ResetColors, _) => {
                 if self.confirm_reset {
                     self.confirm_reset = false;
@@ -2102,14 +2158,20 @@ fn action_label(a: Action) -> &'static str {
         Action::NextGroup => "Next group",
         Action::Random => "Random song",
         Action::ToggleFilter => "Show all songs",
+        Action::RangeDown => "Range down",
+        Action::RangeUp => "Range up",
     }
 }
 
-/// "Key Left", "Gamepad 1 A", "L-TEK Dance Pad PRO Start".
+/// The note under Settings > Controls (also in the bindings file's schema
+/// description, `stepcraft_config::bindings`).
+pub use stepcraft_config::bindings::XINPUT_NOTE;
+
+/// "Key Left", "XInput 1 A", "L-TEK Dance Pad PRO Start".
 fn binding_label(ctx: &Ctx, b: &Binding) -> String {
     let dev = match &b.device {
         DeviceKey::Keyboard => "Key".to_string(),
-        DeviceKey::XInput { slot } => format!("Gamepad {}", slot + 1),
+        DeviceKey::XInput { slot } => format!("XInput {}", slot + 1),
         DeviceKey::Hid { vid, pid, .. } => known_device(*vid, *pid)
             .map(|d| d.name.to_string())
             .or_else(|| {
@@ -2126,4 +2188,13 @@ fn binding_label(ctx: &Ctx, b: &Binding) -> String {
         }
     };
     format!("{dev} {ctl}")
+}
+
+/// Settings label of a song background choice.
+fn song_background_label(b: SongBackground) -> &'static str {
+    match b {
+        SongBackground::VideosOrVisualizer => "Videos or visualizer",
+        SongBackground::VideosOrImages => "Videos or images",
+        SongBackground::VisualizerOnly => "Visualizer only",
+    }
 }

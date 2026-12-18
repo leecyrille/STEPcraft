@@ -584,45 +584,7 @@ impl ResultsScreen {
         // Judgment bar: Miss on the left ... Marvelous (white) on the right.
         let bar = Rect::new(lx, ry + 14.0, rx - lx, 20.0);
         frame.round_rect(bar, 6.0, pal().text.with_alpha(0.06));
-        if taps > 0 {
-            let order = [
-                (c.miss, TapJudgment::Miss),
-                (c.boo, TapJudgment::Boo),
-                (c.good, TapJudgment::Good),
-                (c.great, TapJudgment::Great),
-                (c.perfect, TapJudgment::Perfect),
-                (c.marvelous, TapJudgment::Marvelous),
-            ];
-            let segs: Vec<(f32, Color)> = order
-                .iter()
-                .filter(|(n, _)| *n > 0)
-                .map(|(n, j)| (bar.w * *n as f32 / taps as f32, judgment_color(*j)))
-                .collect();
-            // Rounded ends: the whole bar in the right-most colour, the
-            // left-most segment rounded and stretched under its neighbour,
-            // the rest square on top.
-            let radius = 6.0;
-            if let Some(&(_, last)) = segs.last() {
-                frame.round_rect(bar, radius, last);
-            }
-            let mut bx = bar.x;
-            for (k, &(w, col)) in segs.iter().enumerate() {
-                if k + 1 == segs.len() {
-                    break;
-                }
-                if k == 0 {
-                    let ext = radius.min(bar.x + bar.w - (bx + w) - radius).max(0.0);
-                    frame.round_rect(
-                        Rect::new(bx, bar.y, w + ext, bar.h),
-                        radius.min((w + ext) / 2.0),
-                        col,
-                    );
-                } else {
-                    frame.rect(Rect::new(bx, bar.y, w, bar.h), col);
-                }
-                bx += w;
-            }
-        }
+        ui::judgment_bar(frame, bar, 6.0, c);
 
         // Life graph at the bottom.
         let gh = 80.0;
@@ -639,36 +601,7 @@ impl ResultsScreen {
             Align::Left,
         );
         frame.round_rect(gr, 8.0, pal().text.with_alpha(0.04));
-        if p.life.len() >= 2 {
-            let n = p.life.len() - 1;
-            let pts: Vec<[f32; 2]> = p
-                .life
-                .iter()
-                .enumerate()
-                .map(|(k, v)| {
-                    [
-                        gr.x + gr.w * k as f32 / n as f32,
-                        gr.y + gr.h - (v.clamp(0.0, 1.0) * (gr.h - 4.0)),
-                    ]
-                })
-                .collect();
-            // Area under the line as 1-pixel columns (no overlap, so the
-            // translucent fill stays even).
-            let cols = gr.w.floor() as usize;
-            for k in 0..cols {
-                let fx = (k as f32 + 0.5) / cols as f32;
-                let fi = fx * n as f32;
-                let (a, b) = (fi.floor() as usize, (fi.ceil() as usize).min(n));
-                let t = fi - fi.floor();
-                let v = p.life[a] + (p.life[b] - p.life[a]) * t;
-                let y = gr.y + gr.h - v.clamp(0.0, 1.0) * (gr.h - 4.0);
-                frame.rect(
-                    Rect::new(gr.x + k as f32, y, 1.0, gr.y + gr.h - y),
-                    pc.with_alpha(0.22),
-                );
-            }
-            ui::polyline(frame, &pts, 2.5, pc);
-        }
+        ui::life_graph(frame, gr, &p.life, pc);
 
         // Ring last (gradient on the top score).
         if top {

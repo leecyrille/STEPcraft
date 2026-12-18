@@ -838,3 +838,141 @@ pub fn gradient_label(
     }
     total
 }
+
+/// The judgment bar: Miss (red) on the left, then Boo, Good, Great, Perfect
+/// and Marvelous (white) on the right, each as wide as its share of the
+/// steps, with rounded ends (`radius`). Draws nothing before the first step.
+pub fn judgment_bar(
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    radius: f32,
+    c: &stepcraft_gameplay::JudgmentCounts,
+) {
+    use stepcraft_gameplay::TapJudgment;
+    let taps = c.marvelous + c.perfect + c.great + c.good + c.boo + c.miss;
+    if taps == 0 {
+        return;
+    }
+    let order = [
+        (c.miss, TapJudgment::Miss),
+        (c.boo, TapJudgment::Boo),
+        (c.good, TapJudgment::Good),
+        (c.great, TapJudgment::Great),
+        (c.perfect, TapJudgment::Perfect),
+        (c.marvelous, TapJudgment::Marvelous),
+    ];
+    let segs: Vec<(f32, Color)> = order
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, j)| {
+            (
+                bar.w * *n as f32 / taps as f32,
+                crate::theme::judgment_color(*j),
+            )
+        })
+        .collect();
+    // Rounded ends: the whole bar in the right-most colour, the left-most
+    // segment rounded and stretched under its neighbour, the rest square.
+    if let Some(&(_, last)) = segs.last() {
+        frame.round_rect(bar, radius, last);
+    }
+    let mut bx = bar.x;
+    for (k, &(w, col)) in segs.iter().enumerate() {
+        if k + 1 == segs.len() {
+            break;
+        }
+        if k == 0 {
+            let ext = radius.min(bar.x + bar.w - (bx + w) - radius).max(0.0);
+            frame.round_rect(
+                Rect::new(bx, bar.y, w + ext, bar.h),
+                radius.min((w + ext) / 2.0),
+                col,
+            );
+        } else {
+            frame.rect(Rect::new(bx, bar.y, w, bar.h), col);
+        }
+        bx += w;
+    }
+}
+
+/// A life graph (`life` samples 0..1, oldest first) filling `gr`: the area
+/// under the line in `color` at 22 %, then the line itself.
+pub fn life_graph(frame: &mut Frame<'_>, gr: Rect, life: &[f32], color: Color) {
+    if life.len() < 2 {
+        return;
+    }
+    let n = life.len() - 1;
+    let y_of = |v: f32| gr.y + gr.h - v.clamp(0.0, 1.0) * (gr.h - 4.0);
+    let pts: Vec<[f32; 2]> = life
+        .iter()
+        .enumerate()
+        .map(|(k, v)| [gr.x + gr.w * k as f32 / n as f32, y_of(*v)])
+        .collect();
+    // Area under the line as 1-pixel columns (no overlap, so the
+    // translucent fill stays even).
+    let cols = gr.w.floor() as usize;
+    for k in 0..cols {
+        let fi = (k as f32 + 0.5) / cols as f32 * n as f32;
+        let (a, b) = (fi.floor() as usize, (fi.ceil() as usize).min(n));
+        let t = fi - fi.floor();
+        let y = y_of(life[a] + (life[b] - life[a]) * t);
+        frame.rect(
+            Rect::new(gr.x + k as f32, y, 1.0, gr.y + gr.h - y),
+            color.with_alpha(0.22),
+        );
+    }
+    polyline(frame, &pts, 2.5, color);
+}
+
+/// Text with a black outline (CSS `-webkit-text-stroke` with `paint-order:
+/// stroke fill`: `outline` is the visible width) and an optional soft glow,
+/// letter-spaced, vertically centred on `cy`. Returns the width.
+#[allow(clippy::too_many_arguments)]
+pub fn outlined(
+    frame: &mut Frame<'_>,
+    font: FontId,
+    s: &str,
+    x: f32,
+    cy: f32,
+    px: f32,
+    spacing: f32,
+    color: Color,
+    outline: f32,
+    glow: Option<Color>,
+    align: Align,
+) -> f32 {
+    let w = spaced_width(frame, font, s, px, spacing);
+    let x0 = match align {
+        Align::Left => x,
+        Align::Center => x - w * 0.5,
+        Align::Right => x - w,
+    };
+    let y = cy - frame.cap_middle(font, px);
+    let pass = |frame: &mut Frame<'_>, style: TextStyle| {
+        let mut cx = x0;
+        let mut buf = [0u8; 4];
+        for ch in s.chars() {
+            let g = ch.encode_utf8(&mut buf);
+            frame.text(font, g, [cx, y], &style);
+            cx += frame.measure_text(font, g, px)[0] + spacing;
+        }
+    };
+    if let Some(g) = glow {
+        let a = g.a * color.a;
+        pass(
+            frame,
+            ts(px, g.with_alpha(0.0), Align::Left)
+                .outline(g.with_alpha(a * 0.16), outline + px * 0.16),
+        );
+        pass(
+            frame,
+            ts(px, g.with_alpha(0.0), Align::Left)
+                .outline(g.with_alpha(a * 0.22), outline + px * 0.08),
+        );
+    }
+    pass(
+        frame,
+        ts(px, color, Align::Left).outline(Color::BLACK.with_alpha(color.a), outline),
+    );
+    w
+}
