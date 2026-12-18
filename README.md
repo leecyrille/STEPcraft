@@ -77,7 +77,23 @@ stepcraft --autoplay --profile C450 --screenshot-after 10 --screenshot-path shot
 stepcraft export backup.stepcraft [--songs]
 stepcraft import backup.stepcraft [--override-machine]
 stepcraft mcp                      # MCP server on stdio (config tools)
+stepcraft coinops --out DIR [--profile C450 ...] [--seconds 30] [--fps 30|60]
+                  [--size 1920x1080|1280x720] [--song "Pack/Song"] [--logos-only]
 ```
+`stepcraft coinops` writes, for every launcher preset (or those given with
+`--profile`), a front-end logo `STEPcraft <preset>.png` (1200x450, transparent: the
+logo with the speed mod and MIN-MAX range, the layout of `brand/stepcraft_brand.py`)
+and `STEPcraft <preset>.mp4`: 30 s of the preset playing a song on autoplay from its
+preview point, H.264 / yuv420p with the song's audio. The video is rendered offscreen
+(no window; needs a GPU or a software Vulkan / GL driver) at a fixed frame rate, so it
+is smooth whatever the machine's speed, and encoded by FFmpeg (next to `stepcraft`, on
+`PATH` or `STEPCRAFT_FFMPEG`; run as a separate program, never linked) with the
+first H.264 encoder it has: libx264, NVENC, Quick Sync, AMF, Media Foundation,
+VideoToolbox or OpenH264. Each preset plays a song from its range picked by its name
+(the same one every time) unless `--song` names one. Also in Settings > Display
+("CoinOps logos and 30 s videos", into `<config>/CoinOps`) and as the MCP tool
+`coinops_export`.
+
 `stepcraft shortcuts` makes two launchers with the STEPcraft icon that run the game
 with `--locked` or `--unlocked` (plus `--config-dir` if you gave one): `.lnk` files on
 the desktop and in the Start menu on Windows (via PowerShell), `.desktop` files in
@@ -108,8 +124,8 @@ bindings). Back + Start quits from anywhere.
   prompt in P2's colour asks for the next one, and so on. Whoever's turn it is
   can use any controller or the mouse; picked rows show "P1 ✓" markers; Back or
   right click undoes the last pick. Unlocked only: hold Start on a preset to edit
-  it, hold Back then press Left, Up, Down within 10 s to delete it (1X can't be
-  deleted), "+ New preset" at the bottom, and the Settings button.
+  it, hold Back then press Left, Up, Down within 10 s to delete it (any preset,
+  the built-in ones too, except the last one left), "+ New preset" at the bottom, and the Settings button.
 - **Song wheel** (pad, keyboard and XInput alike): Left/Right change song (hold to
   repeat), Up/Down change your difficulty (Up easier, Down harder), Up+Down
   together jumps to the next group, Left+Right together (or Tab / L3) shows all
@@ -160,6 +176,15 @@ invert = false
 ```
 On Windows the mice are read with Raw Input; on Linux from `/dev/input/event*`
 (your user needs to be in the `input` group).
+
+Raw HID pads (Windows): `input.raw_hid = true` (Settings > Controls "Read pads with
+raw HID", or MCP `settings_set`; off by default, applies at once) reads dance pads
+and other HID joysticks through Raw Input instead of SDL: pads SDL doesn't list are
+found, two identical pads are told apart by USB port, and presses are timestamped
+when Windows delivers them. XInput controllers and gamepads SDL maps (PlayStation,
+8BitDo...) stay with SDL, and no device is ever read by both. Button numbers are
+the same either way, so bindings carry over. `stepcraft-input-probe --raw-hid`
+lists what each side reads.
 
 ### Theme, player colours and note skins
 All colours are config (hot-reloaded, also from MCP with `settings_set` or the
@@ -267,9 +292,27 @@ Without a `map`, the marquee, bass and pads 1-2's arrows share the strip evenly.
 colours are the player colours (pads), the theme accent (marquee) and accent 2 (bass).
 MCP: `lights_status`, `lights_test`.
 
-Song background: video playback and projectM are not implemented yet. "Videos or
-visualizer" (default) and "Visualizer only" show the built-in visualizer; "Videos
-or images" shows the song's background image (the visualizer when it has none).
+Song background: "Videos or visualizer" (default) plays the song's video, else the
+visualizer; "Videos or images" plays the video, else shows the background
+image (the visualizer when it has neither); "Visualizer only" never plays video. The
+video is the first `#BGCHANGES` entry naming a video file in the song folder (from its
+beat, at its rate), else a `#BACKGROUND` video, else the first video file in the
+folder (mp4, avi, mpg, mkv, webm, mov, wmv, flv, ogv...). It is decoded by FFmpeg
+(found like the pack optimizer finds it) to 1280x720 at 30 fps, darkened like the
+images, kept in sync with the music (late frames are dropped, early ones held) and
+looped if shorter than the song. Low quality tier never plays video; without FFmpeg,
+or for a video that won't decode, the fallback is shown (logged once).
+
+Visualizer: on the High tier STEPcraft uses projectM (MilkDrop presets) when it is
+installed, else its built-in lines. projectM is optional and LGPL, so it is a
+separate download: put `projectM-4.dll` and `glew32.dll` next to `stepcraft.exe`
+(Linux: `libprojectM-4.so` next to the binary, or set `STEPCRAFT_PROJECTM`), and
+`.milk` presets (e.g. projectM's "Cream of the Crop" pack) in
+`<config>/Visualizer/`. A `curated.txt` there picks which presets play; without
+one the lighter half is used. Settings > Display: Visualizer, Visualizer presets
+(curated / all), Shuffle presets, Preset length. Both the visualizer and song
+backgrounds are darkened by a tone map driven by the preset's background
+brightness. Details: docs/SPEC.md "Backgrounds and visualizer".
 
 Song art: banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and
 lossless), GIF (first frame) and BMP; `*banner*` / `*bn*` images are picked up when
@@ -285,9 +328,14 @@ WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is t
 - `brand/` the STEPcraft logo: `STEPcraft-logo.designcraft` (DesignCraft source) and
   its export `out/STEPcraft-logo.png`, which the game loads at runtime (found like the
   fonts: next to the executable in `images/` or `brand/out/`, else the repo) for the
-  launcher header, the window icon and the shortcut icons, drawn from Lanczos mip
-  levels so it stays crisp at any size. `stepcraft_brand.py` makes front-end
-  (CoinOps) launcher logos from it. Bauhaus 93 and Freestyle Script are Microsoft
+  launcher header and the small logo on the wheel, Settings, Results and pause
+  screens, drawn from Lanczos mip levels so it stays crisp at any size. The app icon
+  and favicon are in `out/icons/` (see "Branding" in docs/SPEC.md): `build.rs` embeds
+  `STEPcraft.ico` in `stepcraft.exe` (needs `windres` from mingw-w64, or `rc.exe`
+  from the Windows SDK for MSVC; without one the exe just has no icon), and the
+  window and Linux shortcut icons use `STEPcraft-icon-1024.png`. A packaged build
+  ships `brand/out` as `images/` (with `images/icons/`) next to the executable. `stepcraft_brand.py` makes front-end
+  (CoinOps) launcher logos from it (`stepcraft coinops` draws the same layout). Bauhaus 93 and Freestyle Script are Microsoft
   fonts and are never committed.
   The UI font is Inter (`brand/fonts/Inter-*.otf`, Regular to Black, Latin / Greek /
   Cyrillic subsets, SIL OFL 1.1, `OFL-Inter.txt`); speeds and big numbers use Titan

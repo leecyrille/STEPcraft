@@ -353,8 +353,6 @@ fn launcher_tools() {
         .collect();
     assert_eq!(names, ["C450", "Team", "Duo", "1X", "C150"]);
 
-    let e = h.fails("launcher_delete", json!({ "name": "1X" }));
-    assert!(e.contains("1X"), "{e}");
     h.ok("launcher_delete", json!({ "name": "Duo" }));
     h.fails("launcher_delete", json!({ "name": "Duo" }));
     h.ok(
@@ -669,6 +667,7 @@ fn theme_and_player_colours_through_settings() {
     for p in [
         "settings.gameplay.noteskin",
         "settings.input.spin_devices",
+        "settings.input.raw_hid",
         "settings.launcher.default_mode",
         "settings.launcher.hidden_modes",
         "settings.launcher.default_preset",
@@ -678,6 +677,19 @@ fn theme_and_player_colours_through_settings() {
     h.ok(
         "settings_set",
         json!({ "path": "settings.input.spin_devices", "value": [{ "vid": "046D", "pid": "C408", "speed": 2.0 }] }),
+    );
+    // Raw HID: off by default, a bool MCP can toggle.
+    let v = h.ok("settings_get", json!({ "path": "settings.input.raw_hid" }));
+    assert_eq!(v["value"], json!(false));
+    h.ok(
+        "settings_set",
+        json!({ "path": "settings.input.raw_hid", "value": true }),
+    );
+    let v = h.ok("settings_get", json!({ "path": "settings.input.raw_hid" }));
+    assert_eq!(v["value"], json!(true));
+    h.fails(
+        "settings_set",
+        json!({ "path": "settings.input.raw_hid", "value": "yes" }),
     );
     h.ok(
         "settings_set",
@@ -853,4 +865,31 @@ fn lights_status_and_test_without_the_game() {
     let dir = h.server.store().dir().to_path_buf();
     let text = std::fs::read_to_string(dir.join("lights.out")).unwrap();
     assert!(text.starts_with("A@@@@@@@@@@@@\nB@@@@@@@@@@@@\n"), "{text}");
+}
+
+#[test]
+fn coinops_export_arguments() {
+    use stepcraft_mcp::tools::coinops_args;
+    let dir = std::path::Path::new("/cfg");
+    let out = std::path::Path::new("/cfg/CoinOps");
+    let a = coinops_args(
+        dir,
+        out,
+        &json!({ "out": "CoinOps", "profiles": ["C450", "1X"], "seconds": 20, "fps": 60,
+                 "size": "1280x720", "song": "Pack/Song", "logos_only": true }),
+    )
+    .unwrap();
+    assert_eq!(
+        a.join(" "),
+        "--config-dir /cfg coinops --json --out /cfg/CoinOps --profile C450 --profile 1X \
+         --seconds 20 --fps 60 --size 1280x720 --song Pack/Song --logos-only"
+    );
+    let a = coinops_args(dir, out, &json!({ "out": "x" })).unwrap();
+    assert_eq!(a.len(), 6);
+    assert!(coinops_args(dir, out, &json!({ "fps": 25 })).is_err());
+    assert!(coinops_args(dir, out, &json!({ "size": "4k" })).is_err());
+    assert!(coinops_args(dir, out, &json!({ "profiles": "C450" })).is_err());
+    let mut h = Harness::new();
+    let e = h.fails("coinops_export", json!({}));
+    assert!(e.contains("out"), "{e}");
 }

@@ -12,8 +12,9 @@ use crate::error::{RenderError, Result};
 use crate::math::{Letterbox, Rect, UvRect};
 use crate::notefield::{build_notefield, NotefieldView};
 use crate::shapes::{build_shapes, Image, Shape, ShapeTable};
-use crate::sprite::{Blend, DrawList, Instance, Sprite, TextureId};
+use crate::sprite::{BatchKind, Blend, DrawList, Instance, Sprite, TextureId};
 use crate::text::{self, FontId, TextStyle, TextSystem};
+use crate::tonemap::ToneMap;
 
 /// Which graphics API to use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -105,6 +106,7 @@ struct GpuTexture {
     _texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
     size: [u32; 2],
+    levels: u32,
 }
 
 struct SurfaceState {
@@ -115,6 +117,14 @@ struct SurfaceState {
 struct Offscreen {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+    size: [u32; 2],
+}
+
+/// The tone layer's offscreen canvas and the bind group sampling it.
+struct LayerTarget {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
     size: [u32; 2],
 }
 
@@ -148,6 +158,14 @@ pub struct Renderer {
     globals_buf: wgpu::Buffer,
     globals_bg: wgpu::BindGroup,
     tex_layout: wgpu::BindGroupLayout,
+    /// Tone layer composite: pipelines per target format, their layout,
+    /// the tone-map uniform and the layer canvas.
+    tone_pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    tone_pipeline_layout: wgpu::PipelineLayout,
+    tone_buf: wgpu::Buffer,
+    tone_bg: wgpu::BindGroup,
+    tone: ToneMap,
+    layer: Option<LayerTarget>,
     sampler: wgpu::Sampler,
     /// Trilinear sampler for textures with mip levels.
     sampler_mip: wgpu::Sampler,
@@ -293,6 +311,38 @@ impl Renderer {
             bind_group_layouts: &[Some(&globals_layout), Some(&tex_layout)],
             immediate_size: 0,
         });
+        let tone_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tone"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let tone_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("tone"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&tex_layout), Some(&tone_layout)],
+            immediate_size: 0,
+        });
+        let tone_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("tone"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let tone_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tone"),
+            layout: &tone_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: tone_buf.as_entire_binding(),
+            }],
+        });
         let globals_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
             size: 16,
@@ -341,6 +391,12 @@ impl Renderer {
             globals_buf,
             globals_bg,
             tex_layout,
+            tone_pipelines: Vec::new(),
+            tone_pipeline_layout,
+            tone_buf,
+            tone_bg,
+            tone: ToneMap::IDENTITY,
+            layer: None,
             sampler,
             sampler_mip,
             textures: Vec::new(),
@@ -465,6 +521,46 @@ impl Renderer {
         self.create_texture_levels(std::slice::from_ref(image))
     }
 
+    /// Replace the pixels of a single-level texture created by
+    /// [`create_texture`](Self::create_texture) (a video or visualizer frame).
+    /// A different size re-creates the texture under the same id. Returns
+    /// false (and does nothing) if `id` is not a live texture.
+    pub fn update_texture(&mut self, id: TextureId, image: &Image) -> bool {
+        if id == TextureId::ATLAS || image.data.len() < (image.width * image.height * 4) as usize {
+            return false;
+        }
+        let Some(Some(tex)) = self.textures.get(id.0 as usize) else {
+            return false;
+        };
+        if tex.size != [image.width, image.height] || tex.levels != 1 {
+            let new = self.create_texture(image);
+            // Move the new texture into the old slot.
+            let gpu = self.textures[new.0 as usize].take();
+            self.textures[id.0 as usize] = gpu;
+            return true;
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex._texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &image.data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(image.width * 4),
+                rows_per_image: Some(image.height),
+            },
+            wgpu::Extent3d {
+                width: image.width.max(1),
+                height: image.height.max(1),
+                depth_or_array_layers: 1,
+            },
+        );
+        true
+    }
+
     /// Upload a texture with its mip levels (premultiplied RGBA8, level 0
     /// first, each half the size of the one before: see [`mip_size`]),
     /// sampled trilinearly, so art drawn far below its size (a logo) stays
@@ -549,6 +645,7 @@ impl Renderer {
             _texture: texture,
             bind_group,
             size: [image.width, image.height],
+            levels: levels.len() as u32,
         };
         if let Some(i) = self.textures.iter().position(Option::is_none) {
             self.textures[i] = Some(tex);
@@ -595,6 +692,41 @@ impl Renderer {
         let bytes = std::fs::read(path)?;
         let img = Image::from_png(&bytes).map_err(|e| RenderError::Image(e.to_string()))?;
         Ok(self.create_texture(&img))
+    }
+
+    /// Replace a texture's pixels (premultiplied RGBA8, `width * height * 4`
+    /// bytes at the texture's own size; mip level 0 only). For pictures that
+    /// change every frame, such as video backgrounds. Returns false (and
+    /// changes nothing) for an unknown texture or a size mismatch. See
+    /// [`update_texture`](Self::update_texture) to change the size too.
+    pub fn write_texture_pixels(&mut self, id: TextureId, data: &[u8]) -> bool {
+        let Some(Some(tex)) = self.textures.get(id.0 as usize) else {
+            return false;
+        };
+        let [w, h] = tex.size;
+        if id == TextureId::ATLAS || data.len() != (w as usize) * (h as usize) * 4 {
+            return false;
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex._texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        true
     }
 
     /// Free a texture. The atlas cannot be freed.
@@ -650,14 +782,34 @@ impl Renderer {
         if let Some(i) = self.pipelines.iter().position(|(f, _)| *f == format) {
             return i;
         }
+        let pipeline = self.build_pipeline(format, &self.pipeline_layout, "fs_main");
+        self.pipelines.push((format, pipeline));
+        self.pipelines.len() - 1
+    }
+
+    /// The tone layer composite pipeline for `format`.
+    fn tone_pipeline(&mut self, format: wgpu::TextureFormat) -> usize {
+        if let Some(i) = self.tone_pipelines.iter().position(|(f, _)| *f == format) {
+            return i;
+        }
+        let pipeline = self.build_pipeline(format, &self.tone_pipeline_layout, "fs_tone");
+        self.tone_pipelines.push((format, pipeline));
+        self.tone_pipelines.len() - 1
+    }
+
+    fn build_pipeline(
+        &self,
+        format: wgpu::TextureFormat,
+        layout: &wgpu::PipelineLayout,
+        fragment: &str,
+    ) -> wgpu::RenderPipeline {
         let attributes = wgpu::vertex_attr_array![
             0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x2
         ];
-        let pipeline = self
-            .device
+        self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("sprite"),
-                layout: Some(&self.pipeline_layout),
+                label: Some(fragment),
+                layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &self.shader,
                     entry_point: Some("vs_main"),
@@ -676,7 +828,7 @@ impl Renderer {
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &self.shader,
-                    entry_point: Some("fs_main"),
+                    entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
@@ -686,9 +838,51 @@ impl Renderer {
                 }),
                 multiview_mask: None,
                 cache: None,
-            });
-        self.pipelines.push((format, pipeline));
-        self.pipelines.len() - 1
+            })
+    }
+
+    /// The tone layer canvas (created or resized to the canvas size).
+    fn ensure_layer(&mut self) {
+        let size = self.config.canvas;
+        if self.layer.as_ref().is_some_and(|l| l.size == size) {
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("tone layer"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: OFFSCREEN_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tone layer"),
+            layout: &self.tex_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        self.layer = Some(LayerTarget {
+            _texture: texture,
+            view,
+            bind_group,
+            size,
+        });
     }
 
     fn upload(&mut self) {
@@ -739,16 +933,26 @@ impl Renderer {
         let globals: [f32; 4] = [2.0 / w, -2.0 / h, -1.0, 1.0];
         self.queue
             .write_buffer(&self.globals_buf, 0, bytemuck::cast_slice(&globals));
+        self.queue.write_buffer(
+            &self.tone_buf,
+            0,
+            bytemuck::cast_slice(&self.tone.uniform()),
+        );
     }
 
+    /// Draws the frame's batches of `pass_kind` (Main, which also
+    /// composites the tone layer, or Layer) into `view`.
+    #[allow(clippy::too_many_arguments)]
     fn encode_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         pipeline: usize,
+        tone_pipeline: Option<usize>,
         viewport: Rect,
+        pass_kind: BatchKind,
+        clear: wgpu::Color,
     ) -> u32 {
-        let c = self.config.clear_color;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("sprites"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -756,12 +960,7 @@ impl Renderer {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: c.r as f64,
-                        g: c.g as f64,
-                        b: c.b as f64,
-                        a: 1.0,
-                    }),
+                    load: wgpu::LoadOp::Clear(clear),
                     store: wgpu::StoreOp::Store,
                 },
             })],
@@ -782,6 +981,21 @@ impl Renderer {
         pass.set_vertex_buffer(0, self.instance_buf.slice(..));
         let mut calls = 0;
         for b in &self.draw.batches {
+            if b.kind == BatchKind::Composite && pass_kind == BatchKind::Main {
+                let (Some(tp), Some(layer)) = (tone_pipeline, self.layer.as_ref()) else {
+                    continue;
+                };
+                pass.set_pipeline(&self.tone_pipelines[tp].1);
+                pass.set_bind_group(1, &layer.bind_group, &[]);
+                pass.set_bind_group(2, &self.tone_bg, &[]);
+                pass.draw(0..4, b.start..b.end);
+                pass.set_pipeline(&self.pipelines[pipeline].1);
+                calls += 1;
+                continue;
+            }
+            if b.kind != pass_kind {
+                continue;
+            }
             let Some(Some(tex)) = self.textures.get(b.texture.0 as usize) else {
                 continue;
             };
@@ -852,6 +1066,35 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        let c = self.config.clear_color;
+        let clear = wgpu::Color {
+            r: c.r as f64,
+            g: c.g as f64,
+            b: c.b as f64,
+            a: 1.0,
+        };
+
+        // Tone layer first (drawn once, composited by each main pass).
+        let has_layer = self
+            .draw
+            .batches
+            .iter()
+            .any(|b| b.kind == BatchKind::Composite);
+        if has_layer {
+            self.ensure_layer();
+            let p = self.pipeline(OFFSCREEN_FORMAT);
+            let layer = self.layer.as_ref().expect("layer");
+            stats.draw_calls += self.encode_pass(
+                &mut encoder,
+                &layer.view,
+                p,
+                None,
+                canvas_viewport,
+                BatchKind::Layer,
+                wgpu::Color::TRANSPARENT,
+            );
+        }
+
         if let Some(t) = &frame_tex {
             let format = self
                 .surface
@@ -859,11 +1102,13 @@ impl Renderer {
                 .map(|s| s.config.format)
                 .unwrap_or(OFFSCREEN_FORMAT);
             let p = self.pipeline(format);
+            let tp = has_layer.then(|| self.tone_pipeline(format));
             let view = t
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
             let vp = self.letterbox().viewport;
-            stats.draw_calls = self.encode_pass(&mut encoder, &view, p, vp);
+            stats.draw_calls +=
+                self.encode_pass(&mut encoder, &view, p, tp, vp, BatchKind::Main, clear);
         }
 
         // Offscreen canvas (headless, or a screenshot was asked for).
@@ -872,10 +1117,19 @@ impl Renderer {
         if self.surface.is_none() || want_capture {
             self.ensure_offscreen();
             let p = self.pipeline(OFFSCREEN_FORMAT);
+            let tp = has_layer.then(|| self.tone_pipeline(OFFSCREEN_FORMAT));
             let off = self.offscreen.as_ref().expect("offscreen");
-            let calls = self.encode_pass(&mut encoder, &off.view, p, canvas_viewport);
+            let calls = self.encode_pass(
+                &mut encoder,
+                &off.view,
+                p,
+                tp,
+                canvas_viewport,
+                BatchKind::Main,
+                clear,
+            );
             if self.surface.is_none() {
-                stats.draw_calls = calls;
+                stats.draw_calls += calls;
             }
             if want_capture {
                 let [w, h] = off.size;
@@ -1203,6 +1457,34 @@ impl Frame<'_> {
         self.r.draw.push(texture, inst);
     }
 
+    /// Start the tone layer: what is drawn until
+    /// [`end_tone_layer`](Self::end_tone_layer) goes into an offscreen
+    /// canvas (cleared to transparent) that is then composited at that point
+    /// through `tone` (docs/SPEC.md "Backgrounds and visualizer": computed
+    /// darkening, not a flat dim). One layer per frame; a second
+    /// `begin_tone_layer` before the end is ignored.
+    pub fn begin_tone_layer(&mut self, tone: ToneMap) {
+        if self.r.draw.in_layer() {
+            return;
+        }
+        self.r.tone = tone;
+        self.r.draw.begin_layer();
+    }
+
+    /// Composite the tone layer here (see [`begin_tone_layer`](Self::begin_tone_layer)).
+    pub fn end_tone_layer(&mut self) {
+        let canvas = self.r.canvas_size();
+        let quad = Instance::new(
+            [canvas[0] * 0.5, canvas[1] * 0.5],
+            canvas,
+            0.0,
+            UvRect::FULL,
+            Color::WHITE,
+            Blend::Alpha,
+        );
+        self.r.draw.end_layer(quad);
+    }
+
     /// Draw text with its anchor (per [`TextStyle::align`]) at `pos`; `pos.y` is the top of the first line.
     pub fn text(&mut self, font: FontId, text: &str, pos: [f32; 2], style: &TextStyle) {
         self.text_rotated(font, text, pos, style, 0.0);
@@ -1323,7 +1605,9 @@ impl Frame<'_> {
     }
 
     /// Submit the frame to the GPU and present it.
-    pub fn end(self) -> Result<FrameStats> {
+    pub fn end(mut self) -> Result<FrameStats> {
+        // A layer left open is composited on top.
+        self.end_tone_layer();
         self.r.render()
     }
 }

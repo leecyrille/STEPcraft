@@ -5,8 +5,12 @@
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 
@@ -16,7 +20,12 @@ pub struct Ffmpeg {
     pub ffmpeg: PathBuf,
     pub ffprobe: PathBuf,
     encoders: HashSet<String>,
+    /// When set, running FFmpeg processes are killed and new ones refused.
+    cancel: Option<Arc<AtomicBool>>,
 }
+
+/// The error text of a run stopped by [`Ffmpeg::with_cancel`]'s flag.
+pub const CANCELLED: &str = "cancelled";
 
 fn exe(name: &str) -> String {
     if cfg!(windows) {
@@ -46,36 +55,59 @@ pub fn command(program: &Path) -> Command {
     cmd
 }
 
+/// Finds the FFmpeg program in this order: the explicit path,
+/// `STEPCRAFT_FFMPEG`, next to the running program (where STEPcraft bundles
+/// it, also in an `ffmpeg` subfolder), then `PATH`. Only looks for the file:
+/// nothing is run. The game uses this for video backgrounds and the CoinOps
+/// export, the optimizer through [`Ffmpeg::locate`].
+pub fn find_ffmpeg(explicit: Option<&Path>) -> Result<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(p) = explicit {
+        candidates.push(p.to_path_buf());
+    }
+    if let Some(p) = std::env::var_os("STEPCRAFT_FFMPEG") {
+        candidates.push(PathBuf::from(p));
+    }
+    if let Ok(me) = std::env::current_exe() {
+        if let Some(dir) = me.parent() {
+            candidates.push(dir.join(exe("ffmpeg")));
+            candidates.push(dir.join("ffmpeg").join(exe("ffmpeg")));
+        }
+    }
+    if let Some(p) = on_path("ffmpeg") {
+        candidates.push(p);
+    }
+    candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+        anyhow!(
+            "FFmpeg was not found. Put ffmpeg next to STEPcraft, add it to PATH \
+             or set STEPCRAFT_FFMPEG (the optimizer also takes --ffmpeg)"
+        )
+    })
+}
+
+/// The encoders an FFmpeg build offers (`ffmpeg -encoders`), by name.
+pub fn list_encoders(ffmpeg: &Path) -> Result<HashSet<String>> {
+    let out = command(ffmpeg)
+        .args(["-hide_banner", "-encoders"])
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("running {}", ffmpeg.display()))?;
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut parts = l.split_whitespace();
+            let flags = parts.next()?;
+            let name = parts.next()?;
+            (flags.len() == 6 && !flags.contains('=')).then(|| name.to_string())
+        })
+        .collect())
+}
+
 impl Ffmpeg {
-    /// Finds FFmpeg in this order: the explicit path, `STEPCRAFT_FFMPEG`,
-    /// next to the running program (where STEPcraft bundles it), then `PATH`.
-    /// FFprobe is looked for beside whichever FFmpeg was found, then on `PATH`.
+    /// Finds FFmpeg (see [`find_ffmpeg`]) and FFprobe: beside whichever
+    /// FFmpeg was found, then on `PATH`.
     pub fn locate(explicit: Option<&Path>) -> Result<Self> {
-        let mut candidates: Vec<PathBuf> = Vec::new();
-        if let Some(p) = explicit {
-            candidates.push(p.to_path_buf());
-        }
-        if let Some(p) = std::env::var_os("STEPCRAFT_FFMPEG") {
-            candidates.push(PathBuf::from(p));
-        }
-        if let Ok(me) = std::env::current_exe() {
-            if let Some(dir) = me.parent() {
-                candidates.push(dir.join(exe("ffmpeg")));
-                candidates.push(dir.join("ffmpeg").join(exe("ffmpeg")));
-            }
-        }
-        if let Some(p) = on_path("ffmpeg") {
-            candidates.push(p);
-        }
-        let ffmpeg = candidates
-            .into_iter()
-            .find(|p| p.is_file())
-            .ok_or_else(|| {
-                anyhow!(
-                    "FFmpeg was not found. Put ffmpeg next to STEPcraft, add it to PATH, \
-                     set STEPCRAFT_FFMPEG, or pass --ffmpeg"
-                )
-            })?;
+        let ffmpeg = find_ffmpeg(explicit)?;
         let beside = ffmpeg.with_file_name(exe("ffprobe"));
         let ffprobe = if beside.is_file() {
             beside
@@ -83,25 +115,26 @@ impl Ffmpeg {
             on_path("ffprobe")
                 .ok_or_else(|| anyhow!("FFprobe was not found next to {}", ffmpeg.display()))?
         };
-        let out = command(&ffmpeg)
-            .args(["-hide_banner", "-encoders"])
-            .stdin(Stdio::null())
-            .output()
-            .with_context(|| format!("running {}", ffmpeg.display()))?;
-        let encoders = String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .filter_map(|l| {
-                let mut parts = l.split_whitespace();
-                let flags = parts.next()?;
-                let name = parts.next()?;
-                (flags.len() == 6 && !flags.contains('=')).then(|| name.to_string())
-            })
-            .collect();
+        let encoders = list_encoders(&ffmpeg)?;
         Ok(Ffmpeg {
             ffmpeg,
             ffprobe,
             encoders,
+            cancel: None,
         })
+    }
+
+    /// Makes every later run stop (killing FFmpeg) once `flag` is set.
+    pub fn with_cancel(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.cancel = Some(flag);
+        self
+    }
+
+    /// True once the cancel flag (if any) is set.
+    pub fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Relaxed))
     }
 
     pub fn has_encoder(&self, name: &str) -> bool {
@@ -119,12 +152,14 @@ impl Ffmpeg {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        let out = command(&self.ffmpeg)
-            .args(["-hide_banner", "-nostdin", "-v", "error", "-y"])
+        let mut cmd = command(&self.ffmpeg);
+        cmd.args(["-hide_banner", "-nostdin", "-v", "error", "-y"])
             .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .context("running ffmpeg")?;
+            .stdin(Stdio::null());
+        let out = match &self.cancel {
+            None => cmd.output().context("running ffmpeg")?,
+            Some(flag) => output_cancellable(cmd, flag)?,
+        };
         if !out.status.success() {
             bail!(
                 "ffmpeg failed: {}",
@@ -136,6 +171,9 @@ impl Ffmpeg {
 
     /// Describes the first stream of a kind (`a` or `v`) in a file.
     pub fn probe_stream(&self, file: &Path, kind: &str) -> Result<Option<StreamInfo>> {
+        if self.cancelled() {
+            bail!(CANCELLED);
+        }
         let out = command(&self.ffprobe)
             .args(["-v", "error", "-select_streams"])
             .arg(format!("{kind}:0"))
@@ -176,6 +214,59 @@ impl Ffmpeg {
             duration: num(&v["format"]["duration"]),
         }))
     }
+}
+
+/// Like [`Command::output`], but polls `flag` and kills the process when it
+/// is set. Output pipes are drained on their own threads so a chatty process
+/// never blocks.
+fn output_cancellable(mut cmd: Command, flag: &AtomicBool) -> Result<Output> {
+    if flag.load(Ordering::Relaxed) {
+        bail!(CANCELLED);
+    }
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("running ffmpeg")?;
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    };
+    let out_t = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let err_t = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let status = loop {
+        if let Some(s) = child.try_wait().context("waiting for ffmpeg")? {
+            break s;
+        }
+        if flag.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = out_t.join();
+            let _ = err_t.join();
+            bail!(CANCELLED);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    Ok(Output {
+        status,
+        stdout: out_t.join().unwrap_or_default(),
+        stderr: err_t.join().unwrap_or_default(),
+    })
 }
 
 #[derive(Debug, Clone)]

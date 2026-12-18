@@ -12,12 +12,14 @@
 //! FFmpeg does the encoding as an external program (see [`ffmpeg`]).
 
 pub mod ffmpeg;
+pub mod job;
 pub mod simfile;
 pub mod sync;
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -460,6 +462,29 @@ pub fn optimize(
     overwrite: bool,
     progress: &(dyn Fn(&Event) + Sync),
 ) -> Result<Report> {
+    let never = Arc::new(AtomicBool::new(false));
+    optimize_with_cancel(ff, input, output, opts, overwrite, progress, &never)
+}
+
+/// [`optimize`] that stops early once `cancel` is set: running FFmpeg
+/// processes are killed and the call fails with [`ffmpeg::CANCELLED`]. The
+/// half-written `output` is left for the caller to delete.
+pub fn optimize_with_cancel(
+    ff: &Ffmpeg,
+    input: &Path,
+    output: &Path,
+    opts: &Options,
+    overwrite: bool,
+    progress: &(dyn Fn(&Event) + Sync),
+    cancel: &Arc<AtomicBool>,
+) -> Result<Report> {
+    let ff = &ff.clone().with_cancel(cancel.clone());
+    let stop = || -> Result<()> {
+        if cancel.load(Ordering::Relaxed) {
+            bail!(ffmpeg::CANCELLED);
+        }
+        Ok(())
+    };
     let input = input
         .canonicalize()
         .with_context(|| format!("input folder {}", input.display()))?;
@@ -592,6 +617,7 @@ pub fn optimize(
     let mut items: Vec<Item> = Vec::new();
     let mut simfiles_to_write = Vec::new();
     for (rel, kind, mention) in &others {
+        stop()?;
         if *kind == Kind::Simfile {
             simfiles_to_write.push(rel.clone());
             continue;
@@ -626,6 +652,9 @@ pub fn optimize(
     std::thread::scope(|s| {
         for _ in 0..opts.jobs.max(1) {
             s.spawn(|| loop {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
                 let Some(mut job) = queue.lock().unwrap().next() else {
                     break;
                 };
@@ -642,6 +671,7 @@ pub fn optimize(
             });
         }
     });
+    stop()?;
     let results = results.into_inner().unwrap();
 
     // Map every source path to what became of it.
@@ -665,6 +695,7 @@ pub fn optimize(
     let mut warnings = Vec::new();
     let mut simfile_items = Vec::new();
     for rel in simfiles_to_write {
+        stop()?;
         let dir = rel.parent().unwrap_or(Path::new("")).to_path_buf();
         let data = std::fs::read(input.join(&rel))?;
         let resolve = |r: &str| key(&dir.join(r.replace('\\', "/")));

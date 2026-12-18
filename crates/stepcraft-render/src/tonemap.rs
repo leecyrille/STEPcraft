@@ -1,0 +1,159 @@
+//! The background tone map (docs/SPEC.md "Backgrounds and visualizer").
+//!
+//! Instead of a flat dim (which looks washed out and faded), the background
+//! brightness setting drives a tone map: lower exposure, a steeper gamma,
+//! crushed blacks, and a small saturation boost so colours stay rich as
+//! they get darker. The same curve runs on the CPU ([`ToneMap::apply_rgba8`],
+//! for still images baked once at load) and on the GPU (`fs_tone` in
+//! `sprite.wgsl`, for the tone layer: see [`crate::Frame::begin_tone_layer`]).
+
+/// sRGB transfer function, encoded to linear (0..1).
+pub fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// sRGB transfer function, linear to encoded (0..1, clamped).
+pub fn linear_to_srgb(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// Tone-map parameters (see [`ToneMap::for_brightness`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToneMap {
+    /// Linear-light gain applied last.
+    pub exposure: f32,
+    /// Power applied after the black crush (> 1 darkens shadows more).
+    pub gamma: f32,
+    /// Linear level mapped to black.
+    pub black: f32,
+    /// Chroma gain around luminance (1 = unchanged).
+    pub saturation: f32,
+}
+
+impl ToneMap {
+    /// Leaves colours unchanged.
+    pub const IDENTITY: ToneMap = ToneMap {
+        exposure: 1.0,
+        gamma: 1.0,
+        black: 0.0,
+        saturation: 1.0,
+    };
+
+    /// Parameters for a brightness `b` (0 = black, 1 = untouched).
+    pub fn for_brightness(b: f32) -> Self {
+        let b = b.clamp(0.0, 1.0);
+        let d = 1.0 - b;
+        ToneMap {
+            exposure: b * b.sqrt(), // b^1.5 in linear light
+            gamma: 1.0 + 0.6 * d,
+            black: 0.03 * d,
+            saturation: 1.0 + 0.35 * d,
+        }
+    }
+
+    /// True when the map changes nothing.
+    pub fn is_identity(&self) -> bool {
+        self.exposure >= 1.0 && self.black == 0.0 && self.gamma == 1.0 && self.saturation == 1.0
+    }
+
+    /// The four parameters as the shader's uniform:
+    /// `[exposure, gamma, black, saturation]`.
+    pub fn uniform(&self) -> [f32; 4] {
+        [
+            self.exposure.max(0.0),
+            self.gamma.max(0.01),
+            self.black.clamp(0.0, 0.99),
+            self.saturation.max(0.0),
+        ]
+    }
+
+    /// Maps one linear-light RGB colour.
+    pub fn apply_linear(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let crush = |c: f32| ((c - self.black).max(0.0) / (1.0 - self.black)).powf(self.gamma);
+        let mut c = [crush(rgb[0]), crush(rgb[1]), crush(rgb[2])];
+        let l = lum(c);
+        for v in &mut c {
+            *v = (l + (*v - l) * self.saturation).max(0.0) * self.exposure;
+        }
+        c
+    }
+
+    /// Maps one 8-bit sRGB colour (what the shader does per pixel).
+    pub fn apply_srgb8(&self, rgb: [u8; 3]) -> [u8; 3] {
+        let c = self.apply_linear(rgb.map(|v| srgb_to_linear(f32::from(v) / 255.0)));
+        c.map(|v| (linear_to_srgb(v) * 255.0 + 0.5) as u8)
+    }
+
+    /// Maps 8-bit sRGB RGBA pixels (straight alpha) in place; alpha untouched.
+    pub fn apply_rgba8(&self, data: &mut [u8]) {
+        if self.exposure >= 1.0 && self.black == 0.0 {
+            return;
+        }
+        // 256-entry decode table; encode with the exact curve.
+        let lut: Vec<f32> = (0..256).map(|i| srgb_to_linear(i as f32 / 255.0)).collect();
+        for px in data.chunks_exact_mut(4) {
+            let c = self.apply_linear([
+                lut[px[0] as usize],
+                lut[px[1] as usize],
+                lut[px[2] as usize],
+            ]);
+            for k in 0..3 {
+                px[k] = (linear_to_srgb(c[k]) * 255.0 + 0.5) as u8;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_brightness_is_identity_and_zero_is_black() {
+        assert!(ToneMap::for_brightness(1.0).is_identity());
+        assert_eq!(ToneMap::for_brightness(1.0), ToneMap::IDENTITY);
+        let mut px = vec![10, 128, 250, 255, 200, 30, 90, 128];
+        let orig = px.clone();
+        ToneMap::for_brightness(1.0).apply_rgba8(&mut px);
+        assert_eq!(px, orig);
+        ToneMap::for_brightness(0.0).apply_rgba8(&mut px);
+        assert_eq!(px, vec![0, 0, 0, 255, 0, 0, 0, 128]);
+    }
+
+    #[test]
+    fn darkening_keeps_colour_rich() {
+        // A mid saturated red at 40% brightness: darker, but chroma ratio
+        // (max/min channel) does not fall like a flat dim towards grey would.
+        let tm = ToneMap::for_brightness(0.4);
+        let c = tm.apply_linear([0.6, 0.15, 0.1]);
+        assert!(c[0] < 0.6 * 0.5, "darker: {c:?}");
+        assert!(c[0] / c[1].max(1e-6) > 0.6 / 0.15, "saturation kept: {c:?}");
+        // Shadows are crushed harder than highlights.
+        let dark = tm.apply_linear([0.05; 3])[0] / 0.05;
+        let bright = tm.apply_linear([0.8; 3])[0] / 0.8;
+        assert!(dark < bright);
+        // Near-black goes fully black.
+        assert_eq!(tm.apply_srgb8([12, 12, 12]), [0, 0, 0]);
+    }
+
+    #[test]
+    fn uniform_is_clamped() {
+        let tm = ToneMap {
+            exposure: -1.0,
+            gamma: 0.0,
+            black: 2.0,
+            saturation: -3.0,
+        };
+        assert_eq!(tm.uniform(), [0.0, 0.01, 0.99, 0.0]);
+    }
+}

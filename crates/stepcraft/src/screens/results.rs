@@ -265,10 +265,24 @@ impl ResultsScreen {
             pal().text,
             Align::Left,
         );
-        // Mode pill on the right.
+        // The small logo at the right end, the mode pill left of it.
+        let lw = ui::brand_logo(
+            frame,
+            ctx.logo,
+            hx + hw,
+            96.0,
+            ui::BRAND_LOGO_H + 10.0,
+            Align::Right,
+            1.0,
+        );
+        let right = if lw > 0.0 {
+            hx + hw - lw - 20.0
+        } else {
+            hx + hw
+        };
         let mode = d.mode.label();
         let mw = ui::spaced_width(frame, f.semi, mode, 20.0, 2.0) + 36.0;
-        let mr = Rect::new(hx + hw - mw, 96.0 - 23.0, mw, 46.0);
+        let mr = Rect::new(right - mw, 96.0 - 23.0, mw, 46.0);
         frame.round_rect(mr, 12.0, pal().row.with_alpha(0.8));
         frame.round_border(mr, 12.0, 1.5, pal().outline);
         ui::spaced(

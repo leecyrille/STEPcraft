@@ -75,7 +75,7 @@ impl Session {
         let first = presets
             .first()
             .cloned()
-            .unwrap_or_else(stepcraft_config::Launchers::protected_default);
+            .unwrap_or_else(stepcraft_config::Launchers::fallback_default);
         presets.truncate(n);
         while presets.len() < n {
             presets.push(first.clone());
@@ -304,14 +304,88 @@ pub struct Ctx {
     pub ui_sounds: crate::uisound::UiSounds,
     /// Traditional menu: each player slot's options for this run.
     pub player_options: [PlayerOptions; 4],
+    /// Song pack optimizer jobs (Settings > Optimize packs), running on a
+    /// worker thread.
+    pub optimizer: stepcraft_pack_optimizer::job::Manager,
+    /// The projectM visualizer (or None from `texture()`: the stand-in).
+    pub visualizer: crate::visualizer::Visualizer,
     seed: u64,
 }
 
 impl Ctx {
+    /// Shared state for a run: the screens start from it. `library` must
+    /// have been scanned from [`song_roots`] with [`scan_options`] (see
+    /// [`load_library`]); the footer hint starts empty.
+    pub(crate) fn new(
+        store: ConfigStore,
+        audio: AudioEngine,
+        library: SongLibrary,
+        fonts: Fonts,
+        args: PlayArgs,
+        session: Option<Session>,
+    ) -> Self {
+        let show_all = args.show_all;
+        let sounds_dir = store.dir().join("Sounds");
+        let scanned_roots = song_roots(&store, &args.songs);
+        let scanned_options = scan_options(&store);
+        Ctx {
+            store,
+            audio,
+            library,
+            scanned_roots,
+            scanned_options,
+            fonts,
+            args,
+            session,
+            stage: 0,
+            wheel_memory: WheelMemory {
+                show_all,
+                ..WheelMemory::default()
+            },
+            footer: String::new(),
+            now: 0.0,
+            dt: 0.0,
+            launchers_changed: false,
+            logo: None,
+            unlocked: false,
+            has_launcher: false,
+            pointer: Pointer::default(),
+            text: Vec::new(),
+            text_active: false,
+            raw: Vec::new(),
+            devices: Vec::new(),
+            mice: Vec::new(),
+            mouse_activity: Vec::new(),
+            requests: Vec::new(),
+            menu_focus: None,
+            notice: None,
+            broken_audio: Default::default(),
+            ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
+            player_options: Default::default(),
+            optimizer: stepcraft_pack_optimizer::job::Manager::new(),
+            visualizer: crate::visualizer::Visualizer::new(None),
+            skins: crate::skins::Skins::default(),
+            lights: stepcraft_lights::Lights::new(),
+            seed: 0x2545_F491_4F6C_DD1D
+                ^ std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(1, |d| d.as_nanos() as u64)
+                ^ u64::from(std::process::id()),
+        }
+    }
+
     /// Plays a menu sound at the configured volume.
     pub fn ui_sound(&mut self, sound: crate::uisound::UiSound) {
         let vol = self.store.machine().audio.menu_sound_volume;
         self.ui_sounds.play(&self.audio, sound, vol, self.now);
+    }
+
+    /// Keeps the visualizer running this frame and uploads its newest
+    /// frame (screens that show it call this from their update).
+    pub fn update_visualizer(&mut self, renderer: &mut Renderer) {
+        let want = crate::visualizer::Want::from_store(&self.store);
+        self.visualizer
+            .update(&want, renderer, &self.audio, self.now);
     }
 
     /// A pseudo-random number (wheel Random entry).
@@ -339,7 +413,7 @@ impl Ctx {
         });
         let nominal = o
             .nominal
-            .unwrap_or(stepcraft_config::Launchers::protected_default().nominal)
+            .unwrap_or(stepcraft_config::Launchers::fallback_default().nominal)
             .clamp(1, 99);
         let mut l = Launcher::new(&format!("Player {}", p + 1), speed, 1, nominal, 99);
         l.fail = !o.fail_off;
@@ -653,9 +727,19 @@ pub(crate) fn load_fonts(
     Ok(fonts)
 }
 
-/// Sets the window icon to the logo on a transparent square.
-fn set_window_icon(window: &mut sdl3::video::Window, logo: &image::RgbaImage) {
-    let mut icon = crate::logo::square_icon(logo, 256);
+/// Sets the window icon to the app icon (`brand/out/icons`), at 256 px.
+///
+/// A Windows exe that carries the icon resource (`build.rs`) keeps that:
+/// SDL registers its window class with the exe's first icon group and
+/// Windows picks the hand-made 16-48 px sizes for the title bar and taskbar,
+/// sharper than a scaled PNG.
+fn set_window_icon(window: &mut sdl3::video::Window) {
+    if cfg!(stepcraft_exe_icon) {
+        return;
+    }
+    let Some(mut icon) = crate::logo::find_icon(256) else {
+        return;
+    };
     let (w, h) = icon.dimensions();
     match sdl3::surface::Surface::from_data(
         &mut icon,
@@ -671,6 +755,23 @@ fn set_window_icon(window: &mut sdl3::video::Window, logo: &image::RgbaImage) {
         }
         Err(e) => log::warn!("window icon: {e}"),
     };
+}
+
+/// Turns the Windows raw HID reader on or off (`settings.input.raw_hid`).
+fn set_raw_hid(input: &mut SdlBackend, on: bool) {
+    #[cfg(feature = "rawhid")]
+    match input.set_raw_hid(on) {
+        Ok(()) if on => log::info!("raw HID input on"),
+        Ok(()) => {}
+        Err(e) => log::warn!("raw HID input: {e}"),
+    }
+    #[cfg(not(feature = "rawhid"))]
+    {
+        let _ = input;
+        if on {
+            log::warn!("raw HID input: this build has no `rawhid` feature");
+        }
+    }
 }
 
 /// How long the pointer stays visible without moving.
@@ -735,6 +836,15 @@ fn rescan(ctx: &mut Ctx) {
         ctx.library.songs.len(),
         t.elapsed().as_secs_f64() * 1000.0
     );
+}
+
+/// Scans the configured song folders plus `extra` (with the song cache).
+pub(crate) fn load_library(store: &ConfigStore, extra: &[PathBuf]) -> SongLibrary {
+    SongLibrary::scan_with(
+        &song_roots(store, extra),
+        Some(&store.dir().join(CACHE_FILE)),
+        scan_options(store),
+    )
 }
 
 /// Library scan options from the settings.
@@ -805,10 +915,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
         .high_pixel_density()
         .build()
         .context("creating window")?;
+    set_window_icon(&mut window);
     let logo_image = crate::logo::find();
-    if let Some(l) = &logo_image {
-        set_window_icon(&mut window, l);
-    }
     if fullscreen {
         if let Err(e) = window.set_fullscreen(true) {
             log::warn!("fullscreen: {e}");
@@ -838,50 +946,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let footer = footer_hint(store.bindings(), mode, input.devices());
 
     crate::theme::apply(&store.settings().theme);
-    let show_all = args.show_all;
-    let sounds_dir = store.dir().join("Sounds");
-    let mut ctx = Ctx {
-        store,
-        audio,
-        library,
-        scanned_roots: roots,
-        scanned_options,
-        fonts,
-        args,
-        session,
-        stage: 0,
-        wheel_memory: WheelMemory {
-            show_all,
-            ..WheelMemory::default()
-        },
-        footer,
-        now: 0.0,
-        dt: 0.0,
-        launchers_changed: false,
-        logo: None,
-        unlocked: false,
-        has_launcher: false,
-        pointer: Pointer::default(),
-        text: Vec::new(),
-        text_active: false,
-        raw: Vec::new(),
-        devices: Vec::new(),
-        mice: Vec::new(),
-        mouse_activity: Vec::new(),
-        requests: Vec::new(),
-        menu_focus: None,
-        notice: None,
-        broken_audio: Default::default(),
-        ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
-        player_options: Default::default(),
-        skins: crate::skins::Skins::default(),
-        lights: stepcraft_lights::Lights::new(),
-        seed: 0x2545_F491_4F6C_DD1D
-            ^ std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(1, |d| d.as_nanos() as u64)
-            ^ u64::from(std::process::id()),
-    };
+    let mut ctx = Ctx::new(store, audio, library, fonts, args, session);
+    ctx.footer = footer;
+    ctx.visualizer = crate::visualizer::Visualizer::new(Some(video.clone()));
 
     ctx.unlocked = ctx.args.unlocked;
     ctx.has_launcher = ctx.session.is_none();
@@ -931,6 +998,12 @@ pub fn run(args: PlayArgs) -> Result<()> {
     }
     injected.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut last_reload = 0.0;
+    // A rescan asked for by another process (MCP after the pack optimizer
+    // replaced a pack).
+    let mut rescan_seen = ctx.store.rescan_requested();
+    // `settings.input.raw_hid` as last applied (checked every frame, so the
+    // Settings screen and MCP both take effect at once).
+    let mut raw_hid_applied: Option<bool> = None;
     let mut last_frame = sdl_seconds();
     let mut actions: Vec<ActionEvent> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
@@ -1121,6 +1194,11 @@ pub fn run(args: PlayArgs) -> Result<()> {
         }
 
         // ---- input --------------------------------------------------------------
+        let want_raw_hid = ctx.store.settings().input.raw_hid;
+        if raw_hid_applied != Some(want_raw_hid) {
+            raw_hid_applied = Some(want_raw_hid);
+            set_raw_hid(&mut input, want_raw_hid);
+        }
         actions.clear();
         raw_events.clear();
         input.poll(&mut raw_events);
@@ -1203,6 +1281,12 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 Ok(_) => {}
                 Err(e) => log::warn!("config reload failed (keeping old values): {e}"),
             }
+            let asked = ctx.store.rescan_requested();
+            if asked != rescan_seen {
+                rescan_seen = asked;
+                log::info!("rescan requested");
+                rescan(&mut ctx);
+            }
         }
 
         // ---- update ---------------------------------------------------------------
@@ -1210,6 +1294,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
             menu_sounds(&mut ctx, &inputs);
         }
         let next = screen.update(&mut ctx, &inputs, &mut renderer);
+        ctx.visualizer.after_frame();
         match next {
             Next::Stay => {}
             Next::Quit => break 'main,
@@ -1357,6 +1442,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
     }
     screen.leave(&mut ctx, &mut renderer);
     ctx.audio.stop();
+    // Stop FFmpeg; a finished optimized copy stays for next time.
+    ctx.optimizer.shutdown(Duration::from_secs(5));
     drop(renderer);
     drop(window);
     Ok(())

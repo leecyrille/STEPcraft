@@ -11,7 +11,7 @@
 
 use serde_json::{json, Map, Value};
 use stepcraft_config::bindings::Action;
-use stepcraft_config::launchers::{validate_name, MAX_NAME_LEN, PROTECTED_LAUNCHER};
+use stepcraft_config::launchers::{validate_name, MAX_NAME_LEN};
 use stepcraft_config::{Launcher, SpeedMod};
 use stepcraft_render::{Align, Frame, Rect};
 
@@ -165,21 +165,15 @@ impl PresetScreen {
         }
     }
 
-    fn protected(&self) -> bool {
-        self.original.as_deref() == Some(PROTECTED_LAUNCHER)
-    }
-
-    fn locked(&self, f: Field) -> bool {
-        self.protected()
-            && matches!(
-                f,
-                Field::Name | Field::Speed | Field::Min | Field::Nominal | Field::Max
-            )
+    /// Editing the only preset left: it can't be deleted (the main menu
+    /// needs one).
+    fn last_preset(&self) -> bool {
+        self.original.is_some() && self.taken.len() <= 1
     }
 
     fn buttons(&self) -> Vec<Button> {
         let mut b = vec![Button::Save];
-        if self.original.is_some() && !self.protected() {
+        if self.original.is_some() && !self.last_preset() {
             b.push(Button::Delete);
         }
         b.push(Button::Cancel);
@@ -224,10 +218,6 @@ impl PresetScreen {
 
     /// Changes a field by `dir` steps.
     fn change(&mut self, f: Field, dir: i32) {
-        if self.locked(f) {
-            self.error = Some("The 1X preset keeps its name, speed and 3-5 range".into());
-            return;
-        }
         self.error = None;
         self.confirm_delete = false;
         let l = &mut self.draft;
@@ -291,13 +281,11 @@ impl PresetScreen {
             Some(orig) => {
                 let l = &self.draft;
                 let mut patch = Map::new();
-                if !self.protected() {
-                    patch.insert("name".into(), json!(l.name));
-                    patch.insert("speed_mod".into(), json!(l.speed_mod.to_string()));
-                    patch.insert("min".into(), json!(l.min));
-                    patch.insert("nominal".into(), json!(l.nominal));
-                    patch.insert("max".into(), json!(l.max));
-                }
+                patch.insert("name".into(), json!(l.name));
+                patch.insert("speed_mod".into(), json!(l.speed_mod.to_string()));
+                patch.insert("min".into(), json!(l.min));
+                patch.insert("nominal".into(), json!(l.nominal));
+                patch.insert("max".into(), json!(l.max));
                 patch.insert("fail".into(), Value::Bool(l.fail));
                 patch.insert(
                     "background_brightness".into(),
@@ -346,9 +334,6 @@ impl PresetScreen {
     }
 
     fn start_name_edit(&mut self, ctx: &mut Ctx) {
-        if self.locked(Field::Name) {
-            return;
-        }
         self.editing_name = true;
         self.replace_name = true;
         self.name_before = self.draft.name.clone();
@@ -714,7 +699,6 @@ impl PresetScreen {
         let r = Self::field_rect(i);
         let focused = self.focus == Focus::Field(i);
         let hot = hit(ctx.pointer.pos, r);
-        let locked = self.locked(field);
         let (bc, bw) = if focused {
             (pal().accent, 5.0)
         } else if hot {
@@ -744,8 +728,8 @@ impl PresetScreen {
             Align::Left,
         );
         let (lb, rb) = Self::arrows(r);
-        ui::arrow_button(frame, lb, Dir::Left, !locked, hit(ctx.pointer.pos, lb));
-        ui::arrow_button(frame, rb, Dir::Right, !locked, hit(ctx.pointer.pos, rb));
+        ui::arrow_button(frame, lb, Dir::Left, true, hit(ctx.pointer.pos, lb));
+        ui::arrow_button(frame, rb, Dir::Right, true, hit(ctx.pointer.pos, rb));
         let l = &self.draft;
         let (value, big, pink) = match field {
             Field::Name => (l.name.clone(), false, false),
@@ -770,13 +754,7 @@ impl PresetScreen {
             ),
         };
         let cx = (lb.x + lb.w + rb.x) * 0.5;
-        let color = if locked {
-            pal().faint
-        } else if pink {
-            pal().accent
-        } else {
-            pal().text
-        };
+        let color = if pink { pal().accent } else { pal().text };
         let font = if big { f.heading } else { f.body };
         let px = if big { 44.0 } else { 28.0 };
         ui::label(frame, font, &value, cx, cy, px, color, Align::Center);
@@ -808,18 +786,6 @@ impl PresetScreen {
                 Rect::new(bx, cy - 4.0, bw * l.background_brightness, 8.0),
                 4.0,
                 pal().label,
-            );
-        }
-        if locked && focused {
-            ui::label(
-                frame,
-                f.body,
-                "fixed for 1X",
-                rb.x - 20.0,
-                cy,
-                18.0,
-                pal().faint,
-                Align::Right,
             );
         }
     }

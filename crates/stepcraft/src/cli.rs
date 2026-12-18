@@ -74,6 +74,10 @@ pub struct PlayArgs {
     /// Quit this many seconds after start.
     #[arg(long, value_name = "SECS")]
     pub quit_after: Option<f64>,
+    /// Offline capture (`stepcraft coinops`): the song clock is stepped by
+    /// hand, so video backgrounds wait for each frame instead of dropping.
+    #[arg(skip)]
+    pub capture: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -108,6 +112,38 @@ pub enum Command {
         /// Don't put them in the Start / applications menu.
         #[arg(long)]
         no_menu: bool,
+    },
+    /// CoinOps export: for each launcher preset (all, or those given with
+    /// --profile) write a front-end logo `STEPcraft <preset>.png` and a
+    /// `STEPcraft <preset>.mp4` of the preset playing a song on autoplay
+    /// (rendered offscreen at a fixed frame rate, encoded by FFmpeg with the
+    /// song's audio).
+    Coinops {
+        /// Output folder.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// Video length in seconds.
+        #[arg(long, default_value_t = 30.0)]
+        seconds: f64,
+        /// Frames per second (30 or 60).
+        #[arg(long, default_value_t = 30)]
+        fps: u32,
+        /// Video size, 16:9 up to 1920x1080.
+        #[arg(long, default_value = "1920x1080", value_name = "WxH")]
+        size: String,
+        /// Play this song (id `Pack/Song`, or part of a title) for every
+        /// preset instead of one picked per preset.
+        #[arg(long, value_name = "SONG")]
+        song: Option<String>,
+        /// Write the logos only (no FFmpeg or GPU needed).
+        #[arg(long)]
+        logos_only: bool,
+        /// Extra song folder (repeatable), scanned after the configured ones.
+        #[arg(long = "songs", value_name = "PATH")]
+        song_dirs: Vec<PathBuf>,
+        /// Print the result as JSON (for the MCP tool).
+        #[arg(long)]
+        json: bool,
     },
     /// Write the generated test songs (self-authored audio, charts and banners) into DIR/<Pack>/.
     #[command(hide = true)]
@@ -199,6 +235,39 @@ pub fn run() -> Result<()> {
             };
             for p in crate::shortcuts::create(&opts, store.dir())? {
                 println!("wrote {}", p.display());
+            }
+            Ok(())
+        }
+        Some(Command::Coinops {
+            out,
+            seconds,
+            fps,
+            size,
+            song,
+            logos_only,
+            song_dirs,
+            json,
+        }) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            let opts = crate::coinops::Options {
+                out,
+                profiles: cli.play.profile.clone(),
+                seconds,
+                fps,
+                size: crate::coinops::parse_size(&size)?,
+                song,
+                logos_only,
+                song_dirs,
+            };
+            let done = crate::coinops::export(store, &opts, |line| {
+                if json {
+                    eprintln!("{line}");
+                } else {
+                    println!("{line}");
+                }
+            })?;
+            if json {
+                println!("{}", serde_json::json!({ "exported": done }));
             }
             Ok(())
         }

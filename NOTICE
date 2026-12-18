@@ -50,6 +50,22 @@ This product includes code ported from StepMania 5:
    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
    USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-Note skins, judgment graphics, fonts and backgrounds that users put in their
-own config folders (NoteSkins, Judgments, Fonts, Backgrounds) are loaded at run
-time and are not part of this product.
+Optional libraries shipped as separate files (not part of the MIT-licensed
+program, never linked into it; loaded at run time if present):
+
+6. projectM (projectM-4.dll / libprojectM-4.so), the music visualizer
+   https://github.com/projectM-visualizer/projectm, tag v4.1.8, unmodified.
+   GNU Lesser General Public License 2.1 (shipped beside it as
+   LICENSE-projectM.txt). STEPcraft uses only its public C API, so it can be
+   replaced with any compatible projectM 4 build. Deleting it gives the
+   built-in visualizer.
+
+7. GLEW, the OpenGL Extension Wrangler (glew32.dll, needed by the Windows
+   projectM-4.dll). https://github.com/nigels-com/glew, release 2.2.0.
+   Modified BSD License and MIT License (shipped beside it as
+   LICENSE-GLEW.txt).
+
+Note skins, judgment graphics, fonts, backgrounds and MilkDrop visualizer
+presets that users put in their own config folders (NoteSkins, Judgments,
+Fonts, Backgrounds, Visualizer) are loaded at run time and are not part of
+this product.

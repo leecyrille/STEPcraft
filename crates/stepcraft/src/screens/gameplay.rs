@@ -9,7 +9,7 @@ use stepcraft_audio::{AudioError, LoadHandle, Sound};
 use stepcraft_chart::{load_song_file, Chart, Song, TimingData};
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::settings::JudgeWindows;
-use stepcraft_config::{AccuracyPosition, SongBackground};
+use stepcraft_config::{AccuracyPosition, Quality, SongBackground};
 use stepcraft_config::{Launcher, Score, ScoreKey};
 use stepcraft_gameplay::{
     ChartStyle, FailMode, FlowCommand, FlowConfig, FlowController, GameplayConfig, HoldResult,
@@ -32,6 +32,7 @@ use crate::library::SongMeta;
 use crate::notes::{self, FieldNote, Scroll};
 use crate::theme::{self, judgment_color, pal, plain, player_color, style, H, W};
 use crate::ui;
+use crate::visualizer;
 
 /// Seconds of silence before the song's time 0 (at least).
 const LEAD_IN: f64 = 2.0;
@@ -100,7 +101,14 @@ pub struct GameplayScreen {
     state: State,
     flow: FlowController,
     /// Song background image (tone-mapped), when the setting allows images.
+    /// None: the visualizer.
     bg: Option<TextureId>,
+    /// The song's background video, when it has one and the setting and
+    /// quality tier allow it (drawn over `bg` once frames arrive).
+    video: Option<crate::video::VideoPlayer>,
+    video_source: Option<crate::video::VideoSource>,
+    /// P1's preset background brightness (drives the visualizer's tone map).
+    bg_brightness: f32,
     banner: Option<(TextureId, [u32; 2])>,
     song_time: f64,
     /// Earliest time the song starts (lead-in before the first note).
@@ -195,7 +203,7 @@ impl GameplayScreen {
         let session = ctx.session.clone().unwrap_or_else(|| {
             crate::app::Session::new(
                 PlayMode::Solo,
-                vec![stepcraft_config::Launchers::protected_default()],
+                vec![stepcraft_config::Launchers::fallback_default()],
             )
         });
         let mode = session.mode;
@@ -269,18 +277,30 @@ impl GameplayScreen {
         let start = (-LEAD_IN).min(first_time - LEAD_IN);
         let preset = session.p1().clone();
 
-        // Song background (Settings > Display). Video playback is not built
-        // yet, so "videos or ..." can only fall through to its second choice.
-        // TODO(video): play the song's #BGCHANGES / video file when there is
-        // one, for VideosOrVisualizer and VideosOrImages.
-        // TODO(projectM): the visualizer is the animated line backdrop for now.
-        let use_image = s.video.song_background == SongBackground::VideosOrImages;
+        // Song background (Settings > Display): the song's video, else (by
+        // the setting) its image or the visualizer (projectM where installed,
+        // else the animated line stand-in; see crate::visualizer). Low tier
+        // never plays video. A video that can't start or decode falls back.
+        let quality = ctx.store.machine().video.quality;
+        let use_video =
+            s.video.song_background != SongBackground::VisualizerOnly && quality == Quality::High;
+        let video_source = use_video
+            .then(|| crate::video::find_video(&meta.dir, &song, &song.timing))
+            .flatten();
+        let video = video_source
+            .as_ref()
+            .and_then(|v| start_video(v, start, preset.background_brightness, ctx.args.capture));
+        let use_image = shows_image(s.video.song_background, quality);
         // No background of its own: one from <config>/Backgrounds (picked by
         // the song's title, so a song always gets the same one).
-        let song_bg = meta.background.clone().or_else(|| {
-            let list = stepcraft_config::assets::list_backgrounds(ctx.store.dir());
-            pick_by_name(&list, &meta.summary.title).cloned()
-        });
+        let song_bg = meta
+            .background
+            .clone()
+            .filter(|p| !crate::video::is_video(p))
+            .or_else(|| {
+                let list = stepcraft_config::assets::list_backgrounds(ctx.store.dir());
+                pick_by_name(&list, &meta.summary.title).cloned()
+            });
         let bg =
             song_bg.as_ref().filter(|_| use_image).and_then(|p| {
                 match crate::background::load(p, preset.background_brightness) {
@@ -349,6 +369,9 @@ impl GameplayScreen {
             state,
             flow,
             bg,
+            video,
+            video_source,
+            bg_brightness: preset.background_brightness,
             banner,
             song_time: start,
             start,
@@ -544,6 +567,11 @@ impl GameplayScreen {
     }
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], r: &mut Renderer) -> Next {
+        // The visualizer is the fallback: no image, and no video frame yet.
+        let video_frame = self.video.as_ref().and_then(|v| v.texture()).is_some();
+        if self.bg.is_none() && !video_frame {
+            ctx.update_visualizer(r);
+        }
         let next = self.step(ctx, inputs, r);
         self.send_signals(ctx);
         next
@@ -687,7 +715,47 @@ impl GameplayScreen {
         }
     }
 
-    fn step(&mut self, ctx: &mut Ctx, inputs: &[Input], _r: &mut Renderer) -> Next {
+    /// The song is loaded and its clock is running (offline captures wait
+    /// for this before seeking).
+    pub fn started(&self) -> bool {
+        !matches!(self.state, State::Loading(_))
+    }
+
+    /// Draw with no visual offset (offline captures: the frames are timed
+    /// exactly, there is no display lag to make up for).
+    pub fn clear_visual_offset(&mut self) {
+        self.visual_offset = 0.0;
+    }
+
+    /// Offline captures: jump the song (and its video) to song time `t`.
+    /// Autoplay then plays every step before `t` perfectly at once.
+    pub fn capture_from(&mut self, ctx: &mut Ctx, t: f64, r: &mut Renderer) {
+        ctx.audio.seek(t);
+        self.song_time = t;
+        if let Some(v) = self.video.take() {
+            v.stop(r);
+        }
+        let brightness = self.players[0].preset.background_brightness;
+        self.video = self
+            .video_source
+            .as_ref()
+            .and_then(|v| start_video(v, t, brightness, true));
+    }
+
+    /// The background video's frame for the song clock.
+    fn update_video(&mut self, r: &mut Renderer) {
+        let t = self.song_time - self.visual_offset;
+        if let Some(v) = &mut self.video {
+            v.update(t, r);
+            if v.failed() {
+                if let Some(v) = self.video.take() {
+                    v.stop(r);
+                }
+            }
+        }
+    }
+
+    fn step(&mut self, ctx: &mut Ctx, inputs: &[Input], r: &mut Renderer) -> Next {
         // Loading → play with lead-in.
         if let State::Loading(h) = &mut self.state {
             if let Some(res) = h.try_take() {
@@ -731,6 +799,7 @@ impl GameplayScreen {
         if !loading {
             self.song_time = ctx.audio.song_time();
         }
+        self.update_video(r);
         if matches!(self.state, State::Playing) {
             self.beat_signals();
         }
@@ -887,6 +956,9 @@ impl GameplayScreen {
         if let Some(t) = self.bg.take() {
             renderer.free_texture(t);
         }
+        if let Some(v) = self.video.take() {
+            v.stop(renderer);
+        }
         if let Some(j) = self.judge_sheet.take() {
             renderer.free_texture(j.texture);
         }
@@ -964,10 +1036,17 @@ impl GameplayScreen {
             .players
             .first()
             .map_or(0.0, |p| p.timing.beat_at_time(draw_time));
-        match self.bg {
+        let video = self.video.as_ref().and_then(|v| v.texture());
+        match (video.or(self.bg), ctx.visualizer.texture(ctx.now)) {
             // Brightness is already baked in by the tone map.
-            Some(t) => frame.background(t, 1.0),
-            None => visualizer(frame, p1_beat),
+            (Some(t), _) => frame.background(t, 1.0),
+            (None, Some((tex, size))) => {
+                theme::backdrop(frame);
+                frame.begin_tone_layer(visualizer::projectm_tone(self.bg_brightness));
+                visualizer::draw_frame(frame, tex, size, 1.0);
+                frame.end_tone_layer();
+            }
+            (None, None) => stand_in(frame, p1_beat, self.bg_brightness),
         }
         let mut views = self.views.borrow_mut();
         let accuracy = settings.video.accuracy_position;
@@ -1091,13 +1170,32 @@ impl GameplayScreen {
         let p = self.flow.hold_progress(screen, ctx.now);
         let paused = screen == FlowScreen::Paused;
         frame.rect(Rect::new(0.0, 0.0, W, H), Color::rgba(0.0, 0.0, 0.0, 0.6));
-        let (pw, ph) = (640.0, if paused { 352.0 } else { 300.0 });
+        // Room for the small logo above the title.
+        let logo_h = if ctx.logo.is_some() {
+            ui::BRAND_LOGO_H
+        } else {
+            0.0
+        };
+        let logo_room = if logo_h > 0.0 { logo_h + 20.0 } else { 0.0 };
+        let (pw, ph) = (640.0, logo_room + if paused { 352.0 } else { 300.0 });
         let r = Rect::new((W - pw) * 0.5, (H - ph) * 0.5, pw, ph);
         ui::glow(frame, r, 18.0, [-6.0, 6.0], 18.0, pal().accent, 0.45);
         ui::glow(frame, r, 18.0, [6.0, -6.0], 18.0, pal().highlight_end, 0.35);
         frame.round_rect(r, 18.0, Color::rgba(0.0, 0.0, 0.0, 0.85));
         let cx = W * 0.5;
         let mut y = r.y + 44.0;
+        if logo_h > 0.0 {
+            ui::brand_logo(
+                frame,
+                ctx.logo,
+                cx,
+                y + logo_h * 0.5 - 8.0,
+                logo_h,
+                Align::Center,
+                1.0,
+            );
+            y += logo_room;
+        }
         let title = if paused { "PAUSED" } else { "EXIT SONG?" };
         ui::spaced(
             frame,
@@ -2059,10 +2157,35 @@ fn gradient_fill(frame: &mut Frame<'_>, r: Rect, stops: &[(f32, Color)], span: f
     }
 }
 
-/// The visualizer stand-in during songs (TODO(projectM)): the dark line
-/// backdrop, breathing with the beat.
-fn visualizer(frame: &mut Frame<'_>, beat: f64) {
+/// Starts the song's background video (`None` if it can't: no FFmpeg,
+/// logged once, or a spawn failure).
+fn start_video(
+    source: &crate::video::VideoSource,
+    play_from: f64,
+    brightness: f32,
+    capture: bool,
+) -> Option<crate::video::VideoPlayer> {
+    crate::video::VideoPlayer::start(source, play_from, brightness, capture)
+        .map_err(|e| log::debug!("video background: {e:#}"))
+        .ok()
+}
+
+/// Whether a song shows its background image (else the visualizer): the
+/// "videos or images" setting, and on the Low tier (no visualizer there,
+/// docs/SPEC.md "Backgrounds and visualizer") anything but "visualizer only".
+fn shows_image(setting: SongBackground, quality: Quality) -> bool {
+    match setting {
+        SongBackground::VideosOrImages => true,
+        SongBackground::VideosOrVisualizer => quality == Quality::Low,
+        SongBackground::VisualizerOnly => false,
+    }
+}
+
+/// The visualizer stand-in during songs (when projectM isn't running): the
+/// dark line backdrop, breathing with the beat, through the tone layer.
+fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32) {
     theme::backdrop(frame);
+    frame.begin_tone_layer(visualizer::stand_in_tone(brightness));
     let pulse = if beat >= 0.0 {
         (1.0 - beat.fract() as f32).powi(2)
     } else {
@@ -2075,6 +2198,7 @@ fn visualizer(frame: &mut Frame<'_>, beat: f64) {
         1.46 * (1.0 + 0.015 * pulse),
         [900.0, 210.0],
     );
+    frame.end_tone_layer();
 }
 
 #[cfg(test)]
@@ -2104,6 +2228,15 @@ mod tests {
             playable_music(&meta).unwrap_err(),
             "the song folder has no audio file"
         );
+    }
+
+    #[test]
+    fn low_tier_shows_images_instead_of_the_visualizer() {
+        use SongBackground::*;
+        assert!(!shows_image(VideosOrVisualizer, Quality::High));
+        assert!(shows_image(VideosOrVisualizer, Quality::Low));
+        assert!(shows_image(VideosOrImages, Quality::High));
+        assert!(!shows_image(VisualizerOnly, Quality::Low));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! MCP tool definitions and their implementations over [`ConfigStore`].
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 use stepcraft_config::bindings::{
@@ -31,7 +31,7 @@ pub struct ToolDef {
     schema: fn() -> Value,
 }
 
-fn obj(props: Value, required: &[&str]) -> Value {
+pub(crate) fn obj(props: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
 }
 
@@ -258,7 +258,7 @@ pub const TOOLS: &[ToolDef] = &[
         WRITE_IDEM,
         launcher_update_schema,
     ),
-    tool("launcher_delete", "Delete launcher preset", "Delete a preset. The 1X preset can't be deleted.", DESTRUCTIVE, name_only),
+    tool("launcher_delete", "Delete launcher preset", "Delete a preset (built-ins included). The last remaining preset can't be deleted.", DESTRUCTIVE, name_only),
     tool(
         "launcher_duplicate",
         "Duplicate launcher preset",
@@ -382,6 +382,68 @@ pub const TOOLS: &[ToolDef] = &[
                     "import_songs": { "type": "boolean", "description": "Copy songs into the first song folder (default true)." }
                 }),
                 &["path"],
+            )
+        },
+    ),
+    tool(
+        "optimizer_packs",
+        "List packs to optimize",
+        "Song packs in the song folders (settings.library.song_roots) for the pack optimizer, with song counts, whether a job is writing a copy of one (busy) and whether a finished copy is waiting for optimizer_apply / optimizer_discard. sizes: true adds each pack's size by kind (audio, video, image, simfile, other) and a rough estimate of its size after optimizing with the defaults (settings.optimizer.*).",
+        RO,
+        crate::optimizer::packs_schema,
+    ),
+    tool(
+        "optimizer_start",
+        "Optimize a pack",
+        "Start making a smaller copy of a pack in the background: audio to Opus (every #OFFSET corrected so sync holds), videos kept / stripped / re-encoded to H.264 or AV1, images to WebP. FFmpeg runs as a separate program (next to STEPcraft, STEPCRAFT_FFMPEG or PATH). The pack itself is not touched: the copy goes to .stepcraft-optimizer beside it. One job at a time. Poll optimizer_status; then optimizer_apply or optimizer_discard.",
+        WRITE,
+        crate::optimizer::start_schema,
+    ),
+    tool(
+        "optimizer_status",
+        "Optimizer progress",
+        "The current optimizer job: phase (running, cancelling, finished, failed, cancelled, applied, discarded, or idle), files done / total, bytes before / after so far, per song folder progress, and when finished the total size before and after with warnings.",
+        RO,
+        crate::optimizer::status_schema,
+    ),
+    tool(
+        "optimizer_cancel",
+        "Cancel optimizing",
+        "Stop the running optimizer job: FFmpeg is stopped and the half-made copy deleted. The pack is untouched.",
+        WRITE_IDEM,
+        none,
+    ),
+    tool(
+        "optimizer_apply",
+        "Use the optimized copy",
+        "Replace the pack with its finished optimized copy. The original is not deleted: it moves to .stepcraft-originals/<date>/<pack> beside it (returned as backup). A running game rescans its songs.",
+        (false, true, false),
+        crate::optimizer::path_opt_schema,
+    ),
+    tool(
+        "optimizer_discard",
+        "Discard the optimized copy",
+        "Delete the finished optimized copy; the pack stays as it was.",
+        (false, true, false),
+        crate::optimizer::path_opt_schema,
+    ),
+    tool(
+        "coinops_export",
+        "CoinOps export",
+        "For each launcher preset (all, or those in profiles) write a front-end logo \"STEPcraft <preset>.png\" (1200x450, transparent: the STEPcraft logo with the speed mod and MIN-MAX range) and a \"STEPcraft <preset>.mp4\" of the preset playing a song on autoplay (H.264 / yuv420p with the song's audio from its preview point; default 30 s, 30 fps, 1920x1080), rendered offscreen at a fixed frame rate. Videos need FFmpeg (next to STEPcraft, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer; logos_only writes just the logos. Runs `stepcraft coinops` and waits for it to finish (each video takes up to about as long as it plays). Existing files of the same name are replaced.",
+        WRITE_IDEM,
+        || {
+            obj(
+                json!({
+                    "out": { "type": "string", "description": "Output folder (absolute, or relative to the config dir), e.g. \"CoinOps\"." },
+                    "profiles": { "type": "array", "items": { "type": "string" }, "description": "Preset names (default: every preset)." },
+                    "seconds": { "type": "number", "minimum": 1, "maximum": 600, "description": "Video length (default 30)." },
+                    "fps": { "type": "integer", "enum": [30, 60], "description": "Frame rate (default 30)." },
+                    "size": { "type": "string", "enum": ["1920x1080", "1280x720"], "description": "Video size (default 1920x1080)." },
+                    "song": { "type": "string", "description": "Play this song for every preset (song id \"Pack/Song\" or part of a title) instead of one picked per preset." },
+                    "logos_only": { "type": "boolean", "description": "Write the logos only (default false)." }
+                }),
+                &["out"],
             )
         },
     ),
@@ -674,6 +736,7 @@ pub fn call(
             let path = resolve(store, s(args, "path")?);
             Ok(json!({ "manifest": stepcraft_config::bundle::read_manifest(&path).map_err(err)? }))
         }
+        "coinops_export" => coinops_export(store, args),
         "bundle_import" => {
             let path = resolve(store, s(args, "path")?);
             let opts = ImportOptions {
@@ -924,6 +987,100 @@ fn resolve(store: &ConfigStore, p: &str) -> PathBuf {
     }
 }
 
+/// The game program for `coinops_export`: `STEPCRAFT_EXE`, this program
+/// when it is the game (`stepcraft mcp`), else `stepcraft` next to it (the
+/// standalone `stepcraft-mcp`), else `stepcraft` on `PATH`.
+fn game_exe() -> PathBuf {
+    let name = if cfg!(windows) {
+        "stepcraft.exe"
+    } else {
+        "stepcraft"
+    };
+    if let Some(p) = std::env::var_os("STEPCRAFT_EXE") {
+        return PathBuf::from(p);
+    }
+    if let Ok(me) = std::env::current_exe() {
+        if me.file_stem().is_some_and(|s| s == "stepcraft") {
+            return me;
+        }
+        let beside = me.with_file_name(name);
+        if beside.is_file() {
+            return beside;
+        }
+    }
+    PathBuf::from(name)
+}
+
+/// `stepcraft` arguments for a `coinops_export` call.
+pub fn coinops_args(config_dir: &Path, out: &Path, args: &Value) -> Result<Vec<String>, String> {
+    let mut a = vec![
+        "--config-dir".to_string(),
+        config_dir.display().to_string(),
+        "coinops".into(),
+        "--json".into(),
+        "--out".into(),
+        out.display().to_string(),
+    ];
+    if let Some(list) = args.get("profiles") {
+        let list = list.as_array().ok_or("profiles must be a list of names")?;
+        for p in list {
+            let p = p.as_str().ok_or("profiles must be a list of names")?;
+            a.extend(["--profile".into(), p.to_string()]);
+        }
+    }
+    if let Some(v) = args.get("seconds") {
+        let v = v
+            .as_f64()
+            .filter(|v| (1.0..=600.0).contains(v))
+            .ok_or("seconds must be 1 to 600")?;
+        a.extend(["--seconds".into(), v.to_string()]);
+    }
+    if let Some(v) = args.get("fps") {
+        let v = v
+            .as_u64()
+            .filter(|v| [30, 60].contains(v))
+            .ok_or("fps must be 30 or 60")?;
+        a.extend(["--fps".into(), v.to_string()]);
+    }
+    if let Some(v) = opt_s(args, "size") {
+        if !["1920x1080", "1280x720"].contains(&v) {
+            return Err("size must be 1920x1080 or 1280x720".into());
+        }
+        a.extend(["--size".into(), v.to_string()]);
+    }
+    if let Some(v) = opt_s(args, "song") {
+        a.extend(["--song".into(), v.to_string()]);
+    }
+    if opt_b(args, "logos_only") == Some(true) {
+        a.push("--logos-only".into());
+    }
+    Ok(a)
+}
+
+fn coinops_export(store: &ConfigStore, args: &Value) -> R {
+    let out = resolve(store, s(args, "out")?);
+    let cmd = coinops_args(store.dir(), &out, args)?;
+    let exe = game_exe();
+    let o = std::process::Command::new(&exe)
+        .args(&cmd)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("couldn't run {}: {e}", exe.display()))?;
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    if !o.status.success() {
+        let tail: Vec<&str> = stderr.lines().rev().take(8).collect();
+        let tail: Vec<&str> = tail.into_iter().rev().collect();
+        return Err(format!("coinops export failed: {}", tail.join("\n")));
+    }
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let report: Value = stdout
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str(l).ok())
+        .ok_or("coinops export printed no report")?;
+    Ok(json!({ "out": out.display().to_string(), "exported": report["exported"] }))
+}
+
 fn launcher_json(l: &Launcher) -> Value {
     let mut v = json!(l);
     v["range_label"] = json!(l.range_label());
@@ -950,8 +1107,7 @@ fn launcher_list(store: &ConfigStore) -> Value {
         "order": "top to bottom as shown in the main menu: hardest first (by nominal, min, max, then speed; xN counts as N x 150 and beats an equal CN)",
         "modes": modes,
         "default_mode": ls.default_mode,
-        "default_preset": store.default_launcher().name,
-        "protected": stepcraft_config::launchers::PROTECTED_LAUNCHER
+        "default_preset": store.default_launcher().name
     })
 }
 

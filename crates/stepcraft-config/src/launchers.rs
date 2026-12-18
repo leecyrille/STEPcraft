@@ -10,8 +10,10 @@ use crate::speed::SpeedMod;
 
 /// Allowed difficulty meters for min / nominal / max.
 pub const METER_RANGE: std::ops::RangeInclusive<u8> = 1..=99;
-/// Name of the built-in preset that always exists and can't be deleted.
-pub const PROTECTED_LAUNCHER: &str = "1X";
+/// Name of the built-in 1X preset: the main menu's fallback start, and the
+/// preset put back when the last one is gone. It can be edited and deleted
+/// like any other.
+pub const FALLBACK_LAUNCHER: &str = "1X";
 /// Longest allowed preset name.
 pub const MAX_NAME_LEN: usize = 32;
 
@@ -212,14 +214,14 @@ impl Launchers {
     pub fn builtins() -> Vec<Launcher> {
         vec![
             Launcher::new("C450", SpeedMod::C(450), 7, 9, 11),
-            Self::protected_default(),
+            Self::fallback_default(),
             Launcher::new("C150", SpeedMod::C(150), 1, 2, 3),
         ]
     }
 
-    /// The protected 1X preset as shipped.
-    pub fn protected_default() -> Launcher {
-        Launcher::new(PROTECTED_LAUNCHER, SpeedMod::X(1.0), 3, 4, 5)
+    /// The built-in 1X preset as shipped (3 / 4 / 5).
+    pub fn fallback_default() -> Launcher {
+        Launcher::new(FALLBACK_LAUNCHER, SpeedMod::X(1.0), 3, 4, 5)
     }
 
     /// Find a preset by exact name.
@@ -249,7 +251,7 @@ impl Launchers {
         v
     }
 
-    /// Validate every preset, unique names, and that the protected 1X exists.
+    /// Validate every preset and that names are unique.
     pub fn validate(&self) -> Result<(), String> {
         for (i, l) in self.launchers.iter().enumerate() {
             l.validate()
@@ -261,15 +263,13 @@ impl Launchers {
         Ok(())
     }
 
-    /// Re-add the protected 1X preset if it is missing. Returns true if added.
-    pub fn ensure_protected(&mut self) -> bool {
-        if self.get(PROTECTED_LAUNCHER).is_some() {
+    /// Put the built-in 1X preset back if there are no presets at all (the
+    /// main menu needs one). Returns true if added.
+    pub fn ensure_not_empty(&mut self) -> bool {
+        if !self.launchers.is_empty() {
             return false;
         }
-        self.launchers
-            .retain(|l| !l.name.eq_ignore_ascii_case(PROTECTED_LAUNCHER));
-        let pos = self.launchers.len().min(1);
-        self.launchers.insert(pos, Self::protected_default());
+        self.launchers.push(Self::fallback_default());
         true
     }
 }

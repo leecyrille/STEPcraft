@@ -34,9 +34,8 @@ parser, TOML config with JSON schema, MCP server, Tauri launcher GUI (later).
 Platform code sits behind small traits (input, audio, window).
 Timing: notes are positioned from the audio clock, not frame time; input events
 are timestamped at poll time. Global offset and visual offset are separate.
-Quality tiers: High (1080p, animated visualizer and effects), Low (720p, still
-backgrounds). Video backgrounds are planned, not implemented, so the Settings row
-does not promise them.
+Quality tiers: High (1080p, animated visualizer, projectM where installed, video
+backgrounds and effects), Low (720p, still backgrounds; never plays video).
 
 ## Crates
 | crate | role |
@@ -83,6 +82,21 @@ R3 = Random, L3 = show all. Keyboard: Tab = show all, PageDown / PageUp = range
 down / up. (Menu actions RangeDown / RangeUp; tables saved before they existed move
 LT / RT off group change on load.)
 Debounce on release only (~20 ms) so presses add zero latency.
+Raw HID (Windows, `settings.input.raw_hid`, off by default; Settings > Controls and
+MCP `settings_set`; applies at once): a Raw Input reader (`WM_INPUT`,
+`RIDEV_INPUTSINK`, HID usage page 1 joystick / gamepad, buttons from `HidP_GetUsages`,
+timestamped at receipt) runs inside the SDL backend and shares its device list. It is
+for pads SDL doesn't list or can't tell apart. Ownership, so no device is ever
+reported twice: SDL keeps XInput controllers (and their `IG_` HID faces, which raw HID
+also suppresses) and every gamepad SDL maps (they report standard gamepad buttons);
+raw HID takes every other HID joystick / gamepad (known dance pads, unmapped
+joysticks and encoders, devices SDL doesn't list). Buttons are numbered by HID usage
+either way, so bindings carry over. The two match a device by its normalized
+interface path (`HID#VID_03EB&PID_8041#7&2A3B4C5D&0&0000`), or by VID/PID when SDL has
+no HID path; the rule is re-checked every frame, so plug order doesn't matter. A raw
+HID key's instance is that path: two identical pads keep their bindings by USB port.
+(Crate feature `rawhid`, on by default in the game; `stepcraft-input-probe --raw-hid`
+shows it.)
 L-TEK EX PRO 2 built-in profile: "L-TEK Dance Pad PRO", VID 03EB PID 8041, HID
 buttons Left=1 Right=2 Up=3 Down=4 Back=11 Start=12 (Start and Down chatter ~1 ms).
 
@@ -160,9 +174,11 @@ The wheel shows a footer built from live bindings, e.g.
     -1 (stored doubled as 7 / 4 / 2 / 2 / -2), over the whole chart's possible.
   - Score: percent × 1,000,000 in steps of 10.
 - `video.song_background`: `videos_or_visualizer` (default), `videos_or_images`
-  (the visualizer only when the song has neither), `visualizer_only`. Video playback
-  and projectM are not implemented yet (TODOs in `screens/gameplay.rs`): the first and
-  last show the built-in visualizer, the middle one the background image.
+  (the visualizer only when the song has neither), `visualizer_only`. Videos play
+  as described in "Backgrounds and visualizer"; "visualizer" is projectM where
+  installed, else the built-in lines. On the Low tier there is no video or
+  visualizer: `videos_or_visualizer` shows the image too, and `visualizer_only` the
+  built-in lines.
 
 ## Song wheel look
 Clean, sharp, flat layout in the spirit of the logo (hard edges, few or no gradients),
@@ -352,6 +368,43 @@ Runs a bundled LGPL FFmpeg build as a separate process (never linked).
 - Non-destructive: writes to a copy, shows the size saved, keeps originals until the
   user confirms.
 
+Built as `stepcraft-pack-optimizer` (library + CLI) and used in the game from
+Settings > **Optimize packs** (Unlocked only; Locked never shows Settings):
+1. Pick a pack (◀ ▶ through the packs in the song folders, laid out
+   `Songs/<Pack>/<Song>/` as the song scan sees them). Its size by kind and a rough
+   estimate of the size after are read on a worker thread.
+2. Videos: keep / strip (a still image instead) / H.264 720p / AV1 1080p; Images:
+   WebP or keep; Audio: Opus (sync kept) or keep. These are saved as the defaults
+   `settings.optimizer.video` (`keep`, `strip`, `h264` default, `av1`),
+   `settings.optimizer.images_webp` and `settings.optimizer.audio_opus` (default true).
+   FFmpeg is found next to the game, at `STEPCRAFT_FFMPEG`, or on PATH.
+3. Start: the job runs on a worker thread (FFmpeg processes, never the render loop)
+   and keeps running if you leave Settings or play. A card shows a progress bar,
+   files done, bytes before → after so far and each song folder as it finishes.
+   Cancel kills FFmpeg and deletes the half-made copy.
+4. When it finishes: the size before → after and saved, any warnings, and two
+   buttons: **Use optimized copy** and **Discard**.
+   - The copy is written to `<folder holding the pack>/.stepcraft-optimizer/<Pack>`
+     (dot folders are skipped by the song scan), with a `<Pack>.running` heartbeat
+     while a job writes it.
+   - Use optimized copy: the original moves to
+     `.stepcraft-originals/<YYYY-MM-DD_HHMMSS>/<Pack>` beside it (UTC date; the
+     report JSON goes next to it), then the copy is renamed into place (same drive, so
+     instant; on failure the original is put back). The library rescans. The backup
+     is never deleted by the game.
+   - Discard deletes the copy only.
+   A finished copy survives a restart: choosing that pack again offers "Review it".
+   An interrupted copy (no report) is replaced by the next run. Quitting the game
+   cancels a running job.
+- Everything is keyboard, pad and mouse operable like the rest of Settings.
+- MCP (stepcraft-mcp, or `stepcraft mcp`): `optimizer_packs {sizes?}`,
+  `optimizer_start {path, video?, images_webp?, audio_opus?}` (path: the pack's
+  folder or name; must be inside a song folder), `optimizer_status {songs_limit?}`,
+  `optimizer_cancel`, `optimizer_apply {path?}` and `optimizer_discard {path?}`
+  (`path` picks up a finished copy left by an earlier run). The MCP server runs its
+  own job; after `optimizer_apply` it touches `<config>/rescan.request` and a running
+  game rescans within a second.
+
 ## Images
 Banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and lossless), GIF
 (first frame) and BMP. Banner autodetection also accepts .webp/.jpg. The pack
@@ -412,16 +465,99 @@ It reuses the decoded song from gameplay, so there's no second decode.
 Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,
 audio, banner, background and video side by side, so packs move between those games
 and STEPcraft unchanged. STEPcraft never writes into song folders except via the
-optimizer's copy; its own data (cache, scores) lives in the config dir.
+optimizer (its copy in `.stepcraft-optimizer`, and `.stepcraft-originals` when a copy
+replaces a pack); its own data (cache, scores) lives in the config dir.
 
 ## Backgrounds and visualizer
 Song background image/video, or a projectM visualizer (MilkDrop-compatible, C++,
-LGPL-2.1) via the projectm-rs bindings, dynamically linked and optional so
-STEPcraft stays MIT. PC (High tier) only; Pi and Fire TV use static images.
-Default to a curated set of lighter presets.
+LGPL-2.1), dynamically loaded and optional so STEPcraft stays MIT. PC (High tier)
+only; Pi and Fire TV use static images. Default to a curated set of lighter presets.
+Video backgrounds (High tier, unless `video.song_background = visualizer_only`):
+- The song's video is the first `#BGCHANGES` entry naming a video file in the song
+  folder (starting at its beat, played at its rate), else a `#BACKGROUND` that is a
+  video, else the first video file in the folder (by name). Other `#BGCHANGES`
+  entries (BGAnimations, images, later changes) are not played.
+- Decoded by FFmpeg run as a separate process (never linked; found like the pack
+  optimizer finds it: `STEPCRAFT_FFMPEG`, next to the executable, `PATH`) into raw
+  RGBA at 1280x720 (cropped to cover 16:9) and 30 fps, looping (`-stream_loop`)
+  when shorter than the song. A worker thread tone-maps each frame with the
+  background brightness (the same curve as images, via look-up tables) and passes
+  it through a 3-frame queue; each frame the screen uploads the newest frame due at
+  the song clock: late frames are dropped (when far behind, every other frame skips
+  the tone map so the decoder catches up), early ones held, so it never drifts.
+- A video that starts within 1 s of the music shows its first frame through the
+  lead-in; one starting later shows the fallback until it starts.
+- Leaving the screen kills and reaps FFmpeg. Missing FFmpeg (logged once per run)
+  or a video that won't decode (logged per song) shows the fallback: the
+  visualizer, or the image in `videos_or_images`.
+- `#BACKGROUND` videos are not used as the wheel's backdrop image.
+
 Darkening is computed, not a flat dim: backgrounds go through a tone-map post pass
 (lower exposure/gamma, saturation kept, blacks crushed) so they read dark and rich
 instead of faded. The background brightness setting drives that pass.
+
+How it works (`crates/stepcraft/src/visualizer/`):
+- projectM 4's C API is opened at run time with `libloading` (never linked, no
+  projectm-rs build dependency): `projectM-4.dll` (or `libprojectM-4.dll`) next to
+  `stepcraft.exe` on Windows, `libprojectM-4.so` / `.so.4` next to the binary on
+  Linux; `STEPCRAFT_PROJECTM=<file>` overrides the path. On Windows the DLL reaches
+  OpenGL through GLEW, so `glew32.dll` sits beside it and STEPcraft calls its
+  `glewInit` on the render thread.
+- projectM draws with OpenGL; the renderer is wgpu. A hidden SDL OpenGL 3.3 core
+  window and context are made on the main thread and handed to a `projectM` thread
+  that renders at 960x540 into the window's back buffer, reads it back
+  asynchronously (a ring of pixel buffer objects with fences, so no thread waits on
+  the GPU) and publishes the newest frame; the main thread uploads it into a wgpu
+  texture (`Renderer::update_texture`) and draws it covering the canvas. Preset
+  loads (shader compiles) happen on that thread, so they never hitch a song.
+- Audio: the mixer copies each output block (before the master volume) into a
+  lock-free ring (`stepcraft-audio` `PcmTap`); the projectM thread feeds what
+  arrived since its last frame to `projectm_pcm_add_float`. On the wheel that is the
+  song preview, in a song the song (plus menu sounds and assist ticks).
+- Fallback to the built-in line stand-in, logged once, never a crash: Low tier,
+  `video.visualizer = "built_in"`, no library, no preset folder or no loadable
+  preset (folders are looked at again every 10 s), the renderer itself on OpenGL
+  (two GL users on one thread), no OpenGL 3.3, a failed `glewInit`, the thread
+  failing or panicking, or 15 s of only black frames (a driver that won't draw
+  into hidden windows). Nothing shows until the first lit frame arrives.
+- Wheel: the visualizer replaces the song's dark background (darker than in a
+  song, so the list reads). Song: behind the notefields per `video.song_background`.
+  It runs only while a screen shows it (paused elsewhere).
+- Tone map: `stepcraft_render::ToneMap` (exposure b^1.5, gamma 1 + 0.6(1 - b),
+  black point 0.03(1 - b), saturation 1 + 0.35(1 - b), in linear light). Still
+  images get it once on the CPU at load. The live backdrop is drawn between
+  `Frame::begin_tone_layer(tone)` and `end_tone_layer()`: into an offscreen canvas
+  composited through the same curve in a shader (`fs_tone`), so projectM frames
+  and the line stand-in are darkened per pixel every frame. Brightness b: the
+  preset's background brightness; projectM uses 0.7 b in songs and 0.75 x 0.7 b on
+  the wheel (presets are brighter than song art); the stand-in lines are as
+  designed at the default 0.5 and above and darker below.
+
+Presets: MilkDrop `.milk` files are user-installed (their licences are unclear,
+so none ship): anywhere under `<config>/Visualizer/` or a `Visualizer` folder next
+to the executable (textures from those folders and their `textures/` subfolders).
+"Curated" (default) uses the names in a `curated.txt` at either folder's root (one
+per line: a file name with or without `.milk`, a path below the folder, or
+`Folder/` for a whole folder; `#` lines are comments), or without one the lighter
+half (smallest files: fewer custom shapes, waves and shaders, so cheaper to
+render). The projectM "Cream of the Crop" pack drops straight in. Settings (Settings
+> Display, and MCP via the config API):
+- `settings.video.visualizer`: `projectm` (default) or `built_in`.
+- `settings.video.visualizer_presets`: `curated` (default) or `all`.
+- `settings.video.visualizer_shuffle`: random order without repeats (default) or
+  name order.
+- `settings.video.visualizer_preset_seconds`: 5-600, default 30 (2.5 s blends).
+
+Shipping (Windows): `projectM-4.dll` (projectM 4.1.8, LGPL-2.1, built with
+mingw-w64, libgcc / libstdc++ / winpthread linked statically, so it needs only
+`glew32.dll`, `opengl32.dll`, `kernel32.dll` and `msvcrt.dll`) and `glew32.dll`
+(GLEW 2.2.0, Modified BSD / MIT) go next to `stepcraft.exe` as separate files,
+with `LICENSE-projectM.txt` (the LGPL-2.1 text), the GLEW licence and a note on
+where the projectM source is (https://github.com/projectM-visualizer/projectm, tag
+v4.1.8, unmodified). Users may replace the DLL with their own projectM 4 build
+(the LGPL's relinking right: STEPcraft only uses the public C API). The exe never
+links it, so STEPcraft stays MIT; leaving the DLLs out just gives the built-in
+visualizer. See `NOTICE`.
 
 ## Menu sounds
 
@@ -434,6 +570,28 @@ on the pause screen or in the offset tester. Volume:
 `settings.audio.menu_sound_volume` (percent, default 80, 0 = off; Settings >
 Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
 the shipped ones.
+
+## Branding
+Brand art lives in `brand/out` (DesignCraft exports; the sources stay on the
+designer's PC):
+- `STEPcraft-logo.png`: the wide logo (arrows, "STEP", the pink script "craft" in the
+  rounded pink-bordered dark frame). Big on the launcher and the Style screen; small
+  (about 46-56 px tall, full opacity, never tinted) at the right end of the Settings
+  title line and the Results header, in the song wheel's bottom-right corner next to
+  the in-song hint, and above the title of the pause card. Never on the playfield
+  itself (notefields, HUD, song backgrounds).
+- `icons/STEPcraft.ico` (16-256 px) and `icons/STEPcraft-icon-1024.png`: the app icon
+  ("STEP" over the pink "craft" in the same rounded square). `build.rs` embeds the ICO
+  in `stepcraft.exe` as icon 1 with version info (product name STEPcraft, the crate
+  version), using `windres` (mingw-w64, also when cross-compiling from Linux) or the
+  Windows SDK's `rc.exe` (MSVC). SDL takes the exe's icon for the window on Windows;
+  elsewhere (or an exe built without a resource compiler) the window icon is the
+  PNG at 256 px.
+- `icons/favicon.ico` and `icons/STEPcraft-favicon-1024.png`: the four arrows alone in
+  the same square, for web pages and other tiny uses.
+Shortcuts: Windows `.lnk` files take the exe's embedded icon (`stepcraft.exe,0`);
+Linux `.desktop` files point `Icon=` at the app icon installed as a 256 px PNG next to
+the config (`stepcraft.png`).
 
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
@@ -462,10 +620,34 @@ right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default 
 Preset order: easiest at the bottom, harder going up. Sort by nominal, then min, then
 max, then speed. For speed, an xN mod counts as N × 150 (so 3X = 450 = C450); on a tie
 the xN mod ranks higher. So 3X sits above C450 and 2X below it. Main-menu launcher ("STEPcraft")
-shows a preset picker of logo tiles; a 1X 3-5 preset always exists and can't be deleted.
+shows a preset picker of logo tiles. Every preset can be edited and deleted in Unlocked
+(built-ins C450, 1X and C150 included); only the last one left can't be deleted, and a
+launchers file with no presets gets the 1X 3-5 preset back.
 Logo range text ends with a small footprint icon.
 Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset tester
 (metronome tap-along suggests offset), CoinOps export (logo PNG + 30 s autoplay MP4).
+
+### CoinOps export
+`stepcraft coinops --out DIR [--profile NAME ...] [--seconds 30] [--fps 30|60]
+[--size 1920x1080|1280x720] [--song ID] [--logos-only] [--songs PATH] [--json]`, the
+MCP tool `coinops_export` (runs that command) and Settings > Display "CoinOps logos
+and 30 s videos" (every preset into `<config>/CoinOps`, in the background, with
+`export.log`). For each preset (all by default):
+- `STEPcraft <preset>.png`: 1200x450, transparent; the STEPcraft logo on the left,
+  the speed mod (pink) and MIN-MAX range with the footprint (white) on the right,
+  ink outlines, the layout of `brand/stepcraft_brand.py` drawn on the CPU (fontdue,
+  Titan One), so it needs no GPU or FFmpeg.
+- `STEPcraft <preset>.mp4`: SOLO autoplay of a song in the preset's range (picked
+  by the preset's name, stable between runs; `--song` picks one by id or title),
+  starting at the song's `#SAMPLESTART` (moved earlier to fit, never before 0) after
+  2 s of unrecorded pre-roll. Rendered with a headless renderer (no window) at a
+  fixed time step: the audio engine's song clock is stepped by hand, video
+  backgrounds wait for each frame, and each frame is read back and piped as raw RGBA
+  to FFmpeg. H.264 (libx264, else NVENC / QSV / AMF / Media Foundation /
+  VideoToolbox / OpenH264), yuv420p, 1920x1080 (or scaled to 1280x720), 30 or 60
+  fps, `+faststart`, AAC audio cut from the song file at the same song time with a
+  0.5 s fade in and 1.5 s fade out. Ends early if the song does.
+File names are sanitized for Windows (`<>:"/\|?*` become `_`).
 
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
@@ -490,7 +672,8 @@ MCP tool groups: settings (get/set by path, list with schema; theme_get / theme_
 for theme and player colours and the note skin; noteskins_list and
 theme_parts_list for drop-in skins, judgments, fonts and backgrounds), lights
 (lights_status, lights_test), launchers (CRUD,
-duplicate, render logo), input (list devices, live presses, add/remove bindings),
+duplicate, render logo; coinops_export writes logos and attract videos),
+input (list devices, live presses, add/remove bindings),
 songs (list/search, import, rescan, charts), calibration, game control (launch
 profile, quit, screenshot, read screen state), portability (export/import).
 Transport: stdio, optional localhost HTTP (off by default). Tools tagged read-only/write.

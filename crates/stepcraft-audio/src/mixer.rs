@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::analyzer::{Analyzer, LevelSlot};
+use crate::pcm::PcmRing;
 use crate::sound::Sound;
 use crate::synth::Metronome;
 
@@ -136,6 +137,8 @@ pub(crate) struct Shared {
     pub preview_playing: AtomicBool,
     /// Band levels of the mix, written each callback.
     pub levels: LevelSlot,
+    /// The mix's latest samples, for the visualizer.
+    pub pcm: PcmRing,
 }
 
 impl Shared {
@@ -154,6 +157,7 @@ impl Shared {
             song_ended: AtomicBool::new(false),
             preview_playing: AtomicBool::new(false),
             levels: LevelSlot::new(),
+            pcm: PcmRing::new(),
         }
     }
 }
@@ -398,6 +402,7 @@ impl Mixer {
 
         // Lights follow the music whatever the master volume is.
         self.analyzer.process(out, &self.shared.levels);
+        self.shared.pcm.push(out);
 
         let m = v.master;
         for s in out.iter_mut() {

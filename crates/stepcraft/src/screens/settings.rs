@@ -1,7 +1,7 @@
-//! Settings (Unlocked launcher only): audio, video, song folders, controls,
-//! mice / spinner, theme (note skins per player with a live preview,
-//! judgment graphic, fonts, player and theme colours as hex), lights
-//! outputs and the offset tester. Every change goes through the
+//! Settings (Unlocked launcher only): audio, video, song folders, the song
+//! pack optimizer, controls, mice / spinner, theme (note skins per player
+//! with a live preview, judgment graphic, fonts, player and theme colours as
+//! hex), lights outputs and the offset tester. Every change goes through the
 //! config store (the same get/set-by-path API the MCP server uses) and is
 //! applied at once.
 //!
@@ -11,15 +11,21 @@
 //! to the tabs, then to the launcher. Everything is clickable too; the scroll
 //! wheel scrolls long lists; right click is Back.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
 use serde_json::json;
 use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
 use stepcraft_config::{
-    assets, AccuracyPosition, LightsDriver, MenuStyle, Quality, Resolution, SongBackground,
-    SpinAxis, SpinDevice, ThemeColors,
+    assets, AccuracyPosition, LightsDriver, MenuStyle, OptimizerVideo, Quality, Resolution,
+    SongBackground, SpinAxis, SpinDevice, ThemeColors, VisualizerKind, VisualizerPresets,
 };
 use stepcraft_input::{control_name, known_device};
+use stepcraft_pack_optimizer::job::{self, Phase};
+use stepcraft_pack_optimizer::{Kind as FileKind, Totals};
 use stepcraft_render::{
     dance_rotation, Align, Color, Explosion, Frame, HoldState, LaneView, NoteKind, NoteView,
     NotefieldView, Quant, Rect,
@@ -60,6 +66,8 @@ const PREVIEW_W: f32 = 400.0;
 const LIGHTS_H: f32 = 166.0;
 /// Seconds the Settings test pattern runs.
 const TEST_SECS: f32 = 6.0;
+/// Height of the optimizer's progress / result card under its rows.
+const OPT_H: f32 = 330.0;
 
 /// Settings tabs, top to bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,15 +82,18 @@ pub enum Tab {
     Offset,
     /// Menu style (modern launcher or traditional) and default speeds.
     Menus,
+    /// The song pack optimizer.
+    Optimize,
 }
 
-const TABS: [Tab; 9] = [
+const TABS: [Tab; 10] = [
     Tab::Controls,
     Tab::Offset,
     Tab::Video,
     Tab::Menus,
     Tab::Audio,
     Tab::Library,
+    Tab::Optimize,
     Tab::Theme,
     Tab::Lights,
     Tab::Mice,
@@ -100,6 +111,7 @@ impl Tab {
             Tab::Lights => "Lights",
             Tab::Offset => "Timing offset",
             Tab::Menus => "Game menus",
+            Tab::Optimize => "Optimize packs",
         }
     }
 }
@@ -118,7 +130,14 @@ enum RowId {
     Resolution,
     Quality,
     SongBackground,
+    /// `video.visualizer` and the projectM preset rotation.
+    Visualizer,
+    VisualizerPresets,
+    VisualizerShuffle,
+    VisualizerSeconds,
     AccuracyPosition,
+    /// CoinOps export (logos and attract videos for every preset).
+    CoinOps,
     /// `launcher.menu_style`.
     MenuStyle,
     /// `launcher.default_speed_p1..p4` (0-based player).
@@ -134,6 +153,8 @@ enum RowId {
     CtlLayer,
     CtlAction(Action),
     CtlReset,
+    /// `input.raw_hid` (Windows only).
+    RawHid,
     Mouse(usize),
     MouseSpeed(usize),
     MouseAxis(usize),
@@ -155,6 +176,20 @@ enum RowId {
     /// Theme colour: index into [`ThemeColors::KEYS`].
     ThemeColor(usize),
     ResetColors,
+    /// Optimizer: the pack, video / images / audio choices, and the job's
+    /// buttons.
+    OptPack,
+    OptVideo,
+    OptImages,
+    OptAudio,
+    OptStart,
+    OptCancel,
+    OptApply,
+    OptDiscard,
+    /// Pick up a finished copy left by an earlier run.
+    OptAdopt,
+    /// Forget a job that is over.
+    OptClear,
     Info,
 }
 
@@ -218,6 +253,25 @@ struct Listen {
     since: f64,
 }
 
+/// A pack's sizes by kind, read on a worker thread.
+type ScanSlot = Arc<Mutex<Option<Result<HashMap<FileKind, Totals>, String>>>>;
+
+/// Settings > Optimize packs: the packs and the selected one's size.
+#[derive(Default)]
+struct OptState {
+    /// Packs in the song folders (read when the tab opens).
+    packs: Option<Vec<job::Pack>>,
+    /// The selected pack's folder.
+    sel: Option<PathBuf>,
+    /// `sel`'s sizes.
+    scan: Option<(PathBuf, ScanSlot)>,
+    /// For `sel`: a finished copy is waiting, another process is writing one.
+    waiting: Option<(PathBuf, bool, bool)>,
+    checked_at: f64,
+    /// A job is shown (its card sits under the rows).
+    live: bool,
+}
+
 pub struct SettingsScreen {
     tab: usize,
     column: Column,
@@ -238,7 +292,10 @@ pub struct SettingsScreen {
     repeat: Option<(Action, f64, u32)>,
     /// Bindings chip rects from the last draw (hit-testing needs measured text).
     chip_cache: std::cell::RefCell<Vec<(RowId, Vec<Rect>)>>,
+    opt: OptState,
     now: f64,
+    /// A CoinOps export running in the background.
+    coinops: Option<crate::coinops::Background>,
 }
 
 impl SettingsScreen {
@@ -274,12 +331,32 @@ impl SettingsScreen {
             confirm_reset: false,
             repeat: None,
             chip_cache: Default::default(),
+            opt: OptState::default(),
             now: ctx.now,
+            coinops: None,
         }
     }
 
     fn tab(&self) -> Tab {
         TABS[self.tab]
+    }
+
+    /// Settings > Display > CoinOps: export every preset in the background.
+    fn start_coinops(&mut self, ctx: &Ctx) {
+        if self.coinops.is_some() {
+            self.say("A CoinOps export is already running", false);
+            return;
+        }
+        match crate::coinops::Background::spawn(ctx.store.dir(), &ctx.args.songs) {
+            Ok(b) => {
+                self.say(
+                    format!("Exporting CoinOps logos and videos to {}", b.out.display()),
+                    false,
+                );
+                self.coinops = Some(b);
+            }
+            Err(e) => self.say(format!("CoinOps export: {e:#}"), true),
+        }
     }
 
     fn say(&mut self, msg: impl Into<String>, error: bool) {
@@ -383,7 +460,7 @@ impl SettingsScreen {
                     RowId::Quality,
                     "Quality",
                     v(match m.video.quality {
-                        Quality::High => "High: animated visualizer and effects".into(),
+                        Quality::High => "High: videos, visualizer and effects".into(),
                         Quality::Low => "Low: still backgrounds (Pi, TV sticks)".into(),
                     }),
                 ),
@@ -393,6 +470,34 @@ impl SettingsScreen {
                     v(song_background_label(s.video.song_background).into()),
                 ),
                 row(
+                    RowId::Visualizer,
+                    "Visualizer",
+                    v(match s.video.visualizer {
+                        VisualizerKind::Projectm => {
+                            "projectM (MilkDrop presets, if installed)".into()
+                        }
+                        VisualizerKind::BuiltIn => "Built-in lines".into(),
+                    }),
+                ),
+                row(
+                    RowId::VisualizerPresets,
+                    "Visualizer presets",
+                    v(match s.video.visualizer_presets {
+                        VisualizerPresets::Curated => "Curated (lighter)".into(),
+                        VisualizerPresets::All => "All installed".into(),
+                    }),
+                ),
+                row(
+                    RowId::VisualizerShuffle,
+                    "Shuffle presets",
+                    v(on_off(s.video.visualizer_shuffle)),
+                ),
+                row(
+                    RowId::VisualizerSeconds,
+                    "Preset length",
+                    v(format!("{} s", s.video.visualizer_preset_seconds)),
+                ),
+                row(
                     RowId::AccuracyPosition,
                     "Accuracy % in game",
                     v(match s.video.accuracy_position {
@@ -400,6 +505,17 @@ impl SettingsScreen {
                         AccuracyPosition::Below => "Below arrows".into(),
                         AccuracyPosition::Hidden => "Hidden".into(),
                     }),
+                ),
+                row(
+                    RowId::CoinOps,
+                    "CoinOps logos and 30 s videos",
+                    Kind::Button {
+                        label: if self.coinops.is_some() {
+                            "Exporting...".into()
+                        } else {
+                            "Export".into()
+                        },
+                    },
                 ),
             ],
             Tab::Library => {
@@ -544,6 +660,17 @@ impl SettingsScreen {
                         },
                     },
                 ));
+                if cfg!(windows) {
+                    rows.push(row(
+                        RowId::RawHid,
+                        "Read pads with raw HID",
+                        v(if s.input.raw_hid {
+                            "On (Raw Input; XInput and gamepads stay SDL)".into()
+                        } else {
+                            "Off (SDL reads every device)".into()
+                        }),
+                    ));
+                }
                 rows
             }
             Tab::Mice => {
@@ -801,6 +928,7 @@ impl SettingsScreen {
                 }
                 rows
             }
+            Tab::Optimize => self.optimize_rows(ctx),
             Tab::Offset => vec![row(
                 RowId::OffsetTester,
                 "Tap along to a metronome",
@@ -808,6 +936,285 @@ impl SettingsScreen {
                     label: "Open the offset tester".into(),
                 },
             )],
+        }
+    }
+
+    // ---- pack optimizer ---------------------------------------------------------------
+
+    /// Optimize packs: the job's state, or the pack and options to start one.
+    fn optimize_rows(&self, ctx: &Ctx) -> Vec<Row> {
+        let row = |id, label: &str, kind| Row {
+            id,
+            label: label.to_string(),
+            kind,
+        };
+        let info = |value: String| row(RowId::Info, "", Kind::Info { value });
+        let button = |id, label: &str, b: &str| {
+            row(
+                id,
+                label,
+                Kind::Button {
+                    label: b.to_string(),
+                },
+            )
+        };
+        if !ctx.unlocked {
+            return vec![info(
+                "The pack optimizer is only in the Unlocked launcher.".into(),
+            )];
+        }
+        if let Some(s) = ctx.optimizer.status() {
+            let name = pack_name(&s.input);
+            return match s.phase {
+                Phase::Running => vec![
+                    info(format!(
+                        "Optimizing {name}: {} of {} files \u{b7} {} \u{2192} {} so far \u{b7} {}",
+                        s.files_done,
+                        s.files_total,
+                        size_label(s.media_before),
+                        size_label(s.media_after),
+                        clock(s.elapsed_s)
+                    )),
+                    button(
+                        RowId::OptCancel,
+                        "Stop and delete the copy (the pack stays as it is)",
+                        "Cancel",
+                    ),
+                ],
+                Phase::Cancelling => vec![info(format!(
+                    "Stopping {name}: FFmpeg is being stopped and the copy deleted\u{2026}"
+                ))],
+                Phase::Finished => {
+                    let o = s.outcome.clone().unwrap_or_default();
+                    let pct = 100.0 * o.saved() as f64 / o.bytes_before.max(1) as f64;
+                    let mut text = format!(
+                        "{name} is ready: {} \u{2192} {}, saves {} ({pct:.0}% smaller).",
+                        size_label(o.bytes_before),
+                        size_label(o.bytes_after),
+                        size_label(o.saved())
+                    );
+                    if !o.warnings.is_empty() {
+                        text.push_str(&format!(
+                            " {} (below).",
+                            plural(o.warnings.len(), "warning")
+                        ));
+                    }
+                    vec![
+                        info(text),
+                        button(
+                            RowId::OptApply,
+                            "Replace the pack; the original is kept as a backup",
+                            "Use optimized copy",
+                        ),
+                        button(
+                            RowId::OptDiscard,
+                            "Delete the copy and keep the pack as it is",
+                            "Discard",
+                        ),
+                    ]
+                }
+                Phase::Failed | Phase::Cancelled | Phase::Applied | Phase::Discarded => {
+                    let text = match s.phase {
+                        Phase::Failed => {
+                            let e = s.error.as_deref().unwrap_or("unknown error");
+                            let e: String = e.chars().take(160).collect();
+                            format!("Optimizing {name} failed: {e}. The pack is unchanged.")
+                        }
+                        Phase::Cancelled => format!("Cancelled. {name} is unchanged."),
+                        Phase::Applied => {
+                            // Shown from the songs folder the pack is in.
+                            let backup = s.backup.as_ref().map_or_else(String::new, |b| {
+                                s.input
+                                    .parent()
+                                    .and_then(|p| b.strip_prefix(p).ok())
+                                    .unwrap_or(b)
+                                    .display()
+                                    .to_string()
+                            });
+                            format!("{name} now uses the optimized copy. The original is kept in {backup}")
+                        }
+                        _ => format!("Copy deleted. {name} is unchanged."),
+                    };
+                    vec![
+                        info(text),
+                        button(RowId::OptClear, "Optimize another pack", "OK"),
+                    ]
+                }
+            };
+        }
+        let mut v = vec![info(
+            "Makes a smaller copy of a pack: Opus audio (sync kept), WebP images, smaller or no videos. Your pack stays as it is until you choose to use the copy.".into(),
+        )];
+        let packs = self.opt.packs.as_deref().unwrap_or(&[]);
+        let Some(p) = packs
+            .iter()
+            .find(|p| Some(&p.path) == self.opt.sel.as_ref())
+            .or(packs.first())
+        else {
+            v.push(info(if self.opt.packs.is_none() {
+                "Looking for packs\u{2026}".into()
+            } else {
+                "No packs found in your song folders (see the Songs tab).".into()
+            }));
+            return v;
+        };
+        let many = packs.len() > 1;
+        v.push(row(
+            RowId::OptPack,
+            "Pack",
+            Kind::Value {
+                value: format!("{} \u{b7} {}", p.name, plural(p.songs, "song")),
+                dec: many,
+                inc: many,
+            },
+        ));
+        v.push(info(self.opt_size_text(ctx)));
+        let o = &ctx.store.settings().optimizer;
+        let value = |value: &str| Kind::Value {
+            value: value.to_string(),
+            dec: true,
+            inc: true,
+        };
+        v.push(row(RowId::OptVideo, "Videos", value(video_label(o.video))));
+        v.push(row(
+            RowId::OptImages,
+            "Images",
+            value(if o.images_webp {
+                "WebP (smaller, same look)"
+            } else {
+                "Keep as they are"
+            }),
+        ));
+        v.push(row(
+            RowId::OptAudio,
+            "Audio",
+            value(if o.audio_opus {
+                "Opus (#OFFSET corrected, sync kept)"
+            } else {
+                "Keep as it is"
+            }),
+        ));
+        match &self.opt.waiting {
+            Some((path, _, true)) if *path == p.path => v.push(info(
+                "Another STEPcraft is optimizing this pack right now.".into(),
+            )),
+            Some((path, true, _)) if *path == p.path => v.push(button(
+                RowId::OptAdopt,
+                "A finished copy from an earlier run is waiting",
+                "Review it",
+            )),
+            _ => v.push(button(
+                RowId::OptStart,
+                "Make an optimized copy in the background",
+                "Start",
+            )),
+        }
+        v
+    }
+
+    /// "Now 1.2 GB (audio ... ) · about 480 MB after".
+    fn opt_size_text(&self, ctx: &Ctx) -> String {
+        let Some((_, slot)) = self
+            .opt
+            .scan
+            .as_ref()
+            .filter(|(p, _)| Some(p) == self.opt.sel.as_ref())
+        else {
+            return "Reading the pack's size\u{2026}".into();
+        };
+        let guard = slot.lock().unwrap_or_else(|p| p.into_inner());
+        match guard.as_ref() {
+            None => "Reading the pack's size\u{2026}".into(),
+            Some(Err(e)) => format!("Couldn't read the pack: {e}"),
+            Some(Ok(t)) => {
+                let by = |k: FileKind| t.get(&k).map_or(0, |x| x.bytes_before);
+                let total: u64 = t.values().map(|x| x.bytes_before).sum();
+                let choices = stepcraft_mcp::optimizer::default_choices(&ctx.store);
+                let est = job::estimate(t, &choices);
+                format!(
+                    "Now {} (audio {} \u{b7} video {} \u{b7} images {}) \u{b7} about {} after",
+                    size_label(total),
+                    size_label(by(FileKind::Audio)),
+                    size_label(by(FileKind::Video)),
+                    size_label(by(FileKind::Image)),
+                    size_label(est)
+                )
+            }
+        }
+    }
+
+    /// Keeps the optimizer tab's pack list, sizes and waiting-copy check
+    /// fresh (file work on a thread, or a single stat a second).
+    fn optimizer_refresh(&mut self, ctx: &Ctx) {
+        self.opt.live = self.tab() == Tab::Optimize && ctx.optimizer.status().is_some();
+        if self.tab() != Tab::Optimize {
+            // Read again next time the tab opens.
+            self.opt.packs = None;
+            return;
+        }
+        if self.opt.packs.is_none() {
+            let packs = job::list_packs(&ctx.scanned_roots);
+            if !packs.iter().any(|p| Some(&p.path) == self.opt.sel.as_ref()) {
+                self.opt.sel = packs.first().map(|p| p.path.clone());
+            }
+            self.opt.packs = Some(packs);
+        }
+        let Some(sel) = self.opt.sel.clone() else {
+            return;
+        };
+        if self.opt.scan.as_ref().map(|s| &s.0) != Some(&sel) {
+            let slot: ScanSlot = Arc::default();
+            let out = slot.clone();
+            let path = sel.clone();
+            std::thread::spawn(move || {
+                let r = stepcraft_pack_optimizer::scan(&path).map_err(|e| format!("{e:#}"));
+                *out.lock().unwrap_or_else(|p| p.into_inner()) = Some(r);
+            });
+            self.opt.scan = Some((sel.clone(), slot));
+        }
+        let stale = self.opt.waiting.as_ref().map(|w| &w.0) != Some(&sel)
+            || self.now - self.opt.checked_at > 1.0;
+        if stale {
+            self.opt.waiting = Some((sel.clone(), job::pending(&sel).is_some(), job::busy(&sel)));
+            self.opt.checked_at = self.now;
+        }
+    }
+
+    /// Start, cancel, use, discard, review or dismiss.
+    fn optimizer_action(&mut self, ctx: &mut Ctx, id: RowId) {
+        let jobs = ctx.optimizer.clone();
+        let sel = self.opt.sel.clone();
+        let result = match (id, &sel) {
+            (RowId::OptStart, Some(p)) => {
+                let choices = stepcraft_mcp::optimizer::default_choices(&ctx.store);
+                jobs.start(p, choices)
+                    .map(|_| "Optimizing in the background; you can leave Settings".to_string())
+            }
+            (RowId::OptAdopt, Some(p)) => jobs.adopt(p).map(|_| String::new()),
+            (RowId::OptCancel, _) => jobs.cancel().map(|_| "Stopping".to_string()),
+            (RowId::OptApply, _) => jobs.apply().map(|s| {
+                ctx.requests.push(Request::Rescan);
+                self.opt.packs = None;
+                format!(
+                    "Using the optimized copy of {}; rescanning",
+                    pack_name(&s.input)
+                )
+            }),
+            (RowId::OptDiscard, _) => jobs.discard().map(|_| "Copy deleted".to_string()),
+            (RowId::OptClear, _) => {
+                jobs.clear();
+                self.opt.waiting = None;
+                Ok(String::new())
+            }
+            _ => return,
+        };
+        // The rows change: start from the status line, away from buttons
+        // a second press could hit.
+        self.row = 0;
+        match result {
+            Ok(m) if m.is_empty() => {}
+            Ok(m) => self.say(m, false),
+            Err(e) => self.say(format!("{e:#}"), true),
         }
     }
 
@@ -894,6 +1301,42 @@ impl SettingsScreen {
                 }
                 return;
             }
+            RowId::OptPack => {
+                if step == 0 {
+                    let packs = self.opt.packs.clone().unwrap_or_default();
+                    let n = packs.len() as i32;
+                    if n > 0 {
+                        let i = packs
+                            .iter()
+                            .position(|p| Some(&p.path) == self.opt.sel.as_ref())
+                            .unwrap_or(0) as i32;
+                        self.opt.sel = Some(packs[(i + dir).rem_euclid(n) as usize].path.clone());
+                    }
+                }
+                return;
+            }
+            RowId::OptVideo => {
+                if step == 0 {
+                    let all = OptimizerVideo::ALL;
+                    let cur = ctx.store.settings().optimizer.video;
+                    let i = all.iter().position(|v| *v == cur).unwrap_or(0) as i32;
+                    let next = all[(i + dir).rem_euclid(all.len() as i32) as usize];
+                    self.set(ctx, "settings.optimizer.video", json!(next.key()));
+                }
+                return;
+            }
+            RowId::OptImages | RowId::OptAudio => {
+                if step == 0 {
+                    let o = &ctx.store.settings().optimizer;
+                    let (path, on) = if id == RowId::OptImages {
+                        ("settings.optimizer.images_webp", o.images_webp)
+                    } else {
+                        ("settings.optimizer.audio_opus", o.audio_opus)
+                    };
+                    self.set(ctx, path, json!(!on));
+                }
+                return;
+            }
             RowId::LightsEnabled => {
                 let on = !ctx.store.machine().lights.enabled;
                 self.set(ctx, "settings.lights.enabled", json!(on));
@@ -976,6 +1419,10 @@ impl SettingsScreen {
                     ctx.requests.push(Request::Fullscreen(on));
                 }
             }
+            RowId::RawHid => {
+                let on = !s.input.raw_hid;
+                self.set(ctx, "settings.input.raw_hid", json!(on));
+            }
             RowId::Vsync => {
                 let on = !s.video.vsync;
                 if self.set(ctx, "settings.video.vsync", json!(on)) {
@@ -1024,6 +1471,28 @@ impl SettingsScreen {
                 };
                 let next = ALL[(i + dir).rem_euclid(3) as usize];
                 self.set(ctx, "settings.video.song_background", json!(next));
+            }
+            RowId::Visualizer => {
+                let next = match s.video.visualizer {
+                    VisualizerKind::Projectm => "built_in",
+                    VisualizerKind::BuiltIn => "projectm",
+                };
+                self.set(ctx, "settings.video.visualizer", json!(next));
+            }
+            RowId::VisualizerPresets => {
+                let next = match s.video.visualizer_presets {
+                    VisualizerPresets::Curated => "all",
+                    VisualizerPresets::All => "curated",
+                };
+                self.set(ctx, "settings.video.visualizer_presets", json!(next));
+            }
+            RowId::VisualizerShuffle => {
+                let on = !s.video.visualizer_shuffle;
+                self.set(ctx, "settings.video.visualizer_shuffle", json!(on));
+            }
+            RowId::VisualizerSeconds => {
+                let secs = (s.video.visualizer_preset_seconds as i32 + 5 * dir).clamp(5, 600);
+                self.set(ctx, "settings.video.visualizer_preset_seconds", json!(secs));
             }
             RowId::MenuStyle => {
                 let next = match s.launcher.menu_style {
@@ -1193,6 +1662,15 @@ impl SettingsScreen {
     fn activate(&mut self, ctx: &mut Ctx, row: &Row) -> Next {
         match (row.id, &row.kind) {
             (RowId::OffsetTester, _) => return Next::Offset,
+            (
+                RowId::OptStart
+                | RowId::OptCancel
+                | RowId::OptApply
+                | RowId::OptDiscard
+                | RowId::OptAdopt
+                | RowId::OptClear,
+                _,
+            ) => self.optimizer_action(ctx, row.id),
             (RowId::Root(i), _) => {
                 let mut roots = ctx.store.machine().library.song_roots;
                 if i < roots.len() {
@@ -1269,6 +1747,7 @@ impl SettingsScreen {
                 ctx.requests.push(Request::Rescan);
                 self.say("Rescanning song folders", false);
             }
+            (RowId::CoinOps, _) => self.start_coinops(ctx),
             (RowId::CtlAction(a), Kind::Bindings { chips, .. }) => {
                 if self.sub < chips.len() {
                     let list = self.bindings(ctx, a);
@@ -1490,9 +1969,17 @@ impl SettingsScreen {
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input]) -> Next {
         self.now = ctx.now;
+        self.optimizer_refresh(ctx);
         ctx.skins.preview = (self.tab() == Tab::Theme).then(|| self.preview_skin(ctx));
         if self.message.as_ref().is_some_and(|m| ctx.now - m.1 > 4.0) {
             self.message = None;
+        }
+        if let Some(done) = self.coinops.as_mut().and_then(|b| b.poll()) {
+            let out = self.coinops.take().map(|b| b.out).unwrap_or_default();
+            match done {
+                Ok(()) => self.say(format!("CoinOps export done: {}", out.display()), false),
+                Err(e) => self.say(e, true),
+            }
         }
         if self.entry.is_some() {
             self.update_text(ctx);
@@ -1596,6 +2083,7 @@ impl SettingsScreen {
         match self.tab() {
             Tab::Controls => BOTTOM - NOTE_H - 16.0,
             Tab::Lights => BOTTOM - LIGHTS_H - 16.0,
+            Tab::Optimize if self.opt.live => BOTTOM - OPT_H - 16.0,
             _ => BOTTOM,
         }
     }
@@ -1857,6 +2345,17 @@ impl SettingsScreen {
             Align::Left,
         );
 
+        // The logo, small, at the right end of the title line.
+        ui::brand_logo(
+            frame,
+            ctx.logo,
+            PANEL.x + PANEL.w,
+            77.0,
+            ui::BRAND_LOGO_H + 10.0,
+            Align::Right,
+            1.0,
+        );
+
         // Section list.
         for (i, t) in TABS.iter().enumerate() {
             let r = Self::tab_rect(i);
@@ -1976,6 +2475,7 @@ impl SettingsScreen {
             Tab::Controls => draw_xinput_note(ctx, frame),
             Tab::Theme => self.draw_skin_preview(ctx, frame),
             Tab::Lights => draw_lights_live(ctx, frame),
+            Tab::Optimize if self.opt.live => draw_optimizer_live(ctx, frame),
             _ => {}
         }
         self.draw_footer(ctx, frame);
@@ -2751,6 +3251,201 @@ fn draw_lights_live(ctx: &Ctx, frame: &mut Frame<'_>) {
             pal().text,
             Align::Center,
         );
+    }
+}
+
+/// Optimize packs: progress (or the result) of the job, its songs as they
+/// finish and any warnings, under the rows.
+fn draw_optimizer_live(ctx: &Ctx, frame: &mut Frame<'_>) {
+    let Some(s) = ctx.optimizer.status() else {
+        return;
+    };
+    let f = &ctx.fonts;
+    let r = Rect::new(CONTENT_X, BOTTOM - OPT_H, CONTENT_W, OPT_H);
+    frame.round_rect(r, 12.0, pal().card);
+    let head = match s.phase {
+        Phase::Running => "PROGRESS",
+        Phase::Cancelling => "STOPPING",
+        Phase::Finished => "RESULT \u{b7} WAITING FOR YOUR CHOICE",
+        Phase::Applied => "DONE \u{b7} USING THE OPTIMIZED COPY",
+        Phase::Discarded => "DONE \u{b7} COPY DELETED",
+        Phase::Cancelled => "CANCELLED",
+        Phase::Failed => "FAILED",
+    };
+    ui::spaced(
+        frame,
+        f.bold,
+        head,
+        r.x + 24.0,
+        r.y + 26.0,
+        14.0,
+        3.0,
+        pal().text,
+        Align::Left,
+    );
+    ui::label(
+        frame,
+        f.semi,
+        &pack_name(&s.input),
+        r.x + r.w - 24.0,
+        r.y + 26.0,
+        17.0,
+        pal().text,
+        Align::Right,
+    );
+    // The bar: files converted.
+    let bar = Rect::new(r.x + 24.0, r.y + 48.0, r.w - 48.0, 18.0);
+    frame.round_rect(bar, 9.0, pal().row);
+    let frac = match s.phase {
+        Phase::Finished | Phase::Applied | Phase::Discarded => 1.0,
+        _ => s.fraction(),
+    };
+    if frac > 0.0 {
+        let color = match s.phase {
+            Phase::Failed | Phase::Cancelled | Phase::Cancelling => pal().judgment_miss,
+            Phase::Finished | Phase::Applied => pal().judgment_great,
+            _ => pal().accent,
+        };
+        frame.round_rect(
+            Rect::new(bar.x, bar.y, (bar.w * frac).max(18.0), bar.h),
+            9.0,
+            color,
+        );
+    }
+    let pct = |b: u64, a: u64| {
+        if b == 0 {
+            String::new()
+        } else {
+            format!(" ({:+.0}%)", 100.0 * (a as f64 - b as f64) / b as f64)
+        }
+    };
+    let line = match &s.outcome {
+        // A copy picked up from an earlier run: only its totals are known.
+        Some(o) if s.files_total == 0 => format!(
+            "Whole pack {} \u{2192} {}{}",
+            size_label(o.bytes_before),
+            size_label(o.bytes_after),
+            pct(o.bytes_before, o.bytes_after)
+        ),
+        _ => format!(
+            "{} of {} media files \u{b7} {} \u{2192} {}{} \u{b7} {}",
+            s.files_done,
+            s.files_total,
+            size_label(s.media_before),
+            size_label(s.media_after),
+            pct(s.media_before, s.media_after),
+            clock(s.elapsed_s)
+        ),
+    };
+    ui::label(
+        frame,
+        f.semi,
+        &line,
+        r.x + 24.0,
+        r.y + 90.0,
+        17.0,
+        pal().text,
+        Align::Left,
+    );
+    // Songs, newest first, then warnings.
+    let warnings: Vec<String> = s
+        .outcome
+        .as_ref()
+        .map(|o| o.warnings.iter().take(3).cloned().collect())
+        .unwrap_or_default();
+    let line_h = 27.0;
+    let top = r.y + 126.0;
+    let rows = ((r.y + r.h - 14.0 - top) / line_h).floor() as usize;
+    let song_rows = rows.saturating_sub(warnings.len());
+    let right = r.x + r.w - 24.0;
+    for (k, p) in s.songs.iter().rev().take(song_rows).enumerate() {
+        let y = top + k as f32 * line_h;
+        let sizes = format!(
+            "{} \u{2192} {}{}",
+            size_label(p.bytes_before),
+            size_label(p.bytes_after),
+            pct(p.bytes_before, p.bytes_after)
+        );
+        let sw = frame.measure_text(f.body, &sizes, 17.0)[0];
+        let name = if p.song.is_empty() {
+            "(pack folder)".to_string()
+        } else {
+            p.song.clone()
+        };
+        let name = theme::fit_text(frame, f.medium, &name, 17.0, r.w - 48.0 - sw - 24.0);
+        ui::label(
+            frame,
+            f.medium,
+            &name,
+            r.x + 24.0,
+            y,
+            17.0,
+            pal().text,
+            Align::Left,
+        );
+        let color = if p.bytes_after < p.bytes_before {
+            pal().judgment_great
+        } else {
+            pal().faint
+        };
+        ui::label(frame, f.body, &sizes, right, y, 17.0, color, Align::Right);
+    }
+    let shown = s.songs.len().min(song_rows);
+    for (k, w) in warnings.iter().enumerate() {
+        let y = top + (shown + k) as f32 * line_h;
+        let w = theme::fit_text(frame, f.body, &format!("\u{26a0} {w}"), 16.0, r.w - 48.0);
+        ui::label(
+            frame,
+            f.body,
+            &w,
+            r.x + 24.0,
+            y,
+            16.0,
+            pal().judgment_perfect,
+            Align::Left,
+        );
+    }
+}
+
+/// The last part of a pack's folder.
+fn pack_name(p: &Path) -> String {
+    p.file_name().map_or_else(
+        || p.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// "1.2 GB", "480 MB", "12.3 MB", "800 KB".
+fn size_label(b: u64) -> String {
+    let mb = b as f64 / 1_048_576.0;
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else if mb >= 100.0 {
+        format!("{mb:.0} MB")
+    } else if mb >= 1.0 {
+        format!("{mb:.1} MB")
+    } else {
+        format!("{:.0} KB", b as f64 / 1024.0)
+    }
+}
+
+/// "1:05", "1:02:05".
+fn clock(secs: f64) -> String {
+    let t = secs.max(0.0) as u64;
+    if t >= 3600 {
+        format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60)
+    } else {
+        format!("{}:{:02}", t / 60, t % 60)
+    }
+}
+
+/// The optimizer's video choice, for its row.
+fn video_label(v: OptimizerVideo) -> &'static str {
+    match v {
+        OptimizerVideo::Keep => "Keep as they are",
+        OptimizerVideo::Strip => "Strip (a still image instead)",
+        OptimizerVideo::H264 => "H.264 720p (Pi 4, TV sticks, any PC)",
+        OptimizerVideo::Av1 => "AV1 1080p (smallest, recent PCs)",
     }
 }
 

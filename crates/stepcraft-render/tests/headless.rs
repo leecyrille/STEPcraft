@@ -146,3 +146,94 @@ fn mipmapped_texture_minifies_smoothly() {
     let p = shot.pixel(100, 100);
     assert!((p[0] as i32 - 128).abs() <= 8, "minified checker: {p:?}");
 }
+
+#[test]
+fn tone_layer_darkens_like_the_cpu_tone_map() {
+    let Some(mut r) = renderer() else { return };
+    let tone = ToneMap::for_brightness(0.5);
+    let colour = [200u8, 90, 40];
+    r.request_screenshot();
+    let mut frame = r.begin_frame();
+    // Left half: the layer (one colour); right half: same colour, untouched.
+    frame.rect(Rect::new(320.0, 0.0, 320.0, 360.0), Color::hex(0xC8_5A_28));
+    frame.begin_tone_layer(tone);
+    frame.rect(Rect::new(0.0, 0.0, 320.0, 360.0), Color::hex(0xC8_5A_28));
+    frame.end_tone_layer();
+    // Drawn after the composite: stays on top, not tone-mapped.
+    frame.rect(Rect::new(0.0, 0.0, 20.0, 20.0), Color::hex(0x00FF00));
+    frame.end().unwrap();
+    let shot = r.take_screenshot().unwrap();
+    let want = tone.apply_srgb8(colour);
+    let got = shot.pixel(160, 180);
+    for k in 0..3 {
+        assert!(
+            (got[k] as i32 - want[k] as i32).abs() <= 3,
+            "layer pixel {got:?}, CPU tone map {want:?}"
+        );
+    }
+    let plain = shot.pixel(480, 180);
+    assert_eq!(&plain[..3], &colour[..]);
+    assert_eq!(shot.pixel(5, 5), [0, 255, 0, 255]);
+    // Uncovered parts of the layer are transparent (no black box).
+    r.request_screenshot();
+    let mut frame = r.begin_frame();
+    frame.rect(Rect::new(0.0, 0.0, 640.0, 360.0), Color::hex(0xC8_5A_28));
+    frame.begin_tone_layer(tone);
+    frame.rect(Rect::new(0.0, 0.0, 10.0, 10.0), Color::WHITE);
+    frame.end_tone_layer();
+    frame.end().unwrap();
+    let shot = r.take_screenshot().unwrap();
+    assert_eq!(&shot.pixel(320, 180)[..3], &colour[..]);
+}
+
+#[test]
+fn write_texture_pixels_replaces_pixels() {
+    let Some(mut r) = renderer() else { return };
+    let mut img = Image::new(4, 4);
+    for p in img.data.chunks_exact_mut(4) {
+        p.copy_from_slice(&[255, 0, 0, 255]);
+    }
+    let t = r.create_texture(&img);
+    let blue: Vec<u8> = [0u8, 0, 255, 255].repeat(16);
+    assert!(r.write_texture_pixels(t, &blue));
+    assert!(
+        !r.write_texture_pixels(t, &blue[..8]),
+        "wrong size is refused"
+    );
+    assert!(!r.write_texture_pixels(TextureId::ATLAS, &blue));
+    r.request_screenshot();
+    let mut frame = r.begin_frame();
+    frame.background(t, 1.0);
+    frame.end().unwrap();
+    let shot = r.take_screenshot().unwrap();
+    assert_eq!(shot.pixel(320, 180), [0, 0, 255, 255]);
+}
+
+#[test]
+fn update_texture_replaces_pixels() {
+    let Some(mut r) = renderer() else { return };
+    let mut img = Image::new(4, 4);
+    img.data.fill(255);
+    let tex = r.create_texture(&img);
+    for p in img.data.chunks_mut(4) {
+        p.copy_from_slice(&[0, 0, 255, 255]);
+    }
+    assert!(r.update_texture(tex, &img));
+    let draw = |r: &mut Renderer| {
+        r.request_screenshot();
+        let mut frame = r.begin_frame();
+        frame.sprite(&Sprite::new(tex, [320.0, 180.0], [640.0, 360.0]));
+        frame.end().unwrap();
+        r.take_screenshot().unwrap().pixel(320, 180)
+    };
+    assert_eq!(draw(&mut r), [0, 0, 255, 255]);
+    // A new size re-creates it under the same id.
+    let mut big = Image::new(8, 2);
+    for p in big.data.chunks_mut(4) {
+        p.copy_from_slice(&[255, 0, 0, 255]);
+    }
+    assert!(r.update_texture(tex, &big));
+    assert_eq!(r.texture_size(tex), Some([8, 2]));
+    assert_eq!(draw(&mut r), [255, 0, 0, 255]);
+    assert!(!r.update_texture(TextureId::ATLAS, &big));
+}

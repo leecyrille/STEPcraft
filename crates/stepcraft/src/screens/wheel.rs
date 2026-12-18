@@ -42,6 +42,7 @@ use crate::images::{Decode, ImageLoader, Job, TextureCache};
 use crate::library::SongMeta;
 use crate::theme::{self, pal, player_color, rgb8, H, W};
 use crate::ui::{self, hit, Cap};
+use crate::visualizer;
 
 /// Rows drawn on each side of the selection (plus one for the scroll).
 const HALF_ROWS: i32 = 5;
@@ -64,6 +65,9 @@ const PANEL_X: f32 = 64.0;
 const PANEL_W: f32 = 720.0;
 /// The selected song's background, darkened (before the preset's brightness).
 const BG_BRIGHTNESS: f32 = 0.13;
+/// The projectM visualizer behind the wheel (before the preset's
+/// brightness): darker than in a song, so the list reads.
+const VIZ_BRIGHTNESS: f32 = 0.75;
 /// Hold-to-scroll: first repeat after, then every.
 const REPEAT_DELAY: f64 = 0.40;
 const REPEAT_EVERY: f64 = 0.07;
@@ -166,7 +170,7 @@ impl WheelScreen {
         let session = ctx.session.clone().unwrap_or_else(|| {
             Session::new(
                 stepcraft_config::PlayMode::Solo,
-                vec![stepcraft_config::Launchers::protected_default()],
+                vec![stepcraft_config::Launchers::fallback_default()],
             )
         });
         let style = ChartStyle::for_mode(session.mode);
@@ -599,6 +603,7 @@ impl WheelScreen {
         }
         self.update_preview(ctx);
         self.update_images(ctx, renderer);
+        ctx.update_visualizer(renderer);
         if ctx.args.autoplay && ctx.now - self.entered >= AUTOPLAY_START {
             // Don't keep retrying a song whose audio failed.
             let broken = |w: &Self| {
@@ -778,7 +783,7 @@ impl WheelScreen {
     // ---- drawing --------------------------------------------------------------------
 
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
-        self.draw_backdrop(frame);
+        self.draw_backdrop(ctx, frame);
         let mut hits = Hits::default();
         self.draw_info(ctx, frame, &mut hits);
         self.draw_list(ctx, frame);
@@ -858,7 +863,7 @@ impl WheelScreen {
         );
     }
 
-    /// Key hints along the bottom, the in-song hint on the right.
+    /// Key hints along the bottom, the in-song hint and the logo on the right.
     fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         let f = &ctx.fonts;
         let cy = H - 45.0;
@@ -888,13 +893,28 @@ impl WheelScreen {
             ui::label(frame, f.body, text, x, cy, 19.0, pal().muted, Align::Left);
             x += frame.measure_text(f.body, text, 19.0)[0] + 40.0;
         }
+        // The small logo in the bottom-right corner, the hint left of it.
+        let lw = ui::brand_logo(
+            frame,
+            ctx.logo,
+            W - 64.0,
+            cy,
+            ui::BRAND_LOGO_H,
+            Align::Right,
+            1.0,
+        );
+        let right = if lw > 0.0 {
+            W - 64.0 - lw - 28.0
+        } else {
+            W - 64.0
+        };
         let hint = "In a song: tap Start to pause \u{b7} hold Start 3 s to exit";
-        let hint = theme::fit_text(frame, f.body, hint, 19.0, W - 64.0 - x);
+        let hint = theme::fit_text(frame, f.body, hint, 19.0, right - x);
         ui::label(
             frame,
             f.body,
             &hint,
-            W - 64.0,
+            right,
             cy,
             19.0,
             pal().faint,
@@ -902,13 +922,19 @@ impl WheelScreen {
         );
     }
 
-    /// Dark background: the selected song's background tone-mapped dark.
-    ///
-    /// TODO(projectM): on the High tier draw the projectM visualizer here
-    /// (fed by the preview audio, through the same darkening tone map) and
-    /// keep this image path for the Low tier.
-    fn draw_backdrop(&self, frame: &mut Frame<'_>) {
+    /// Dark background: the projectM visualizer reacting to the preview
+    /// (High tier, when installed), else the selected song's background
+    /// tone-mapped dark under the line stand-in. Both go through the tone
+    /// layer, driven by the preset's background brightness.
+    fn draw_backdrop(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         theme::backdrop(frame);
+        let b = self.session.p1().background_brightness;
+        if let Some((tex, size)) = ctx.visualizer.texture(ctx.now) {
+            frame.begin_tone_layer(visualizer::projectm_tone(VIZ_BRIGHTNESS * b));
+            visualizer::draw_frame(frame, tex, size, 1.0);
+            frame.end_tone_layer();
+            return;
+        }
         let fade = |since: f64| ((self.now - since) / 0.35).clamp(0.0, 1.0) as f32;
         let alpha_now = self
             .backdrop
@@ -922,7 +948,9 @@ impl WheelScreen {
         if let Some((song, _)) = self.backdrop.shown {
             self.draw_cover(frame, ImgKey::Background(song), alpha_now);
         }
+        frame.begin_tone_layer(visualizer::stand_in_tone(b));
         ui::visualizer_lines(frame, [560.0, 560.0], 1.0, [820.0, 870.0]);
+        frame.end_tone_layer();
     }
 
     fn draw_cover(&self, frame: &mut Frame<'_>, key: ImgKey, alpha: f32) {

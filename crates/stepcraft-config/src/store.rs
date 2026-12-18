@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::bindings::{BindingTable, PlayMode, PlayerBinding};
 use crate::catalog::{self, Desc, SettingInfo};
-use crate::launchers::{self, Launcher, Launchers, PROTECTED_LAUNCHER};
+use crate::launchers::{self, Launcher, Launchers, FALLBACK_LAUNCHER};
 use crate::profile::{Profile, Score, ScoreKey, ScoreOutcome};
 use crate::settings::{MachineSettings, Settings};
 use crate::{atomic_write, current_platform, default_config_dir, ConfigError, Result};
@@ -185,16 +185,16 @@ impl ConfigStore {
     }
 
     /// The preset the main menu starts on: `settings.launcher.default_preset`
-    /// if it names an existing preset, else the protected 1X.
+    /// if it names an existing preset, else 1X, else the first preset.
     pub fn default_launcher(&self) -> &Launcher {
         self.settings
             .launcher
             .default_preset
             .as_deref()
             .and_then(|n| self.launchers.get(n))
-            .or_else(|| self.launchers.get(PROTECTED_LAUNCHER))
+            .or_else(|| self.launchers.get(FALLBACK_LAUNCHER))
             .or_else(|| self.launchers.launchers.first())
-            .expect("the 1X preset always exists")
+            .expect("there is always at least one preset")
     }
 
     pub fn bindings(&self) -> &BindingTable {
@@ -213,6 +213,22 @@ impl ConfigStore {
             .iter()
             .map(|r| self.dir.join(r))
             .collect()
+    }
+
+    /// Asks a running game (another process) to rescan its song folders,
+    /// e.g. after the pack optimizer replaced a pack from MCP. The game
+    /// watches [`rescan_requested`](Self::rescan_requested).
+    pub fn request_rescan(&self) -> Result<()> {
+        let path = self.dir.join(RESCAN_REQUEST);
+        std::fs::write(&path, crate::now_unix().to_string()).map_err(|e| ConfigError::io(&path, e))
+    }
+
+    /// When a rescan was last requested with
+    /// [`request_rescan`](Self::request_rescan), if ever.
+    pub fn rescan_requested(&self) -> Option<std::time::SystemTime> {
+        std::fs::metadata(self.dir.join(RESCAN_REQUEST))
+            .and_then(|m| m.modified())
+            .ok()
     }
 
     // ----- change notification -------------------------------------------------
@@ -260,7 +276,7 @@ impl ConfigStore {
             ConfigFile::Launchers => {
                 let mut l: Launchers = parse_toml(&text).map_err(parse_err)?;
                 l.validate().map_err(parse_err)?;
-                dirty = l.ensure_protected();
+                dirty = l.ensure_not_empty();
                 self.launchers = l;
             }
             ConfigFile::Bindings => {
@@ -621,7 +637,6 @@ impl ConfigStore {
 
     /// Change some fields of a preset. `patch` maps field names (see
     /// [`Launcher`]) to new values.
-    /// The 1X preset can't be renamed and keeps its 1X speed and 3 / 4 / 5 range.
     pub fn launcher_update(&mut self, name: &str, patch: &Map<String, Value>) -> Result<Launcher> {
         let idx = self
             .launchers
@@ -644,18 +659,6 @@ impl ConfigStore {
         updated
             .validate()
             .map_err(|m| ConfigError::invalid(format!("launchers.{name}"), m))?;
-        if name == PROTECTED_LAUNCHER {
-            let d = Launchers::protected_default();
-            if updated.name != d.name
-                || updated.speed_mod != d.speed_mod
-                || updated.range() != d.range()
-                || updated.nominal != d.nominal
-            {
-                return Err(ConfigError::Protected(
-                    "the 1X preset (3-5) always exists: its name, speed mod and difficulty range can't change; duplicate it instead".into(),
-                ));
-            }
-        }
         if self.launchers.name_taken(&updated.name, Some(idx)) {
             return Err(ConfigError::AlreadyExists(format!(
                 "launcher {:?}",
@@ -668,17 +671,18 @@ impl ConfigStore {
         Ok(updated)
     }
 
-    /// Delete a preset. The 1X preset can't be deleted.
+    /// Delete a preset (any of them, built-ins included). The last
+    /// remaining preset can't be deleted: the main menu needs one.
     pub fn launcher_delete(&mut self, name: &str) -> Result<Launcher> {
-        if name == PROTECTED_LAUNCHER {
-            return Err(ConfigError::Protected(
-                "the 1X preset can't be deleted".into(),
-            ));
-        }
         let idx = self
             .launchers
             .index_of(name)
             .ok_or_else(|| ConfigError::NotFound(format!("launcher {name:?}")))?;
+        if self.launchers.launchers.len() <= 1 {
+            return Err(ConfigError::Protected(
+                "the last preset can't be deleted: add another first".into(),
+            ));
+        }
         let mut new = self.launchers.clone();
         let removed = new.launchers.remove(idx);
         self.save_launchers(new, Some(format!("launchers.{name}")))?;
@@ -882,7 +886,7 @@ impl ConfigStore {
             .map_err(|m| ConfigError::invalid("launchers", m))?;
         self.settings = settings;
         self.launchers = launchers;
-        self.launchers.ensure_protected();
+        self.launchers.ensure_not_empty();
         self.bindings = bindings;
         self.profile = profile;
         self.save_all()?;
@@ -933,6 +937,9 @@ fn check_collection(name: &str) -> Result<String> {
 }
 
 /// Play mode settings accept labels ("2P DOUBLE") as well as keys.
+/// File in the config dir whose modification asks the game to rescan songs.
+const RESCAN_REQUEST: &str = "rescan.request";
+
 fn normalize_setting(rel: &str, value: Value) -> Value {
     let key = |v: &Value| -> Option<Value> {
         v.as_str()
@@ -941,6 +948,11 @@ fn normalize_setting(rel: &str, value: Value) -> Value {
     };
     match rel {
         "launcher.default_mode" => key(&value).unwrap_or(value),
+        // "H.264", "AV1" and "H264" are accepted for the optimizer's video.
+        "optimizer.video" => match value.as_str().and_then(crate::OptimizerVideo::parse) {
+            Some(v) => Value::from(v.key()),
+            None => value,
+        },
         r if r.starts_with("launcher.default_speed_p") => match value
             .as_str()
             .and_then(|s| s.parse::<crate::SpeedMod>().ok())

@@ -231,6 +231,30 @@ pub(crate) const SHARED: &[Desc] = &[
         "Song background: \"videos_or_visualizer\" (the song's video, else the visualizer; default), \"videos_or_images\" (the video, else the background image; the visualizer only when a song has neither) or \"visualizer_only\". Video playback is not implemented yet: songs with a video show their image (videos_or_images) or the visualizer.",
     ),
     d(
+        "video.visualizer",
+        || ValueKind::Choice {
+            values: vec!["projectm".into(), "built_in".into()],
+        },
+        "Visualizer on the High tier: \"projectm\" (MilkDrop presets through projectM when projectM-4.dll / libprojectM-4.so and presets are installed, else the built-in lines; default) or \"built_in\" (always the built-in lines). The Low tier always uses still images.",
+    ),
+    d(
+        "video.visualizer_presets",
+        || ValueKind::Choice {
+            values: vec!["curated".into(), "all".into()],
+        },
+        "projectM presets to use: \"curated\" (the names listed in the presets folder's curated.txt, or without one the lighter half of the presets; default) or \"all\".",
+    ),
+    d(
+        "video.visualizer_shuffle",
+        bool_k,
+        "projectM: pick the next preset at random (true, default) or go through them in name order.",
+    ),
+    d(
+        "video.visualizer_preset_seconds",
+        || ValueKind::Integer { min: 5, max: 600 },
+        "projectM: seconds each preset shows before the next (default 30).",
+    ),
+    d(
         "gameplay.judge_windows.marvelous_ms",
         judge_k,
         "Marvelous window in ms (null = default 22.5).",
@@ -389,6 +413,28 @@ pub(crate) const SHARED: &[Desc] = &[
             format: "[{vid: \"046D\", pid: \"C408\", speed: 1.0, axis: \"y\"|\"x\", invert: false}]",
         },
         "Mice / trackballs (by USB VID/PID) that spin the song wheel like an arcade spinner instead of moving the pointer. speed = rows per 100 counts of motion.",
+    ),
+    d(
+        "optimizer.video",
+        || ValueKind::Choice {
+            values: vec!["keep".into(), "strip".into(), "h264".into(), "av1".into()],
+        },
+        "Song pack optimizer default for videos: \"keep\", \"strip\" (a still image replaces each video), \"h264\" (up to 720p; plays on a Raspberry Pi 4, TV sticks and any PC; default) or \"av1\" (up to 1080p, smallest, recent PCs).",
+    ),
+    d(
+        "optimizer.images_webp",
+        bool_k,
+        "Song pack optimizer default: convert PNG / JPEG / BMP images to WebP. Default true.",
+    ),
+    d(
+        "optimizer.audio_opus",
+        bool_k,
+        "Song pack optimizer default: convert audio to Opus, correcting every #OFFSET so sync holds. Default true.",
+    ),
+    d(
+        "input.raw_hid",
+        bool_k,
+        "Windows: read HID joysticks and dance pads through Raw Input instead of SDL (pads SDL doesn't list; two identical pads told apart by USB port; timestamps at receipt). XInput controllers and gamepads SDL maps stay with SDL. Off by default; no effect on other systems. Applies at once.",
     ),
     d(
         "mcp.http_enabled",

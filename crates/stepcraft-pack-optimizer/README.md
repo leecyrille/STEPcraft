@@ -60,3 +60,12 @@ gyan.dev and BtbN Windows builds have all of them.
 `--json` prints one JSON event per line (`started`, `media`, `simfile`,
 `finished` with the full report). The same events are available from the
 library through `optimize(..., progress)`.
+`optimize_with_cancel(..., cancel)` stops early when the flag is set (running
+FFmpeg processes are killed).
+
+The `job` module is what the game (Settings > Optimize packs) and the MCP
+server use: `job::Manager` runs one job at a time on a worker thread with
+live progress (`status()`: files and bytes so far, per song folder), `cancel`,
+then `apply` (the pack moves to `.stepcraft-originals/<date>/<Pack>` and the
+copy from `.stepcraft-optimizer/<Pack>` takes its place) or `discard`. See
+docs/SPEC.md, "Song pack optimizer".

@@ -31,6 +31,8 @@ pub struct Settings {
     /// Theme and player colours.
     pub theme: crate::theme::ThemeSettings,
     pub mcp: McpSettings,
+    /// Defaults for the song pack optimizer (Settings > Optimize packs).
+    pub optimizer: OptimizerSettings,
     /// Per-machine values keyed by platform ("windows", "linux", "android", ...).
     pub machine: BTreeMap<String, MachineSettings>,
 }
@@ -62,6 +64,14 @@ pub struct VideoSettings {
     pub accuracy_position: AccuracyPosition,
     /// What plays behind the notefields during a song.
     pub song_background: SongBackground,
+    /// Which visualizer draws song and wheel backdrops (High tier).
+    pub visualizer: VisualizerKind,
+    /// Which installed MilkDrop presets projectM rotates through.
+    pub visualizer_presets: VisualizerPresets,
+    /// Pick the next preset at random (else in name order).
+    pub visualizer_shuffle: bool,
+    /// Seconds each preset shows before the next.
+    pub visualizer_preset_seconds: u32,
 }
 
 impl Default for VideoSettings {
@@ -71,6 +81,10 @@ impl Default for VideoSettings {
             vsync: true,
             accuracy_position: AccuracyPosition::Above,
             song_background: SongBackground::VideosOrVisualizer,
+            visualizer: VisualizerKind::Projectm,
+            visualizer_presets: VisualizerPresets::Curated,
+            visualizer_shuffle: true,
+            visualizer_preset_seconds: 30,
         }
     }
 }
@@ -100,6 +114,30 @@ pub enum SongBackground {
     VideosOrImages,
     /// Always the visualizer.
     VisualizerOnly,
+}
+
+/// The visualizer (Settings > Display "Visualizer").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerKind {
+    /// projectM (MilkDrop presets) when its library and presets are
+    /// installed, else the built-in line backdrop (default).
+    #[default]
+    Projectm,
+    /// Always the built-in line backdrop.
+    BuiltIn,
+}
+
+/// Which MilkDrop presets projectM uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualizerPresets {
+    /// The names in the presets folder's `curated.txt`, or without one the
+    /// lighter half of the presets (default).
+    #[default]
+    Curated,
+    /// Every preset found.
+    All,
 }
 
 /// Gameplay tuning shared by every machine.
@@ -292,7 +330,8 @@ impl LauncherSettings {
     }
 }
 
-/// Input settings beyond the binding table: mice mapped as wheel spinners.
+/// Input settings beyond the binding table: mice mapped as wheel spinners,
+/// the raw HID reader.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct InputSettings {
@@ -300,6 +339,11 @@ pub struct InputSettings {
     /// and moves the launcher cursor like an arcade spinner instead of
     /// moving the pointer. Other mice behave normally.
     pub spin_devices: Vec<SpinDevice>,
+    /// Windows: read HID joysticks and dance pads through Raw Input
+    /// instead of SDL (pads SDL doesn't list, identical pads told apart by
+    /// USB port, timestamps at receipt). XInput controllers and gamepads SDL
+    /// maps stay with SDL. Off by default; ignored on other systems.
+    pub raw_hid: bool,
 }
 
 impl InputSettings {
@@ -405,6 +449,68 @@ impl Default for McpSettings {
             http_enabled: false,
             http_port: 47_800,
         }
+    }
+}
+
+/// Song pack optimizer defaults (Settings > Optimize packs, MCP
+/// `optimizer_start`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct OptimizerSettings {
+    /// What happens to background videos.
+    pub video: OptimizerVideo,
+    /// Convert PNG / JPEG / BMP images to WebP.
+    pub images_webp: bool,
+    /// Convert audio to Opus (with automatic `#OFFSET` correction).
+    pub audio_opus: bool,
+}
+
+impl Default for OptimizerSettings {
+    fn default() -> Self {
+        OptimizerSettings {
+            video: OptimizerVideo::H264,
+            images_webp: true,
+            audio_opus: true,
+        }
+    }
+}
+
+/// The optimizer's video choice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OptimizerVideo {
+    /// Leave videos as they are.
+    Keep,
+    /// Remove videos; a still image from each takes its place.
+    Strip,
+    /// H.264 up to 720p: plays on a Raspberry Pi 4, TV sticks and any PC (default).
+    #[default]
+    H264,
+    /// AV1 up to 1080p: smallest, for recent PCs.
+    Av1,
+}
+
+impl OptimizerVideo {
+    pub const ALL: [OptimizerVideo; 4] = [
+        OptimizerVideo::Keep,
+        OptimizerVideo::Strip,
+        OptimizerVideo::H264,
+        OptimizerVideo::Av1,
+    ];
+
+    /// The config value: "keep", "strip", "h264" or "av1".
+    pub fn key(self) -> &'static str {
+        match self {
+            OptimizerVideo::Keep => "keep",
+            OptimizerVideo::Strip => "strip",
+            OptimizerVideo::H264 => "h264",
+            OptimizerVideo::Av1 => "av1",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        let t = s.trim().to_ascii_lowercase().replace(['.', '-', ' '], "");
+        Self::ALL.into_iter().find(|v| v.key() == t)
     }
 }
 
