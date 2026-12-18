@@ -8,6 +8,8 @@
 //! * Procedural note skin ([`Shape`]) coloured by [`Quant`], rasterized with tiny-skia.
 //! * [`NotefieldView`] for 4 or 8 columns, [`layout_fields`] for 1-4 fields side by side.
 //! * Text via fontdue, screenshots via frame readback.
+//! * A tone layer: backgrounds drawn between [`Frame::begin_tone_layer`] and
+//!   [`Frame::end_tone_layer`] are composited through the [`ToneMap`] shader.
 //!
 //! ```no_run
 //! # fn demo(window: std::sync::Arc<winit::window::Window>) -> stepcraft_render::Result<()> {
@@ -33,6 +35,7 @@ pub mod skin;
 pub mod smskin;
 mod sprite;
 mod text;
+mod tonemap;
 
 pub use atlas::{AtlasRect, PackerMark, ShelfPacker};
 pub use color::{Color, Quant};
@@ -48,6 +51,7 @@ pub use shapes::{
     rasterize, rasterize_skin, rounded_polygon, Image, NoteSkin, Shape, ShapeTable, SkinId,
     ARROW_POLYGON, BODY_TILE, BODY_WIDTH, NOTE_TEX,
 };
-pub use sprite::{Batch, Blend, DrawList, Instance, Sprite, TextureId};
+pub use sprite::{Batch, BatchKind, Blend, DrawList, Instance, Sprite, TextureId};
 pub use text::{measure as measure_text, Align, FontId, TextStyle};
+pub use tonemap::ToneMap;
 pub use wgpu;
