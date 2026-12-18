@@ -34,7 +34,9 @@ parser, TOML config with JSON schema, MCP server, Tauri launcher GUI (later).
 Platform code sits behind small traits (input, audio, window).
 Timing: notes are positioned from the audio clock, not frame time; input events
 are timestamped at poll time. Global offset and visual offset are separate.
-Quality tiers: High (1080p, video bg, visualizer), Low (720p, static bg).
+Quality tiers: High (1080p, animated visualizer and effects), Low (720p, still
+backgrounds). Video backgrounds are planned, not implemented, so the Settings row
+does not promise them.
 
 ## Crates
 | crate | role |
@@ -46,6 +48,7 @@ Quality tiers: High (1080p, video bg, visualizer), Low (720p, static bg).
 | stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
 | stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
 | stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
+| stepcraft-lights | cabinet / pad lights: one light state, SextetStream (file, pipe, serial), WLED UDP and E1.31 / sACN outputs |
 | stepcraft | the game binary: screens/flow, wiring |
 
 ## Input
@@ -205,8 +208,11 @@ with a description, and hot-reloaded by a running game. Unlocked Settings has a
 with hex entry, plus reset to defaults.
 
 ## Note skin
-`settings.gameplay.noteskin`: `"cyber"` (default), `"flat"` (formerly `"cel"`, which
-still loads) or `"classic"`. All colour arrows by rhythm quantization.
+`settings.gameplay.noteskin`: a skin name: `"cyber"` (default), `"flat"` (formerly
+`"cel"`, which still loads), `"classic"`, or any StepMania 5 / ITGmania / OutFox dance
+skin found in the skin folders (below). `noteskin_p2` .. `noteskin_p4` give players
+2-4 their own skin (unset = player 1's). Names are checked when set (case-insensitive,
+stored as the folder's spelling). All colour arrows by rhythm quantization.
 
 **Cyber** is LightningXCE's Cyber note skin from ITGmania (commit 9737482f), bundled
 unchanged in `assets/noteskins/cyber/` with `CREDITS.md`; see `NOTICE`. ITGmania's
@@ -229,6 +235,69 @@ receptors, hold / roll bodies and caps, and mine (4th red, 8th blue, 12th purple
 16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, finer grey). **Classic**
 is the gradient variant. Assets load from `assets/` next to the executable, its
 parent folders, or the repo, like the fonts.
+
+## Drop-in theme parts
+Parts of other games' themes can be used as they are, from folders in the config dir
+(never copied into the repo; user-installed assets need no licence check):
+
+| Folder | What | Setting |
+|---|---|---|
+| `NoteSkins/dance/<name>/` | SM5 / ITGmania / OutFox dance note skins | `gameplay.noteskin`, `noteskin_p2..4` |
+| `Judgments/` | judgment sheets, `Name 1x6.png` or `Name 2x6.png` (column 2 = late) | `theme.judgment` |
+| `Fonts/` | TTF / OTF files | `theme.fonts.heading` (bold weights), `body` (regular weights), `numbers` (speeds and big numbers, Titan One by default) |
+| `Backgrounds/` | images shown when a song has none ("videos or images" mode), picked by song title | - |
+
+`settings.library.noteskin_dirs` (per machine) lists more skin folders, e.g. an
+ITGmania install's `NoteSkins` folder; `X`, `X/NoteSkins/dance` and `X/dance` are all
+accepted. Settings > Theme cycles through every skin with a live preview (notes, a
+hold and a mine scrolling at 120 BPM) and shows load warnings.
+
+**Loading SM skins without Lua.** The loader reads the skin folder directly:
+`metrics.ini` (`[Global] FallbackNoteSkin`, `[NoteDisplay]` quant panel spacing,
+animation lengths, `HoldLetGoGrayPercent`; `[GhostArrowDim/Bright]` tints), the
+textures, MilkShape `.txt` models, `*.ini` animated textures and `.redir` files.
+Element names resolve the way SM does: `<Button> <Element>` then `Fallback <Element>`,
+through the skin, its `FallbackNoteSkin` chain, `common/common` and `default`, and
+finally the bundled Cyber for anything still missing (logged as a warning). Sprite
+sheets take their frame grid from the name (`_Tap 4x2 (doubleres).png`; doubleres =
+half size); quantization comes from the panels of "parts" textures. Lua is never run:
+`NoteSkin.lua`'s `Blank` and `PartsToRotate` tables and actor files that only load
+another texture (`Def.Sprite{ Texture=NOTESKIN:GetPath(...) }`, `LoadActor(...)`,
+`NOTESKIN:LoadActor(...)`, simple `Frames` / commands) are read with a small parser;
+anything with functions, conditions or loops falls back to the default skin's element
+with a warning. PNG textures only. Textured skins bake into atlases on worker
+threads; flat is drawn until a bake finishes and Cyber replaces a skin that fails.
+
+## Lights
+One light state: the cabinet (marquee UL / UR / LL / LR, bass L / R) and four pads'
+Left / Down / Up / Right / Start (doubles uses pads 1 and 2; pads follow the play
+mode: SOLO pad 1, DOUBLES pads 1-2, 2P-4P one pad each, 2P DOUBLE two each).
+- Gameplay: arrows light `lights.ahead_ms` (default 50) before their notes reach the
+  receptors and stay lit through held holds; each lit direction also lights a marquee
+  lamp (UL Left, LL Down, UR Up, LR Right); the bass lamps pulse on each beat; Start
+  blinks while paused.
+- Menus: the marquee chases round at 120 BPM, the bass thumps on the beat and the
+  Start buttons of the mode's pads blink.
+- Presses light their buttons everywhere.
+
+Outputs (`settings.lights.drivers`, per machine; `lights.enabled` turns them on):
+- `sextet_file` / `sextet_serial`: StepMania's SextetStream, one 14-byte line per
+  change (cabinet byte, two controllers x 6 bytes, LF; six lights per printable byte,
+  bit 0 first), the format of SM5's `LightsDriver_SextetStream` and
+  `SextetUtils.h` (MIT, Copyright 2014 Peter S. May), to a file / named pipe
+  (Windows `\\.\pipe\StepMania-Lights-SextetStream`) or a serial port (LitBoard /
+  Arduino sketches). Carries pads 1-2 only, like SM.
+- `wled`: WLED's UDP realtime protocol, DRGB (DNRGB above 490 LEDs) or WARLS, with a
+  2 s timeout so WLED returns to its own effects when the game stops.
+- `e131`: E1.31 / sACN data packets (ANSI E1.31-2018), multicast to 239.255.x.y or
+  unicast, spilling into the next universes past 512 channels.
+LED outputs map lights to LED ranges (`map = [{ light, start, count, color }]`; no map
+= marquee, bass and pads 1-2's arrows split evenly along the strip) coloured with the
+player colours (pads), `accent` (marquee) and `accent2` (bass) unless a range sets
+its own. Network outputs resend every second; a failed output retries every 2 s.
+Settings > Lights: on / off, ahead time, outputs with their status (add by typing
+`sextet:COM3`, `sextet-file:PATH`, `wled:HOST/LEDS`, `e131:multicast/UNIVERSE/PIXELS`),
+a test pattern and a live diagram of every light. MCP: `lights_status`, `lights_test`.
 
 ## Multiplayer song choice
 At the launcher each player picks their own preset. Player 1 drives the wheel and
@@ -347,7 +416,9 @@ Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset
 ## MCP / config API
 Everything lives in TOML with a JSON schema. One config API used by GUI, game and MCP.
 MCP tool groups: settings (get/set by path, list with schema; theme_get / theme_set
-for theme and player colours and the note skin), launchers (CRUD,
+for theme and player colours and the note skin; noteskins_list and
+theme_parts_list for drop-in skins, judgments, fonts and backgrounds), lights
+(lights_status, lights_test), launchers (CRUD,
 duplicate, render logo), input (list devices, live presses, add/remove bindings),
 songs (list/search, import, rescan, charts), calibration, game control (launch
 profile, quit, screenshot, read screen state), portability (export/import).

@@ -14,6 +14,10 @@ keep their own licences and credits (see [NOTICE](NOTICE)).
 - Player colours (P1 pink, P2 blue, P3 green, P4 amber), every theme colour and the
   note skin ("cyber" by LightningXCE by default; "flat" and "classic" selectable) are
   plain config.
+- Drop-in theme parts: StepMania 5 / ITGmania / OutFox dance note skins (per player),
+  judgment sheets, fonts and backgrounds from folders in the config dir.
+- Cabinet and pad lights: StepMania SextetStream (file, pipe or serial), WLED and
+  E1.31 / sACN.
 - Built-in MCP server so a local agent can change anything.
 - One-file `.stepcraft` export/import of settings (and songs) across machines.
 
@@ -39,9 +43,9 @@ See [docs/SPEC.md](docs/SPEC.md) for the full spec.
 |---|---|---|
 | ![gameplay-4p](docs/screenshots/gameplay-4p.png) | ![noteskin](docs/screenshots/noteskin.png) | ![settings-theme](docs/screenshots/settings-theme.png) |
 
-| Results | Results, 2 players |
-|---|---|
-| ![results](docs/screenshots/results.png) | ![results-2p](docs/screenshots/results-2p.png) |
+| Results | Results, 2 players | Settings: lights |
+|---|---|---|
+| ![results](docs/screenshots/results.png) | ![results-2p](docs/screenshots/results-2p.png) | ![settings-lights](docs/screenshots/settings-lights.png) |
 
 (Captured on the generated test songs, `stepcraft gen-test-song DIR`, with
 `--autoplay` and the hidden `--inject` / `--pointer` input scripts.)
@@ -150,12 +154,21 @@ invert = false
 On Windows the mice are read with Raw Input; on Linux from `/dev/input/event*`
 (your user needs to be in the `input` group).
 
-### Theme, player colours and note skin
+### Theme, player colours and note skins
 All colours are config (hot-reloaded, also from MCP with `settings_set` or the
 `theme_get` / `theme_set` shortcuts):
 ```toml
 [gameplay]
-noteskin = "cyber"        # or "flat" ("cel" still loads as flat) or "classic"
+noteskin = "cyber"        # or "flat" ("cel" still loads as flat), "classic" or a skin folder name
+noteskin_p2 = "Metal"     # optional per player (p2..p4); unset = player 1's
+
+[theme]
+judgment = "Love"         # a sheet from <config>/Judgments (unset = built-in text)
+
+[theme.fonts]
+heading = "Righteous-Regular.ttf"   # from <config>/Fonts: bold titles and labels
+body = "Lato-Regular.ttf"           # regular text
+numbers = "Bebas-Regular.ttf"       # speeds and big numbers (Titan One by default)
 
 [video]
 song_background = "videos_or_visualizer"  # or "videos_or_images", "visualizer_only"
@@ -185,6 +198,66 @@ flat quantization colour, one highlight band) and "classic" its gradient variant
 three. The `assets/` folder is found next to the executable (or in the repo when
 run with cargo), like the fonts.
 
+### Drop-in theme parts (skins, judgments, fonts, backgrounds)
+Put parts of other themes in the config dir (`--config-dir`, `$STEPCRAFT_HOME`, or
+the OS config dir: `%APPDATA%\STEPcraft\config` on Windows, `~/.config/stepcraft`
+on Linux; Settings > Theme shows the exact path); Settings > Theme and MCP
+(`noteskins_list`, `theme_parts_list`) list them:
+```text
+<config dir>/
+  NoteSkins/dance/<name>/   StepMania 5 / ITGmania / OutFox dance note skins
+                            (metrics.ini, NoteSkin.lua, textures, .txt models)
+  Judgments/                judgment sheets: "Love 1x6.png", "ITG 2x6 (doubleres).png"
+                            (6 rows Marvelous..Miss; 2 columns = early / late)
+  Fonts/                    .ttf / .otf files for theme.fonts.heading / body / numbers
+  Backgrounds/              .png / .jpg / .webp shown when a song has no background
+                            ("Videos or images" mode; picked by song title)
+```
+To use the skins of an existing install without copying, add its folder to
+`settings.library.noteskin_dirs` (per machine), e.g.
+`["C:/Games/ITGmania/NoteSkins"]`. Skins are read directly, without running Lua:
+metrics, element redirects and the simple `Def.Sprite` / `LoadActor` Lua files are
+understood; anything the loader can't follow (Lua logic, missing parts) comes from
+the skin's fallback skin, then StepMania's `common` / `default` if present, then
+the bundled Cyber, and is listed as a warning under the preview. These files stay
+yours: they are never bundled or exported with the game.
+
+### Lights
+Cabinet lights (marquee, bass) and pad lights (arrows, Start) follow the notes in
+songs (lit `ahead_ms` before each note), the beat, menus (a marquee chase) and
+presses. Configure outputs per machine in Settings > Lights (with a test pattern) or
+in `settings.toml`:
+```toml
+[machine.windows.lights]
+enabled = true
+ahead_ms = 50
+
+[[machine.windows.lights.drivers]]
+kind = "sextet_serial"          # StepMania SextetStream to a LitBoard / Arduino
+port = "COM3"
+baud = 115200
+
+[[machine.windows.lights.drivers]]
+kind = "sextet_file"            # or a file / named pipe, like StepMania's
+path = '\\.\pipe\StepMania-Lights-SextetStream'
+
+[[machine.windows.lights.drivers]]
+kind = "wled"                   # WLED UDP realtime (drgb or warls)
+host = "192.168.1.50"
+leds = 60
+map = [ { light = "p1_left", start = 0, count = 15 },
+        { light = "marquee_ul", start = 15, count = 15, color = "#FF0000" } ]
+
+[[machine.windows.lights.drivers]]
+kind = "e131"                   # E1.31 / sACN; no host = multicast
+universe = 1
+leds = 170
+```
+Light names: `marquee_ul/ur/ll/lr`, `bass_l/r`, `p1_left/down/up/right/start` .. `p4_*`.
+Without a `map`, the marquee, bass and pads 1-2's arrows share the strip evenly. LED
+colours are the player colours (pads), the theme accent (marquee) and accent 2 (bass).
+MCP: `lights_status`, `lights_test`.
+
 Song background: video playback and projectM are not implemented yet. "Videos or
 visualizer" (default) and "Visualizer only" show the built-in visualizer; "Videos
 or images" shows the song's background image (the visualizer when it has none).
@@ -199,7 +272,7 @@ WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is t
 `opus` feature, so `--no-default-features --features bundled` builds without it.
 
 ## Layout
-- `crates/` Rust workspace (chart, gameplay, config, input, audio, render, mcp, game)
+- `crates/` Rust workspace (chart, gameplay, config, input, audio, render, mcp, lights, game)
 - `brand/` logo generator and sources. Bauhaus 93 and Freestyle Script are Microsoft
   fonts and are never committed; the generator falls back to the bundled OFL fonts.
   The UI font is Inter (`brand/fonts/Inter-*.otf`, Regular to Black, Latin / Greek /
