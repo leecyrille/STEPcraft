@@ -130,6 +130,14 @@ WebM) via libopus (BSD) because symphonia has no Opus decoder. Songs are decoded
 into RAM before play for sample-accurate sync; that keeps Pi 4 and Fire TV fine (a
 3-minute stereo song is about 60 MB as f32, or half that if stored as i16 on Low tier).
 Opus is the recommended format for exported bundles and optimized packs.
+- libopus comes from the `opus` crate, built from source with cmake (the same tool SDL3
+  needs), behind the default-on `opus` feature of stepcraft-audio. Mono and stereo
+  Opus only; multichannel Opus is rejected with a clear error.
+- Opus pre-skip is dropped from the start (Ogg via the header, WebM/MKV via the
+  negative first timestamp); Ogg end trim is honoured.
+- Known gap: symphonia ignores the MP4 edit list, so AAC in M4A starts with ~1024
+  frames (about 23 ms) of encoder priming. The optimizer's Opus conversion removes it;
+  otherwise fix with #OFFSET.
 
 ## Song pack optimizer (launcher GUI)
 Runs a bundled LGPL FFmpeg build as a separate process (never linked).

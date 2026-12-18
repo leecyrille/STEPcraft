@@ -25,7 +25,7 @@ tempfile = "3"
 sdl3 = { version = "0.23", default-features = false }
 # audio
 cpal = "0.18"
-symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis", "mp3", "flac", "wav", "pcm"] }
+symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis", "mp3", "flac", "wav", "pcm", "aac", "alac", "adpcm", "mp1", "mp2", "isomp4", "mkv", "caf", "aiff"] }
 # render
 wgpu = "31"
 raw-window-handle = "0.6"

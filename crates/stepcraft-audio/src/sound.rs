@@ -9,13 +9,14 @@ use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
 
-use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::units::Time;
+use symphonia::core::packet::Packet;
+use symphonia::core::units::{Time, Timestamp};
 
 use crate::error::{AudioError, Result};
 use crate::resample::resample_interleaved;
@@ -45,7 +46,8 @@ impl Sound {
         Self::from_stereo(stereo, target_rate)
     }
 
-    /// Decode a whole file (OGG Vorbis, MP3, FLAC, WAV) at `target_rate`. Blocking.
+    /// Decode a whole file (OGG Vorbis/Opus, MP3, FLAC, WAV, AIFF, M4A/AAC/ALAC,
+    /// WebM/MKV, CAF, MP1/MP2) at `target_rate`. Blocking.
     pub fn decode_file(path: impl AsRef<Path>, target_rate: u32) -> Result<Self> {
         Self::decode_range(path, target_rate, 0.0, None)
     }
@@ -155,9 +157,13 @@ fn decode_raw(path: &Path, start: f64, length: Option<f64>) -> Result<(Vec<f32>,
         .as_ref()
         .and_then(|p| p.audio())
         .ok_or_else(|| err("no audio codec parameters".into()))?;
-    let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(params, &AudioDecoderOptions::default())
-        .map_err(|e| err(e.to_string()))?;
+    let mut decoder = PacketDecoder::new(params).map_err(err)?;
+    // Opus timestamps count the encoder pre-skip, which is not part of the song.
+    let pts_offset = if decoder.is_opus() {
+        i64::from(track.delay.unwrap_or(0))
+    } else {
+        0
+    };
 
     // Seek near the start for previews; fall back to decoding from 0 and skipping.
     if start > 0.0 {
@@ -193,23 +199,24 @@ fn decode_raw(path: &Path, start: f64, length: Option<f64>) -> Result<(Vec<f32>,
             continue;
         }
         let pts_secs = time_base
-            .and_then(|tb| tb.calc_time(packet.pts))
+            .and_then(|tb| tb.calc_time(Timestamp::new(packet.pts.get() - pts_offset)))
             .map(|t| t.as_secs_f64());
-        let buf = match decoder.decode(&packet) {
-            Ok(b) => b,
+        let (ch, rt) = match decoder.decode(&packet, &mut scratch) {
+            Ok(spec) => spec,
             Err(SymError::DecodeError(_)) => continue, // skip a corrupt packet
             Err(e) => return Err(err(e.to_string())),
         };
         if channels == 0 {
-            channels = buf.spec().channels().count().max(1);
-            rate = buf.spec().rate();
+            channels = ch.max(1);
+            rate = rt;
+            // A negative first timestamp (Opus pre-skip) means those frames are dropped.
             let frames_to_skip = |t: f64| ((start - t).max(0.0) * rate as f64).round() as u64;
             skip = Some(frames_to_skip(pts_secs.unwrap_or(0.0)));
             want = length.map(|l| (l.max(0.0) * rate as f64).round() as u64);
         }
-        scratch.resize(buf.samples_interleaved(), 0.0);
-        buf.copy_to_slice_interleaved(&mut scratch[..]);
-        let mut frames = &scratch[..];
+        // Container-signalled end padding (Ogg end trim, e.g. Opus/Vorbis tails).
+        let trim_end = (packet.trim_end.get() as usize).min(scratch.len() / channels);
+        let mut frames = &scratch[..scratch.len() - trim_end * channels];
         if let Some(s) = skip.as_mut() {
             let n = (*s as usize).min(frames.len() / channels);
             frames = &frames[n * channels..];
@@ -229,6 +236,120 @@ fn decode_raw(path: &Path, start: f64, length: Option<f64>) -> Result<(Vec<f32>,
         return Err(err("no audio decoded".into()));
     }
     Ok((out, channels, rate))
+}
+
+/// Either one of symphonia's decoders, or libopus for Opus streams (which
+/// symphonia demuxes from Ogg, WebM and Matroska but cannot decode).
+enum PacketDecoder {
+    Symphonia(Box<dyn AudioDecoder>),
+    #[cfg(feature = "opus")]
+    Opus(OpusDecoder),
+}
+
+impl PacketDecoder {
+    fn new(params: &AudioCodecParameters) -> std::result::Result<Self, String> {
+        #[cfg(feature = "opus")]
+        if params.codec == symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS {
+            return OpusDecoder::new(params).map(Self::Opus);
+        }
+        symphonia::default::get_codecs()
+            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .map(Self::Symphonia)
+            .map_err(|e| e.to_string())
+    }
+
+    fn is_opus(&self) -> bool {
+        #[cfg(feature = "opus")]
+        if let Self::Opus(_) = self {
+            return true;
+        }
+        false
+    }
+
+    fn reset(&mut self) {
+        match self {
+            Self::Symphonia(d) => d.reset(),
+            #[cfg(feature = "opus")]
+            Self::Opus(d) => d.reset(),
+        }
+    }
+
+    /// Decode one packet into `out` (interleaved). Returns (channels, rate).
+    fn decode(
+        &mut self,
+        packet: &Packet,
+        out: &mut Vec<f32>,
+    ) -> std::result::Result<(usize, u32), SymError> {
+        match self {
+            Self::Symphonia(d) => {
+                let buf = d.decode(packet)?;
+                out.resize(buf.samples_interleaved(), 0.0);
+                buf.copy_to_slice_interleaved(&mut out[..]);
+                Ok((buf.spec().channels().count(), buf.spec().rate()))
+            }
+            #[cfg(feature = "opus")]
+            Self::Opus(d) => d.decode(&packet.data, out),
+        }
+    }
+}
+
+/// libopus decoding of mono and stereo Opus streams at 48 kHz.
+#[cfg(feature = "opus")]
+struct OpusDecoder {
+    inner: opus::Decoder,
+    channels: usize,
+}
+
+#[cfg(feature = "opus")]
+impl OpusDecoder {
+    /// The longest Opus packet is 120 ms.
+    const MAX_FRAMES: usize = 5760;
+
+    fn new(params: &AudioCodecParameters) -> std::result::Result<Self, String> {
+        let channels = params
+            .channels
+            .as_ref()
+            .map(|c| c.count())
+            // OpusHead byte 9 is the channel count.
+            .or_else(|| {
+                params
+                    .extra_data
+                    .as_ref()
+                    .and_then(|d| d.get(9))
+                    .map(|&c| c as usize)
+            })
+            .unwrap_or(2);
+        let layout = match channels {
+            1 => opus::Channels::Mono,
+            2 => opus::Channels::Stereo,
+            n => {
+                return Err(format!(
+                    "Opus with {n} channels is not supported (mono or stereo only)"
+                ))
+            }
+        };
+        let inner = opus::Decoder::new(48_000, layout).map_err(|e| format!("opus: {e}"))?;
+        Ok(Self { inner, channels })
+    }
+
+    fn reset(&mut self) {
+        let _ = self.inner.reset_state();
+    }
+
+    fn decode(
+        &mut self,
+        data: &[u8],
+        out: &mut Vec<f32>,
+    ) -> std::result::Result<(usize, u32), SymError> {
+        out.resize(Self::MAX_FRAMES * self.channels, 0.0);
+        match self.inner.decode_float(data, out, false) {
+            Ok(frames) => {
+                out.truncate(frames * self.channels);
+                Ok((self.channels, 48_000))
+            }
+            Err(_) => Err(SymError::DecodeError("opus: corrupt packet")),
+        }
+    }
 }
 
 /// A sound being decoded on a background thread.
@@ -379,5 +500,174 @@ mod tests {
             Sound::decode_file("/definitely/not/here.ogg", 48_000),
             Err(AudioError::Io { .. })
         ));
+    }
+
+    /// Ogg page CRC (polynomial 0x04c11db7, no reflection, zero init).
+    #[cfg(feature = "opus")]
+    fn ogg_crc(data: &[u8]) -> u32 {
+        let mut crc = 0u32;
+        for &b in data {
+            crc ^= (b as u32) << 24;
+            for _ in 0..8 {
+                crc = if crc & 0x8000_0000 != 0 {
+                    (crc << 1) ^ 0x04c1_1db7
+                } else {
+                    crc << 1
+                };
+            }
+        }
+        crc
+    }
+
+    /// One packet per Ogg page; `flags` 2 = first page, 4 = last page.
+    #[cfg(feature = "opus")]
+    fn ogg_page(out: &mut Vec<u8>, seq: u32, flags: u8, granule: i64, packet: &[u8]) {
+        let start = out.len();
+        out.extend_from_slice(b"OggS\0");
+        out.push(flags);
+        out.extend_from_slice(&granule.to_le_bytes());
+        out.extend_from_slice(&0x5354_4550u32.to_le_bytes()); // serial
+        out.extend_from_slice(&seq.to_le_bytes());
+        out.extend_from_slice(&[0; 4]); // CRC, filled below
+        let mut lacing = vec![255u8; packet.len() / 255];
+        lacing.push((packet.len() % 255) as u8);
+        out.push(lacing.len() as u8);
+        out.extend_from_slice(&lacing);
+        out.extend_from_slice(packet);
+        let crc = ogg_crc(&out[start..]);
+        out[start + 22..start + 26].copy_from_slice(&crc.to_le_bytes());
+    }
+
+    /// Encode `secs` of a stereo 440 Hz tone (left) and silence (right) to
+    /// Ogg Opus with libopus. Returns the pre-skip.
+    #[cfg(feature = "opus")]
+    fn write_ogg_opus(path: &Path, secs: f64) -> u16 {
+        const FRAME: usize = 960; // 20 ms at 48 kHz
+        let mut enc =
+            opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::Audio).unwrap();
+        let pre_skip = enc.get_lookahead().unwrap() as u16;
+        let valid = (secs * 48_000.0) as usize;
+        let total = valid + pre_skip as usize;
+        let packets = total.div_ceil(FRAME);
+        let pcm: Vec<f32> = (0..packets * FRAME)
+            .flat_map(|i| {
+                let t = i as f32 / 48_000.0;
+                [(t * 440.0 * std::f32::consts::TAU).sin() * 0.5, 0.0]
+            })
+            .collect();
+
+        let mut head = b"OpusHead".to_vec();
+        head.push(1);
+        head.push(2);
+        head.extend_from_slice(&pre_skip.to_le_bytes());
+        head.extend_from_slice(&48_000u32.to_le_bytes());
+        head.extend_from_slice(&[0, 0, 0]); // gain, mapping family 0
+        let mut tags = b"OpusTags".to_vec();
+        tags.extend_from_slice(&9u32.to_le_bytes());
+        tags.extend_from_slice(b"stepcraft");
+        tags.extend_from_slice(&0u32.to_le_bytes());
+
+        let mut ogg = Vec::new();
+        ogg_page(&mut ogg, 0, 2, 0, &head);
+        ogg_page(&mut ogg, 1, 0, 0, &tags);
+        for p in 0..packets {
+            let data = enc
+                .encode_vec_float(&pcm[p * FRAME * 2..(p + 1) * FRAME * 2], 4000)
+                .unwrap();
+            let last = p + 1 == packets;
+            let granule = if last { total } else { (p + 1) * FRAME };
+            ogg_page(
+                &mut ogg,
+                2 + p as u32,
+                if last { 4 } else { 0 },
+                granule as i64,
+                &data,
+            );
+        }
+        std::fs::write(path, ogg).unwrap();
+        pre_skip
+    }
+
+    #[cfg(feature = "opus")]
+    #[test]
+    fn decodes_ogg_opus() {
+        let path = temp_path("tone.opus");
+        let pre_skip = write_ogg_opus(&path, 1.0);
+        assert!(pre_skip > 0);
+        let sound = Sound::decode_file(&path, 48_000).unwrap();
+        // Pre-skip dropped from the front, padding trimmed from the end.
+        assert!(
+            (sound.frames() as i64 - 48_000).abs() <= 2,
+            "{} frames",
+            sound.frames()
+        );
+        // Left is a 0.5 amplitude tone (RMS ~0.354), right is (near) silent.
+        let mid = &sound.samples()[20_000 * 2..30_000 * 2];
+        let rms = |ch: usize| {
+            (mid.iter().skip(ch).step_by(2).map(|s| s * s).sum::<f32>() / 10_000.0).sqrt()
+        };
+        assert!((rms(0) - 0.354).abs() < 0.05, "left rms {}", rms(0));
+        assert!(rms(1) < 0.05, "right rms {}", rms(1));
+        // Previews seek into Opus too.
+        let preview = Sound::decode_range(&path, 48_000, 0.5, Some(0.25)).unwrap();
+        assert!((preview.frames() as i64 - 12_000).abs() <= 2);
+    }
+
+    /// Other containers and codecs, encoded with ffmpeg when it is installed.
+    /// Lengths allow for encoder padding: AAC in MP4 keeps its ~1024-frame
+    /// priming because symphonia ignores the MP4 edit list (see SPEC).
+    #[test]
+    fn decodes_formats_made_by_ffmpeg() {
+        let ffmpeg_ok = std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !ffmpeg_ok {
+            eprintln!("ffmpeg not found: skipping the AAC/ALAC/WebM/MKV/AIFF/CAF/MP2 checks");
+            return;
+        }
+        let src = temp_path("ff-src.wav");
+        let samples: Vec<i16> = (0..44_100 * 2)
+            .map(|i| {
+                (((i / 2) as f32 / 44_100.0 * 440.0 * std::f32::consts::TAU).sin() * 12_000.0)
+                    as i16
+            })
+            .collect();
+        write_wav(&src, 44_100, 2, &samples);
+        let mut cases = vec![
+            ("m4a", vec!["-c:a", "aac"]),
+            ("alac.m4a", vec!["-c:a", "alac"]),
+            ("aiff", vec![]),
+            ("caf", vec!["-c:a", "pcm_s16le"]),
+            ("mp2", vec!["-c:a", "mp2"]),
+            ("adpcm.wav", vec!["-c:a", "adpcm_ms"]),
+            ("mka", vec!["-c:a", "flac"]),
+        ];
+        if cfg!(feature = "opus") {
+            cases.push(("webm", vec!["-c:a", "libopus"]));
+            cases.push(("opus.mkv", vec!["-c:a", "libopus"]));
+        }
+        for (ext, codec) in cases {
+            let out = temp_path(&format!("ff.{ext}"));
+            let made = std::process::Command::new("ffmpeg")
+                .args(["-y", "-loglevel", "error", "-i"])
+                .arg(&src)
+                .args(&codec)
+                .arg(&out)
+                .status()
+                .is_ok_and(|s| s.success());
+            if !made {
+                eprintln!("ffmpeg cannot write {ext}: skipped");
+                continue;
+            }
+            let sound = Sound::decode_file(&out, 44_100).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            assert!(
+                (sound.duration() - 1.0).abs() < 0.06,
+                "{ext}: {} s",
+                sound.duration()
+            );
+            let peak = sound.samples().iter().fold(0f32, |m, s| m.max(s.abs()));
+            assert!(peak > 0.2, "{ext}: peak {peak}");
+        }
     }
 }
