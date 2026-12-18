@@ -18,6 +18,18 @@ anyhow = "1"
 log = "0.4"
 env_logger = "0.11"
 schemars = "0.8"
+# audio
+cpal = "0.18"
+symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis", "mp3", "flac", "wav", "pcm"] }
+# render
+wgpu = "31"
+raw-window-handle = "0.6"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "1"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+fontdue = "0.9"
+png = "0.18"
+winit = "0.30"
 stepcraft-chart = { path = "crates/stepcraft-chart" }
 stepcraft-gameplay = { path = "crates/stepcraft-gameplay" }
 stepcraft-config = { path = "crates/stepcraft-config" }
