@@ -1,0 +1,888 @@
+//! The song library: scanning song roots with an on-disk cache so later boots
+//! open the wheel instantly.
+//!
+//! Layout is StepMania's (see [`song_dirs`]): `<root>/<Pack>/<Song>/`, or
+//! `<root>/Songs/<Pack>/<Song>/` when the root is a game folder. A song's id
+//! is `<Pack>/<Song>` (folder names with `/`), the same whichever way the
+//! root was given; the profile uses these ids. The cache (`song-cache.json` in the config dir) keeps a small
+//! [`SongMeta`] per simfile keyed by path, size and mtime; only changed or new
+//! simfiles are parsed again. Full charts are loaded when a song is played.
+//!
+//! Several song roots may hold the same song (a local folder plus a Dropbox
+//! or Google Drive copy, or a pack copied twice). Such duplicates are shown
+//! once, the copy from the earliest root winning: two simfiles are the same
+//! song when their content hashes match ([`simfile_hash`]: SHA-256 with CRLF
+//! turned into LF, cached), or else when pack, title, artist and every
+//! chart's style, difficulty and meter match.
+//!
+//! Music: `#MUSIC` is looked up in the song folder (any letter case); when
+//! it is missing or names a file that isn't there, the first audio file in
+//! the folder is used, as StepMania does. That is checked on every scan
+//! (cached songs too), so adding or removing an audio file is noticed.
+//! Songs with no playable audio are counted, logged once per scan and, with
+//! [`ScanOptions::hide_without_audio`] (`library.hide_songs_without_audio`),
+//! left off the wheel.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use stepcraft_chart::{find_simfile, load_song_file, DisplayBpm, Song};
+use stepcraft_config::Profile;
+use stepcraft_gameplay::{Collection, Library, SongSummary};
+
+use crate::songart::{self, StepStats};
+
+/// Bump when [`SongMeta`] changes shape.
+const CACHE_VERSION: u32 = 4;
+/// Cache file name inside the config directory.
+pub const CACHE_FILE: &str = "song-cache.json";
+
+/// What the wheel needs about a song, without its note data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SongMeta {
+    pub summary: SongSummary,
+    pub subtitle: String,
+    /// Absolute song folder.
+    pub dir: PathBuf,
+    /// Absolute simfile path.
+    pub file: PathBuf,
+    /// Absolute music path: the simfile's `#MUSIC`, else the first audio
+    /// file in the folder; `None` if the song has no playable audio.
+    pub music: Option<PathBuf>,
+    /// The simfile's `#MUSIC` as written (to look again on later scans).
+    #[serde(default)]
+    pub music_name: Option<String>,
+    pub background: Option<PathBuf>,
+    /// The simfile's `#BANNER`, else an image named like a banner.
+    pub banner: Option<PathBuf>,
+    /// Wheel row colour: average of the banner's left edge (sRGB).
+    pub row_color: Option<[u8; 3]>,
+    /// Title colour on that row, picked for WCAG AA contrast.
+    pub text_color: Option<[u8; 3]>,
+    pub sample_start: f64,
+    pub sample_length: f64,
+    /// Display BPM range (min, max).
+    pub bpm: (f64, f64),
+    /// Seconds from the song start to the last note of the longest chart.
+    pub length: f64,
+    /// Step counts per simfile chart (indexed like `Song::charts`).
+    pub stats: Vec<StepStats>,
+    /// [`simfile_hash`] of the simfile (finds duplicates across song roots).
+    #[serde(default)]
+    pub hash: String,
+}
+
+impl SongMeta {
+    /// Builds the metadata for a parsed song.
+    pub fn from_song(id: &str, pack: &str, dir: &Path, file: &Path, song: &Song) -> Self {
+        let asset = |name: &Option<String>| -> Option<PathBuf> {
+            let n = name.as_deref()?.trim();
+            if n.is_empty() {
+                return None;
+            }
+            let p = dir.join(n);
+            p.is_file().then_some(p).or_else(|| find_ci(dir, n))
+        };
+        let banner = asset(&song.banner).or_else(|| songart::find_banner(dir));
+        let background =
+            asset(&song.background).or_else(|| songart::find_background(dir, banner.as_deref()));
+        let colors = banner.as_deref().and_then(songart::banner_colors);
+        let length = song
+            .charts
+            .iter()
+            .filter_map(|c| {
+                let last = c
+                    .notes
+                    .iter()
+                    .map(|n| n.end_beat().unwrap_or(n.beat()))
+                    .fold(None, |m: Option<f64>, b| Some(m.map_or(b, |m| m.max(b))))?;
+                Some(c.timing(song).time_at_beat(last))
+            })
+            .fold(0.0_f64, f64::max);
+        let (lo, hi) = song.timing.bpm_range();
+        let bpm = match song.display_bpm {
+            DisplayBpm::Single(a) => (a, a),
+            DisplayBpm::Range(a, b) => (a.min(b), a.max(b)),
+            DisplayBpm::Actual | DisplayBpm::Random => (lo, hi),
+        };
+        SongMeta {
+            summary: SongSummary::from_song(id, pack, song, false),
+            subtitle: song.subtitle.clone(),
+            dir: dir.to_path_buf(),
+            file: file.to_path_buf(),
+            music: resolve_music(dir, song.music.as_deref()),
+            music_name: song.music.clone(),
+            background,
+            banner,
+            row_color: colors.map(|c| c.0),
+            text_color: colors.map(|c| c.1),
+            sample_start: song.sample_start,
+            sample_length: song.sample_length,
+            bpm,
+            length,
+            stats: song
+                .charts
+                .iter()
+                .map(|c| StepStats::from_notes(&c.notes))
+                .collect(),
+            hash: simfile_hash(file).unwrap_or_default(),
+        }
+    }
+
+    /// The fallback duplicate key: pack, title and artist (case and outer
+    /// spaces ignored) plus every chart's style, difficulty and meter.
+    fn fingerprint(&self) -> String {
+        let s = &self.summary;
+        let norm = |t: &str| t.trim().to_lowercase();
+        let mut charts: Vec<String> = s
+            .charts
+            .iter()
+            .map(|c| format!("{:?}/{}/{}", c.style, c.difficulty.as_str(), c.meter))
+            .collect();
+        charts.sort();
+        format!(
+            "{}\n{}\n{}\n{}",
+            norm(&s.pack),
+            norm(&s.title),
+            norm(&s.artist),
+            charts.join(",")
+        )
+    }
+
+    /// Step counts of a simfile chart.
+    pub fn chart_stats(&self, chart: usize) -> StepStats {
+        self.stats.get(chart).copied().unwrap_or_default()
+    }
+
+    /// "1:42" (minutes:seconds), or "-" when unknown.
+    pub fn length_label(&self) -> String {
+        if self.length <= 0.0 {
+            return "-".into();
+        }
+        let s = self.length.round() as u64;
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+
+    /// "150" or "120-150".
+    pub fn bpm_label(&self) -> String {
+        let (a, b) = self.bpm;
+        if (a - b).abs() < 0.5 {
+            format!("{a:.0}")
+        } else {
+            format!("{a:.0}-{b:.0}")
+        }
+    }
+}
+
+/// SHA-256 (hex) of a simfile's bytes with CRLF line endings turned into
+/// LF, so a copy that only differs in line endings (a Windows sync client, a
+/// zip made on another OS) hashes the same.
+pub fn simfile_hash(file: &Path) -> std::io::Result<String> {
+    let bytes = fs::read(file)?;
+    let mut h = Sha256::new();
+    let mut rest: &[u8] = &bytes;
+    while let Some(i) = rest.windows(2).position(|w| w == b"\r\n") {
+        h.update(&rest[..i]);
+        rest = &rest[i + 1..]; // keep the '\n'
+    }
+    h.update(rest);
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Audio file extensions a song's music can have (what the audio engine
+/// decodes), for the "first audio file in the folder" fallback.
+pub const AUDIO_EXTS: [&str; 10] = [
+    "ogg", "oga", "opus", "mp3", "wav", "flac", "m4a", "aac", "aif", "aiff",
+];
+
+/// Whether `p` has one of [`AUDIO_EXTS`] (any letter case).
+pub fn is_audio_file(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| AUDIO_EXTS.iter().any(|a| a.eq_ignore_ascii_case(e)))
+}
+
+/// A song's music file in `dir`: `name` (the simfile's `#MUSIC`, any letter
+/// case), else the first audio file in the folder by name, as StepMania
+/// does when `#MUSIC` is missing or wrong. `None`: no playable audio.
+pub fn resolve_music(dir: &Path, name: Option<&str>) -> Option<PathBuf> {
+    if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
+        let p = dir.join(n);
+        if p.is_file() && is_audio_file(&p) {
+            return Some(p);
+        }
+        if let Some(p) = find_ci(dir, n).filter(|p| is_audio_file(p)) {
+            return Some(p);
+        }
+    }
+    let mut audio: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && is_audio_file(p))
+        .collect();
+    audio.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    audio.into_iter().next()
+}
+
+/// Case-insensitive file lookup in `dir` (simfiles from Windows often get
+/// the case of their asset names wrong).
+fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
+    let want = name.to_lowercase();
+    fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.to_lowercase() == want)
+        })
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct CacheEntry {
+    file: PathBuf,
+    size: u64,
+    mtime_ns: u128,
+    meta: SongMeta,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct CacheFile {
+    version: u32,
+    entries: Vec<CacheEntry>,
+}
+
+/// Scan statistics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScanStats {
+    /// Songs taken from the cache unchanged.
+    pub cached: usize,
+    /// Simfiles parsed this time.
+    pub parsed: usize,
+    /// Simfiles that failed to parse.
+    pub failed: usize,
+    /// Songs hidden because an earlier root (or folder) has the same song.
+    pub duplicates: usize,
+    /// Songs with no playable audio (hidden or not, see [`ScanOptions`]).
+    pub missing_audio: usize,
+}
+
+/// How [`SongLibrary::scan_with`] treats what it finds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScanOptions {
+    /// Leave songs with no playable audio off the wheel
+    /// (`library.hide_songs_without_audio`). They still count in
+    /// [`ScanStats::missing_audio`] and are kept in
+    /// [`SongLibrary::no_audio`]. A copy with audio in a later root is then
+    /// shown instead of a silent duplicate.
+    pub hide_without_audio: bool,
+}
+
+/// What a scan found in one song root (for Settings > Song folders).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RootInfo {
+    /// The root as scanned.
+    pub path: PathBuf,
+    /// False if the folder is missing (unplugged drive, not synced yet).
+    pub found: bool,
+    /// Songs shown from this root.
+    pub songs: usize,
+    /// Songs in this root hidden as duplicates of an earlier copy.
+    pub duplicates: usize,
+    /// Songs in this root with no playable audio.
+    pub missing_audio: usize,
+}
+
+/// All songs found, in root / path order, duplicates removed.
+#[derive(Debug, Clone, Default)]
+pub struct SongLibrary {
+    pub songs: Vec<SongMeta>,
+    pub stats: ScanStats,
+    /// One entry per root given to [`SongLibrary::scan`], in order.
+    pub roots: Vec<RootInfo>,
+    /// Songs left off the wheel because they have no playable audio.
+    pub no_audio: Vec<SongMeta>,
+}
+
+fn stamp(path: &Path) -> Option<(u64, u128)> {
+    let m = fs::metadata(path).ok()?;
+    let mtime = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    Some((m.len(), mtime))
+}
+
+fn sorted_subdirs(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .filter(|p| {
+                    !p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with('.'))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+fn has_simfile(dir: &Path) -> bool {
+    matches!(find_simfile(dir), Ok(Some(_)))
+}
+
+fn dir_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Song folders under a song root, as (pack name, song folder), in the
+/// StepMania / ITGmania / OutFox layout `Songs/<Pack>/<Song>/`. A root may be
+/// the game folder (holding `Songs/`, and `AdditionalSongs/` if present) or
+/// a `Songs` folder itself (an AdditionalSongFolders-style extra root). A
+/// root that is a single pack (song folders directly inside) works too.
+pub fn song_dirs(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut pack_roots: Vec<PathBuf> = Vec::new();
+    let songs = root.join("Songs");
+    if songs.is_dir() {
+        pack_roots.push(songs);
+        let extra = root.join("AdditionalSongs");
+        if extra.is_dir() {
+            pack_roots.push(extra);
+        }
+    } else {
+        pack_roots.push(root.to_path_buf());
+    }
+    let mut out = Vec::new();
+    for packs in pack_roots {
+        let subdirs = sorted_subdirs(&packs);
+        // A pack given directly as a root: its subfolders are songs.
+        if subdirs.iter().any(|d| has_simfile(d)) {
+            let pack = dir_name(&packs);
+            out.extend(
+                subdirs
+                    .into_iter()
+                    .filter(|d| has_simfile(d))
+                    .map(|d| (pack.clone(), d)),
+            );
+            continue;
+        }
+        for pack_dir in subdirs {
+            let pack = dir_name(&pack_dir);
+            for song_dir in sorted_subdirs(&pack_dir) {
+                out.push((pack.clone(), song_dir));
+            }
+        }
+    }
+    out
+}
+
+impl SongLibrary {
+    /// Scans `roots`, reusing `cache_path` entries whose simfile size and
+    /// mtime are unchanged, then rewrites the cache. Missing roots are skipped.
+    /// Songs without audio stay listed (see [`SongLibrary::scan_with`]).
+    pub fn scan(roots: &[PathBuf], cache_path: Option<&Path>) -> Self {
+        Self::scan_with(roots, cache_path, ScanOptions::default())
+    }
+
+    /// [`SongLibrary::scan`] with options.
+    pub fn scan_with(roots: &[PathBuf], cache_path: Option<&Path>, opts: ScanOptions) -> Self {
+        let mut old: HashMap<PathBuf, CacheEntry> = cache_path
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice::<CacheFile>(&b).ok())
+            .filter(|c| c.version == CACHE_VERSION)
+            .map(|c| c.entries.into_iter().map(|e| (e.file.clone(), e)).collect())
+            .unwrap_or_default();
+        let mut stats = ScanStats::default();
+        let mut entries: Vec<CacheEntry> = Vec::new();
+        let mut seen_dirs = std::collections::HashSet::new();
+        // Slots in library order: cached entries now, the rest parsed below.
+        let mut slots: Vec<Option<CacheEntry>> = Vec::new();
+        // Root index of each slot.
+        let mut slot_root: Vec<usize> = Vec::new();
+        let mut infos: Vec<RootInfo> = Vec::new();
+        let mut todo: Vec<(usize, String, String, PathBuf, PathBuf, u64, u128)> = Vec::new();
+        for (ri, given) in roots.iter().enumerate() {
+            infos.push(RootInfo {
+                path: given.clone(),
+                ..RootInfo::default()
+            });
+            let Ok(root) = given.canonicalize() else {
+                log::info!("song folder {} not found, skipping", given.display());
+                continue;
+            };
+            infos[ri].found = true;
+            for (pack, song_dir) in song_dirs(&root) {
+                if !seen_dirs.insert(song_dir.clone()) {
+                    continue; // same folder given twice
+                }
+                let Ok(Some(file)) = find_simfile(&song_dir) else {
+                    continue;
+                };
+                let Some((size, mtime_ns)) = stamp(&file) else {
+                    continue;
+                };
+                slot_root.push(ri);
+                if let Some(e) = old.remove(&file) {
+                    if e.size == size && e.mtime_ns == mtime_ns && !e.meta.hash.is_empty() {
+                        stats.cached += 1;
+                        slots.push(Some(e));
+                        continue;
+                    }
+                }
+                let id = format!("{pack}/{}", dir_name(&song_dir));
+                todo.push((slots.len(), id, pack, song_dir, file, size, mtime_ns));
+                slots.push(None);
+            }
+        }
+        // Parse new and changed simfiles (and read their banners) in parallel.
+        let threads = std::thread::available_parallelism()
+            .map_or(2, |n| n.get())
+            .clamp(1, 8);
+        let chunk = todo.len().div_ceil(threads).max(1);
+        let parsed: Vec<(usize, Result<CacheEntry, String>)> = std::thread::scope(|sc| {
+            let handles: Vec<_> = todo
+                .chunks(chunk)
+                .map(|part| {
+                    sc.spawn(move || {
+                        part.iter()
+                            .map(|(slot, id, pack, dir, file, size, mtime_ns)| {
+                                let r = load_song_file(file)
+                                    .map(|song| CacheEntry {
+                                        file: file.clone(),
+                                        size: *size,
+                                        mtime_ns: *mtime_ns,
+                                        meta: SongMeta::from_song(id, pack, dir, file, &song),
+                                    })
+                                    .map_err(|e| format!("skipping {}: {e}", file.display()));
+                                (*slot, r)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_default())
+                .collect()
+        });
+        for (slot, r) in parsed {
+            match r {
+                Ok(e) => {
+                    stats.parsed += 1;
+                    slots[slot] = Some(e);
+                }
+                Err(msg) => {
+                    stats.failed += 1;
+                    log::warn!("{msg}");
+                }
+            }
+        }
+        let mut kept_roots = Vec::new();
+        for (e, ri) in slots.into_iter().zip(slot_root) {
+            if let Some(mut e) = e {
+                // Audio may have been added or removed since the cache was
+                // written (the simfile didn't change): look again.
+                if !e.meta.music.as_deref().is_some_and(Path::is_file) {
+                    e.meta.music = resolve_music(&e.meta.dir, e.meta.music_name.as_deref());
+                }
+                entries.push(e);
+                kept_roots.push(ri);
+            }
+        }
+        if let Some(p) = cache_path {
+            let cache = CacheFile {
+                version: CACHE_VERSION,
+                entries: entries.clone(),
+            };
+            match serde_json::to_vec(&cache) {
+                Ok(bytes) => {
+                    if let Err(e) = stepcraft_config::atomic_write(p, &bytes) {
+                        log::warn!("cannot write song cache {}: {e}", p.display());
+                    }
+                }
+                Err(e) => log::warn!("cannot encode song cache: {e}"),
+            }
+        }
+        // Hide duplicates: the first copy (earliest root, then path order) wins.
+        let mut hashes = std::collections::HashSet::new();
+        let mut prints = std::collections::HashSet::new();
+        let mut songs = Vec::with_capacity(entries.len());
+        let mut no_audio = Vec::new();
+        for (e, ri) in entries.into_iter().zip(kept_roots) {
+            if e.meta.music.is_none() {
+                stats.missing_audio += 1;
+                infos[ri].missing_audio += 1;
+                log::warn!(
+                    "no playable audio for {} (#MUSIC:{}; no audio file in {}){}",
+                    e.meta.file.display(),
+                    e.meta.music_name.as_deref().unwrap_or(""),
+                    e.meta.dir.display(),
+                    if opts.hide_without_audio {
+                        ": hidden from the song wheel"
+                    } else {
+                        ""
+                    }
+                );
+                if opts.hide_without_audio {
+                    no_audio.push(e.meta);
+                    continue;
+                }
+            }
+            let new_hash = e.meta.hash.is_empty() || hashes.insert(e.meta.hash.clone());
+            let new_print = prints.insert(e.meta.fingerprint());
+            if new_hash && new_print {
+                infos[ri].songs += 1;
+                songs.push(e.meta);
+            } else {
+                log::debug!("duplicate song hidden: {}", e.meta.file.display());
+                stats.duplicates += 1;
+                infos[ri].duplicates += 1;
+            }
+        }
+        SongLibrary {
+            songs,
+            stats,
+            roots: infos,
+            no_audio,
+        }
+    }
+
+    /// The wheel's view: songs plus favorites, play counts, recent plays and
+    /// collections from the profile.
+    pub fn wheel_library(&self, profile: &Profile) -> Library {
+        let mut recent: Vec<(&String, u64)> = profile
+            .songs
+            .iter()
+            .filter(|(_, s)| s.last_played > 0)
+            .map(|(id, s)| (id, s.last_played))
+            .collect();
+        recent.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        Library {
+            songs: self.songs.iter().map(|m| m.summary.clone()).collect(),
+            favorites: profile.favorites.iter().cloned().collect(),
+            play_counts: profile
+                .songs
+                .iter()
+                .map(|(id, s)| (id.clone(), s.play_count))
+                .collect(),
+            recently_played: recent.into_iter().map(|(id, _)| id.clone()).collect(),
+            collections: profile
+                .collections
+                .iter()
+                .map(|(name, songs)| Collection {
+                    name: name.clone(),
+                    songs: songs.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_uses_cache_and_notices_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let songs = dir.path().join("songs");
+        crate::testsong::write_test_song(&songs).unwrap();
+        let cache = dir.path().join(CACHE_FILE);
+        let roots = vec![songs.clone()];
+
+        let a = SongLibrary::scan(&roots, Some(&cache));
+        assert_eq!(a.songs.len(), 1);
+        assert_eq!(a.stats.parsed, 1);
+        let m = &a.songs[0];
+        assert_eq!(m.summary.id, "Test/Stepcraft Test");
+        assert_eq!(m.summary.pack, "Test");
+        assert!(m.music.as_ref().unwrap().is_file());
+        assert!(m.background.is_some());
+        assert!(m.banner.is_some());
+        assert!(m.row_color.is_some() && m.text_color.is_some());
+        assert!(m.length > 15.0, "{}", m.length);
+        assert!(m.chart_stats(0).taps > 10);
+        assert_eq!(m.bpm_label(), "120-150");
+
+        let b = SongLibrary::scan(&roots, Some(&cache));
+        assert_eq!(
+            b.stats,
+            ScanStats {
+                cached: 1,
+                parsed: 0,
+                failed: 0,
+                duplicates: 0,
+                missing_audio: 0,
+            }
+        );
+        assert_eq!(b.songs, a.songs);
+
+        // Edit the simfile: parsed again.
+        let sm = m.file.clone();
+        let text = fs::read_to_string(&sm).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&sm, text.replace("#TITLE:", "#TITLE:New ")).unwrap();
+        let c = SongLibrary::scan(&roots, Some(&cache));
+        assert_eq!(c.stats.parsed, 1);
+        assert!(c.songs[0].summary.title.starts_with("New "));
+    }
+
+    /// StepMania / ITGmania / OutFox layouts all give the same `Pack/Song` ids.
+    #[test]
+    fn stepmania_folder_layouts() {
+        let dir = tempfile::tempdir().unwrap();
+        // Distinct titles, or they'd be hidden as duplicates of each other.
+        let mk = |p: &Path| {
+            fs::create_dir_all(p).unwrap();
+            let title = p.file_name().unwrap().to_string_lossy();
+            fs::write(
+                p.join("x.ssc"),
+                format!("#TITLE:{title};\n#NOTES:dance-single::Easy:3::1000;"),
+            )
+            .unwrap();
+        };
+        // Game folder: Songs/ and AdditionalSongs/ inside it.
+        let game = dir.path().join("ITGmania");
+        mk(&game.join("Songs").join("Pack A").join("Song 1"));
+        mk(&game.join("AdditionalSongs").join("Pack B").join("Song 2"));
+        fs::create_dir_all(game.join("Themes").join("Simply Love")).unwrap();
+        // A bare Songs folder elsewhere (AdditionalSongFolders style).
+        let extra = dir.path().join("More Songs");
+        mk(&extra.join("Pack C").join("Song 3"));
+        // A single pack given as a root.
+        let pack = dir.path().join("Pack D");
+        mk(&pack.join("Song 4"));
+
+        let pairs = |r: &Path| -> Vec<(String, String)> {
+            song_dirs(r)
+                .into_iter()
+                .map(|(p, d)| (p, d.file_name().unwrap().to_string_lossy().into_owned()))
+                .collect()
+        };
+        let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(pairs(&game), [s("Pack A", "Song 1"), s("Pack B", "Song 2")]);
+        assert_eq!(pairs(&game.join("Songs")), [s("Pack A", "Song 1")]);
+        assert_eq!(pairs(&extra), [s("Pack C", "Song 3")]);
+        assert_eq!(pairs(&pack), [s("Pack D", "Song 4")]);
+
+        let lib = SongLibrary::scan(&[game.clone(), game.join("Songs"), extra, pack], None);
+        let ids: Vec<&str> = lib.songs.iter().map(|m| m.summary.id.as_str()).collect();
+        // The game folder and its Songs folder overlap: Song 1 is listed once.
+        assert_eq!(
+            ids,
+            [
+                "Pack A/Song 1",
+                "Pack B/Song 2",
+                "Pack C/Song 3",
+                "Pack D/Song 4"
+            ]
+        );
+    }
+
+    /// The same song in several roots (or twice in one) is listed once, from
+    /// the earliest root; CRLF copies and same-title/meter copies count too.
+    #[test]
+    fn duplicates_across_roots_hidden() {
+        let dir = tempfile::tempdir().unwrap();
+        let sm = |title: &str, extra: &str| {
+            format!(
+                "#TITLE:{title};\n#ARTIST:Someone;\n{extra}#NOTES:dance-single::Easy:3::1000;\n#NOTES:dance-single::Hard:9::1000;"
+            )
+        };
+        let mk = |p: &Path, text: &str| {
+            fs::create_dir_all(p).unwrap();
+            fs::write(p.join("song.ssc"), text).unwrap();
+        };
+        let local = dir.path().join("Local");
+        let dropbox = dir.path().join("Dropbox");
+        let drive = dir.path().join("Drive");
+        mk(&local.join("Pack").join("Alpha"), &sm("Alpha", ""));
+        mk(&local.join("Pack").join("Beta"), &sm("Beta", ""));
+        // Byte-identical copy in a second root, under another pack name.
+        mk(&dropbox.join("Synced").join("Alpha"), &sm("Alpha", ""));
+        // The same file with CRLF line endings.
+        mk(
+            &drive.join("Pack").join("Beta"),
+            &sm("Beta", "").replace('\n', "\r\n"),
+        );
+        // Different bytes (an extra tag) but same pack / title / artist / meters.
+        mk(
+            &drive.join("Pack").join("Beta Copy"),
+            &sm("Beta", "#CREDIT:someone else;\n"),
+        );
+        // Twice in one root: the same simfile in two packs.
+        mk(&dropbox.join("Other").join("Alpha Again"), &sm("Alpha", ""));
+        // A genuinely different song.
+        mk(&drive.join("Pack").join("Gamma"), &sm("Gamma", ""));
+
+        let cache = dir.path().join(CACHE_FILE);
+        let roots = vec![local.clone(), dropbox.clone(), drive.clone()];
+        let lib = SongLibrary::scan(&roots, Some(&cache));
+        let ids: Vec<&str> = lib.songs.iter().map(|m| m.summary.id.as_str()).collect();
+        assert_eq!(ids, ["Pack/Alpha", "Pack/Beta", "Pack/Gamma"]);
+        // The kept copies are the local ones.
+        assert!(lib.songs[0].file.starts_with(local.canonicalize().unwrap()));
+        assert!(lib.songs[1].file.starts_with(local.canonicalize().unwrap()));
+        assert_eq!(lib.stats.duplicates, 4);
+        let per_root: Vec<(usize, usize)> =
+            lib.roots.iter().map(|r| (r.songs, r.duplicates)).collect();
+        assert_eq!(per_root, [(2, 0), (0, 2), (1, 2)]);
+        assert!(lib.roots.iter().all(|r| r.found));
+
+        // CRLF and LF copies hash the same; the hash is cached.
+        let a = simfile_hash(&local.join("Pack/Beta/song.ssc")).unwrap();
+        let b = simfile_hash(&drive.join("Pack/Beta/song.ssc")).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 64);
+        let cached = fs::read_to_string(&cache).unwrap();
+        assert!(cached.contains(&a));
+        let again = SongLibrary::scan(&roots, Some(&cache));
+        assert_eq!(again.stats.parsed, 0);
+        assert_eq!(again.stats.duplicates, 4);
+        assert_eq!(again.songs, lib.songs);
+
+        // Root order decides which copy is kept.
+        let swapped = SongLibrary::scan(&[dropbox.clone(), local.clone()], None);
+        assert!(swapped.songs[0]
+            .file
+            .starts_with(dropbox.canonicalize().unwrap()));
+        // (within a root, packs go in name order: "Other" before "Synced")
+        assert_eq!(swapped.songs[0].summary.id, "Other/Alpha Again");
+
+        // A missing root is reported, not fatal.
+        let gone = SongLibrary::scan(&[dir.path().join("Unplugged"), local], None);
+        assert!(!gone.roots[0].found);
+        assert_eq!(gone.roots[1].songs, 2);
+    }
+
+    /// `#MUSIC` any letter case, else the first audio file; songs with no
+    /// audio are counted, and hidden with the option (a later copy with
+    /// audio wins over a silent duplicate); adding the file is noticed even
+    /// though the simfile (and so its cache entry) didn't change.
+    #[test]
+    fn music_fallback_and_songs_without_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let mk = |p: &Path, title: &str, music: &str, files: &[&str]| {
+            fs::create_dir_all(p).unwrap();
+            fs::write(
+                p.join("song.ssc"),
+                format!("#TITLE:{title};\n#MUSIC:{music};\n#NOTES:dance-single::Easy:3::1000;"),
+            )
+            .unwrap();
+            for f in files {
+                fs::write(p.join(f), b"x").unwrap();
+            }
+        };
+        let root = dir.path().join("Songs");
+        let other = dir.path().join("Other");
+        mk(&root.join("P/Case"), "Case", "Song.OGG", &["song.ogg"]);
+        mk(
+            &root.join("P/Fallback"),
+            "Fallback",
+            "missing.opus",
+            &["b.mp3", "A.wav", "cover.png"],
+        );
+        mk(&root.join("P/Empty"), "Empty", "", &["c.MP3"]);
+        mk(
+            &root.join("P/Silent"),
+            "Silent",
+            "gone.opus",
+            &["banner.png"],
+        );
+        // The same song as Silent, with its audio, in a later root.
+        mk(
+            &other.join("P/Silent"),
+            "Silent",
+            "gone.opus",
+            &["gone.opus"],
+        );
+        let silent_dir = root.join("P/Silent");
+
+        assert_eq!(
+            resolve_music(&root.join("P/Fallback"), Some("missing.opus"))
+                .unwrap()
+                .file_name()
+                .unwrap(),
+            "A.wav"
+        );
+        assert!(resolve_music(&silent_dir, Some("banner.png")).is_none());
+
+        let cache = dir.path().join(CACHE_FILE);
+        let roots = vec![root.clone(), other.clone()];
+        let shown = SongLibrary::scan(&roots, Some(&cache));
+        let music = |lib: &SongLibrary, title: &str| {
+            lib.songs
+                .iter()
+                .find(|m| m.summary.title == title)
+                .and_then(|m| m.music.as_ref())
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        };
+        assert_eq!(music(&shown, "Case").as_deref(), Some("song.ogg"));
+        assert_eq!(music(&shown, "Fallback").as_deref(), Some("A.wav"));
+        assert_eq!(music(&shown, "Empty").as_deref(), Some("c.MP3"));
+        // Not hidden: the silent copy is listed (and wins the duplicate).
+        assert_eq!(shown.songs.len(), 4);
+        assert_eq!(music(&shown, "Silent"), None);
+        assert_eq!(shown.stats.missing_audio, 1);
+        assert_eq!(shown.roots[0].missing_audio, 1);
+        assert_eq!(shown.stats.duplicates, 1);
+
+        let hide = ScanOptions {
+            hide_without_audio: true,
+        };
+        let hidden = SongLibrary::scan_with(&roots, Some(&cache), hide);
+        assert_eq!(hidden.stats.parsed, 0, "from the cache");
+        assert_eq!(hidden.songs.len(), 4);
+        assert_eq!(hidden.stats.missing_audio, 1);
+        assert_eq!(hidden.stats.duplicates, 0);
+        assert_eq!(hidden.no_audio.len(), 1);
+        assert!(hidden.no_audio[0].dir.ends_with("Songs/P/Silent"));
+        // The copy with audio from the second root is shown instead.
+        let silent = hidden
+            .songs
+            .iter()
+            .find(|m| m.summary.title == "Silent")
+            .unwrap();
+        assert!(silent.dir.starts_with(other.canonicalize().unwrap()));
+        assert_eq!(hidden.roots[0].songs, 3);
+        assert_eq!(hidden.roots[1].songs, 1);
+
+        // Only one root: the song is gone until its audio shows up.
+        let alone = SongLibrary::scan_with(&roots[..1], Some(&cache), hide);
+        assert_eq!(alone.songs.len(), 3);
+        fs::write(silent_dir.join("GONE.opus"), b"x").unwrap();
+        let back = SongLibrary::scan_with(&roots[..1], Some(&cache), hide);
+        assert_eq!(back.stats.parsed, 0, "simfile unchanged");
+        assert_eq!(back.songs.len(), 4);
+        assert_eq!(back.stats.missing_audio, 0);
+        assert_eq!(music(&back, "Silent").as_deref(), Some("GONE.opus"));
+    }
+
+    #[test]
+    fn wheel_library_from_profile() {
+        let lib = SongLibrary::default();
+        let mut p = Profile::default();
+        p.record_play("A", 10);
+        p.record_play("B", 20);
+        p.record_play("A", 5);
+        p.favorites.insert("B".into());
+        let w = lib.wheel_library(&p);
+        assert_eq!(w.recently_played, vec!["B".to_string(), "A".to_string()]);
+        assert_eq!(w.play_counts["A"], 2);
+        assert!(w.favorites.contains("B"));
+    }
+}

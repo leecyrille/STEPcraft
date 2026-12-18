@@ -1,0 +1,33 @@
+[package]
+name = "stepcraft-input"
+description = "Stable device registry and input binding resolution"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+## SDL3 backend (joystick + gamepad + keyboard). Needs an SDL3 library: system
+## SDL3 by default, or enable `sdl-bundled` to compile SDL3 from source.
+sdl = ["dep:sdl3", "dep:env_logger"]
+## Compile and statically link SDL3 from source (needs cmake and a C compiler).
+sdl-bundled = ["sdl", "sdl3/build-from-source-static"]
+
+[dependencies]
+stepcraft-config.workspace = true
+log.workspace = true
+sdl3 = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# Raw Input for per-device mouse motion (trackball spinner); see src/backend/rawinput.rs.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Input", "Win32_UI_WindowsAndMessaging"] }
+
+[dependencies.env_logger]
+workspace = true
+optional = true
+
+[[bin]]
+name = "stepcraft-input-probe"
+path = "src/bin/probe.rs"
+required-features = ["sdl"]

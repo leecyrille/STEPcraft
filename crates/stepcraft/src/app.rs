@@ -1,0 +1,1248 @@
+//! The running game: SDL3 window and input, wgpu renderer, audio engine,
+//! config hot-reload and the screen state machine.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, Context, Result};
+use sdl3::event::{Event, WindowEvent};
+use sdl3::keyboard::Keycode;
+use sdl3::mouse::{MouseButton, MouseWheelDirection};
+use stepcraft_audio::{AudioConfig, AudioEngine};
+use stepcraft_config::bindings::{Control, DeviceKey};
+use stepcraft_config::{preset_order, ConfigFile, ConfigStore, Launcher, PlayMode};
+use stepcraft_gameplay::DifficultyRange;
+use stepcraft_input::backend::sdl::SdlBackend;
+use stepcraft_input::{
+    control_name, footer_hint, spin_rows, ActionEvent, DeviceInfo, InputBackend, InputPipeline,
+    MouseInfo, MouseMotion, RawEvent, Spinner, Timestamp, WheelAccel,
+};
+use stepcraft_render::{Color, RenderConfig, Renderer};
+
+use crate::assets;
+use crate::cli::{open_store, PlayArgs};
+use crate::library::{ScanOptions, SongLibrary, CACHE_FILE};
+use crate::screens::{Next, Screen};
+use crate::theme::Fonts;
+
+/// One resolved input, with its time on the SDL clock.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Input {
+    pub player: u8,
+    pub side: u8,
+    pub action: stepcraft_config::bindings::Action,
+    pub pressed: bool,
+    /// Event time, seconds on the app clock (SDL ticks).
+    pub time: f64,
+    /// How long before the start of this frame it happened, seconds.
+    pub age: f64,
+}
+
+/// Where the wheel was, so it comes back to the same song, range and filter.
+#[derive(Debug, Clone, Default)]
+pub struct WheelMemory {
+    pub song_id: Option<String>,
+    /// The filter range (the lowest player's, after any range shifts).
+    pub range: Option<DifficultyRange>,
+    /// Range filter off ("show all songs").
+    pub show_all: bool,
+}
+
+/// Who is playing: the play mode picked on the menu tile and one preset per
+/// player (P1 first).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub mode: PlayMode,
+    pub presets: Vec<Launcher>,
+}
+
+impl Session {
+    /// `presets` is padded with P1's preset (or cut) to the mode's player count.
+    pub fn new(mode: PlayMode, mut presets: Vec<Launcher>) -> Self {
+        let n = usize::from(mode.players());
+        let first = presets
+            .first()
+            .cloned()
+            .unwrap_or_else(stepcraft_config::Launchers::protected_default);
+        presets.truncate(n);
+        while presets.len() < n {
+            presets.push(first.clone());
+        }
+        Session { mode, presets }
+    }
+
+    pub fn players(&self) -> usize {
+        self.presets.len()
+    }
+
+    /// Player 1's preset (drives the wheel and saves scores).
+    pub fn p1(&self) -> &Launcher {
+        &self.presets[0]
+    }
+
+    /// The player with the easiest preset (by the menu's preset order); the
+    /// wheel filters by their range so everyone has something to play.
+    pub fn lowest(&self) -> usize {
+        (0..self.presets.len())
+            .min_by(|&a, &b| preset_order(&self.presets[a], &self.presets[b]))
+            .unwrap_or(0)
+    }
+}
+
+/// Mouse state for one frame, in canvas pixels (see docs/SPEC.md "Mouse").
+#[derive(Debug, Clone, Default)]
+pub struct Pointer {
+    /// Where the pointer is; `None` while the cursor is hidden (idle, in a
+    /// song) or outside the window.
+    pub pos: Option<[f32; 2]>,
+    /// It moved this frame (screens move their focus to what is under it).
+    pub moved: bool,
+    /// Left button pressed this frame, at this position.
+    pub click: Option<[f32; 2]>,
+    /// The press was a double click.
+    pub double: bool,
+    /// Left button released this frame.
+    pub release: Option<[f32; 2]>,
+    /// Left button is down.
+    pub down: bool,
+    /// Right button pressed this frame (acts as Back).
+    pub right_click: bool,
+    /// Vertical scroll in rows, accelerated (positive = down the list).
+    pub wheel_rows: i32,
+    /// Horizontal scroll / tilt in notches (positive = right).
+    pub wheel_x: i32,
+    /// Rows from a mapped spinner (trackball) this frame.
+    pub spin_rows: i32,
+}
+
+impl Pointer {
+    /// Takes this frame's click (so only one widget handles it).
+    pub fn take_click(&mut self) -> Option<[f32; 2]> {
+        self.click.take()
+    }
+
+    /// Takes this frame's right click.
+    pub fn take_right_click(&mut self) -> bool {
+        std::mem::take(&mut self.right_click)
+    }
+
+    /// Scroll rows from the wheel and a spinner together.
+    pub fn take_scroll(&mut self) -> i32 {
+        std::mem::take(&mut self.wheel_rows) + std::mem::take(&mut self.spin_rows)
+    }
+}
+
+/// A key typed while a screen is editing text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextKey {
+    Char(String),
+    Backspace,
+    Delete,
+    Enter,
+    Escape,
+    Tab,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+}
+
+/// A raw button/key press this frame, ready to be saved as a binding.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RawPress {
+    /// The key to bind (the registry's binding key for the device).
+    pub device: DeviceKey,
+    pub control: Control,
+    /// Friendly name, e.g. "Keyboard  Left" or "L-TEK Dance Pad PRO  Start".
+    pub label: String,
+}
+
+/// Something a screen needs the app loop to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    Fullscreen(bool),
+    Vsync(bool),
+    Resolution(u32, u32),
+    /// Audio device or buffer changed.
+    ReopenAudio,
+    /// Offsets changed.
+    ApplyAudio,
+    /// Song folders changed.
+    Rescan,
+    /// Bindings changed through the config store.
+    Bindings,
+    /// Start / stop SDL text input (keyboard goes to [`Ctx::text`] only).
+    TextInput(bool),
+}
+
+/// Recent motion from one mouse (Settings' live meter).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MouseActivity {
+    pub backend_id: u64,
+    /// Counts moved in the last event.
+    pub amount: f32,
+    pub at: f64,
+}
+
+/// A message shown over the song wheel for a few seconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notice {
+    /// Headline, e.g. "Couldn't play this song's audio".
+    pub title: String,
+    /// The song and what went wrong.
+    pub detail: String,
+    /// Shown until this time on [`Ctx::now`]'s clock.
+    pub until: f64,
+}
+
+impl Notice {
+    /// How long a notice stays up, seconds.
+    pub const SECONDS: f64 = 6.0;
+}
+
+/// State shared by all screens.
+pub struct Ctx {
+    pub store: ConfigStore,
+    pub audio: AudioEngine,
+    pub library: SongLibrary,
+    /// The song roots `library` was scanned from (a change from MCP or by
+    /// hand triggers a rescan).
+    pub scanned_roots: Vec<PathBuf>,
+    /// The options `library` was scanned with (a settings change rescans).
+    pub scanned_options: ScanOptions,
+    pub fonts: Fonts,
+    pub args: PlayArgs,
+    /// Mode and presets in use (None before the main menu picked one).
+    pub session: Option<Session>,
+    pub wheel_memory: WheelMemory,
+    /// Songs finished since the game started (the results screen's stage).
+    pub stage: u32,
+    /// Footer quit hint built from live bindings.
+    pub footer: String,
+    /// Frame start on the app clock (seconds).
+    pub now: f64,
+    /// Seconds since the previous frame.
+    pub dt: f64,
+    /// Presets changed on disk since the last frame (hot reload).
+    pub launchers_changed: bool,
+    /// The STEPcraft logo (brand/out/STEPcraft-logo.png), if found.
+    pub logo: Option<crate::logo::Logo>,
+    /// Unlocked launcher (`--unlocked`): new / edit / delete presets and
+    /// Settings. Locked (the default) only picks presets.
+    pub unlocked: bool,
+    /// The launcher is part of this run (no `--profile`): Back on the wheel
+    /// returns to it instead of quitting.
+    pub has_launcher: bool,
+    pub pointer: Pointer,
+    /// Keys typed this frame while text input is on.
+    pub text: Vec<TextKey>,
+    /// Text input is on: the keyboard types instead of driving actions.
+    pub text_active: bool,
+    /// Raw presses this frame (for press-to-bind).
+    pub raw: Vec<RawPress>,
+    /// Connected button devices (keyboard, pads, gamepads).
+    pub devices: Vec<DeviceInfo>,
+    /// Connected mice with VID/PID.
+    pub mice: Vec<MouseInfo>,
+    /// Last motion per mouse (any mouse, mapped or not).
+    pub mouse_activity: Vec<MouseActivity>,
+    /// Requests for the app loop, handled after the screen's update.
+    pub requests: Vec<Request>,
+    /// Preset the launcher should select when it opens (after an edit).
+    pub menu_focus: Option<String>,
+    /// Note skins by name (textured ones baked in the background).
+    pub skins: crate::skins::Skins,
+    /// Cabinet / pad lights output (`settings.lights`).
+    pub lights: stepcraft_lights::Lights,
+    /// A message for the song wheel (a song that couldn't be played).
+    pub notice: Option<Notice>,
+    /// Songs (ids) whose audio failed this run: autoplay skips them.
+    pub broken_audio: std::collections::HashSet<String>,
+    /// Menu click / select / back sounds.
+    pub ui_sounds: crate::uisound::UiSounds,
+    seed: u64,
+}
+
+impl Ctx {
+    /// Plays a menu sound at the configured volume.
+    pub fn ui_sound(&mut self, sound: crate::uisound::UiSound) {
+        let vol = self.store.machine().audio.menu_sound_volume;
+        self.ui_sounds.play(&self.audio, sound, vol, self.now);
+    }
+
+    /// A pseudo-random number (wheel Random entry).
+    pub fn random(&mut self) -> u64 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 7;
+        self.seed ^= self.seed << 17;
+        self.seed
+    }
+
+    /// Re-reads the presets by name after a config change.
+    fn refresh_preset(&mut self) {
+        let Some(s) = &mut self.session else { return };
+        let mut changed = false;
+        for p in &mut s.presets {
+            if let Some(newer) = self.store.launchers().get(&p.name) {
+                if newer != p {
+                    *p = newer.clone();
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.wheel_memory.range = None;
+        }
+    }
+
+    /// The play mode in use (SOLO before one is picked).
+    pub fn mode(&self) -> PlayMode {
+        self.session.as_ref().map_or(PlayMode::Solo, |s| s.mode)
+    }
+
+    /// Turns text input on or off (the app starts/stops SDL text input).
+    pub fn set_text_input(&mut self, on: bool) {
+        if on != self.text_active {
+            self.text_active = on;
+            self.requests.push(Request::TextInput(on));
+        }
+    }
+}
+
+/// One synthetic pointer or keyboard step from `--pointer` (captures and
+/// tests): `SECS:move:X:Y`, `SECS:click:X:Y`, `SECS:right`, `SECS:wheel:N`,
+/// `SECS:hwheel:N`, `SECS:spin:N`, `SECS:type:TEXT`, `SECS:key:enter|backspace|escape`.
+#[derive(Debug, Clone, PartialEq)]
+enum PointerOp {
+    Move([f32; 2]),
+    Click([f32; 2]),
+    Right,
+    Wheel(i32),
+    HWheel(i32),
+    Spin(i32),
+    Type(String),
+    Key(TextKey),
+}
+
+impl PointerOp {
+    fn parse(spec: &str) -> Result<(f64, PointerOp)> {
+        let parts: Vec<&str> = spec.splitn(4, ':').collect();
+        let bad = || anyhow!("bad --pointer {spec:?}");
+        let t: f64 = parts.first().and_then(|t| t.parse().ok()).ok_or_else(bad)?;
+        let num =
+            |i: usize| -> Result<f32> { parts.get(i).and_then(|v| v.parse().ok()).ok_or_else(bad) };
+        let op = match parts.get(1).copied().unwrap_or("") {
+            "move" => PointerOp::Move([num(2)?, num(3)?]),
+            "click" => PointerOp::Click([num(2)?, num(3)?]),
+            "right" => PointerOp::Right,
+            "wheel" => PointerOp::Wheel(num(2)? as i32),
+            "hwheel" => PointerOp::HWheel(num(2)? as i32),
+            "spin" => PointerOp::Spin(num(2)? as i32),
+            "type" => PointerOp::Type(parts[2..].join(":")),
+            "key" => PointerOp::Key(match parts.get(2).copied().unwrap_or("") {
+                "enter" => TextKey::Enter,
+                "backspace" => TextKey::Backspace,
+                "escape" => TextKey::Escape,
+                "tab" => TextKey::Tab,
+                _ => return Err(bad()),
+            }),
+            _ => return Err(bad()),
+        };
+        Ok((t, op))
+    }
+
+    fn apply(&self, p: &mut Pointer, text: &mut Vec<TextKey>, pos: &mut Option<[f32; 2]>) {
+        match self {
+            PointerOp::Move(at) => {
+                *pos = Some(*at);
+                p.pos = Some(*at);
+                p.moved = true;
+            }
+            PointerOp::Click(at) => {
+                *pos = Some(*at);
+                p.pos = Some(*at);
+                p.moved = true;
+                p.click = Some(*at);
+                p.release = Some(*at);
+            }
+            PointerOp::Right => p.right_click = true,
+            PointerOp::Wheel(n) => p.wheel_rows += n,
+            PointerOp::HWheel(n) => p.wheel_x += n,
+            PointerOp::Spin(n) => p.spin_rows += n,
+            PointerOp::Type(t) => text.push(TextKey::Char(t.clone())),
+            PointerOp::Key(k) => text.push(k.clone()),
+        }
+    }
+}
+
+/// One synthetic press from `--inject`: (seconds after start, player,
+/// action, hold seconds).
+type Injected = (f64, u8, stepcraft_config::bindings::Action, f64);
+
+/// Parses `SECS:ACTION[:PLAYER[:HOLD]]`.
+fn parse_inject(spec: &str) -> Result<Injected> {
+    let parts: Vec<&str> = spec.split(':').collect();
+    let bad = || anyhow!("bad --inject {spec:?}: use SECS:ACTION[:PLAYER[:HOLD]]");
+    let t: f64 = parts.first().and_then(|t| t.parse().ok()).ok_or_else(bad)?;
+    let action: stepcraft_config::bindings::Action = parts
+        .get(1)
+        .and_then(|a| serde_json::from_value(serde_json::json!(a.to_ascii_lowercase())).ok())
+        .ok_or_else(bad)?;
+    let player: u8 = match parts.get(2) {
+        Some(p) => p
+            .parse()
+            .ok()
+            .filter(|p| (1..=4).contains(p))
+            .ok_or_else(bad)?,
+        None => 1,
+    };
+    let hold: f64 = match parts.get(3) {
+        Some(h) => h.parse().map_err(|_| bad())?,
+        None => 0.06,
+    };
+    Ok((t, player, action, hold))
+}
+
+/// Seconds on the SDL tick clock (the clock input timestamps use).
+fn sdl_seconds() -> f64 {
+    SdlBackend::now().as_micros() as f64 / 1e6
+}
+
+fn ts_seconds(t: Timestamp) -> f64 {
+    t.as_micros() as f64 / 1e6
+}
+
+fn open_audio(store: &ConfigStore) -> AudioEngine {
+    let m = store.machine();
+    let cfg = AudioConfig {
+        device: m.audio.device.clone(),
+        buffer_frames: (m.audio.buffer_size > 0).then_some(m.audio.buffer_size),
+        sample_rate: None,
+    };
+    match AudioEngine::open(&cfg) {
+        Ok(a) => {
+            log::info!("audio: {} at {} Hz", a.device_name(), a.sample_rate());
+            a
+        }
+        Err(e) => {
+            log::warn!("no audio device ({e}); running silent");
+            AudioEngine::null(48_000)
+        }
+    }
+}
+
+/// Menu sounds for this frame's input: one per kind, at most (a pad press
+/// and a mouse click in the same frame make one sound). Back beats select
+/// beats move.
+fn menu_sounds(ctx: &mut Ctx, inputs: &[Input]) {
+    use crate::uisound::{menu_sound_for, UiSound};
+    let mut best: Option<UiSound> = None;
+    let mut offer = |s: UiSound| {
+        let rank = |s: UiSound| match s {
+            UiSound::Move => 0,
+            UiSound::Select => 1,
+            UiSound::Back => 2,
+        };
+        if best.is_none_or(|b| rank(s) > rank(b)) {
+            best = Some(s);
+        }
+    };
+    for i in inputs.iter().filter(|i| i.pressed) {
+        if let Some(s) = menu_sound_for(i.action) {
+            offer(s);
+        }
+    }
+    let p = &ctx.pointer;
+    if p.right_click {
+        offer(UiSound::Back);
+    }
+    if p.click.is_some() {
+        offer(UiSound::Select);
+    }
+    if p.wheel_rows != 0 || p.wheel_x != 0 || p.spin_rows != 0 {
+        offer(UiSound::Move);
+    }
+    if let Some(s) = best {
+        ctx.ui_sound(s);
+    }
+}
+
+fn apply_audio_settings(store: &ConfigStore, audio: &AudioEngine) {
+    // Config: positive global offset = notes later. The engine adds its
+    // offset to the song time, which makes notes earlier, hence the minus.
+    audio.set_global_offset(-store.machine().audio.global_offset_ms / 1000.0);
+}
+
+/// Load the fonts: the shipped OFL fonts, with any of the bold weights,
+/// regular weights or the display face replaced by a font from
+/// `<config>/Fonts` (`settings.theme.fonts`).
+pub(crate) fn load_fonts(
+    r: &mut Renderer,
+    config_dir: &std::path::Path,
+    user: &stepcraft_config::ThemeFonts,
+) -> Result<Fonts> {
+    let mut shipped = |name: &str| -> Result<stepcraft_render::FontId> {
+        let path = assets::find_font(name).ok_or_else(|| {
+            anyhow!(
+                "font {name} not found (looked in {:?})",
+                assets::font_dirs()
+            )
+        })?;
+        r.load_font(&path)
+            .with_context(|| format!("loading {}", path.display()))
+    };
+    let heading = shipped(assets::HEADING_FONT)?;
+    // Inter in six weights; a missing weight falls back to the nearest
+    // loaded one, then to the system sans, then to Titan One.
+    let mut ui: [Option<stepcraft_render::FontId>; 6] = [None; 6];
+    for (i, name) in assets::UI_FONTS.iter().enumerate() {
+        match shipped(name) {
+            Ok(f) => ui[i] = Some(f),
+            Err(e) => log::warn!("{e:#}"),
+        }
+    }
+    let fallback = assets::system_body_font()
+        .and_then(|p| r.load_font(&p).ok())
+        .unwrap_or(heading);
+    let pick = |want: usize| -> stepcraft_render::FontId {
+        (0..6)
+            .flat_map(|d| [want + d, want.wrapping_sub(d)])
+            .filter_map(|i| ui.get(i).copied().flatten())
+            .next()
+            .unwrap_or(fallback)
+    };
+    let mut fonts = Fonts {
+        heading,
+        body: pick(0),
+        medium: pick(1),
+        semi: pick(2),
+        bold: pick(3),
+        xbold: pick(4),
+        heavy: pick(5),
+    };
+    let mut custom = |name: &Option<String>| -> Option<stepcraft_render::FontId> {
+        let name = name.as_deref()?;
+        let path = stepcraft_config::assets::user_dir(config_dir, "Fonts").join(name);
+        match r.load_font(&path) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                log::warn!("font {}: {e}; using the stock font", path.display());
+                None
+            }
+        }
+    };
+    if let Some(f) = custom(&user.numbers) {
+        fonts.heading = f;
+    }
+    if let Some(f) = custom(&user.body) {
+        fonts.body = f;
+        fonts.medium = f;
+        fonts.semi = f;
+    }
+    if let Some(f) = custom(&user.heading) {
+        fonts.bold = f;
+        fonts.xbold = f;
+        fonts.heavy = f;
+    }
+    Ok(fonts)
+}
+
+/// Sets the window icon to the logo on a transparent square.
+fn set_window_icon(window: &mut sdl3::video::Window, logo: &image::RgbaImage) {
+    let mut icon = crate::logo::square_icon(logo, 256);
+    let (w, h) = icon.dimensions();
+    match sdl3::surface::Surface::from_data(
+        &mut icon,
+        w,
+        h,
+        w * 4,
+        sdl3::pixels::PixelFormat::RGBA32,
+    ) {
+        Ok(surface) => {
+            if !window.set_icon(&surface) {
+                log::warn!("window icon: {}", sdl3::get_error());
+            }
+        }
+        Err(e) => log::warn!("window icon: {e}"),
+    };
+}
+
+/// How long the pointer stays visible without moving.
+const CURSOR_IDLE_HIDE: f64 = 2.0;
+/// SDL motion this soon after spinner motion is taken to be the spinner
+/// moving the OS pointer: the game's pointer stays put.
+const SPIN_POINTER_GUARD: f64 = 0.15;
+/// How often the mouse list is refreshed.
+const MICE_REFRESH: f64 = 1.0;
+
+/// Mouse bookkeeping kept by the loop between frames.
+struct MouseTracker {
+    /// Last pointer position in window coordinates (points) and canvas.
+    window_pos: Option<[f32; 2]>,
+    canvas_pos: Option<[f32; 2]>,
+    last_motion: f64,
+    left_down: bool,
+    wheel: WheelAccel,
+    spinner: Spinner,
+    last_spin: f64,
+    cursor_shown: bool,
+    last_mice_refresh: f64,
+}
+
+impl MouseTracker {
+    fn new() -> Self {
+        MouseTracker {
+            window_pos: None,
+            canvas_pos: None,
+            last_motion: f64::NEG_INFINITY,
+            left_down: false,
+            wheel: WheelAccel::default(),
+            spinner: Spinner::default(),
+            last_spin: f64::NEG_INFINITY,
+            cursor_shown: true,
+            last_mice_refresh: f64::NEG_INFINITY,
+        }
+    }
+}
+
+/// Window coordinates (points) to canvas pixels.
+fn to_canvas(window: &sdl3::video::Window, renderer: &Renderer, x: f32, y: f32) -> [f32; 2] {
+    let (w, _) = window.size();
+    let (pw, _) = window.size_in_pixels();
+    let scale = if w > 0 { pw as f32 / w as f32 } else { 1.0 };
+    renderer
+        .letterbox()
+        .window_to_canvas([x * scale, y * scale])
+}
+
+/// Library rescan with the configured roots plus `--songs`.
+fn rescan(ctx: &mut Ctx) {
+    let roots = song_roots(&ctx.store, &ctx.args.songs);
+    let opts = scan_options(&ctx.store);
+    let t = Instant::now();
+    ctx.library = SongLibrary::scan_with(&roots, Some(&ctx.store.dir().join(CACHE_FILE)), opts);
+    ctx.scanned_roots = roots;
+    ctx.scanned_options = opts;
+    ctx.wheel_memory.song_id = None;
+    log::info!(
+        "rescan: {} songs in {:.0} ms",
+        ctx.library.songs.len(),
+        t.elapsed().as_secs_f64() * 1000.0
+    );
+}
+
+/// Library scan options from the settings.
+fn scan_options(store: &ConfigStore) -> ScanOptions {
+    ScanOptions {
+        hide_without_audio: store.machine().library.hide_songs_without_audio,
+    }
+}
+
+/// Song roots: configured ones then `--songs`.
+fn song_roots(store: &ConfigStore, extra: &[PathBuf]) -> Vec<PathBuf> {
+    let mut roots = store.song_roots();
+    roots.extend(extra.iter().cloned());
+    roots
+}
+
+/// Runs the game until quit.
+pub fn run(args: PlayArgs) -> Result<()> {
+    let store = open_store(args.config_dir.as_ref())?;
+    log::info!("config in {}", store.dir().display());
+
+    // Validate --profile / --mode early.
+    let mut presets = Vec::new();
+    for name in &args.profile {
+        presets.push(store.launchers().get(name).cloned().ok_or_else(|| {
+            let names: Vec<&str> = store
+                .launchers()
+                .launchers
+                .iter()
+                .map(|l| l.name.as_str())
+                .collect();
+            anyhow!("no launcher preset {name:?}; have {}", names.join(", "))
+        })?);
+    }
+    let mode = match &args.mode {
+        Some(m) => PlayMode::parse(m).ok_or_else(|| {
+            anyhow!("unknown mode {m:?}; use SOLO, DOUBLES, 2P, 3P, 4P or \"2P DOUBLE\"")
+        })?,
+        None => store.settings().launcher.default_mode,
+    };
+    let session = (!presets.is_empty()).then(|| Session::new(mode, presets));
+
+    let t_scan = Instant::now();
+    let roots = song_roots(&store, &args.songs);
+    let scanned_options = scan_options(&store);
+    let library =
+        SongLibrary::scan_with(&roots, Some(&store.dir().join(CACHE_FILE)), scanned_options);
+    log::info!(
+        "{} songs ({} cached, {} parsed, {} failed, {} without audio) in {:.0} ms",
+        library.songs.len(),
+        library.stats.cached,
+        library.stats.parsed,
+        library.stats.failed,
+        library.stats.missing_audio,
+        t_scan.elapsed().as_secs_f64() * 1000.0
+    );
+
+    let sdl = sdl3::init().map_err(|e| anyhow!("SDL init: {e}"))?;
+    let video = sdl.video().map_err(|e| anyhow!("SDL video: {e}"))?;
+    let mut input = SdlBackend::new(&sdl).map_err(|e| anyhow!("SDL input: {e}"))?;
+    let machine = store.machine();
+    let res = machine.video.resolution;
+    let fullscreen = store.settings().video.fullscreen && !args.windowed;
+    let mut window = video
+        .window("STEPcraft", res.width, res.height)
+        .position_centered()
+        .resizable()
+        .high_pixel_density()
+        .build()
+        .context("creating window")?;
+    let logo_image = crate::logo::find();
+    if let Some(l) = &logo_image {
+        set_window_icon(&mut window, l);
+    }
+    if fullscreen {
+        if let Err(e) = window.set_fullscreen(true) {
+            log::warn!("fullscreen: {e}");
+        }
+    }
+    let (pw, ph) = window.size_in_pixels();
+    let rcfg = RenderConfig {
+        vsync: store.settings().video.vsync,
+        clear_color: Color::BLACK,
+        ..RenderConfig::default()
+    };
+    // SAFETY: `window` (and the SDL video subsystem behind it) is declared
+    // before `renderer` in this function and so outlives it; the renderer is
+    // dropped explicitly before the window below.
+    let mut renderer =
+        unsafe { Renderer::new_from_raw(&window, [pw, ph], rcfg) }.context("creating renderer")?;
+    let fonts = load_fonts(&mut renderer, store.dir(), &store.settings().theme.fonts)?;
+    let mut loaded_fonts = store.settings().theme.fonts.clone();
+    let audio = open_audio(&store);
+    apply_audio_settings(&store, &audio);
+
+    let mode = session.as_ref().map_or(PlayMode::Solo, |s| s.mode);
+    let mut pipeline = InputPipeline::new(store.bindings().clone(), mode);
+    pipeline.debouncer = stepcraft_input::Debouncer::new(Duration::from_millis(u64::from(
+        store.settings().gameplay.debounce_release_ms,
+    )));
+    let footer = footer_hint(store.bindings(), mode, input.devices());
+
+    crate::theme::apply(&store.settings().theme);
+    let show_all = args.show_all;
+    let sounds_dir = store.dir().join("Sounds");
+    let mut ctx = Ctx {
+        store,
+        audio,
+        library,
+        scanned_roots: roots,
+        scanned_options,
+        fonts,
+        args,
+        session,
+        stage: 0,
+        wheel_memory: WheelMemory {
+            show_all,
+            ..WheelMemory::default()
+        },
+        footer,
+        now: 0.0,
+        dt: 0.0,
+        launchers_changed: false,
+        logo: None,
+        unlocked: false,
+        has_launcher: false,
+        pointer: Pointer::default(),
+        text: Vec::new(),
+        text_active: false,
+        raw: Vec::new(),
+        devices: Vec::new(),
+        mice: Vec::new(),
+        mouse_activity: Vec::new(),
+        requests: Vec::new(),
+        menu_focus: None,
+        notice: None,
+        broken_audio: Default::default(),
+        ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
+        skins: crate::skins::Skins::default(),
+        lights: stepcraft_lights::Lights::new(),
+        seed: 0x2545_F491_4F6C_DD1D
+            ^ std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_nanos() as u64)
+            ^ u64::from(std::process::id()),
+    };
+
+    ctx.unlocked = ctx.args.unlocked;
+    ctx.has_launcher = ctx.session.is_none();
+    log::info!(
+        "launcher: {}",
+        if ctx.unlocked { "unlocked" } else { "locked" }
+    );
+    ctx.logo = logo_image.map(|l| crate::logo::upload(&mut renderer, &l));
+    let mut mice_source = stepcraft_input::open_mouse_source();
+    let mut mouse = MouseTracker::new();
+    let mouse_util = sdl.mouse();
+    let text_util = video.text_input();
+    let mut motions: Vec<MouseMotion> = Vec::new();
+    let mut raw_events: Vec<RawEvent> = Vec::new();
+    let mut pointer_script: Vec<(f64, PointerOp)> = ctx
+        .args
+        .pointer
+        .iter()
+        .map(|s| PointerOp::parse(s))
+        .collect::<Result<_>>()?;
+    pointer_script.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    ctx.now = sdl_seconds();
+    let mut screen = match &ctx.session {
+        Some(_) => Screen::wheel(&mut ctx),
+        None => Screen::menu(&mut ctx),
+    };
+    pipeline.resolver.set_layer(screen.layer());
+
+    let mut events = sdl.event_pump().map_err(|e| anyhow!("SDL events: {e}"))?;
+    let t0 = sdl_seconds();
+    let mut shots: Vec<(f64, PathBuf)> = ctx
+        .args
+        .screenshot_after
+        .iter()
+        .copied()
+        .zip(ctx.args.screenshot_path.iter().cloned())
+        .collect();
+    shots.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut shot_pending: Option<PathBuf> = None;
+    // Synthetic presses and releases: (time after start, player, action, pressed).
+    let mut injected: Vec<(f64, u8, stepcraft_config::bindings::Action, bool)> = Vec::new();
+    for spec in &ctx.args.inject {
+        let (t, p, a, hold) = parse_inject(spec)?;
+        injected.push((t, p, a, true));
+        injected.push((t + hold.max(0.0), p, a, false));
+    }
+    injected.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut last_reload = 0.0;
+    let mut last_frame = sdl_seconds();
+    let mut actions: Vec<ActionEvent> = Vec::new();
+    let mut inputs: Vec<Input> = Vec::new();
+    let mut fps_frames = 0u32;
+    let mut held = crate::lights::Held::default();
+    let mut lights_cfg = crate::lights::Configured::default();
+    let mut fps_since = last_frame;
+
+    'main: loop {
+        // ---- events -------------------------------------------------------------
+        let now_s = sdl_seconds();
+        let mut ptr = Pointer::default();
+        let mut wheel_y = 0.0f32;
+        let mut wheel_x = 0.0f32;
+        ctx.text.clear();
+        // Spinner motion first, so SDL motion it caused can be ignored.
+        motions.clear();
+        mice_source.poll(&mut motions);
+        for m in &motions {
+            ctx.mouse_activity.retain(|a| a.backend_id != m.backend_id);
+            ctx.mouse_activity.push(MouseActivity {
+                backend_id: m.backend_id,
+                amount: m.dx.abs() + m.dy.abs(),
+                at: now_s,
+            });
+            let spin = input
+                .devices()
+                .mouse(m.backend_id)
+                .filter(|i| i.has_ids())
+                .and_then(|i| ctx.store.settings().input.spin_device(i.vid, i.pid));
+            if let Some(dev) = spin {
+                mouse.spinner.motion(spin_rows(m, dev), now_s);
+                mouse.last_spin = now_s;
+            }
+        }
+        let spin_guard = now_s - mouse.last_spin < SPIN_POINTER_GUARD;
+        let mut warp_back = false;
+        for event in events.poll_iter() {
+            match &event {
+                Event::Quit { .. } => break 'main,
+                Event::Window {
+                    win_event: WindowEvent::PixelSizeChanged(w, h),
+                    ..
+                } => renderer.resize((*w).max(0) as u32, (*h).max(0) as u32),
+                Event::Window {
+                    win_event: WindowEvent::MouseLeave,
+                    ..
+                } => {
+                    mouse.window_pos = None;
+                    mouse.canvas_pos = None;
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::F11),
+                    repeat: false,
+                    ..
+                } => {
+                    let fs = !matches!(window.fullscreen_state(), sdl3::video::FullscreenType::Off);
+                    if let Err(e) = window.set_fullscreen(!fs) {
+                        log::warn!("fullscreen toggle: {e}");
+                    }
+                }
+                Event::MouseMotion { x, y, .. } => {
+                    if spin_guard {
+                        warp_back = true;
+                    } else {
+                        mouse.window_pos = Some([*x, *y]);
+                        mouse.canvas_pos = Some(to_canvas(&window, &renderer, *x, *y));
+                        mouse.last_motion = now_s;
+                        ptr.moved = true;
+                    }
+                }
+                Event::MouseButtonDown {
+                    mouse_btn,
+                    clicks,
+                    x,
+                    y,
+                    ..
+                } => {
+                    let p = to_canvas(&window, &renderer, *x, *y);
+                    mouse.window_pos = Some([*x, *y]);
+                    mouse.canvas_pos = Some(p);
+                    mouse.last_motion = now_s;
+                    match mouse_btn {
+                        MouseButton::Left => {
+                            ptr.click = Some(p);
+                            ptr.double = *clicks >= 2;
+                            mouse.left_down = true;
+                        }
+                        MouseButton::Right => ptr.right_click = true,
+                        _ => {}
+                    }
+                }
+                Event::MouseButtonUp {
+                    mouse_btn: MouseButton::Left,
+                    x,
+                    y,
+                    ..
+                } => {
+                    ptr.release = Some(to_canvas(&window, &renderer, *x, *y));
+                    mouse.left_down = false;
+                }
+                Event::MouseWheel {
+                    x, y, direction, ..
+                } => {
+                    let sign = if matches!(direction, MouseWheelDirection::Flipped) {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    wheel_y += y * sign;
+                    wheel_x += x * sign;
+                    mouse.last_motion = now_s;
+                }
+                Event::TextInput { text, .. } if ctx.text_active => {
+                    ctx.text.push(TextKey::Char(text.clone()));
+                }
+                Event::KeyDown {
+                    keycode: Some(k), ..
+                } if ctx.text_active => {
+                    let t = match *k {
+                        Keycode::Backspace => Some(TextKey::Backspace),
+                        Keycode::Delete => Some(TextKey::Delete),
+                        Keycode::Return | Keycode::KpEnter => Some(TextKey::Enter),
+                        Keycode::Escape => Some(TextKey::Escape),
+                        Keycode::Tab => Some(TextKey::Tab),
+                        Keycode::Up => Some(TextKey::Up),
+                        Keycode::Down => Some(TextKey::Down),
+                        Keycode::Left => Some(TextKey::Left),
+                        Keycode::Right => Some(TextKey::Right),
+                        Keycode::Home => Some(TextKey::Home),
+                        Keycode::End => Some(TextKey::End),
+                        _ => None,
+                    };
+                    ctx.text.extend(t);
+                    // Typing never drives game actions.
+                    continue;
+                }
+                _ => {}
+            }
+            input.handle_event(&event);
+        }
+        if warp_back {
+            // The spinner moved the OS pointer: put it back where the
+            // player left it.
+            if let Some([x, y]) = mouse.window_pos {
+                mouse_util.warp_mouse_in_window(&window, x, y);
+            }
+        }
+        let frame_start = sdl_seconds();
+        ctx.dt = (frame_start - last_frame).clamp(0.0, 0.25);
+        last_frame = frame_start;
+        ctx.now = frame_start;
+        let elapsed = frame_start - t0;
+
+        // ---- mouse ----------------------------------------------------------------
+        ptr.wheel_rows = mouse.wheel.notches(-wheel_y, frame_start);
+        ptr.wheel_x = wheel_x.round() as i32;
+        ptr.spin_rows = mouse.spinner.update(frame_start, ctx.dt);
+        ptr.down = mouse.left_down;
+        while pointer_script.first().is_some_and(|(t, _)| elapsed >= *t) {
+            let (_, op) = pointer_script.remove(0);
+            op.apply(&mut ptr, &mut ctx.text, &mut mouse.canvas_pos);
+            mouse.last_motion = frame_start;
+        }
+        let playing = matches!(screen, Screen::Gameplay(_));
+        let show = !playing && frame_start - mouse.last_motion < CURSOR_IDLE_HIDE;
+        if show != mouse.cursor_shown {
+            mouse_util.show_cursor(show);
+            mouse.cursor_shown = show;
+        }
+        ptr.pos = if show { mouse.canvas_pos } else { None };
+        if playing {
+            ptr.click = None;
+            ptr.right_click = false;
+        }
+        ctx.pointer = ptr;
+        if frame_start - mouse.last_mice_refresh >= MICE_REFRESH {
+            mouse.last_mice_refresh = frame_start;
+            let names = SdlBackend::sdl_mice();
+            if input.registry_mut().set_mice(mice_source.devices(), &names) {
+                ctx.mice = input.devices().mice().to_vec();
+                for m in &ctx.mice {
+                    log::info!("mouse: {m}");
+                }
+            }
+            ctx.devices = input.devices().devices().cloned().collect();
+        }
+
+        // ---- input --------------------------------------------------------------
+        actions.clear();
+        raw_events.clear();
+        input.poll(&mut raw_events);
+        ctx.raw.clear();
+        for ev in raw_events.iter().filter(|e| e.pressed) {
+            let key = input.devices().binding_key(&ev.device);
+            let label = format!(
+                "{}  {}",
+                input.devices().describe(&key),
+                control_name(&key, &ev.control)
+            );
+            ctx.raw.push(RawPress {
+                device: key,
+                control: ev.control.clone(),
+                label,
+            });
+        }
+        pipeline.push(&raw_events, &mut actions);
+        pipeline.poll(SdlBackend::now(), &mut actions);
+        inputs.clear();
+        inputs.extend(actions.iter().map(|a| {
+            let t = ts_seconds(a.timestamp);
+            Input {
+                player: a.player,
+                side: a.side,
+                action: a.action,
+                pressed: a.pressed,
+                time: t,
+                age: (frame_start - t).max(0.0),
+            }
+        }));
+
+        while injected.first().is_some_and(|(t, ..)| elapsed >= *t) {
+            let (t, player, action, pressed) = injected.remove(0);
+            inputs.push(Input {
+                player,
+                side: 0,
+                action,
+                pressed,
+                time: t0 + t,
+                age: (elapsed - t).max(0.0),
+            });
+        }
+
+        // ---- config hot reload --------------------------------------------------
+        ctx.launchers_changed = false;
+        if frame_start - last_reload >= 1.0 {
+            last_reload = frame_start;
+            match ctx.store.reload_if_changed() {
+                Ok(changed) if !changed.is_empty() => {
+                    log::info!("config reloaded: {changed:?}");
+                    for f in changed {
+                        match f {
+                            ConfigFile::Bindings => {
+                                pipeline.resolver.set_table(ctx.store.bindings().clone());
+                            }
+                            ConfigFile::Launchers => {
+                                ctx.refresh_preset();
+                                ctx.launchers_changed = true;
+                            }
+                            ConfigFile::Settings => {
+                                apply_audio_settings(&ctx.store, &ctx.audio);
+                                renderer.set_vsync(ctx.store.settings().video.vsync);
+                                if song_roots(&ctx.store, &ctx.args.songs) != ctx.scanned_roots
+                                    || scan_options(&ctx.store) != ctx.scanned_options
+                                {
+                                    rescan(&mut ctx);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    let mode = screen.input_mode(&ctx);
+                    pipeline.resolver.set_mode(mode);
+                    ctx.footer = footer_hint(ctx.store.bindings(), mode, input.devices());
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!("config reload failed (keeping old values): {e}"),
+            }
+        }
+
+        // ---- update ---------------------------------------------------------------
+        if screen.menu_sounds() && !ctx.text_active {
+            menu_sounds(&mut ctx, &inputs);
+        }
+        let next = screen.update(&mut ctx, &inputs, &mut renderer);
+        match next {
+            Next::Stay => {}
+            Next::Quit => break 'main,
+            other => {
+                screen.leave(&mut ctx, &mut renderer);
+                ctx.set_text_input(false);
+                ctx.skins.preview = None;
+                mouse.spinner.stop();
+                screen = Screen::enter(other, &mut ctx, &mut renderer);
+                pipeline.resolver.set_layer(screen.layer());
+            }
+        }
+        for req in std::mem::take(&mut ctx.requests) {
+            match req {
+                Request::Fullscreen(on) => {
+                    if !(on && ctx.args.windowed) {
+                        if let Err(e) = window.set_fullscreen(on) {
+                            log::warn!("fullscreen: {e}");
+                        }
+                    }
+                }
+                Request::Vsync(on) => renderer.set_vsync(on),
+                Request::Resolution(w, h) => {
+                    if matches!(window.fullscreen_state(), sdl3::video::FullscreenType::Off) {
+                        if let Err(e) = window.set_size(w, h) {
+                            log::warn!("resolution: {e}");
+                        }
+                    }
+                }
+                Request::ReopenAudio => {
+                    ctx.audio.stop();
+                    ctx.audio = open_audio(&ctx.store);
+                    apply_audio_settings(&ctx.store, &ctx.audio);
+                }
+                Request::ApplyAudio => apply_audio_settings(&ctx.store, &ctx.audio),
+                Request::Rescan => rescan(&mut ctx),
+                Request::Bindings => {
+                    pipeline.resolver.set_table(ctx.store.bindings().clone());
+                    ctx.footer = footer_hint(
+                        ctx.store.bindings(),
+                        pipeline.resolver.mode(),
+                        input.devices(),
+                    );
+                }
+                Request::TextInput(on) => {
+                    if on {
+                        text_util.start(&window);
+                    } else {
+                        text_util.stop(&window);
+                    }
+                    // Keys held when typing started or stopped must not stick.
+                    let mut released = Vec::new();
+                    pipeline.release_all(SdlBackend::now(), &mut released);
+                }
+            }
+        }
+
+        // The menu switches routing when players pick presets; other screens
+        // use the session's mode.
+        let mode = screen.input_mode(&ctx);
+        if mode != pipeline.resolver.mode() {
+            pipeline.resolver.set_mode(mode);
+            ctx.footer = footer_hint(ctx.store.bindings(), mode, input.devices());
+        }
+
+        // Fonts from <config>/Fonts follow the config too.
+        if ctx.store.settings().theme.fonts != loaded_fonts {
+            loaded_fonts = ctx.store.settings().theme.fonts.clone();
+            match load_fonts(&mut renderer, ctx.store.dir(), &loaded_fonts) {
+                Ok(f) => ctx.fonts = f,
+                Err(e) => log::warn!("fonts: {e:#}"),
+            }
+        }
+        // Lights: the screen's own (gameplay notes, or the menu chase) plus
+        // whatever is held.
+        lights_cfg.sync(
+            &ctx.lights,
+            ctx.store.machine().lights,
+            &ctx.store.settings().theme,
+            ctx.store.dir(),
+        );
+        {
+            let mode = screen.input_mode(&ctx);
+            if ctx.text_active {
+                held.clear();
+            } else {
+                held.apply(mode, &inputs);
+            }
+            let base = screen
+                .lights(&ctx)
+                .unwrap_or_else(|| crate::lights::menu_state(ctx.now, mode));
+            let state = base.union(&held.state());
+            ctx.lights.set(state);
+        }
+        // Note skins bake on worker threads (about a second each); the flat
+        // skin stands in until they are ready.
+        ctx.skins.update(&ctx.store, &mut renderer);
+        // Theme colours follow the config (Settings screen, MCP, hand edits).
+        if crate::theme::apply(&ctx.store.settings().theme) {
+            log::info!("theme colours updated");
+        }
+
+        // ---- draw -----------------------------------------------------------------
+        if shot_pending.is_none() && shots.first().is_some_and(|(t, _)| elapsed >= *t) {
+            shot_pending = Some(shots.remove(0).1);
+            renderer.request_screenshot();
+        }
+        {
+            let mut frame = renderer.begin_frame();
+            screen.draw(&ctx, &mut frame);
+            if let Err(e) = frame.end() {
+                log::warn!("frame: {e}");
+            }
+        }
+        if let Some(img) = renderer.take_screenshot() {
+            if let Some(path) = shot_pending.take() {
+                if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                match img.save_png(&path) {
+                    Ok(()) => log::info!("screenshot saved to {}", path.display()),
+                    Err(e) => log::warn!("screenshot {}: {e}", path.display()),
+                }
+            }
+        }
+
+        fps_frames += 1;
+        if frame_start - fps_since >= 5.0 {
+            log::debug!(
+                "{:.1} fps",
+                f64::from(fps_frames) / (frame_start - fps_since)
+            );
+            fps_frames = 0;
+            fps_since = frame_start;
+        }
+        if ctx.args.quit_after.is_some_and(|q| elapsed >= q) && shot_pending.is_none() {
+            break;
+        }
+    }
+    screen.leave(&mut ctx, &mut renderer);
+    ctx.audio.stop();
+    drop(renderer);
+    drop(window);
+    Ok(())
+}

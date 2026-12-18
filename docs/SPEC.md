@@ -1,0 +1,478 @@
+# STEPcraft spec (v1)
+
+Source of truth: the "Dance game engine: architecture and spec" doc
+(https://claude.ai/artifact/A9ED1UaJRnQ3ATht6fnCcy) and the controls report
+(https://claude.ai/artifact/CheZ39QKAdgWiHvTyXtjby). This file is the copy that
+lives with the code. MIT licensed. Never copy GPL code (DeadSync is GPL-3).
+StepMania 5 is MIT, so borrowing its code is fine with attribution. ITGmania was MIT
+too but is GPLv3 (or later) since 2024-09-20: only code from before that date may be
+borrowed (with attribution), nothing newer. Bundled art needs an attribution-only
+licence (MIT, BSD, CC-BY, CC0); no stated licence means all rights reserved.
+
+## Goals
+A clean, arcade-friendly 4-panel dance game that boots straight into a song wheel
+with preset speed mods and finds songs at your level fast. It must play on a dance
+pad and arcade sticks/gamepads at the same time without fighting over players.
+Targets: low-end Windows PC at 1080p 60 fps (first), then Linux / Raspberry Pi 4,
+then Android / Fire TV at 720p (static backgrounds only is fine there).
+
+Must have (v1, Windows):
+- Boot to the solo song wheel with no title or options screens. Each launcher
+  (`stepcraft --profile <name>`) carries its own preset: C450, 1X (nominal 4, range 3-5), C150.
+- Difficulty-range wheel with min / nominal / max (below).
+- Stable input (below).
+- Speed mods only: xN (0.25 steps) and CN constant speed (ignores BPM changes).
+- StepMania-style judging with Marvelous, life bar, fail on/off.
+- Play modes: SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE (see "Play modes").
+- Pause/exit rules (below). Background brightness setting.
+Not doing: other modifiers (turn/hidden/sudden...), online, song editor, Roku.
+
+## Stack
+Rust workspace. wgpu (DX12/Vulkan/GL ES) rendering, SDL3 window + input
+(plus raw HID path for VID/PID locking), cpal audio, symphonia decode, .sm/.ssc
+parser, TOML config with JSON schema, MCP server, Tauri launcher GUI (later).
+Platform code sits behind small traits (input, audio, window).
+Timing: notes are positioned from the audio clock, not frame time; input events
+are timestamped at poll time. Global offset and visual offset are separate.
+Quality tiers: High (1080p, animated visualizer and effects), Low (720p, still
+backgrounds). Video backgrounds are planned, not implemented, so the Settings row
+does not promise them.
+
+## Crates
+| crate | role |
+|---|---|
+| stepcraft-chart | .sm/.ssc parsing, timing data (BPMs, stops, delays, offset), notes, meters |
+| stepcraft-gameplay | judging, scoring, life bar, speed mods → note positions, song wheel range/groups logic |
+| stepcraft-config | TOML config model + single config API (get/set by path, schema), launchers/presets, bindings data, `.stepcraft` export/import |
+| stepcraft-input | device registry, binding resolution, debounce, menu/game actions, hold detection; SDL3 + raw HID backends |
+| stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
+| stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
+| stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
+| stepcraft-lights | cabinet / pad lights: one light state, SextetStream (file, pipe, serial), WLED UDP and E1.31 / sACN outputs |
+| stepcraft | the game binary: screens/flow, wiring |
+
+## Input
+Every device has a stable key; bindings attach to that key, never a joystick index.
+- DirectInput / raw HID (pads, encoders): VID + PID (+ serial or port path when two identical devices).
+- XInput: slot 0-3. First XInput pad is P1, etc. DirectInput devices are never counted.
+  An XInput controller that also appears as DirectInput is filtered from the DInput list
+  (a known dance pad, e.g. the L-TEK, is never filtered this way).
+- XInput controllers are matched by slot and ignore DirectInput dance pads and keyboard
+  mappings, and the other way round. Plugging in XInput controllers or arcade encoders
+  never displaces a dance pad mapped by DirectInput (VID/PID) or keyboard. Don't put
+  dance pads in XInput mode. This note is shown in Settings > Controls, in the
+  `DeviceKey` schema and on top of `bindings.toml`; `crates/stepcraft-input/tests/
+  xinput_isolation.rs` tests it. Devices of this kind are called "XInput" in the UI.
+- Keyboard: key code, fixed, saved per player.
+Rules: each action (Left, Down, Up, Right, Start, Back) holds an unlimited list of
+bindings, stored per mapping slot P1-P4. SOLO: any bound device drives P1. Other
+modes: see "Play modes" (doubles uses two mapping slots per player).
+Menu and game mappings are separate; an unmapped menu action falls back to the game
+mapping; by default both are the same.
+Defaults: gamepads D-pad plus X=Left, A=Down, B=Right, Y=Up, Start=Start (Menu),
+Back=Back (View). P1 keyboard: arrows and WASD, Enter=Start, Esc=Back.
+XInput wheel extras: LB previous group, RB next group, LT / RT range down / up,
+R3 = Random, L3 = show all. Keyboard: Tab = show all, PageDown / PageUp = range
+down / up. (Menu actions RangeDown / RangeUp; tables saved before they existed move
+LT / RT off group change on load.)
+Debounce on release only (~20 ms) so presses add zero latency.
+L-TEK EX PRO 2 built-in profile: "L-TEK Dance Pad PRO", VID 03EB PID 8041, HID
+buttons Left=1 Right=2 Up=3 Down=4 Back=11 Start=12 (Start and Down chatter ~1 ms).
+
+## Play modes
+| Mode | Charts | Who plays | Mapping |
+|---|---|---|---|
+| SOLO | dance-single | 1 player | any bound device of any player drives P1 |
+| DOUBLES | dance-double (8 panels) | 1 player | P1 mapping = left pad, P2 mapping = right pad |
+| 2P / 3P / 4P | dance-single | 2-4 players | each player's own mapping |
+| 2P DOUBLE | dance-double | 2 players | player 1 = P1+P2 mappings, player 2 = P3+P4 mappings |
+Presets carry no mode: the mode is picked on the preset tile (see "Launchers"), and
+`launcher.hidden_modes` hides modes nobody here uses. Old preset files that still
+have a `mode`/`play_mode` key load fine; the key is ignored.
+In multiplayer the players then join one after another on the launcher (see
+"Sequential join").
+
+## Song wheel
+Difficulty range: each preset sets MIN, NOMINAL and MAX meters (MIN <= NOMINAL <= MAX).
+NOMINAL need not be centred: e.g. min 5, nominal 9, max 11 means "I like 9s, will
+drop to 5 if that's all a song has, and never show me 12+".
+Songs with no chart in MIN..MAX are hidden. Chart pick: smallest |meter - NOMINAL|,
+tie → lower meter. RangeUp (PageUp, XInput RT) shifts all three up by 1, RangeDown
+(PageDown, XInput LT) shifts them down (clamped at 1). (The old double-tap gesture
+is gone now that Up/Down change difficulty; `gameplay.double_tap_ms` is kept so old
+files load but is unused. Pads have no range gesture: use the preset editor, the
+keyboard, an XInput trigger or MCP.)
+Re-filters instantly and tries to stay on the same song.
+Display: big NOMINAL with small MIN and MAX either side, e.g. `5  9  11`.
+Launcher logo range text shows MIN-MAX (e.g. `5-11` plus the foot icon).
+Defaults: C450 = 7/9/11, 1X = 3/4/5, C150 = 1/2/3.
+Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
+(last N, default 30), then user collections. The N lists count only songs inside MIN..MAX.
+Wheel controls are the same on pads, keyboard and XInput: Left/Right change song
+(holding repeats), Up/Down change that player's difficulty (Up = easier, Down =
+harder, stepping through the song's charts by meter), Up+Down together jumps to the
+next group, Left+Right together toggles "show all" (the first press's step is undone
+in both chords). Each group starts with a Random entry.
+Song cache built once and saved to disk so the wheel opens instantly.
+
+## Gameplay
+Judgments: Marvelous, Perfect, Great, Good, Boo, Miss; OK/NG for holds and rolls.
+StepMania default windows (tunable): Marvelous 22.5 ms, Perfect 45, Great 90,
+Good 135, Boo 180; hold OK window 250 ms, roll 500 ms (+ SM's 1.5 ms window add).
+Life bar StepMania-style; Fail On stops at empty, Off keeps playing and marks failed.
+
+| Input | Song wheel | During a song | Paused |
+|---|---|---|---|
+| Tap Start | Play song | Pause | Unpause |
+| Hold Start 3 s | - | Exit to wheel | Exit to wheel |
+| Back (Esc) | Back to the launcher (quit when started with `--profile`, i.e. no launcher shown) | Exit to wheel | Exit to wheel |
+| Back + Start | Quit game | Quit game | Quit game |
+
+Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
+The wheel shows a footer built from live bindings, e.g.
+`Quit: Esc  |  Pad/XInput: Back + Start` (Xbox names View + Menu).
+
+### In-game HUD
+- One full-width progress bar flush with the top edge, the time left centred in it
+  (`0:52`), whatever the player count.
+- Each player's accuracy % (dance points so far over the whole chart, so it grows like
+  ITG) floats big and outlined over their field, in the player colour's glow;
+  `video.accuracy_position` = `above` (default) / `below` the arrows / `hidden`.
+- Judgment and combo: outlined text, no plate, mid-field.
+- Life bars are vertical: on the outside edge of each field in 2P, on the left of each
+  field in 3P / 4P (and 1P).
+- 2P-4P: a bottom bar per player: P tag in the player colour, small score, "preset ·
+  speed", the level block. 2P: song title and artist above the song's logo in the
+  centre column.
+- 1P: arrows on the left; a right panel with the preset header and level, the score,
+  PACE / BEST / EX chips, judgment counts with % and coloured bars, combo, max combo,
+  holds, a life graph, and song title / artist / BPM with the banner.
+  - PACE: the projected final % = dance points / dance points possible so far.
+  - BEST: the saved best % for this preset and chart (— when none).
+  - EX: ITG-style EX score: Marvelous 3.5, Perfect 2, Great 1, OK hold 1, hit mine
+    -1 (stored doubled as 7 / 4 / 2 / 2 / -2), over the whole chart's possible.
+  - Score: percent × 1,000,000 in steps of 10.
+- `video.song_background`: `videos_or_visualizer` (default), `videos_or_images`
+  (the visualizer only when the song has neither), `visualizer_only`. Video playback
+  and projectM are not implemented yet (TODOs in `screens/gameplay.rs`): the first and
+  last show the built-in visualizer, the middle one the background image.
+
+## Song wheel look
+Clean, sharp, flat layout in the spirit of the logo (hard edges, few or no gradients),
+easy to skim. Each song row shows the song's banner/logo, fitted to the row height and
+right-aligned; wide logos up to 3:1 fit as-is, wider ones scale down to a max width.
+The row's background colour is the average colour of the left part of the logo, and
+the title text uses a complementary colour picked for contrast (WCAG AA). Rows with
+no logo use a neutral theme colour. Behind the wheel a dark projectM visualizer reacts
+to the preview audio as you scroll (static image on Low tier).
+A "show all songs" toggle turns the range filter off and on (keyboard Tab, XInput L3,
+Left+Right together on any device). Songs outside the range are dimmed.
+
+## Sequential join
+In a multiplayer mode players pick presets one after another on the launcher list:
+P1, then P2, then P3 / P4 as the mode needs.
+- Keyboard / pad / gamepad: whoever's turn it is moves the cursor (Up/Down) and presses
+  Start. Any device may drive the current turn (a player's own mapped device works, and
+  so does anyone else's), so a single keyboard can seat four players.
+- Mouse: pick the mode on the tile, then one click on a preset picks it for the player
+  whose turn it is (P1 first, then P2...). Clicking a mode tile mid-pick changes the
+  mode and keeps the picks that still fit (SOLO leaves the pick).
+- A "P2 pick your preset" prompt in that player's colour shows whose turn it is;
+  chosen rows carry "P1 ✓" markers; the row under the current player's cursor is
+  outlined in their colour.
+- Back (or right click) undoes the last pick; undoing P1's pick returns to the tiles.
+- After the last pick the wheel opens; Player 1 picks the song.
+
+## Player colours
+P1 pink `#EC008C`, P2 blue `#3FA9FF`, P3 green `#2ED18A`, P4 amber `#FFB21A`, used
+everywhere a player is marked: launcher picks and pad diagrams, wheel chart tags and
+step-count panels, notefield receptors of STEPcraft's own flat / classic skins
+(StepMania skins such as Cyber keep their own untinted receptors) and a colour bar on each multiplayer
+field, HUD labels and results. Configurable as `settings.theme.players.p1`..`p4`.
+
+## Theme colours
+Every major theme colour lives in `settings.toml` under `[theme.colors]` as a
+`"#RRGGBB"` string (`"#RGB"` and no `#` are accepted and stored normalized), with the
+stock look as defaults: backgrounds (`background`, `menu_background`), panels and
+cards, fields, lines and borders, key caps, chips, text tones (`text`, `text_dim`,
+`muted`, `label`, `faint`), `accent` (the logo pink: selection and focus),
+`selection` (selected tile fill), `accent2`, `highlight`, the six judgment colours,
+hold OK / NG, the life bar (`life_normal`, `life_hot`, `life_danger`, `life_failed`),
+grade colours and difficulty-slot colours, plus the mockup surfaces: `row` (list rows
+and panels), `tile` / `tile_active` / `border_active` (settings rows, chart rows),
+`outline` (quiet row rings), `highlight_mid` / `highlight_end` (the pink to violet to
+cyan selection ring) and `backdrop_line` / `backdrop_line2` (the visualizer stand-in
+lines). Each is a settings path
+(`settings.theme.colors.accent`) validated as a colour, listed by `settings_list`
+with a description, and hot-reloaded by a running game. Unlocked Settings has a
+"Theme" section: note skin, player colours and every theme colour as a swatch
+with hex entry, plus reset to defaults.
+
+## Note skin
+`settings.gameplay.noteskin`: a skin name: `"cyber"` (default), `"flat"` (formerly
+`"cel"`, which still loads), `"classic"`, or any StepMania 5 / ITGmania / OutFox dance
+skin found in the skin folders (below). `noteskin_p2` .. `noteskin_p4` give players
+2-4 their own skin (unset = player 1's). Names are checked when set (case-insensitive,
+stored as the folder's spelling). All colour arrows by rhythm quantization.
+
+**Cyber** is LightningXCE's Cyber note skin from ITGmania (commit 9737482f), bundled
+unchanged in `assets/noteskins/cyber/` with `CREDITS.md`; see `NOTICE`. ITGmania's
+README says "All of our source code is under the MIT license" and credits
+"LightningXCE (Cyber NoteSkin)"; ITGmania moved to GPLv3 on 2024-09-20, after this
+skin was added, and the skin folder has no licence file of its own. STEPcraft
+renders it with its own sprite renderer: the tap MilkShape model is rasterized the
+way StepMania draws a model note (orthographic onto the XY plane, depth buffer and
+alpha test, so the tap is a hollow neon outline whose scrolling fill only shows
+through the clear centre line) with its `[AnimatedTexture]` scroll (8 quant panels at
+`NoteColorTextureCoordSpacingX = 0.125`; 192nds and finer use the 4th panel, as in
+the skin's metrics) into 32 scroll phases per beat-based 2-beat loop, plus the
+spinning mine, the 4-frame silver receptor (beat flash, never tinted), hold / roll bodies and caps
+(active / inactive, roll frames), dim / bright tap explosions (bright from combo 100)
+and the hold explosion. `crates/stepcraft-render/tests/cyber_reference.rs` checks the
+receptors and the 4th / 8th / 12th / 16th taps against a screenshot of the real skin
+(`tests/data/cyber-reference.png`). The bake runs on a worker thread at startup; flat is drawn
+until it finishes. Not used: the skin's lift notes and the "common" HitMine
+explosion (not part of the fetched folder).
+
+**Flat** is STEPcraft's own flat look drawn procedurally: a bold swept-back arrow
+with a thick dark outline, a flat fill and one lighter highlight band, with matching
+receptors, hold / roll bodies and caps, and mine (4th red, 8th blue, 12th purple,
+16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, finer grey). **Classic**
+is the gradient variant. Assets load from `assets/` next to the executable, its
+parent folders, or the repo, like the fonts.
+
+## Drop-in theme parts
+Parts of other games' themes can be used as they are, from folders in the config dir
+(never copied into the repo; user-installed assets need no licence check):
+
+| Folder | What | Setting |
+|---|---|---|
+| `NoteSkins/dance/<name>/` | SM5 / ITGmania / OutFox dance note skins | `gameplay.noteskin`, `noteskin_p2..4` |
+| `Judgments/` | judgment sheets, `Name 1x6.png` or `Name 2x6.png` (column 2 = late) | `theme.judgment` |
+| `Fonts/` | TTF / OTF files | `theme.fonts.heading` (bold weights), `body` (regular weights), `numbers` (speeds and big numbers, Titan One by default) |
+| `Backgrounds/` | images shown when a song has none ("videos or images" mode), picked by song title | - |
+
+`settings.library.noteskin_dirs` (per machine) lists more skin folders, e.g. an
+ITGmania install's `NoteSkins` folder; `X`, `X/NoteSkins/dance` and `X/dance` are all
+accepted. Settings > Theme cycles through every skin with a live preview (notes, a
+hold and a mine scrolling at 120 BPM) and shows load warnings.
+
+**Loading SM skins without Lua.** The loader reads the skin folder directly:
+`metrics.ini` (`[Global] FallbackNoteSkin`, `[NoteDisplay]` quant panel spacing,
+animation lengths, `HoldLetGoGrayPercent`; `[GhostArrowDim/Bright]` tints), the
+textures, MilkShape `.txt` models, `*.ini` animated textures and `.redir` files.
+Element names resolve the way SM does: `<Button> <Element>` then `Fallback <Element>`,
+through the skin, its `FallbackNoteSkin` chain, `common/common` and `default`, and
+finally the bundled Cyber for anything still missing (logged as a warning). Sprite
+sheets take their frame grid from the name (`_Tap 4x2 (doubleres).png`; doubleres =
+half size); quantization comes from the panels of "parts" textures. Lua is never run:
+`NoteSkin.lua`'s `Blank` and `PartsToRotate` tables and actor files that only load
+another texture (`Def.Sprite{ Texture=NOTESKIN:GetPath(...) }`, `LoadActor(...)`,
+`NOTESKIN:LoadActor(...)`, simple `Frames` / commands) are read with a small parser;
+anything with functions, conditions or loops falls back to the default skin's element
+with a warning. PNG textures only. Textured skins bake into atlases on worker
+threads; flat is drawn until a bake finishes and Cyber replaces a skin that fails.
+
+## Lights
+One light state: the cabinet (marquee UL / UR / LL / LR, bass L / R) and four pads'
+Left / Down / Up / Right / Start (doubles uses pads 1 and 2; pads follow the play
+mode: SOLO pad 1, DOUBLES pads 1-2, 2P-4P one pad each, 2P DOUBLE two each).
+- Gameplay: arrows light `lights.ahead_ms` (default 50) before their notes reach the
+  receptors and stay lit through held holds; each lit direction also lights a marquee
+  lamp (UL Left, LL Down, UR Up, LR Right); the bass lamps pulse on each beat; Start
+  blinks while paused.
+- Menus: the marquee chases round at 120 BPM, the bass thumps on the beat and the
+  Start buttons of the mode's pads blink.
+- Presses light their buttons everywhere.
+
+Outputs (`settings.lights.drivers`, per machine; `lights.enabled` turns them on):
+- `sextet_file` / `sextet_serial`: StepMania's SextetStream, one 14-byte line per
+  change (cabinet byte, two controllers x 6 bytes, LF; six lights per printable byte,
+  bit 0 first), the format of SM5's `LightsDriver_SextetStream` and
+  `SextetUtils.h` (MIT, Copyright 2014 Peter S. May), to a file / named pipe
+  (Windows `\\.\pipe\StepMania-Lights-SextetStream`) or a serial port (LitBoard /
+  Arduino sketches). Carries pads 1-2 only, like SM.
+- `wled`: WLED's UDP realtime protocol, DRGB (DNRGB above 490 LEDs) or WARLS, with a
+  2 s timeout so WLED returns to its own effects when the game stops.
+- `e131`: E1.31 / sACN data packets (ANSI E1.31-2018), multicast to 239.255.x.y or
+  unicast, spilling into the next universes past 512 channels.
+LED outputs map lights to LED ranges (`map = [{ light, start, count, color }]`; no map
+= marquee, bass and pads 1-2's arrows split evenly along the strip) coloured with the
+player colours (pads), `accent` (marquee) and `accent2` (bass) unless a range sets
+its own. Network outputs resend every second; a failed output retries every 2 s.
+Settings > Lights: on / off, ahead time, outputs with their status (add by typing
+`sextet:COM3`, `sextet-file:PATH`, `wled:HOST/LEDS`, `e131:multicast/UNIVERSE/PIXELS`),
+a test pattern and a live diagram of every light. MCP: `lights_status`, `lights_test`.
+
+## Multiplayer song choice
+At the launcher each player picks their own preset. Player 1 drives the wheel and
+chooses the song. The wheel filters by the lowest-difficulty player's range, so every
+player has something to play. Each player's chart defaults to the one closest to their
+own nominal, and each player can change their difficulty before the song starts.
+
+## Audio formats
+Decode with symphonia (pure Rust): OGG Vorbis, MP3 (and MP1/MP2), FLAC, WAV/AIFF/CAF
+PCM and ADPCM, AAC-LC and ALAC in MP4/M4A, and MKV/WebM containers. Opus (in OGG or
+WebM) via libopus (BSD) because symphonia has no Opus decoder. Songs are decoded fully
+into RAM before play for sample-accurate sync; that keeps Pi 4 and Fire TV fine (a
+3-minute stereo song is about 60 MB as f32, or half that if stored as i16 on Low tier).
+Opus is the recommended format for exported bundles and optimized packs.
+- libopus comes from the `opus` crate, built from source with cmake (the same tool SDL3
+  needs), behind the default-on `opus` feature of stepcraft-audio. Mono and stereo
+  Opus only; multichannel Opus is rejected with a clear error.
+- Opus pre-skip is dropped from the start (Ogg via the header, WebM/MKV via the
+  negative first timestamp); Ogg end trim is honoured.
+- Known gap: symphonia ignores the MP4 edit list, so AAC in M4A starts with ~1024
+  frames (about 23 ms) of encoder priming. The optimizer's Opus conversion removes it;
+  otherwise fix with #OFFSET.
+
+## Song pack optimizer (launcher GUI)
+Runs a bundled LGPL FFmpeg build as a separate process (never linked).
+- Audio → Opus, with an automatic #OFFSET correction for the encoder delay so sync holds.
+- Video: strip it (keep audio only), or re-encode per target: H.264 for Pi 4 and older
+  sticks (no AV1 hardware decode), AV1 or HEVC on PC.
+- Images → WebP (lossless for banners/logos, lossy for large backgrounds).
+- Non-destructive: writes to a copy, shows the size saved, keeps originals until the
+  user confirms.
+
+## Images
+Banners, backgrounds and jackets load PNG, JPEG, WebP (lossy and lossless), GIF
+(first frame) and BMP. Banner autodetection also accepts .webp/.jpg. The pack
+optimizer outputs Opus + WebP + H.264/AV1 MP4, all of which the engine plays.
+
+## Several song folders and duplicates
+`library.song_roots` is a list: a local folder, a Dropbox or Google Drive folder, a
+USB stick... Settings > Songs lists them as cards (path, kind guessed from the path,
+songs shown, "Up to date" / "Not found"), with move up / move down, Remove and
+"+ Add folder" (MCP: `song_roots_list`, `song_roots_add {path, position?}`,
+`song_roots_remove {path | index}`). Missing folders are skipped quietly.
+The same song in two folders is shown once, from the folder listed first. Same means:
+the same SHA-256 of the .ssc/.sm with CRLF normalized to LF; or, failing that, the
+same pack, title and artist (case-insensitive) with the same charts (style,
+difficulty, meter). Hashes are kept in the song cache so rescans stay fast. The
+Songs header shows "N songs · M duplicates hidden".
+
+## Songs without audio
+A song's music is its `#MUSIC` file, found in any letter case; if `#MUSIC` is missing
+or names a file that isn't there, the first audio file in the folder (by name; ogg,
+oga, opus, mp3, wav, flac, m4a, aac, aif, aiff) is used, as StepMania does. This is
+checked on every scan, cached songs included, so adding the file later is noticed.
+Songs with no playable audio are logged (one warning per song, with its path),
+counted in the Songs header ("N missing audio") and on their folder card, and with
+`library.hide_songs_without_audio` (per machine, default true; Settings > Songs
+"Songs without audio"; MCP `settings_set`, also reported by `song_roots_list`) left
+off the wheel; a copy with audio in a later folder is then shown instead. When a
+song's audio fails to load or decode at play time, or the file has gone, gameplay
+doesn't start: the wheel shows "Couldn't play this song's audio" with the song and the
+reason for a few seconds (autoplay skips that song from then on).
+
+## Scores
+Every player's score is saved after a song (not in autoplay) under their preset's
+name, which acts as their profile: a best per preset per chart (song, style,
+difficulty), kept in `profile.toml` (`[[scores]]` with `profile = "Lee"`). The
+machine record for a chart is the best of all presets' bests (earlier wins a tie).
+The wheel's stats box shows BEST (this preset's grade and percent) and RECORD (the
+machine record and the preset that set it, "(you)" if it is yours). MCP `scores_get`
+filters by song / style / difficulty / profile and returns `scores` and `records`.
+
+## Results
+Per-player panels side by side (P1 left), from the Results mockup: P tag and level
+corner blocks, preset name and speed in the player colour, difficulty; the grade in
+the pink to cyan gradient, the percent score and tags: TOP SCORE (best of the
+players in multiplayer), NEW RECORD, NEW BEST +x.xx%, FAILED. Then each judgment with
+its count and percent, HOLDS OK n/total, MAX COMBO, a judgment bar (Miss red on the
+left, then Boo, Good, Great, Perfect, Marvelous white on the right) and the life
+graph. Start goes to the song wheel, Back to the launcher (to the wheel without
+one); it returns to the wheel by itself after 20 s.
+
+
+On the results screen the song just played replays quietly behind the board:
+from 0:15 (`settings.audio.results_music_start_s`), at 50 %
+(`settings.audio.results_music_volume`, 0 = off), fading in, once through.
+It reuses the decoded song from gameplay, so there's no second decode.
+
+## Song folder layout
+Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,
+audio, banner, background and video side by side, so packs move between those games
+and STEPcraft unchanged. STEPcraft never writes into song folders except via the
+optimizer's copy; its own data (cache, scores) lives in the config dir.
+
+## Backgrounds and visualizer
+Song background image/video, or a projectM visualizer (MilkDrop-compatible, C++,
+LGPL-2.1) via the projectm-rs bindings, dynamically linked and optional so
+STEPcraft stays MIT. PC (High tier) only; Pi and Fire TV use static images.
+Default to a curated set of lighter presets.
+Darkening is computed, not a flat dim: backgrounds go through a tone-map post pass
+(lower exposure/gamma, saturation kept, blacks crushed) so they read dark and rich
+instead of faded. The background brightness setting drives that pass.
+
+## Menu sounds
+
+A family of clean stock sounds (Kenney's Interface Sounds, CC0, in
+`assets/sounds`): a light click when moving (cursor, song, difficulty, group,
+scroll wheel and spinner, at most one click per 35 ms so ripping through the
+wheel doesn't buzz), a thunk on select / Start / a click, and a softer sound
+on Back / right click. One sound per frame at most. They never play in a song,
+on the pause screen or in the offset tester. Volume:
+`settings.audio.menu_sound_volume` (percent, default 80, 0 = off; Settings >
+Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
+the shipped ones.
+
+## Locked and Unlocked launchers
+One launcher UI, two shortcuts with the same icon and logo:
+- **STEPcraft Locked** (kiosk): presets and the mode selector only. No new preset,
+  no settings, no edit. Runs `stepcraft --locked`.
+- **STEPcraft Unlocked**: the same screen plus a "+ New preset" row and a Settings
+  button (controls, audio/video, offset tester, library, pack optimizer, edit/delete
+  presets). Runs `stepcraft --unlocked`.
+The in-game Unlocked screens replace the separate Tauri GUI; everything stays reachable
+from MCP too.
+
+## Mouse
+The whole interface works with a mouse: click tiles, mode arrows, buttons, wheel rows;
+all settings screens are mouse-friendly. The scroll wheel rips through the song wheel
+(accelerating with scroll speed). A specific mouse/trackball can be mapped by VID/PID
+(raw HID) to song-wheel spin, with an adjustable speed, so a trackball spins the wheel
+like an arcade spinner. Other mice keep normal behaviour. In Locked mode the mouse can
+still pick presets and songs but can't reach settings.
+
+## Launchers
+Preset: name, speed mod (xN/CN), min / nominal / max difficulty, fail on/off,
+background brightness.
+Play mode is picked on the preset tile itself: a left/right selector on the tile's
+right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default mode
+(SOLO) and can hide modes; all are shown by default.
+Preset order: easiest at the bottom, harder going up. Sort by nominal, then min, then
+max, then speed. For speed, an xN mod counts as N × 150 (so 3X = 450 = C450); on a tie
+the xN mod ranks higher. So 3X sits above C450 and 2X below it. Main-menu launcher ("STEPcraft")
+shows a preset picker of logo tiles; a 1X 3-5 preset always exists and can't be deleted.
+Logo range text ends with a small footprint icon.
+Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset tester
+(metronome tap-along suggests offset), CoinOps export (logo PNG + 30 s autoplay MP4).
+
+## MCP / config API
+Everything lives in TOML with a JSON schema. One config API used by GUI, game and MCP.
+MCP tool groups: settings (get/set by path, list with schema; theme_get / theme_set
+for theme and player colours and the note skin; noteskins_list and
+theme_parts_list for drop-in skins, judgments, fonts and backgrounds), lights
+(lights_status, lights_test), launchers (CRUD,
+duplicate, render logo), input (list devices, live presses, add/remove bindings),
+songs (list/search, import, rescan, charts), calibration, game control (launch
+profile, quit, screenshot, read screen state), portability (export/import).
+Transport: stdio, optional localhost HTTP (off by default). Tools tagged read-only/write.
+
+## Portable `.stepcraft` bundle
+A zip holding all settings, launchers, bindings, offsets, scores and optionally songs.
+Manifest lists songs by content hash so re-imports skip existing songs. Bindings are
+stored by VID/PID and XInput slot, never OS paths. Unknown devices are kept and
+reactivate when seen. Per-machine values (audio offset, resolution, quality tier)
+are stored per platform and not overwritten on import unless asked. Song paths are
+relative to the library root. Import: GUI, `stepcraft import file.stepcraft`, or MCP.
+
+## Milestones
+1. Input core + console tool showing which player each press maps to.
+2. Playable song: parser, audio clock, notes with xN/CN, judging, life bar. Gate: 60 fps 1080p on low-end PC.
+3. Song wheel: cache, range filter, chart pick, range shift, boot to wheel from profile.
+4. Flow and polish: pause, exits, results, theme, background brightness.
+5. Launcher GUI. 6. Multiplayer. 7. CoinOps export. 8. Ports.
+Config API, MCP and export/import are built from milestone 1 on.

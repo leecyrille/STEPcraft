@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/leecyrille/STEPcraft"
+rust-version = "1.87"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+schemars = "0.8"
+directories = "6"
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+tempfile = "3"
+sdl3 = { version = "0.23", default-features = false }
+# audio
+cpal = "0.18"
+symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis", "mp3", "flac", "wav", "pcm", "aac", "alac", "adpcm", "mp1", "mp2", "isomp4", "mkv", "caf", "aiff"] }
+# render
+wgpu = "31"
+raw-window-handle = "0.6"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "1"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+fontdue = "0.9"
+png = "0.18"
+winit = "0.30"
+stepcraft-chart = { path = "crates/stepcraft-chart" }
+stepcraft-gameplay = { path = "crates/stepcraft-gameplay" }
+stepcraft-config = { path = "crates/stepcraft-config" }
+stepcraft-input = { path = "crates/stepcraft-input" }
+stepcraft-audio = { path = "crates/stepcraft-audio", default-features = false }
+stepcraft-render = { path = "crates/stepcraft-render" }
+stepcraft-mcp = { path = "crates/stepcraft-mcp" }
+stepcraft-lights = { path = "crates/stepcraft-lights" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

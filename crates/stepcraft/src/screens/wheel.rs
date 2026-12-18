@@ -1,0 +1,1678 @@
+//! The song wheel: groups, MIN / NOMINAL / MAX difficulty range, chart pick,
+//! preview audio and the pause/quit rules of docs/SPEC.md, drawn flat and
+//! sharp ("Song wheel look").
+//!
+//! Controls (pad, keyboard and XInput alike): Left/Right change song, holding
+//! repeats; Up/Down change that player's difficulty (Up easier, Down harder);
+//! Up+Down together jumps to the next group; Left+Right together toggles
+//! "show all"; RangeDown/RangeUp (PageDown/PageUp, XInput LT/RT) shift the
+//! MIN / NOMINAL / MAX range by one; PrevGroup/NextGroup (LB/RB) change
+//! group; Random (R3) jumps to a random song; ToggleFilter (Tab / L3) shows
+//! every song (out-of-range ones dimmed); Start plays; Back returns to the
+//! launcher (quits when started with `--profile`); Back + Start quits. Mouse: scroll / spinner moves the wheel,
+//! horizontal scroll changes group, click a row to select it and again to
+//! play, click the group tabs, chart rows and the filter button; right
+//! click goes back.
+//!
+//! Multiplayer: player 1 drives the wheel (song, group, range, filter) and
+//! starts the song; the wheel filters by the easiest player's range and every
+//! player's Up/Down changes their own chart (each defaults to the chart
+//! closest to their own nominal).
+
+use std::cell::RefCell;
+
+use stepcraft_audio::{LoadHandle, PreviewConfig};
+use stepcraft_config::bindings::Action;
+use stepcraft_config::{Launcher, ScoreKey};
+use stepcraft_gameplay::{
+    charts_by_meter, nearest_chart, pick_chart, ChartStyle, DifficultyRange, FlowCommand,
+    FlowConfig, FlowController, Screen as FlowScreen, Wheel, WheelConfig, WheelEntry,
+};
+use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
+
+use super::{Next, PlayRequest};
+use crate::app::{Ctx, Input, Session};
+use crate::images::{Decode, ImageLoader, Job, TextureCache};
+use crate::library::SongMeta;
+use crate::theme::{self, pal, player_color, rgb8, H, W};
+use crate::ui::{self, hit, Cap};
+
+/// Rows drawn on each side of the selection (plus one for the scroll).
+const HALF_ROWS: i32 = 5;
+const ROW_H: f32 = 80.0;
+const SEL_H: f32 = 112.0;
+const ROW_GAP: f32 = 10.0;
+/// The selection pokes out this far left and right of the other rows.
+const POKE_L: f32 = 42.0;
+const POKE_R: f32 = 6.0;
+const LIST_X: f32 = 848.0;
+const LIST_R: f32 = W - 64.0;
+const LIST_CY: f32 = 558.0;
+const LIST_TOP: f32 = 128.0;
+const LIST_BOTTOM: f32 = 988.0;
+/// Row banners show at full row height up to this aspect (standard 3.2:1
+/// banners fill the box); wider logos scale down to fit it.
+const BANNER_ASPECT: f32 = 3.2;
+/// Left info panel.
+const PANEL_X: f32 = 64.0;
+const PANEL_W: f32 = 720.0;
+/// The selected song's background, darkened (before the preset's brightness).
+const BG_BRIGHTNESS: f32 = 0.13;
+/// Hold-to-scroll: first repeat after, then every.
+const REPEAT_DELAY: f64 = 0.40;
+const REPEAT_EVERY: f64 = 0.07;
+/// Autoplay starts the selected song after this long on the wheel.
+const AUTOPLAY_START: f64 = 3.0;
+/// A chord (Up+Down, Left+Right) undoes the first press's step when the
+/// second press follows within this long.
+const CHORD_UNDO: f64 = 0.6;
+/// Banner textures kept around (rows scrolled past recently).
+const BANNER_CACHE: usize = 48;
+/// Textures uploaded per frame at most (keeps frames even while scrolling).
+const UPLOADS_PER_FRAME: usize = 4;
+
+/// Converts a preset's min / nominal / max to the wheel's range.
+pub fn preset_range(l: &Launcher) -> DifficultyRange {
+    DifficultyRange::new(i32::from(l.min), i32::from(l.nominal), i32::from(l.max))
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ImgKey {
+    Banner(usize),
+    Background(usize),
+}
+
+#[derive(Default)]
+struct Preview {
+    song: Option<usize>,
+    since: f64,
+    handle: Option<LoadHandle>,
+    started: bool,
+}
+
+/// The last single-arrow step, undone when it turns out to start a chord.
+#[derive(Clone, Copy)]
+struct LastStep {
+    player: u8,
+    /// Wheel rows scrolled, or difficulty steps taken (0 = nothing moved).
+    delta: isize,
+    time: f64,
+}
+
+#[derive(Clone, Copy)]
+struct Repeat {
+    player: u8,
+    action: Action,
+    next: f64,
+}
+
+/// The dark song background behind the wheel, cross-faded on song change.
+#[derive(Default)]
+struct Backdrop {
+    /// Song whose background is wanted / shown, and when it appeared.
+    shown: Option<(usize, f64)>,
+    /// The previous one, fading out.
+    prev: Option<usize>,
+}
+
+pub struct WheelScreen {
+    wheel: Wheel,
+    session: Session,
+    style: ChartStyle,
+    /// Player charts changed with Left/Right for the selected song (simfile
+    /// chart index per player; `None` = default pick).
+    overrides: Vec<Option<usize>>,
+    overrides_song: Option<usize>,
+    flow: FlowController,
+    last_scroll: Option<LastStep>,
+    last_diff: Option<LastStep>,
+    /// Up / Down / Left / Right held, per player (index 0 unused).
+    held: [[bool; 4]; 5],
+    repeat: Option<Repeat>,
+    preview: Preview,
+    entered: f64,
+    /// Visual scroll offset in rows, eases to 0.
+    anim: f32,
+    loader: ImageLoader<ImgKey>,
+    textures: TextureCache<ImgKey>,
+    backdrop: Backdrop,
+    now: f64,
+    /// Player 1's Start is down (Back then means quit, not "to the launcher").
+    start_held: bool,
+    hits: RefCell<Hits>,
+    /// Songs per group, keyed by the range and filter they were counted for.
+    counts: RefCell<Option<GroupCounts>>,
+    /// Songs per group with the filter off.
+    totals: RefCell<Vec<Option<usize>>>,
+}
+
+impl WheelScreen {
+    pub fn new(ctx: &mut Ctx) -> Self {
+        let session = ctx.session.clone().unwrap_or_else(|| {
+            Session::new(
+                stepcraft_config::PlayMode::Solo,
+                vec![stepcraft_config::Launchers::protected_default()],
+            )
+        });
+        let style = ChartStyle::for_mode(session.mode);
+        let range = ctx
+            .wheel_memory
+            .range
+            .unwrap_or_else(|| preset_range(&session.presets[session.lowest()]));
+        let g = &ctx.store.settings().gameplay;
+        let cfg = WheelConfig {
+            most_played: g.most_played_n as usize,
+            recently_played: g.recent_n as usize,
+        };
+        let flow = FlowController::new(FlowConfig {
+            hold_to_exit_seconds: f64::from(g.hold_start_exit_ms) / 1000.0,
+        });
+        let lib = ctx.library.wheel_library(ctx.store.profile());
+        let mut wheel = Wheel::new(lib, style, range, cfg);
+        wheel.set_show_all(ctx.wheel_memory.show_all);
+        if let Some(id) = &ctx.wheel_memory.song_id {
+            wheel.select_song(id);
+        }
+        let players = session.players();
+        WheelScreen {
+            wheel,
+            session,
+            style,
+            overrides: vec![None; players],
+            overrides_song: None,
+            flow,
+            last_scroll: None,
+            last_diff: None,
+            held: [[false; 4]; 5],
+            repeat: None,
+            preview: Preview::default(),
+            entered: ctx.now,
+            anim: 0.0,
+            loader: ImageLoader::new(2),
+            textures: TextureCache::new(BANNER_CACHE),
+            backdrop: Backdrop::default(),
+            now: ctx.now,
+            start_held: false,
+            hits: RefCell::default(),
+            counts: RefCell::default(),
+            totals: RefCell::default(),
+        }
+    }
+
+    fn multi(&self) -> bool {
+        self.session.players() > 1
+    }
+
+    /// Player `p`'s (0-based) range, moved by the range shift.
+    fn player_range(&self, p: usize) -> DifficultyRange {
+        let base = preset_range(&self.session.presets[p]);
+        let lowest = preset_range(&self.session.presets[self.session.lowest()]);
+        base.shifted(self.wheel.range().nominal() - lowest.nominal())
+    }
+
+    fn selected_song(&self) -> Option<usize> {
+        match self.wheel.selected() {
+            WheelEntry::Song { song, .. } => Some(song),
+            WheelEntry::Random => None,
+        }
+    }
+
+    /// Player `p`'s chart for library song `song`: their Up/Down choice,
+    /// else (SOLO) the wheel's pick, else the chart in their own range
+    /// closest to their nominal, else the closest overall.
+    fn player_chart(&self, p: usize, song: usize) -> Option<usize> {
+        if self.overrides_song == Some(song) {
+            if let Some(c) = self.overrides.get(p).copied().flatten() {
+                return Some(c);
+            }
+        }
+        let charts = &self.wheel.library().songs[song].charts;
+        if !self.multi() {
+            if let WheelEntry::Song { song: s, chart } = self.wheel.selected() {
+                if s == song {
+                    return Some(chart);
+                }
+            }
+        }
+        let r = self.player_range(p);
+        pick_chart(charts, self.style, r)
+            .or_else(|| nearest_chart(charts, self.style, r.nominal()))
+            .map(|c| c.index)
+    }
+
+    /// Up/Down: step player `p` through the song's charts. Returns whether
+    /// the chart changed.
+    fn change_difficulty(&mut self, p: usize, dir: isize) -> bool {
+        let Some(song) = self.selected_song() else {
+            return false;
+        };
+        if self.overrides_song != Some(song) {
+            self.overrides = vec![None; self.session.players()];
+            self.overrides_song = Some(song);
+        }
+        let cur = self.player_chart(p, song);
+        let charts = charts_by_meter(&self.wheel.library().songs[song].charts, self.style);
+        let Some(i) = charts.iter().position(|c| Some(c.index) == cur) else {
+            return false;
+        };
+        let j = (i as isize + dir).clamp(0, charts.len() as isize - 1) as usize;
+        let pick = charts[j].index;
+        match self.overrides.get_mut(p) {
+            Some(o) if j != i => {
+                *o = Some(pick);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn scroll(&mut self, delta: isize) {
+        if self.wheel.entries().len() > 1 {
+            self.wheel.scroll(delta);
+            self.anim = (self.anim + delta as f32).clamp(-3.0, 3.0);
+        }
+    }
+
+    fn remember(&self, ctx: &mut Ctx) {
+        ctx.wheel_memory.range = Some(self.wheel.range());
+        ctx.wheel_memory.show_all = self.wheel.show_all();
+        ctx.wheel_memory.song_id = self.wheel.selected_song().map(|(s, _)| s.id.clone());
+    }
+
+    fn select_random(&mut self, ctx: &mut Ctx) {
+        let roll = ctx.random();
+        if let Some(WheelEntry::Song { song, .. }) = self.wheel.random_pick(roll) {
+            let id = self.wheel.library().songs[song].id.clone();
+            self.wheel.select_song(&id);
+        }
+    }
+
+    fn play(&mut self, ctx: &mut Ctx) -> Next {
+        if self.wheel.selected() == WheelEntry::Random {
+            self.select_random(ctx);
+        }
+        let Some(song) = self.selected_song() else {
+            return Next::Stay; // nothing to play
+        };
+        let charts: Option<Vec<usize>> = (0..self.session.players())
+            .map(|p| self.player_chart(p, song))
+            .collect();
+        match charts {
+            Some(charts) => {
+                self.remember(ctx);
+                Next::Play(PlayRequest { song, charts })
+            }
+            None => Next::Stay,
+        }
+    }
+
+    /// Arrow presses: Left/Right scroll the wheel (player 1 only in
+    /// multiplayer), Up/Down change the pressing player's difficulty, and
+    /// the two chords (Up+Down: next group, Left+Right: show all) undo the
+    /// first press of the pair.
+    fn arrow(&mut self, i: &Input) {
+        let k = match i.action {
+            Action::Up => 0,
+            Action::Down => 1,
+            Action::Left => 2,
+            Action::Right => 3,
+            _ => return,
+        };
+        let p = usize::from(i.player.min(4));
+        self.held[p][k] = i.pressed;
+        if !i.pressed {
+            if self
+                .repeat
+                .is_some_and(|r| r.player == i.player && r.action == i.action)
+            {
+                self.repeat = None;
+            }
+            return;
+        }
+        let drives_wheel = !self.multi() || i.player == 1;
+        let other = k ^ 1; // Up<->Down, Left<->Right
+        let dir: isize = if k.is_multiple_of(2) { -1 } else { 1 };
+        if k < 2 {
+            if self.held[p][other] && drives_wheel {
+                // Up + Down together: next group (undo the first press's
+                // difficulty step).
+                if let Some(l) = self.last_diff.take() {
+                    if l.player == i.player && i.time - l.time <= CHORD_UNDO && l.delta != 0 {
+                        self.change_difficulty(p.saturating_sub(1), -l.delta);
+                    }
+                }
+                self.repeat = None;
+                self.wheel.next_group();
+                self.anim = 0.0;
+                return;
+            }
+            let moved = self.change_difficulty(p.saturating_sub(1), dir);
+            self.last_diff = Some(LastStep {
+                player: i.player,
+                delta: if moved { dir } else { 0 },
+                time: i.time,
+            });
+            return;
+        }
+        if !drives_wheel {
+            return;
+        }
+        if self.held[p][other] {
+            // Left + Right together: toggle "show all" (undo the first
+            // press's scroll).
+            if let Some(l) = self.last_scroll.take() {
+                if l.player == i.player && i.time - l.time <= CHORD_UNDO {
+                    self.scroll(-l.delta);
+                }
+            }
+            self.repeat = None;
+            let on = !self.wheel.show_all();
+            self.wheel.set_show_all(on);
+            self.anim = 0.0;
+            return;
+        }
+        self.scroll(dir);
+        self.last_scroll = Some(LastStep {
+            player: i.player,
+            delta: dir,
+            time: i.time,
+        });
+        self.repeat = Some(Repeat {
+            player: i.player,
+            action: i.action,
+            next: i.time + REPEAT_DELAY,
+        });
+    }
+
+    pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], renderer: &mut Renderer) -> Next {
+        self.now = ctx.now;
+        if ctx.launchers_changed {
+            if let Some(s) = &ctx.session {
+                if *s != self.session {
+                    self.session = s.clone();
+                    self.wheel.set_range(preset_range(&s.presets[s.lowest()]));
+                }
+            }
+        }
+        let multi = self.multi();
+        for i in inputs {
+            // Player 1 starts the song and quits; in SOLO any device is P1.
+            if i.player == 1 {
+                if i.action == Action::Start {
+                    self.start_held = i.pressed;
+                }
+                if let Some(cmd) =
+                    self.flow
+                        .input(FlowScreen::Wheel, i.player, i.action, i.pressed, i.time)
+                {
+                    match cmd {
+                        FlowCommand::QuitGame => {
+                            // Back alone goes back to the launcher when
+                            // there is one; Back + Start always quits.
+                            if i.action == Action::Back && !self.start_held && ctx.has_launcher {
+                                self.remember(ctx);
+                                return Next::Menu;
+                            }
+                            return Next::Quit;
+                        }
+                        FlowCommand::PlaySong => {
+                            let n = self.play(ctx);
+                            if !matches!(n, Next::Stay) {
+                                return n;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            match i.action {
+                Action::Up | Action::Down | Action::Left | Action::Right => self.arrow(i),
+                Action::RangeDown | Action::RangeUp if i.pressed && (!multi || i.player == 1) => {
+                    if i.action == Action::RangeUp {
+                        self.wheel.raise_range();
+                    } else {
+                        self.wheel.lower_range();
+                    }
+                    self.anim = 0.0;
+                }
+                Action::PrevGroup if i.pressed => {
+                    self.wheel.prev_group();
+                    self.anim = 0.0;
+                }
+                Action::NextGroup if i.pressed => {
+                    self.wheel.next_group();
+                    self.anim = 0.0;
+                }
+                Action::Random if i.pressed => self.select_random(ctx),
+                Action::ToggleFilter if i.pressed => {
+                    let on = !self.wheel.show_all();
+                    self.wheel.set_show_all(on);
+                    self.anim = 0.0;
+                }
+                _ => {}
+            }
+        }
+        let n = self.update_mouse(ctx);
+        if !matches!(n, Next::Stay) {
+            return n;
+        }
+        if let Some(r) = self.repeat {
+            if ctx.now >= r.next {
+                let d = if matches!(r.action, Action::Up | Action::Left) {
+                    -1
+                } else {
+                    1
+                };
+                self.scroll(d);
+                self.repeat = Some(Repeat {
+                    next: r.next + REPEAT_EVERY,
+                    ..r
+                });
+                self.last_scroll = None;
+            }
+        }
+        self.anim *= (-(ctx.dt as f32) * 18.0).exp();
+        if self.anim.abs() < 0.001 {
+            self.anim = 0.0;
+        }
+        self.update_preview(ctx);
+        self.update_images(ctx, renderer);
+        if ctx.args.autoplay && ctx.now - self.entered >= AUTOPLAY_START {
+            // Don't keep retrying a song whose audio failed.
+            let broken = |w: &Self| {
+                w.selected_song()
+                    .is_some_and(|s| ctx.broken_audio.contains(&w.wheel.library().songs[s].id))
+            };
+            let mut tries = self.wheel.entries().len();
+            while broken(self) && tries > 0 {
+                self.wheel.scroll(1);
+                tries -= 1;
+            }
+            if !broken(self) {
+                let n = self.play(ctx);
+                if !matches!(n, Next::Stay) {
+                    return n;
+                }
+            }
+        }
+        Next::Stay
+    }
+
+    /// Rows on screen now (with a little margin), as (offset from the
+    /// selection, entry index).
+    fn visible_rows(&self) -> Vec<(i32, usize)> {
+        let entries = self.wheel.entries();
+        let n = entries.len() as i32;
+        let sel = self.wheel.selected_index() as i32;
+        let wrap = n > 2 * HALF_ROWS + 3;
+        let mut out = Vec::new();
+        for k in -HALF_ROWS - 1..=HALF_ROWS + 1 {
+            let idx = sel + k;
+            let idx = if wrap {
+                idx.rem_euclid(n)
+            } else if (0..n).contains(&idx) {
+                idx
+            } else {
+                continue;
+            };
+            out.push((k, idx as usize));
+        }
+        out
+    }
+
+    /// Queues banners for visible rows (selection last = first decoded) and
+    /// the selected song's background; uploads finished images.
+    fn update_images(&mut self, ctx: &Ctx, renderer: &mut Renderer) {
+        self.textures.next_frame();
+        let mut jobs = Vec::new();
+        let mut want = Vec::new();
+        let mut rows = self.visible_rows();
+        // Farther rows first so the nearest end up on top of the stack.
+        rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
+        for (_, idx) in rows {
+            if let WheelEntry::Song { song, .. } = self.wheel.entries()[idx] {
+                want.push(ImgKey::Banner(song));
+                if let Some(p) = &ctx.library.songs[song].banner {
+                    if !self.textures.settled(&ImgKey::Banner(song)) {
+                        jobs.push(Job {
+                            key: ImgKey::Banner(song),
+                            path: p.clone(),
+                            decode: Decode::Fit {
+                                max_w: 1024,
+                                max_h: 300,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        // Background of the selected song, once the selection settles a bit.
+        if let Some(song) = self.selected_song() {
+            if self.backdrop.shown.map(|s| s.0) != Some(song) {
+                if let Some((old, _)) = self.backdrop.shown {
+                    self.backdrop.prev = Some(old);
+                }
+                self.backdrop.shown = Some((song, f64::INFINITY));
+            }
+            let key = ImgKey::Background(song);
+            want.push(key);
+            if let Some(p) = &ctx.library.songs[song].background {
+                if !self.textures.settled(&key) && self.preview.since + 0.15 < ctx.now {
+                    let b = self.session.p1().background_brightness;
+                    jobs.push(Job {
+                        key,
+                        path: p.clone(),
+                        decode: Decode::Background {
+                            max_side: 960,
+                            brightness: (BG_BRIGHTNESS * b.max(0.15)).min(1.0),
+                        },
+                    });
+                }
+            }
+        }
+        if let Some(prev) = self.backdrop.prev {
+            want.push(ImgKey::Background(prev));
+        }
+        for k in &want {
+            self.textures.get(k);
+        }
+        self.loader.set_jobs(jobs);
+        for (key, res) in self.loader.finished().into_iter().take(UPLOADS_PER_FRAME) {
+            match res {
+                Ok(img) => self.textures.insert(renderer, key, &img),
+                Err(e) => {
+                    log::debug!("image {key:?}: {e:#}");
+                    self.textures.mark_failed(key);
+                }
+            }
+        }
+        // Start the fade once the wanted background is there (or missing).
+        if let Some((song, since)) = self.backdrop.shown {
+            let ready = self.textures.settled(&ImgKey::Background(song))
+                || ctx.library.songs[song].background.is_none();
+            if since.is_infinite() && ready {
+                self.backdrop.shown = Some((song, ctx.now));
+            }
+        }
+    }
+
+    fn update_preview(&mut self, ctx: &mut Ctx) {
+        let cur = self.selected_song();
+        if cur != self.preview.song {
+            if self.preview.started || self.preview.handle.is_some() {
+                ctx.audio.stop_preview(0.25);
+            }
+            self.preview = Preview {
+                song: cur,
+                since: ctx.now,
+                handle: None,
+                started: false,
+            };
+        }
+        let Some(song) = cur else { return };
+        if !self.preview.started
+            && self.preview.handle.is_none()
+            && ctx.now - self.preview.since > 0.35
+        {
+            let m = &ctx.library.songs[song];
+            if let Some(music) = &m.music {
+                let len = if m.sample_length > 0.5 {
+                    m.sample_length
+                } else {
+                    12.0
+                };
+                self.preview.handle =
+                    Some(ctx.audio.load_preview(music, m.sample_start.max(0.0), len));
+            } else {
+                self.preview.started = true; // nothing to play
+            }
+        }
+        if let Some(h) = self.preview.handle.as_mut() {
+            if let Some(res) = h.try_take() {
+                self.preview.handle = None;
+                self.preview.started = true;
+                match res {
+                    Ok(sound) => ctx.audio.play_preview(
+                        sound,
+                        PreviewConfig {
+                            fade_in: 0.3,
+                            fade_out: 1.0,
+                            ..PreviewConfig::default()
+                        },
+                    ),
+                    Err(e) => log::warn!("preview: {e}"),
+                }
+            }
+        }
+    }
+
+    pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
+        self.remember(ctx);
+        ctx.audio.stop_preview(0.2);
+        self.loader.set_jobs(Vec::new());
+        self.textures.clear(renderer);
+    }
+
+    // ---- drawing --------------------------------------------------------------------
+
+    pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        self.draw_backdrop(frame);
+        let mut hits = Hits::default();
+        self.draw_info(ctx, frame, &mut hits);
+        self.draw_list(ctx, frame);
+        self.draw_header(ctx, frame, &mut hits);
+        self.draw_footer(ctx, frame);
+        self.draw_notice(ctx, frame);
+        *self.hits.borrow_mut() = hits;
+    }
+
+    /// A song that couldn't be played: what went wrong, over the wheel.
+    fn draw_notice(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let Some(n) = ctx.notice.as_ref().filter(|n| n.until > ctx.now) else {
+            return;
+        };
+        let f = &ctx.fonts;
+        // Fade out over the last half second.
+        let a = ((n.until - ctx.now) / 0.5).clamp(0.0, 1.0) as f32;
+        let w = 1100.0;
+        let r = Rect::new((W - w) * 0.5, H - 260.0, w, 132.0);
+        ui::card(
+            frame,
+            r,
+            18.0,
+            pal().card.with_alpha(0.97 * a),
+            pal().judgment_miss.with_alpha(a),
+            3.0,
+        );
+        ui::label(
+            frame,
+            f.bold,
+            &n.title,
+            W * 0.5,
+            r.y + 44.0,
+            32.0,
+            pal().text.with_alpha(a),
+            Align::Center,
+        );
+        let detail = theme::fit_text(frame, f.body, &n.detail, 21.0, w - 60.0);
+        ui::label(
+            frame,
+            f.body,
+            &detail,
+            W * 0.5,
+            r.y + 94.0,
+            21.0,
+            pal().muted.with_alpha(a),
+            Align::Center,
+        );
+    }
+
+    /// Key hints along the bottom, the in-song hint on the right.
+    fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = &ctx.fonts;
+        let cy = H - 45.0;
+        let mut x = PANEL_X;
+        let items: [(Cap<'_>, bool, &str); 5] = [
+            (Cap::LeftRight, false, "Song"),
+            (Cap::UpDown, false, "Your difficulty"),
+            (Cap::Text("PGUP/PGDN \u{b7} LT/RT"), false, "Range"),
+            (Cap::Text("START"), true, "Play"),
+            (
+                Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
+                false,
+                "Show all",
+            ),
+        ];
+        for (cap, filled, text) in items {
+            x += ui::keycap(frame, f, x, cy, cap, filled, 68.0) + 10.0;
+            ui::label(frame, f.body, text, x, cy, 19.0, pal().muted, Align::Left);
+            x += frame.measure_text(f.body, text, 19.0)[0] + 40.0;
+        }
+        let hint = "In a song: tap Start to pause \u{b7} hold Start 3 s to exit";
+        let hint = theme::fit_text(frame, f.body, hint, 19.0, W - 64.0 - x);
+        ui::label(
+            frame,
+            f.body,
+            &hint,
+            W - 64.0,
+            cy,
+            19.0,
+            pal().faint,
+            Align::Right,
+        );
+    }
+
+    /// Dark background: the selected song's background tone-mapped dark.
+    ///
+    /// TODO(projectM): on the High tier draw the projectM visualizer here
+    /// (fed by the preview audio, through the same darkening tone map) and
+    /// keep this image path for the Low tier.
+    fn draw_backdrop(&self, frame: &mut Frame<'_>) {
+        theme::backdrop(frame);
+        let fade = |since: f64| ((self.now - since) / 0.35).clamp(0.0, 1.0) as f32;
+        let alpha_now = self
+            .backdrop
+            .shown
+            .map_or(0.0, |(_, t)| if t.is_finite() { fade(t) } else { 0.0 });
+        if alpha_now < 1.0 {
+            if let Some(prev) = self.backdrop.prev {
+                self.draw_cover(frame, ImgKey::Background(prev), 1.0);
+            }
+        }
+        if let Some((song, _)) = self.backdrop.shown {
+            self.draw_cover(frame, ImgKey::Background(song), alpha_now);
+        }
+        ui::visualizer_lines(frame, [560.0, 560.0], 1.0, [820.0, 870.0]);
+    }
+
+    fn draw_cover(&self, frame: &mut Frame<'_>, key: ImgKey, alpha: f32) {
+        if alpha <= 0.0 {
+            return;
+        }
+        if let Some((tex, size)) = self.textures.peek(&key) {
+            let mut s = Sprite::new(tex, [W * 0.5, H * 0.5], [W, H]);
+            s.uv = UvRect::cover(size, [W, H]);
+            s.color = Color::WHITE.with_alpha(alpha);
+            frame.sprite(&s);
+        }
+    }
+
+    /// A banner texture fitted to `h` pixels high, right-aligned at `right`,
+    /// at most `max_aspect * h` wide (wider ones scale down, centred
+    /// vertically). Returns the drawn width.
+    fn draw_banner(
+        frame: &mut Frame<'_>,
+        tex: (TextureId, [u32; 2]),
+        right: f32,
+        top: f32,
+        h: f32,
+        max_aspect: f32,
+        alpha: f32,
+    ) -> f32 {
+        let (id, size) = tex;
+        let aspect = size[0].max(1) as f32 / size[1].max(1) as f32;
+        let (w, bh) = if aspect > max_aspect {
+            (h * max_aspect, h * max_aspect / aspect)
+        } else {
+            (h * aspect, h)
+        };
+        let mut s = Sprite::new(id, [right - w * 0.5, top + h * 0.5], [w, bh]);
+        s.color = Color::WHITE.with_alpha(alpha);
+        frame.sprite(&s);
+        w
+    }
+
+    /// Songs per group for the current range and filter (cached).
+    fn group_counts(&self) -> Vec<usize> {
+        let key = (self.wheel.range(), self.wheel.show_all());
+        let mut cache = self.counts.borrow_mut();
+        if cache.as_ref().map(|c| c.0) != Some(key) {
+            let v = (0..self.wheel.groups().len())
+                .map(|g| self.wheel.group_len(g))
+                .collect();
+            *cache = Some((key, v));
+        }
+        cache.as_ref().map(|c| c.1.clone()).unwrap_or_default()
+    }
+
+    /// Top bar: LB, the group tabs, RB; the filter pill on the right.
+    fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>, hits: &mut Hits) {
+        let f = &ctx.fonts;
+        let ptr = ctx.pointer.pos;
+        let cy = 72.0;
+
+        // Filter pill first (fixed width), so the tabs know their room.
+        let r = self.wheel.range();
+        let shown = self.wheel.entries().len().saturating_sub(1);
+        let all = self.wheel.show_all();
+        let label = if all {
+            "SHOWING ALL".to_string()
+        } else {
+            format!("FILTERED {}-{}", r.min(), r.max())
+        };
+        let total = self.group_total();
+        let count = if all {
+            format!("{total} song{}", if total == 1 { "" } else { "s" })
+        } else {
+            let mut c = format!("{shown} of {total}");
+            if self.multi() {
+                c.push_str(&format!(
+                    " \u{b7} lowest player (P{})",
+                    self.session.lowest() + 1
+                ));
+            }
+            c
+        };
+        let lw = ui::spaced_width(frame, f.xbold, &label, 19.0, 2.0);
+        let cw = frame.measure_text(f.body, &count, 19.0)[0];
+        let kw = frame.measure_text(f.xbold, "L3", 15.0)[0] + 20.0;
+        let pw = 22.0 + lw + 14.0 + cw + 14.0 + kw + 22.0;
+        let pill = Rect::new(W - 64.0 - pw, cy - 25.0, pw, 50.0);
+        let hot = hit(ptr, pill);
+        let accent = if all { pal().text } else { pal().accent };
+        frame.round_rect(
+            pill,
+            14.0,
+            if hot { pal().card_selected } else { pal().tile },
+        );
+        frame.round_border(pill, 14.0, 2.0, accent);
+        let mut px = pill.x + 22.0;
+        ui::spaced(
+            frame,
+            f.xbold,
+            &label,
+            px,
+            cy,
+            19.0,
+            2.0,
+            accent,
+            Align::Left,
+        );
+        px += lw + 14.0;
+        ui::label(frame, f.body, &count, px, cy, 19.0, pal().text, Align::Left);
+        px += cw + 14.0;
+        let kr = Rect::new(px, cy - 15.0, kw, 30.0);
+        frame.round_border(kr, 8.0, 2.0, pal().keycap);
+        ui::label(
+            frame,
+            f.xbold,
+            "L3",
+            kr.x + kw * 0.5,
+            cy,
+            15.0,
+            pal().label,
+            Align::Center,
+        );
+        hits.filter = Some(pill);
+
+        // LB, tabs, RB.
+        let limit = pill.x - 24.0;
+        let cap = |frame: &mut Frame<'_>, x: f32, t: &str, hot: bool| -> Rect {
+            let w = frame.measure_text(f.xbold, t, 16.0)[0] + 24.0;
+            let r = Rect::new(x, cy - 17.0, w, 34.0);
+            if hot {
+                frame.round_rect(r, 9.0, pal().card_selected);
+            }
+            frame.round_border(r, 9.0, 2.0, if hot { pal().text } else { pal().keycap });
+            ui::label(
+                frame,
+                f.xbold,
+                t,
+                r.x + w * 0.5,
+                cy,
+                16.0,
+                pal().label,
+                Align::Center,
+            );
+            r
+        };
+        let mut x = PANEL_X;
+        let lb_w = frame.measure_text(f.xbold, "LB", 16.0)[0] + 24.0;
+        let prev = cap(
+            frame,
+            x,
+            "LB",
+            hit(ptr, Rect::new(x, cy - 17.0, lb_w, 34.0)),
+        );
+        x += prev.w + 12.0;
+        let rb_w = frame.measure_text(f.xbold, "RB", 16.0)[0] + 24.0;
+        let counts = self.group_counts();
+        let cur = self.wheel.group_index();
+        let groups = self.wheel.groups();
+        let tab_w = |frame: &Frame<'_>, g: usize| {
+            ui::spaced_width(frame, f.semi, &self.wheel.group_name(&groups[g]), 20.0, 2.0) + 36.0
+        };
+        // Start at the first group, or late enough that the current one fits.
+        let room = limit - rb_w - 12.0 - x;
+        let mut start = 0;
+        loop {
+            let used: f32 = (start..=cur).map(|g| tab_w(frame, g) + 12.0).sum();
+            if used <= room || start >= cur {
+                break;
+            }
+            start += 1;
+        }
+        for (g, group) in groups.iter().enumerate().skip(start) {
+            let w = tab_w(frame, g);
+            if x + w > limit - rb_w - 12.0 {
+                break;
+            }
+            let tr = Rect::new(x, cy - 22.0, w, 44.0);
+            let sel = g == cur;
+            let empty = g != 0 && counts.get(g).copied().unwrap_or(0) == 0;
+            let hot = hit(ptr, tr) && !empty;
+            if sel {
+                frame.round_rect(tr, 12.0, pal().accent);
+            } else if hot {
+                frame.round_rect(tr, 12.0, pal().card_selected);
+            }
+            let col = if sel || hot {
+                pal().text
+            } else if empty {
+                pal().faint
+            } else {
+                pal().muted
+            };
+            ui::spaced(
+                frame,
+                f.semi,
+                &self.wheel.group_name(group),
+                tr.x + 18.0,
+                cy,
+                20.0,
+                2.0,
+                col,
+                Align::Left,
+            );
+            if !empty {
+                hits.tabs.push((tr, g));
+            }
+            x += w + 12.0;
+        }
+        let next = cap(
+            frame,
+            x,
+            "RB",
+            hit(ptr, Rect::new(x, cy - 17.0, rb_w, 34.0)),
+        );
+        hits.prev = Some(prev);
+        hits.next = Some(next);
+    }
+
+    /// Songs in the current group with the range filter off (cached per group).
+    fn group_total(&self) -> usize {
+        let g = self.wheel.group_index();
+        let mut cache = self.totals.borrow_mut();
+        if cache.len() <= g {
+            cache.resize(g + 1, None);
+        }
+        *cache[g].get_or_insert_with(|| self.wheel.group_total(g))
+    }
+
+    /// Left column: banner, song facts, the chart list and step counts.
+    fn draw_info(&self, ctx: &Ctx, frame: &mut Frame<'_>, hits: &mut Hits) {
+        let f = &ctx.fonts;
+        let (x, w) = (PANEL_X, PANEL_W);
+        let y = 136.0;
+        let bh = 200.0;
+        let Some(song) = self.selected_song() else {
+            let empty = self.wheel.entries().len() <= 1;
+            let br = Rect::new(x, y, w, bh);
+            frame.round_rect(br, 20.0, pal().tile.with_alpha(0.92));
+            frame.round_border(br, 20.0, 1.5, pal().outline.with_alpha(0.6));
+            ui::label(
+                frame,
+                f.heavy,
+                if empty { "NO SONGS" } else { "RANDOM" },
+                x + w * 0.5,
+                y + bh * 0.5,
+                72.0,
+                if empty {
+                    pal().muted
+                } else {
+                    pal().highlight_end
+                },
+                Align::Center,
+            );
+            let r = self.wheel.range();
+            let msg = if empty {
+                format!(
+                    "Nothing between {} and {} in this group. PageUp/PageDown or LT/RT shift the range; Left+Right, Tab or L3 shows every song.",
+                    r.min(),
+                    r.max()
+                )
+            } else {
+                "Start plays a random song from this group.".to_string()
+            };
+            let mut ty = y + bh + 50.0;
+            for line in ui::wrap(frame, f.medium, &msg, 28.0, w) {
+                ui::label(frame, f.medium, &line, x, ty, 28.0, pal().text, Align::Left);
+                ty += 42.0;
+            }
+            return;
+        };
+        let m = &ctx.library.songs[song];
+        // Banner (cover-fitted) on the row colour.
+        let br = Rect::new(x, y, w, bh);
+        frame.round_rect(br, 20.0, m.row_color.map_or(pal().card, rgb8));
+        match self.textures.peek(&ImgKey::Banner(song)) {
+            Some((tex, size)) => {
+                let mut s = Sprite::new(tex, [x + w * 0.5, y + bh * 0.5], [w, bh]);
+                s.uv = UvRect::cover(size, [w, bh]);
+                frame.sprite(&s);
+            }
+            None => {
+                let fg = m.text_color.map_or(pal().text, rgb8);
+                let t = theme::fit_text(frame, f.heavy, &m.summary.title, 56.0, w - 80.0);
+                ui::label(
+                    frame,
+                    f.heavy,
+                    &t,
+                    x + w * 0.5,
+                    y + bh * 0.5,
+                    56.0,
+                    fg,
+                    Align::Center,
+                );
+            }
+        }
+
+        // SONG / ARTIST / BPM · PACK grid (96 px label column, 18 gap).
+        let vx = x + 96.0 + 18.0;
+        let vw = w - 114.0;
+        let key = |frame: &mut Frame<'_>, s: &str, x: f32, cy: f32| {
+            ui::spaced(
+                frame,
+                f.xbold,
+                s,
+                x,
+                cy,
+                14.0,
+                3.0,
+                pal().muted,
+                Align::Left,
+            )
+        };
+        let mut ty = y + bh + 18.0 + 24.0;
+        let title = theme::fit_text(frame, f.semi, &m.summary.title, 44.0, vw);
+        ui::label(frame, f.semi, &title, vx, ty, 44.0, pal().text, Align::Left);
+        key(frame, "SONG", x, ty + 9.0);
+        ty += 24.0 + 6.0 + 16.0;
+        let mut artist = m.summary.artist.clone();
+        if !m.subtitle.is_empty() {
+            artist = format!("{artist}   {}", m.subtitle);
+        }
+        let artist = theme::fit_text(frame, f.medium, &artist, 26.0, vw);
+        ui::label(
+            frame,
+            f.medium,
+            &artist,
+            vx,
+            ty,
+            26.0,
+            pal().text,
+            Align::Left,
+        );
+        key(frame, "ARTIST", x, ty + 3.0);
+        ty += 16.0 + 6.0 + 13.0;
+        key(frame, "BPM", x, ty + 2.0);
+        let mut cx = vx;
+        let bpm = m.bpm_label();
+        ui::label(frame, f.bold, &bpm, cx, ty, 22.0, pal().text, Align::Left);
+        cx += frame.measure_text(f.bold, &bpm, 22.0)[0] + 28.0;
+        cx += key(frame, "LENGTH", cx, ty + 2.0) + 14.0;
+        let len = m.length_label();
+        ui::label(frame, f.semi, &len, cx, ty, 22.0, pal().text, Align::Left);
+        cx += frame.measure_text(f.semi, &len, 22.0)[0] + 28.0;
+        cx += key(frame, "PACK", cx, ty + 2.0) + 14.0;
+        let pack = theme::fit_text(frame, f.semi, &m.summary.pack, 22.0, (x + w - cx).max(40.0));
+        ui::label(frame, f.semi, &pack, cx, ty, 22.0, pal().text, Align::Left);
+        ty += 13.0 + 18.0;
+
+        let picks: Vec<Option<usize>> = (0..self.session.players())
+            .map(|p| self.player_chart(p, song))
+            .collect();
+        let ty = self.draw_difficulties(ctx, frame, hits, song, &picks, ty);
+        self.draw_stats(ctx, frame, song, m, &picks, ty + 18.0 - 6.0);
+    }
+
+    /// Every chart of the style, easiest first, with each player's tag.
+    fn draw_difficulties(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        hits: &mut Hits,
+        song: usize,
+        picks: &[Option<usize>],
+        y: f32,
+    ) -> f32 {
+        let f = &ctx.fonts;
+        let (x, w) = (PANEL_X, PANEL_W);
+        let s = &self.wheel.library().songs[song];
+        let charts = charts_by_meter(&s.charts, self.style);
+        let r = self.wheel.range();
+        let max_rows = if picks.len() > 2 { 5 } else { 6 };
+        // Keep the picked charts in view when a song has many.
+        let first_pick = charts
+            .iter()
+            .position(|c| picks.contains(&Some(c.index)))
+            .unwrap_or(0);
+        let skip = first_pick
+            .saturating_sub(max_rows - 1)
+            .min(charts.len().saturating_sub(max_rows));
+        let n = picks.len();
+        let slot_w = ((300.0 - 8.0 * (n as f32 - 1.0)) / n as f32).floor();
+        let mut ry = y;
+        for c in charts.iter().skip(skip).take(max_rows) {
+            let rr = Rect::new(x, ry, w, 44.0);
+            let any = picks.contains(&Some(c.index));
+            let hot = hit(ctx.pointer.pos, rr);
+            let fill = if any {
+                pal().tile_active
+            } else if hot {
+                pal().card_selected
+            } else {
+                pal().tile
+            };
+            frame.round_rect(rr, 12.0, fill.with_alpha(0.94));
+            if any {
+                frame.round_border(rr, 12.0, 2.0, pal().border_active);
+            } else if hot {
+                frame.round_border(rr, 12.0, 2.0, pal().border_strong);
+            }
+            let on = r.contains(c.meter) || self.wheel.show_all();
+            let text = if on { pal().text } else { pal().muted };
+            let cy = ry + 22.0;
+            ui::spaced(
+                frame,
+                f.semi,
+                &c.difficulty.as_str().to_uppercase(),
+                x + 22.0,
+                cy,
+                20.0,
+                2.0,
+                text,
+                Align::Left,
+            );
+            // [name 1fr][level 60][slots 300], 16 apart, 8 px right padding.
+            let slots_x = x + w - 2.0 - 8.0 - 300.0;
+            let level_r = slots_x - 16.0;
+            ui::label(
+                frame,
+                f.heavy,
+                &c.meter.to_string(),
+                level_r - 26.0,
+                cy,
+                24.0,
+                text,
+                Align::Center,
+            );
+            for (p, pick) in picks.iter().enumerate() {
+                if *pick != Some(c.index) {
+                    continue;
+                }
+                let sr = Rect::new(slots_x + p as f32 * (slot_w + 8.0), cy - 17.0, slot_w, 34.0);
+                let pc = player_color(p + 1);
+                frame.round_rect(sr, 8.0, pc);
+                let px = if n <= 2 { 22.0 } else { 18.0 };
+                ui::spaced(
+                    frame,
+                    f.heavy,
+                    &format!("P{}", p + 1),
+                    sr.x + slot_w * 0.5,
+                    cy,
+                    px,
+                    1.0,
+                    pal().menu_background,
+                    Align::Center,
+                );
+            }
+            hits.charts.push((rr, c.index));
+            ry += 50.0;
+        }
+        if charts.len() > max_rows {
+            let more = format!("{} of {} charts", max_rows, charts.len());
+            ui::label(
+                frame,
+                f.body,
+                &more,
+                x + w,
+                ry + 4.0,
+                16.0,
+                pal().faint,
+                Align::Right,
+            );
+            ry += 16.0;
+        }
+        ry
+    }
+
+    /// Per player: step counts, their BEST on the chart (grade + percent)
+    /// and the machine RECORD with the preset that set it.
+    fn draw_stats(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        song: usize,
+        m: &SongMeta,
+        picks: &[Option<usize>],
+        y: f32,
+    ) {
+        let f = &ctx.fonts;
+        let (x, w) = (PANEL_X, PANEL_W);
+        let n = picks.len();
+        let cols = if n == 1 { 1 } else { 2 };
+        let (ls, vs) = match n {
+            1 => (20.0, 36.0),
+            2 => (17.0, 28.0),
+            _ => (15.0, 24.0),
+        };
+        // 12 padding, label + value, 8 + 1 + 8 rule, BEST, RECORD, 12.
+        let ch = 12.0 + ls * 1.25 + vs * 1.2 + 17.0 + vs * 1.25 + ls * 1.4 + 12.0;
+        let cw = (w - 14.0 * (cols as f32 - 1.0)) / cols as f32;
+        let s = &self.wheel.library().songs[song];
+        let profile = ctx.store.profile();
+        for (p, pick) in picks.iter().enumerate() {
+            let Some(c) = pick else { continue };
+            let cr = Rect::new(
+                x + (p % cols) as f32 * (cw + 14.0),
+                y + (p / cols) as f32 * (ch + 14.0),
+                cw,
+                ch,
+            );
+            let pc = player_color(p + 1);
+            // Rounded box with a 4 px top border in the player's colour.
+            frame.round_rect(cr, 14.0, pc);
+            frame.round_rect(
+                Rect::new(cr.x, cr.y + 4.0, cr.w, cr.h - 4.0),
+                12.0,
+                pal().tile,
+            );
+            frame.rect(
+                Rect::new(cr.x + 12.0, cr.y + 4.0, cr.w - 24.0, 12.0),
+                pal().tile,
+            );
+            let st = m.chart_stats(*c);
+            let items = [
+                ("Steps", st.taps.to_string()),
+                ("Jumps", st.jumps.to_string()),
+                ("Holds", st.holds.to_string()),
+                ("Mines", st.mines.to_string()),
+            ];
+            let iw = (cw - 36.0) / 4.0;
+            let ly = cr.y + 4.0 + 12.0 + ls * 0.62;
+            let vy = ly + ls * 0.62 + vs * 0.62;
+            for (i, (k, v)) in items.iter().enumerate() {
+                let ix = cr.x + 18.0 + i as f32 * iw;
+                ui::label(frame, f.body, k, ix, ly, ls, pal().label, Align::Left);
+                ui::label(frame, f.bold, v, ix, vy, vs, pal().text, Align::Left);
+            }
+            let rule_y = vy + vs * 0.6 + 8.0;
+            frame.rect(
+                Rect::new(cr.x + 18.0, rule_y, cr.w - 36.0, 1.0),
+                pal().outline.with_alpha(0.3),
+            );
+            let key = s.charts.iter().find(|k| k.index == *c).map(|k| ScoreKey {
+                song: s.id.clone(),
+                style: style_name(self.style).into(),
+                difficulty: k.difficulty.as_str().into(),
+            });
+            let preset = &self.session.presets[p].name;
+            let best = key.as_ref().and_then(|k| profile.best_for(preset, k));
+            let record = key.as_ref().and_then(|k| profile.record(k));
+            let by = 8.0 + rule_y + vs * 0.62;
+            let mut bx = cr.x + 18.0;
+            bx += ui::spaced(
+                frame,
+                f.bold,
+                "BEST",
+                bx,
+                by,
+                ls,
+                2.0,
+                pal().text,
+                Align::Left,
+            ) + 10.0;
+            match best {
+                Some(b) => {
+                    let grade = if b.failed { "F" } else { b.grade.as_str() };
+                    if !grade.is_empty() {
+                        bx += ui::gradient_label(
+                            frame,
+                            f.heavy,
+                            grade,
+                            bx,
+                            by,
+                            vs,
+                            0.0,
+                            &ui::ring_hot(),
+                        ) + 10.0;
+                    }
+                    ui::label(
+                        frame,
+                        f.bold,
+                        &pct(b.percent),
+                        bx,
+                        by,
+                        vs,
+                        pal().text,
+                        Align::Left,
+                    );
+                }
+                None => {
+                    ui::label(
+                        frame,
+                        f.bold,
+                        "\u{2014}",
+                        bx,
+                        by,
+                        vs,
+                        pal().muted,
+                        Align::Left,
+                    );
+                }
+            }
+            let ry = by + vs * 0.62 + ls * 0.75;
+            let mut rx = cr.x + 18.0;
+            rx += ui::spaced(
+                frame,
+                f.bold,
+                "RECORD",
+                rx,
+                ry,
+                ls,
+                2.0,
+                pal().text,
+                Align::Left,
+            ) + 10.0;
+            match record {
+                Some((who, r)) => {
+                    let v = pct(r.percent);
+                    ui::label(frame, f.bold, &v, rx, ry, ls, pal().text, Align::Left);
+                    rx += frame.measure_text(f.bold, &v, ls)[0] + 10.0;
+                    let who = if who == preset.as_str() {
+                        "(you)".to_string()
+                    } else if who.is_empty() {
+                        String::new()
+                    } else {
+                        who.to_string()
+                    };
+                    let who = theme::fit_text(frame, f.body, &who, ls, cr.x + cr.w - 18.0 - rx);
+                    ui::label(frame, f.body, &who, rx, ry, ls, pal().text, Align::Left);
+                }
+                None => {
+                    ui::label(
+                        frame,
+                        f.bold,
+                        "\u{2014}",
+                        rx,
+                        ry,
+                        ls,
+                        pal().muted,
+                        Align::Left,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Where row `t` (rows from the selection; fractional while animating)
+    /// sits, how selected it looks (0..1) and its fade at the list's ends.
+    /// The selection pokes out 42 px left (and 6 px right).
+    fn row_rect(t: f32) -> (Rect, f32, f32) {
+        let a = t.abs().min(1.0);
+        let s = 1.0 - a;
+        let h = ROW_H + (SEL_H - ROW_H) * s;
+        let cy = LIST_CY + t * (ROW_H + ROW_GAP) + t.clamp(-1.0, 1.0) * (SEL_H - ROW_H) * 0.5;
+        let x = LIST_X - POKE_L * s;
+        let r = Rect::new(x, cy - h * 0.5, LIST_R + POKE_R * s - x, h);
+        let fade = ((r.y - LIST_TOP) / 24.0 + 1.0)
+            .min((LIST_BOTTOM - r.y - r.h) / 24.0 + 1.0)
+            .clamp(0.0, 1.0);
+        (r, s, fade)
+    }
+
+    fn draw_list(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = &ctx.fonts;
+        let entries = self.wheel.entries();
+        let mut rows = self.visible_rows();
+        // Selected last so its ring and glow sit on top.
+        rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
+        for (k, idx) in rows {
+            let (r, s, al) = Self::row_rect(k as f32 + self.anim);
+            if al <= 0.0 {
+                continue;
+            }
+            let radius = 12.0;
+            let hot = hit(ctx.pointer.pos, r);
+            // Glow: pink low-left and cyan high-right on the selection, a
+            // faint lavender halo on the others.
+            if s > 0.5 {
+                ui::glow(
+                    frame,
+                    r,
+                    radius,
+                    [-6.0, 6.0],
+                    18.0,
+                    pal().accent,
+                    0.5 * al * s,
+                );
+                ui::glow(
+                    frame,
+                    r,
+                    radius,
+                    [6.0, -6.0],
+                    18.0,
+                    pal().highlight_end,
+                    0.4 * al * s,
+                );
+            } else {
+                ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, 0.3 * al);
+            }
+            let fill = pal().row.lerp(pal().accent, 0.03 * s);
+            frame.round_rect(r, radius, fill.with_alpha(0.8 * al));
+            match entries[idx] {
+                WheelEntry::Random => {
+                    let cy = r.y + r.h * 0.5;
+                    let tp = 27.0 + 5.0 * s;
+                    let col = pal().highlight_end.with_alpha(al);
+                    ui::label(
+                        frame,
+                        f.heavy,
+                        "?",
+                        r.x + 22.0,
+                        cy,
+                        tp + 4.0,
+                        col,
+                        Align::Left,
+                    );
+                    ui::spaced(
+                        frame,
+                        f.xbold,
+                        "RANDOM",
+                        r.x + 56.0,
+                        cy,
+                        tp,
+                        3.0,
+                        col,
+                        Align::Left,
+                    );
+                }
+                WheelEntry::Song { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
+            }
+            let bw = 1.5 + 1.5 * s;
+            if s > 0.5 {
+                let stops = ui::ring_hot().map(|(p, c)| (p, c.with_alpha(al)));
+                ui::gradient_border(frame, r, radius, bw, &stops);
+            } else {
+                let mut stops = ui::ring_quiet().map(|(p, c)| (p, c.with_alpha(al)));
+                if hot {
+                    stops = [(0.0, pal().text.with_alpha(al)); 3];
+                }
+                ui::gradient_border(frame, r, radius, bw, &stops);
+            }
+        }
+    }
+
+    /// One song row: title and artist on the left; each player's level as
+    /// a chip in their colour; the banner flush right, fitted to the row
+    /// height (up to 3.2:1; wider logos scale down to fit that box).
+    fn draw_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, s: f32, al: f32, song: usize) {
+        let f = &ctx.fonts;
+        let sum = &self.wheel.library().songs[song];
+        let bw = 1.5 + 1.5 * s;
+        let inner = r.h - 2.0 * bw;
+        let right = r.x + r.w - bw;
+        let banner_w = match self.textures.peek(&ImgKey::Banner(song)) {
+            Some(tex) => Self::draw_banner(frame, tex, right, r.y + bw, inner, BANNER_ASPECT, al),
+            None => 0.0,
+        };
+        // Level chips, one per player, left of the banner.
+        let cw = 60.0 + 14.0 * s;
+        let cfs = 28.0 + 6.0 * s;
+        let n = self.session.players();
+        let chips_x = right - banner_w - cw * n as f32;
+        for p in 0..n {
+            let Some(c) = self.player_chart(p, song) else {
+                continue;
+            };
+            let Some(meter) = sum.charts.iter().find(|k| k.index == c).map(|k| k.meter) else {
+                continue;
+            };
+            let pc = player_color(p + 1);
+            let cr = Rect::new(chips_x + p as f32 * cw, r.y + bw, cw, inner);
+            frame.rect(cr, pc.with_alpha(al));
+            ui::label(
+                frame,
+                f.heavy,
+                &meter.to_string(),
+                cr.x + cw * 0.5,
+                r.y + r.h * 0.5,
+                cfs,
+                ui::text_on(pc, 0.5).with_alpha(al),
+                Align::Center,
+            );
+        }
+        // Title (27 / 32 px) over artist (20 / 22 px), centred as a block.
+        let tx = r.x + 22.0;
+        let max_w = (chips_x - 14.0 - tx).clamp(60.0, 400.0 + 42.0 * s);
+        let tp = 27.0 + 5.0 * s;
+        let ap = 20.0 + 2.0 * s;
+        let block = tp * 1.15 + 2.0 + ap * 1.21;
+        let top = r.y + (r.h - block) * 0.5;
+        let title = theme::fit_text(frame, f.semi, &sum.title, tp, max_w);
+        ui::label(
+            frame,
+            f.semi,
+            &title,
+            tx,
+            top + tp * 0.575,
+            tp,
+            pal().text.with_alpha(al),
+            Align::Left,
+        );
+        let artist = theme::fit_text(frame, f.semi, &sum.artist, ap, max_w);
+        ui::label(
+            frame,
+            f.semi,
+            &artist,
+            tx,
+            top + tp * 1.15 + 2.0 + ap * 0.6,
+            ap,
+            pal().text.lerp(pal().label, 0.15).with_alpha(al),
+            Align::Left,
+        );
+        // Outside the range (filter off): dimmed.
+        if self.wheel.show_all() && !self.wheel.in_range(song) {
+            frame.round_rect(r, 12.0, pal().background.with_alpha(0.62 * al));
+        }
+    }
+
+    /// Mouse: scroll / spin moves the wheel (one notch = one song, no wait),
+    /// horizontal scroll changes group, clicks select / play, right click
+    /// goes back to the launcher.
+    fn update_mouse(&mut self, ctx: &mut Ctx) -> Next {
+        let scroll = ctx.pointer.take_scroll();
+        if scroll != 0 && self.wheel.entries().len() > 1 {
+            self.wheel.scroll(scroll as isize);
+            self.anim = 0.0;
+            self.last_scroll = None;
+        }
+        let hx = std::mem::take(&mut ctx.pointer.wheel_x);
+        for _ in 0..hx.unsigned_abs() {
+            if hx > 0 {
+                self.wheel.next_group();
+            } else {
+                self.wheel.prev_group();
+            }
+            self.anim = 0.0;
+        }
+        if ctx.pointer.take_right_click() && ctx.has_launcher {
+            self.remember(ctx);
+            return Next::Menu;
+        }
+        let Some(c) = ctx.pointer.take_click() else {
+            return Next::Stay;
+        };
+        let hits = self.hits.borrow().clone();
+        let inside = |r: Option<Rect>| r.is_some_and(|r| r.contains(c));
+        if inside(hits.back) {
+            self.remember(ctx);
+            return Next::Menu;
+        }
+        if inside(hits.prev) {
+            self.wheel.prev_group();
+            self.anim = 0.0;
+            return Next::Stay;
+        }
+        if inside(hits.next) {
+            self.wheel.next_group();
+            self.anim = 0.0;
+            return Next::Stay;
+        }
+        if inside(hits.filter) {
+            let on = !self.wheel.show_all();
+            self.wheel.set_show_all(on);
+            self.anim = 0.0;
+            return Next::Stay;
+        }
+        if let Some((_, g)) = hits.tabs.iter().find(|(r, _)| r.contains(c)) {
+            self.wheel.set_group(*g);
+            self.anim = 0.0;
+            return Next::Stay;
+        }
+        if let Some((_, chart)) = hits.charts.iter().find(|(r, _)| r.contains(c)) {
+            if let Some(song) = self.selected_song() {
+                if self.overrides_song != Some(song) {
+                    self.overrides = vec![None; self.session.players()];
+                    self.overrides_song = Some(song);
+                }
+                self.overrides[0] = Some(*chart);
+                if ctx.pointer.double {
+                    return self.play(ctx);
+                }
+            }
+            return Next::Stay;
+        }
+        for (k, _) in self.visible_rows() {
+            let (r, _, al) = Self::row_rect(k as f32 + self.anim);
+            if al > 0.5 && r.contains(c) {
+                if k == 0 {
+                    return self.play(ctx);
+                }
+                self.scroll(k as isize);
+                return Next::Stay;
+            }
+        }
+        Next::Stay
+    }
+}
+
+/// Songs per group, keyed by the (range, show-all) they were counted for.
+type GroupCounts = ((DifficultyRange, bool), Vec<usize>);
+
+/// Clickable areas from the last draw (they depend on measured text).
+#[derive(Debug, Clone, Default)]
+struct Hits {
+    back: Option<Rect>,
+    prev: Option<Rect>,
+    next: Option<Rect>,
+    filter: Option<Rect>,
+    tabs: Vec<(Rect, usize)>,
+    /// Chart rows of the selected song: (rect, simfile chart index).
+    charts: Vec<(Rect, usize)>,
+}
+
+/// A percent score as shown on the wheel and results ("97.84%").
+pub fn pct(p: f64) -> String {
+    format!("{p:.2}%")
+}
+
+/// Profile style key for a chart style.
+pub fn style_name(s: ChartStyle) -> &'static str {
+    match s {
+        ChartStyle::Single => "dance-single",
+        ChartStyle::Double => "dance-double",
+    }
+}

@@ -1,0 +1,570 @@
+//! Descriptions of every settable config path: type, allowed values, help text.
+//! Used by [`crate::ConfigStore::list`] and to validate [`crate::ConfigStore::set`].
+
+use serde::Serialize;
+use serde_json::Value;
+
+/// The type and allowed values of a settable path.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ValueKind {
+    Bool,
+    /// Whole number in `min..=max`.
+    Integer {
+        min: i64,
+        max: i64,
+    },
+    /// Number in `min..=max`; `null` allowed (meaning "use the default") if `nullable`.
+    Number {
+        min: f64,
+        max: f64,
+        nullable: bool,
+    },
+    /// One of a fixed list of values.
+    Choice {
+        values: Vec<Value>,
+    },
+    /// Free text, optionally in a described `format`; `null` allowed if `nullable`.
+    Text {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        format: Option<&'static str>,
+        nullable: bool,
+    },
+    /// A list of strings.
+    TextList,
+    /// A list of distinct values, each one of `values`.
+    ChoiceList {
+        values: Vec<Value>,
+    },
+    /// A list of objects shaped as described in `format` (checked in full
+    /// when the value is stored).
+    ObjectList {
+        format: &'static str,
+    },
+    /// A colour as hex text, `"#RRGGBB"` (also `"#RGB"`, `#` optional).
+    Color,
+}
+
+impl ValueKind {
+    /// Check `v` against this kind. Returns a human-readable reason on failure.
+    pub fn check(&self, v: &Value) -> Result<(), String> {
+        match self {
+            ValueKind::Bool => v
+                .is_boolean()
+                .then_some(())
+                .ok_or_else(|| format!("expected true/false, got {v}")),
+            ValueKind::Integer { min, max } => {
+                let n = v
+                    .as_i64()
+                    .or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
+                    .ok_or_else(|| format!("expected a whole number, got {v}"))?;
+                (min..=max)
+                    .contains(&&n)
+                    .then_some(())
+                    .ok_or_else(|| format!("must be {min}..={max}, got {n}"))
+            }
+            ValueKind::Number { min, max, nullable } => {
+                if v.is_null() && *nullable {
+                    return Ok(());
+                }
+                let n = v
+                    .as_f64()
+                    .ok_or_else(|| format!("expected a number, got {v}"))?;
+                (*min..=*max)
+                    .contains(&n)
+                    .then_some(())
+                    .ok_or_else(|| format!("must be {min}..={max}, got {n}"))
+            }
+            ValueKind::Choice { values } => values
+                .iter()
+                .any(|a| a == v || (a.as_f64().is_some() && a.as_f64() == v.as_f64()))
+                .then_some(())
+                .ok_or_else(|| format!("must be one of {}, got {v}", Value::Array(values.clone()))),
+            ValueKind::Text { nullable, .. } => (v.is_string() || (v.is_null() && *nullable))
+                .then_some(())
+                .ok_or_else(|| format!("expected text, got {v}")),
+            ValueKind::TextList => v
+                .as_array()
+                .filter(|a| a.iter().all(Value::is_string))
+                .map(|_| ())
+                .ok_or_else(|| format!("expected a list of strings, got {v}")),
+            ValueKind::ObjectList { .. } => v
+                .as_array()
+                .filter(|a| a.iter().all(Value::is_object))
+                .map(|_| ())
+                .ok_or_else(|| format!("expected a list of objects, got {v}")),
+            ValueKind::Color => v
+                .as_str()
+                .ok_or_else(|| format!("expected a \"#RRGGBB\" colour, got {v}"))?
+                .parse::<crate::theme::Rgb>()
+                .map(|_| ()),
+            ValueKind::ChoiceList { values } => {
+                let items = v
+                    .as_array()
+                    .ok_or_else(|| format!("expected a list, got {v}"))?;
+                for (i, item) in items.iter().enumerate() {
+                    if !values.contains(item) {
+                        return Err(format!(
+                            "each item must be one of {}, got {item}",
+                            Value::Array(values.clone())
+                        ));
+                    }
+                    if items[..i].contains(item) {
+                        return Err(format!("{item} is listed twice"));
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// One settable path, as returned by [`crate::ConfigStore::list`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SettingInfo {
+    /// Full path for `get`/`set`, e.g. `settings.audio.global_offset_ms`.
+    pub path: String,
+    #[serde(flatten)]
+    pub kind: ValueKind,
+    /// Current value.
+    pub value: Value,
+    pub description: String,
+    /// True if stored per platform (not overwritten by bundle import).
+    pub per_machine: bool,
+}
+
+/// A static descriptor: path relative to its file root.
+pub(crate) struct Desc {
+    pub rel: &'static str,
+    pub kind: fn() -> ValueKind,
+    pub description: &'static str,
+}
+
+pub(crate) const fn d(
+    rel: &'static str,
+    kind: fn() -> ValueKind,
+    description: &'static str,
+) -> Desc {
+    Desc {
+        rel,
+        kind,
+        description,
+    }
+}
+
+fn bool_k() -> ValueKind {
+    ValueKind::Bool
+}
+fn judge_k() -> ValueKind {
+    ValueKind::Number {
+        min: 0.5,
+        max: 1000.0,
+        nullable: true,
+    }
+}
+fn list_n_k() -> ValueKind {
+    ValueKind::Integer { min: 1, max: 500 }
+}
+fn mode_values() -> Vec<Value> {
+    crate::bindings::PlayMode::ALL
+        .into_iter()
+        .map(|m| Value::from(m.key()))
+        .collect()
+}
+fn mode_k() -> ValueKind {
+    ValueKind::Choice {
+        values: mode_values(),
+    }
+}
+fn skin_k() -> ValueKind {
+    ValueKind::Text {
+        format: Some("a note skin name, see noteskins_list"),
+        nullable: false,
+    }
+}
+fn skin_opt_k() -> ValueKind {
+    ValueKind::Text {
+        format: Some("a note skin name, see noteskins_list"),
+        nullable: true,
+    }
+}
+fn font_k() -> ValueKind {
+    ValueKind::Text {
+        format: Some("a font file name in <config>/Fonts"),
+        nullable: true,
+    }
+}
+fn offset_k() -> ValueKind {
+    ValueKind::Number {
+        min: -1000.0,
+        max: 1000.0,
+        nullable: false,
+    }
+}
+
+/// Settings shared by all machines, relative to `settings.`.
+pub(crate) const SHARED: &[Desc] = &[
+    d("video.fullscreen", bool_k, "Run fullscreen."),
+    d("video.vsync", bool_k, "Wait for vertical sync."),
+    d(
+        "video.accuracy_position",
+        || ValueKind::Choice {
+            values: vec!["above".into(), "below".into(), "hidden".into()],
+        },
+        "Accuracy % in game: \"above\" the arrows at the top of each player's field (default), \"below\" the arrows near the bottom, or \"hidden\".",
+    ),
+    d(
+        "video.song_background",
+        || ValueKind::Choice {
+            values: vec![
+                "videos_or_visualizer".into(),
+                "videos_or_images".into(),
+                "visualizer_only".into(),
+            ],
+        },
+        "Song background: \"videos_or_visualizer\" (the song's video, else the visualizer; default), \"videos_or_images\" (the video, else the background image; the visualizer only when a song has neither) or \"visualizer_only\". Video playback is not implemented yet: songs with a video show their image (videos_or_images) or the visualizer.",
+    ),
+    d(
+        "gameplay.judge_windows.marvelous_ms",
+        judge_k,
+        "Marvelous window in ms (null = default 22.5).",
+    ),
+    d(
+        "gameplay.judge_windows.perfect_ms",
+        judge_k,
+        "Perfect window in ms (null = default 45).",
+    ),
+    d(
+        "gameplay.judge_windows.great_ms",
+        judge_k,
+        "Great window in ms (null = default 90).",
+    ),
+    d(
+        "gameplay.judge_windows.good_ms",
+        judge_k,
+        "Good window in ms (null = default 135).",
+    ),
+    d(
+        "gameplay.judge_windows.boo_ms",
+        judge_k,
+        "Boo window in ms (null = default 180).",
+    ),
+    d(
+        "gameplay.judge_windows.hold_ms",
+        judge_k,
+        "Hold OK window in ms (null = default 250).",
+    ),
+    d(
+        "gameplay.judge_windows.roll_ms",
+        judge_k,
+        "Roll OK window in ms (null = default 500).",
+    ),
+    d(
+        "gameplay.most_played_n",
+        list_n_k,
+        "Songs in the MOST PLAYED wheel group.",
+    ),
+    d(
+        "gameplay.recent_n",
+        list_n_k,
+        "Songs in the RECENTLY PLAYED wheel group.",
+    ),
+    d(
+        "gameplay.double_tap_ms",
+        || ValueKind::Integer { min: 50, max: 1000 },
+        "Unused (kept so older config files load): the range shift moved from double-tap Up/Down to the RangeDown/RangeUp actions (PageDown/PageUp, XInput LT/RT).",
+    ),
+    d(
+        "gameplay.hold_start_exit_ms",
+        || ValueKind::Integer {
+            min: 500,
+            max: 10_000,
+        },
+        "Hold Start this long (ms) to exit a song.",
+    ),
+    d(
+        "gameplay.debounce_release_ms",
+        || ValueKind::Integer { min: 0, max: 100 },
+        "Release debounce in ms; presses are never delayed.",
+    ),
+    d(
+        "gameplay.noteskin",
+        skin_k,
+        "Note skin by name (noteskins_list lists them): \"cyber\" (Cyber by LightningXCE, the default), \"flat\" (STEPcraft's own flat outlined arrows; \"cel\" is accepted as an old name), \"classic\" (gradient arrows), or a StepMania 5 / ITGmania / OutFox dance note skin's folder name from <config>/NoteSkins/dance or settings.library.noteskin_dirs. Player 1's, and everyone's unless noteskin_p2..p4 are set.",
+    ),
+    d(
+        "gameplay.noteskin_p2",
+        skin_opt_k,
+        "Player 2's note skin (null = the same as player 1).",
+    ),
+    d(
+        "gameplay.noteskin_p3",
+        skin_opt_k,
+        "Player 3's note skin (null = the same as player 1).",
+    ),
+    d(
+        "gameplay.noteskin_p4",
+        skin_opt_k,
+        "Player 4's note skin (null = the same as player 1).",
+    ),
+    d(
+        "theme.judgment",
+        || ValueKind::Text {
+            format: Some("a judgment sheet name from <config>/Judgments"),
+            nullable: true,
+        },
+        "Judgment graphic: a StepMania judgment sprite sheet in <config>/Judgments (\"Love 2x6.png\" is \"Love\"; rows Marvelous, Perfect, Great, Good, Boo, Miss; 2 columns = early / late). null = STEPcraft's text judgments.",
+    ),
+    d(
+        "theme.fonts.heading",
+        font_k,
+        "Heading font for titles, names, labels and grades (the bold weights): a .ttf / .otf file name in <config>/Fonts (null = Inter Bold / ExtraBold / Black).",
+    ),
+    d(
+        "theme.fonts.body",
+        font_k,
+        "Body font for running text, hints and artists: a file name in <config>/Fonts (null = Inter Regular / Medium / SemiBold).",
+    ),
+    d(
+        "theme.fonts.numbers",
+        font_k,
+        "Display font for speed mods and the judgment text: a file name in <config>/Fonts (null = Titan One).",
+    ),
+    d(
+        "launcher.default_mode",
+        mode_k,
+        "Play mode the preset tiles start on (solo, doubles, two_player, three_player, four_player, two_player_double; labels like \"2P\" are accepted).",
+    ),
+    d(
+        "launcher.hidden_modes",
+        || ValueKind::ChoiceList {
+            values: mode_values(),
+        },
+        "Play modes left out of the preset tile's mode selector (default: none hidden). The default mode is always shown.",
+    ),
+    d(
+        "launcher.default_preset",
+        || ValueKind::Text {
+            format: Some("a launcher preset name"),
+            nullable: true,
+        },
+        "Preset the main-menu cursor starts on (null = the 1X preset).",
+    ),
+    d(
+        "input.spin_devices",
+        || ValueKind::ObjectList {
+            format: "[{vid: \"046D\", pid: \"C408\", speed: 1.0, axis: \"y\"|\"x\", invert: false}]",
+        },
+        "Mice / trackballs (by USB VID/PID) that spin the song wheel like an arcade spinner instead of moving the pointer. speed = rows per 100 counts of motion.",
+    ),
+    d(
+        "mcp.http_enabled",
+        bool_k,
+        "Also serve MCP over localhost HTTP.",
+    ),
+    d(
+        "mcp.http_port",
+        || ValueKind::Integer {
+            min: 1024,
+            max: 65_535,
+        },
+        "Localhost HTTP port for MCP.",
+    ),
+];
+
+/// Per-machine settings, relative to `settings.machine.<platform>.`; the
+/// current platform's copy is also reachable as `settings.<rel>`.
+pub(crate) const MACHINE: &[Desc] = &[
+    d(
+        "video.resolution",
+        || ValueKind::Text {
+            format: Some("WIDTHxHEIGHT, e.g. 1920x1080"),
+            nullable: false,
+        },
+        "Render resolution.",
+    ),
+    d(
+        "video.quality",
+        || ValueKind::Choice {
+            values: vec!["high".into(), "low".into()],
+        },
+        "Quality tier: high (video backgrounds, visualizer) or low (static backgrounds).",
+    ),
+    d(
+        "audio.device",
+        || ValueKind::Text {
+            format: None,
+            nullable: true,
+        },
+        "Audio output device name (null = system default).",
+    ),
+    d(
+        "audio.buffer_size",
+        || ValueKind::Integer {
+            min: 0,
+            max: 16_384,
+        },
+        "Audio buffer size in frames (0 = driver default).",
+    ),
+    d(
+        "audio.global_offset_ms",
+        offset_k,
+        "Global offset in ms: shifts judging against the audio clock.",
+    ),
+    d(
+        "audio.visual_offset_ms",
+        offset_k,
+        "Visual offset in ms: shifts only where notes are drawn.",
+    ),
+    d(
+        "audio.menu_sound_volume",
+        || ValueKind::Integer { min: 0, max: 100 },
+        "Menu sounds in percent (0 = off): a light click when moving, a thunk on select, a softer sound on back / exit. Never during a song or on the pause screen. Default 80.",
+    ),
+    d(
+        "audio.results_music_volume",
+        || ValueKind::Integer { min: 0, max: 100 },
+        "The song just played, replayed on the results screen, in percent (0 = off). Default 50.",
+    ),
+    d(
+        "audio.results_music_start_s",
+        || ValueKind::Number {
+            min: 0.0,
+            max: 600.0,
+            nullable: false,
+        },
+        "Where the results-screen replay starts in the song, seconds. Default 15.",
+    ),
+    d(
+        "library.song_roots",
+        || ValueKind::TextList,
+        "Song folders; relative paths resolve against the config directory.",
+    ),
+    d(
+        "library.noteskin_dirs",
+        || ValueKind::TextList,
+        "More note skin folders besides <config>/NoteSkins/dance: e.g. a StepMania, ITGmania or OutFox install (or its NoteSkins folder); its dance skins become selectable. Relative paths resolve against the config directory.",
+    ),
+    d(
+        "library.hide_songs_without_audio",
+        bool_k,
+        "Leave songs with no playable audio off the song wheel (their #MUSIC file is missing and the folder has no other audio file; a warning is logged for each). Default true.",
+    ),
+    d("lights.enabled", bool_k, "Send cabinet and pad lights to the outputs in lights.drivers."),
+    d(
+        "lights.ahead_ms",
+        || ValueKind::Integer { min: 0, max: 1000 },
+        "Light arrows this many ms before their notes arrive (StepMania's LightsAheadSeconds).",
+    ),
+    d(
+        "lights.drivers",
+        || ValueKind::ObjectList {
+            format: "[{kind: \"sextet_file\", path}, {kind: \"sextet_serial\", port: \"COM3\", baud: 115200}, {kind: \"wled\", host, port: 21324, protocol: \"drgb\"|\"warls\", leds, map: [{light: \"p1_left\", start: 0, count: 10, color?: \"#RRGGBB\"}]}, {kind: \"e131\", host?: (none = multicast), universe: 1, start_channel: 1, leds, priority: 100, map}]",
+        },
+        "Lights outputs: SextetStream (StepMania's format) to a file / named pipe or a serial port (Arduino, LitBoard), WLED over UDP (DRGB / WARLS) and E1.31 / sACN. Light names: marquee_ul/ur/ll/lr, bass_l/r, p1..p4_left/down/up/right/start. An empty map splits the strip evenly.",
+    ),
+];
+
+/// Launcher fields, relative to `launchers.<name>.`.
+pub(crate) const LAUNCHER: &[Desc] = &[
+    d(
+        "name",
+        || ValueKind::Text {
+            format: Some("1-32 chars, no '.', '/', '\\'"),
+            nullable: false,
+        },
+        "Preset name (renames it).",
+    ),
+    d(
+        "speed_mod",
+        || ValueKind::Text {
+            format: Some("xN in 0.25 steps (\"1.5X\") or CN (\"C450\")"),
+            nullable: false,
+        },
+        "Speed mod.",
+    ),
+    d(
+        "min",
+        || ValueKind::Integer { min: 1, max: 99 },
+        "Lowest difficulty meter shown on the wheel (min <= nominal).",
+    ),
+    d(
+        "nominal",
+        || ValueKind::Integer { min: 1, max: 99 },
+        "Preferred difficulty meter: the chart closest to it is picked; need not be centred.",
+    ),
+    d(
+        "max",
+        || ValueKind::Integer { min: 1, max: 99 },
+        "Highest difficulty meter shown on the wheel (nominal <= max).",
+    ),
+    d(
+        "fail",
+        bool_k,
+        "Fail On: stop the song when the life bar empties.",
+    ),
+    d(
+        "background_brightness",
+        || ValueKind::Number {
+            min: 0.0,
+            max: 1.0,
+            nullable: false,
+        },
+        "Background brightness, 0 (black) to 1.",
+    ),
+];
+
+pub(crate) fn find(table: &'static [Desc], rel: &str) -> Option<&'static Desc> {
+    table.iter().find(|d| d.rel == rel)
+}
+
+/// Shared settings, theme colours included.
+pub(crate) fn shared() -> impl Iterator<Item = &'static Desc> {
+    SHARED.iter().chain(crate::theme::THEME_DESCS)
+}
+
+/// A shared setting (theme colours included) by path relative to `settings.`.
+pub(crate) fn find_shared(rel: &str) -> Option<&'static Desc> {
+    shared().find(|d| d.rel == rel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn kinds_check() {
+        assert!(ValueKind::Integer { min: 1, max: 3 }
+            .check(&json!(2))
+            .is_ok());
+        assert!(ValueKind::Integer { min: 1, max: 3 }
+            .check(&json!(2.0))
+            .is_ok());
+        assert!(ValueKind::Integer { min: 1, max: 3 }
+            .check(&json!(4))
+            .is_err());
+        assert!(ValueKind::Integer { min: 1, max: 3 }
+            .check(&json!("2"))
+            .is_err());
+        assert!(judge_k().check(&json!(null)).is_ok());
+        assert!(offset_k().check(&json!(null)).is_err());
+        let w = (find(LAUNCHER, "nominal").unwrap().kind)();
+        assert!(w.check(&json!(9)).is_ok());
+        assert!(w.check(&json!(0)).is_err());
+        assert!(w.check(&json!(100)).is_err());
+        let l = (find(SHARED, "launcher.hidden_modes").unwrap().kind)();
+        assert!(l.check(&json!(["doubles", "four_player"])).is_ok());
+        assert!(l.check(&json!([])).is_ok());
+        assert!(l.check(&json!(["5P"])).is_err());
+        assert!(l.check(&json!(["solo", "solo"])).is_err());
+        let c = (find_shared("theme.colors.accent").unwrap().kind)();
+        assert_eq!(c, ValueKind::Color);
+        assert!(c.check(&json!("#EC008C")).is_ok());
+        assert!(c.check(&json!("fff")).is_ok());
+        assert!(c.check(&json!("#GG0000")).is_err());
+        assert!(c.check(&json!(12)).is_err());
+        assert!(find_shared("theme.players.p4").is_some());
+        assert!(find_shared("gameplay.noteskin").is_some());
+    }
+}

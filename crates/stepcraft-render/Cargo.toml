@@ -1,0 +1,23 @@
+[package]
+name = "stepcraft-render"
+description = "wgpu renderer for STEPcraft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+log.workspace = true
+thiserror.workspace = true
+wgpu.workspace = true
+raw-window-handle.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+tiny-skia.workspace = true
+fontdue.workspace = true
+png.workspace = true
+regex = "1"
+
+[dev-dependencies]
+tempfile.workspace = true
+winit.workspace = true

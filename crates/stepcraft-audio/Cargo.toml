@@ -1,0 +1,20 @@
+[package]
+name = "stepcraft-audio"
+description = "Audio output, decoding and the song clock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+log.workspace = true
+thiserror.workspace = true
+cpal.workspace = true
+symphonia.workspace = true
+# libopus, built from source (needs cmake, as SDL3 does).
+opus = { version = "0.4", optional = true }
+
+[features]
+default = ["opus"]
+## Decode Opus (Ogg, WebM, Matroska) with libopus.
+opus = ["dep:opus"]

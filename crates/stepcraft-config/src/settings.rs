@@ -1,0 +1,598 @@
+//! `settings.toml`: video, audio, gameplay, library and MCP settings.
+//!
+//! Values that only make sense on one machine (resolution, quality tier, audio
+//! device and buffer, audio/visual offsets, song folders) live under
+//! `[machine.<platform>]`, keyed by [`crate::current_platform`]. The config
+//! API exposes the current platform's copy at the short paths
+//! (`settings.audio.global_offset_ms`) and every platform's copy at
+//! `settings.machine.<platform>.audio.global_offset_ms`.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::bindings::PlayMode;
+
+/// The whole `settings.toml` file.
+///
+/// `Settings::default()` holds no per-machine blocks; [`crate::ConfigStore`]
+/// adds the current platform's block (with [`MachineSettings::default_for`]).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub video: VideoSettings,
+    pub gameplay: GameplaySettings,
+    pub launcher: LauncherSettings,
+    pub input: InputSettings,
+    /// Theme and player colours.
+    pub theme: crate::theme::ThemeSettings,
+    pub mcp: McpSettings,
+    /// Per-machine values keyed by platform ("windows", "linux", "android", ...).
+    pub machine: BTreeMap<String, MachineSettings>,
+}
+
+impl Settings {
+    /// This platform's per-machine settings, created with defaults if missing.
+    pub fn machine_mut(&mut self, platform: &str) -> &mut MachineSettings {
+        self.machine
+            .entry(platform.to_string())
+            .or_insert_with(|| MachineSettings::default_for(platform))
+    }
+
+    /// This platform's per-machine settings, or the platform defaults.
+    pub fn machine(&self, platform: &str) -> MachineSettings {
+        self.machine
+            .get(platform)
+            .cloned()
+            .unwrap_or_else(|| MachineSettings::default_for(platform))
+    }
+}
+
+/// Video settings shared by every machine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct VideoSettings {
+    pub fullscreen: bool,
+    pub vsync: bool,
+    /// Where each player's accuracy % sits during a song.
+    pub accuracy_position: AccuracyPosition,
+    /// What plays behind the notefields during a song.
+    pub song_background: SongBackground,
+}
+
+impl Default for VideoSettings {
+    fn default() -> Self {
+        VideoSettings {
+            fullscreen: true,
+            vsync: true,
+            accuracy_position: AccuracyPosition::Above,
+            song_background: SongBackground::VideosOrVisualizer,
+        }
+    }
+}
+
+/// Where the in-game accuracy % goes (Settings > Display "Accuracy % in game").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AccuracyPosition {
+    /// Big, at the top of each player's field, above the arrows (default).
+    #[default]
+    Above,
+    /// Near the bottom of the field, below the arrows.
+    Below,
+    /// Not shown.
+    Hidden,
+}
+
+/// Song background (Settings > Display "Song background").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SongBackground {
+    /// The song's video if it has one, else the visualizer (default).
+    #[default]
+    VideosOrVisualizer,
+    /// The song's video, else its background image; the visualizer only
+    /// when the song has neither.
+    VideosOrImages,
+    /// Always the visualizer.
+    VisualizerOnly,
+}
+
+/// Gameplay tuning shared by every machine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct GameplaySettings {
+    /// Judge window overrides in ms; unset values use StepMania defaults.
+    pub judge_windows: JudgeWindows,
+    /// Size of the MOST PLAYED wheel group.
+    pub most_played_n: u32,
+    /// Size of the RECENTLY PLAYED wheel group.
+    pub recent_n: u32,
+    /// Unused, kept so older files load: the range shift is now the
+    /// RangeDown / RangeUp actions (PageDown/PageUp, XInput LT/RT).
+    pub double_tap_ms: u32,
+    /// Holding Start this long exits a song.
+    pub hold_start_exit_ms: u32,
+    /// Release debounce in ms (presses are never delayed).
+    pub debounce_release_ms: u32,
+    /// Note skin by name: "cyber" (default), "flat", "classic", or a
+    /// StepMania skin's folder name from a NoteSkins folder. Player 1's,
+    /// and everyone's unless set per player below.
+    #[serde(deserialize_with = "noteskin_name")]
+    pub noteskin: String,
+    /// Player 2's note skin (none = the same as player 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noteskin_p2: Option<String>,
+    /// Player 3's note skin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noteskin_p3: Option<String>,
+    /// Player 4's note skin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noteskin_p4: Option<String>,
+}
+
+impl GameplaySettings {
+    /// The note skin of player `p` (1-4).
+    pub fn noteskin_for(&self, p: u8) -> &str {
+        let own = match p {
+            2 => self.noteskin_p2.as_deref(),
+            3 => self.noteskin_p3.as_deref(),
+            4 => self.noteskin_p4.as_deref(),
+            _ => None,
+        };
+        own.filter(|s| !s.trim().is_empty())
+            .unwrap_or(&self.noteskin)
+    }
+}
+
+/// Note skin names: "cel" (the old name) reads as "flat".
+fn noteskin_name<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    Ok(if s.trim().eq_ignore_ascii_case("cel") {
+        "flat".into()
+    } else {
+        s.trim().to_string()
+    })
+}
+
+impl Default for GameplaySettings {
+    fn default() -> Self {
+        GameplaySettings {
+            judge_windows: JudgeWindows::default(),
+            most_played_n: 30,
+            recent_n: 30,
+            double_tap_ms: 300,
+            hold_start_exit_ms: 3000,
+            debounce_release_ms: 20,
+            noteskin: crate::assets::DEFAULT_SKIN.into(),
+            noteskin_p2: None,
+            noteskin_p3: None,
+            noteskin_p4: None,
+        }
+    }
+}
+
+/// Optional judge window overrides (ms). `None` keeps the default.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct JudgeWindows {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub marvelous_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub perfect_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub great_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub good_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boo_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roll_ms: Option<f64>,
+}
+
+impl JudgeWindows {
+    /// StepMania default windows in ms: (field, default).
+    pub const DEFAULTS: [(&'static str, f64); 7] = [
+        ("marvelous_ms", 22.5),
+        ("perfect_ms", 45.0),
+        ("great_ms", 90.0),
+        ("good_ms", 135.0),
+        ("boo_ms", 180.0),
+        ("hold_ms", 250.0),
+        ("roll_ms", 500.0),
+    ];
+}
+
+/// Main-menu launcher settings: which play modes the preset tiles offer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct LauncherSettings {
+    /// Mode the preset tiles start on.
+    pub default_mode: PlayMode,
+    /// Modes left out of the tile's mode selector (all are shown by default).
+    /// The default mode is always offered.
+    pub hidden_modes: Vec<PlayMode>,
+    /// Preset the menu cursor starts on (None = the 1X preset).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_preset: Option<String>,
+}
+
+impl LauncherSettings {
+    /// Modes offered on a preset tile, in SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE
+    /// order. Never empty: the default mode is always included.
+    pub fn visible_modes(&self) -> Vec<PlayMode> {
+        PlayMode::ALL
+            .into_iter()
+            .filter(|m| *m == self.default_mode || !self.hidden_modes.contains(m))
+            .collect()
+    }
+}
+
+/// Input settings beyond the binding table: mice mapped as wheel spinners.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct InputSettings {
+    /// Mice / trackballs (by USB VID/PID) whose motion spins the song wheel
+    /// and moves the launcher cursor like an arcade spinner instead of
+    /// moving the pointer. Other mice behave normally.
+    pub spin_devices: Vec<SpinDevice>,
+}
+
+impl InputSettings {
+    /// The spinner entry for a device, if it is mapped.
+    pub fn spin_device(&self, vid: u16, pid: u16) -> Option<&SpinDevice> {
+        self.spin_devices
+            .iter()
+            .find(|d| d.vid == vid && d.pid == pid)
+    }
+}
+
+/// Which motion axis of a spinner mouse drives the wheel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SpinAxis {
+    X,
+    #[default]
+    Y,
+}
+
+/// A mouse or trackball mapped to wheel spin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SpinDevice {
+    /// USB vendor id, written as hex text ("046D") or a number.
+    #[serde(with = "hex_u16")]
+    #[schemars(with = "String")]
+    pub vid: u16,
+    /// USB product id, written as hex text ("C408") or a number.
+    #[serde(with = "hex_u16")]
+    #[schemars(with = "String")]
+    pub pid: u16,
+    /// Rows per 100 counts of motion (1.0 = 100 counts per song).
+    #[serde(default = "one")]
+    pub speed: f32,
+    /// Motion axis that spins the wheel.
+    #[serde(default)]
+    pub axis: SpinAxis,
+    /// Reverse the direction.
+    #[serde(default)]
+    pub invert: bool,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl SpinDevice {
+    /// A spinner entry with default speed and the Y axis.
+    pub fn new(vid: u16, pid: u16) -> Self {
+        SpinDevice {
+            vid,
+            pid,
+            speed: 1.0,
+            axis: SpinAxis::Y,
+            invert: false,
+        }
+    }
+}
+
+/// `u16` as four hex digits ("046D"); reads hex text or a plain number.
+mod hex_u16 {
+    use serde::{de, Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &u16, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format!("{v:04X}"))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            N(u64),
+            S(String),
+        }
+        match Raw::deserialize(d)? {
+            Raw::N(n) => u16::try_from(n).map_err(|_| de::Error::custom("id must be 0-FFFF")),
+            Raw::S(s) => {
+                let t = s.trim();
+                let t = t
+                    .strip_prefix("0x")
+                    .or_else(|| t.strip_prefix("0X"))
+                    .unwrap_or(t);
+                u16::from_str_radix(t, 16)
+                    .map_err(|_| de::Error::custom(format!("bad hex id {s:?} (use e.g. \"046D\")")))
+            }
+        }
+    }
+}
+
+/// Local MCP server settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpSettings {
+    /// Serve MCP over localhost HTTP as well as stdio.
+    pub http_enabled: bool,
+    pub http_port: u16,
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        McpSettings {
+            http_enabled: false,
+            http_port: 47_800,
+        }
+    }
+}
+
+/// Values stored separately per platform.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MachineSettings {
+    pub video: MachineVideo,
+    pub audio: MachineAudio,
+    pub library: MachineLibrary,
+    /// Cabinet / pad lights.
+    pub lights: crate::lights::LightsSettings,
+}
+
+impl Default for MachineSettings {
+    fn default() -> Self {
+        MachineSettings::default_for(crate::current_platform())
+    }
+}
+
+impl MachineSettings {
+    /// Defaults for a platform: Android starts at 720p / Low, others 1080p / High.
+    pub fn default_for(platform: &str) -> Self {
+        let video = if platform == "android" {
+            MachineVideo {
+                resolution: Resolution {
+                    width: 1280,
+                    height: 720,
+                },
+                quality: Quality::Low,
+            }
+        } else {
+            MachineVideo::default()
+        };
+        MachineSettings {
+            video,
+            audio: MachineAudio::default(),
+            library: MachineLibrary::default(),
+            lights: crate::lights::LightsSettings::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MachineVideo {
+    pub resolution: Resolution,
+    pub quality: Quality,
+}
+
+impl Default for MachineVideo {
+    fn default() -> Self {
+        MachineVideo {
+            resolution: Resolution {
+                width: 1920,
+                height: 1080,
+            },
+            quality: Quality::High,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MachineAudio {
+    /// Output device name; `None` = system default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Buffer size in frames; 0 = driver default.
+    pub buffer_size: u32,
+    /// Shifts judging against the audio clock (ms, positive = notes later).
+    pub global_offset_ms: f64,
+    /// Shifts only where notes are drawn (ms).
+    pub visual_offset_ms: f64,
+    /// Menu click / select / back sounds, percent (0 = off). Never in a song
+    /// or on the pause screen.
+    pub menu_sound_volume: u8,
+    /// The song just played, replayed on the results screen, percent (0 = off).
+    pub results_music_volume: u8,
+    /// Where that replay starts in the song, seconds.
+    pub results_music_start_s: f64,
+}
+
+impl Default for MachineAudio {
+    fn default() -> Self {
+        MachineAudio {
+            device: None,
+            buffer_size: 0,
+            global_offset_ms: 0.0,
+            visual_offset_ms: 0.0,
+            menu_sound_volume: 80,
+            results_music_volume: 50,
+            results_music_start_s: 15.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MachineLibrary {
+    /// Song folders. Relative paths resolve against the config directory.
+    pub song_roots: Vec<String>,
+    /// More note skin folders besides `<config>/NoteSkins/dance`, e.g. a
+    /// StepMania / ITGmania / OutFox install's `NoteSkins` folder.
+    pub noteskin_dirs: Vec<String>,
+    /// Leave songs whose music file is missing (and that have no other
+    /// audio file in their folder) off the song wheel.
+    pub hide_songs_without_audio: bool,
+}
+
+impl Default for MachineLibrary {
+    fn default() -> Self {
+        MachineLibrary {
+            song_roots: vec!["Songs".into()],
+            noteskin_dirs: Vec::new(),
+            hide_songs_without_audio: true,
+        }
+    }
+}
+
+/// Rendering quality tier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    /// Full detail: animated visualizer and effects.
+    #[default]
+    High,
+    /// Lighter: still backgrounds (Pi, TV sticks).
+    Low,
+}
+
+/// A window/render resolution, written `"1920x1080"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Resolution {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl fmt::Display for Resolution {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}x{}", self.width, self.height)
+    }
+}
+
+impl FromStr for Resolution {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        let bad = || format!("invalid resolution {s:?}: use WIDTHxHEIGHT, e.g. \"1920x1080\"");
+        let (w, h) = s.trim().split_once(['x', 'X']).ok_or_else(bad)?;
+        let width: u32 = w.trim().parse().map_err(|_| bad())?;
+        let height: u32 = h.trim().parse().map_err(|_| bad())?;
+        if !(320..=7680).contains(&width) || !(240..=4320).contains(&height) {
+            return Err(format!(
+                "resolution {width}x{height} out of range (320x240 to 7680x4320)"
+            ));
+        }
+        Ok(Resolution { width, height })
+    }
+}
+
+impl Serialize for Resolution {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Resolution {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        String::deserialize(d)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl JsonSchema for Resolution {
+    fn schema_name() -> String {
+        "Resolution".into()
+    }
+
+    fn json_schema(_: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+        let mut s = schemars::schema::SchemaObject {
+            instance_type: Some(schemars::schema::InstanceType::String.into()),
+            ..Default::default()
+        };
+        s.string().pattern = Some("^[0-9]+[xX][0-9]+$".into());
+        s.metadata().description = Some("WIDTHxHEIGHT, e.g. \"1920x1080\"".into());
+        s.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_round_trip_toml() {
+        let mut s = Settings::default();
+        s.machine_mut("windows");
+        let text = toml::to_string_pretty(&s).unwrap();
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(s, back);
+        assert!(text.contains("resolution = \"1920x1080\""), "{text}");
+    }
+
+    #[test]
+    fn partial_file_fills_defaults() {
+        let s: Settings = toml::from_str("[gameplay]\nrecent_n = 10\n").unwrap();
+        assert_eq!(s.gameplay.recent_n, 10);
+        assert_eq!(s.gameplay.most_played_n, 30);
+        assert_eq!(
+            MachineSettings::default_for("android").video.quality,
+            Quality::Low
+        );
+    }
+
+    #[test]
+    fn launcher_modes() {
+        let s: Settings = toml::from_str(
+            "[launcher]\ndefault_mode = \"doubles\"\nhidden_modes = [\"doubles\", \"four_player\"]\n",
+        )
+        .unwrap();
+        assert_eq!(s.launcher.default_mode, PlayMode::Doubles);
+        assert_eq!(
+            s.launcher.visible_modes(),
+            [
+                PlayMode::Solo,
+                PlayMode::Doubles,
+                PlayMode::TwoPlayer,
+                PlayMode::ThreePlayer,
+                PlayMode::TwoPlayerDouble
+            ]
+        );
+        assert_eq!(Settings::default().launcher.visible_modes().len(), 6);
+        assert_eq!(Settings::default().launcher.default_mode, PlayMode::Solo);
+    }
+
+    #[test]
+    fn resolution_parse() {
+        assert_eq!(
+            "1280x720".parse(),
+            Ok(Resolution {
+                width: 1280,
+                height: 720
+            })
+        );
+        assert!("12x7".parse::<Resolution>().is_err());
+        assert!("big".parse::<Resolution>().is_err());
+    }
+}

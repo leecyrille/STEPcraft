@@ -1,0 +1,212 @@
+//! Command line.
+
+use std::path::PathBuf;
+
+use anyhow::{bail, Context, Result};
+use clap::{Args, Parser, Subcommand};
+use stepcraft_config::{ConfigStore, ExportOptions, ImportOptions};
+
+/// STEPcraft: a 4-panel dance game.
+#[derive(Debug, Parser)]
+#[command(name = "stepcraft", version, about)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Command>,
+    #[command(flatten)]
+    pub play: PlayArgs,
+}
+
+/// Options for playing (no subcommand).
+#[derive(Debug, Clone, Default, Args)]
+pub struct PlayArgs {
+    /// Launcher preset to boot straight into the song wheel with (e.g. C450).
+    /// Repeat for each player in multiplayer modes (P1 first; missing players
+    /// use P1's). Without it the main-menu preset picker is shown.
+    #[arg(long, global = true)]
+    pub profile: Vec<String>,
+    /// Play mode with --profile: SOLO, DOUBLES, 2P, 3P, 4P or "2P DOUBLE"
+    /// (default: settings.launcher.default_mode).
+    #[arg(long)]
+    pub mode: Option<String>,
+    /// Config directory (default: $STEPCRAFT_HOME or the OS config dir).
+    #[arg(long, global = true, value_name = "PATH")]
+    pub config_dir: Option<PathBuf>,
+    /// Extra song folder (repeatable), scanned after the configured ones.
+    #[arg(long = "songs", value_name = "PATH")]
+    pub songs: Vec<PathBuf>,
+    /// Kiosk launcher (the default): presets and the play-mode selector
+    /// only; no new / edit / delete preset and no Settings.
+    #[arg(long, conflicts_with = "unlocked")]
+    pub locked: bool,
+    /// Full launcher: adds "+ New preset", edit / delete presets and Settings
+    /// (controls, audio / video, offset tester, library, spinner mice).
+    #[arg(long)]
+    pub unlocked: bool,
+    /// Run in a window even if the config says fullscreen.
+    #[arg(long)]
+    pub windowed: bool,
+    /// Play every note perfectly; the wheel starts a song by itself and the
+    /// results screen returns to the wheel (attract mode, captures, tests).
+    #[arg(long)]
+    pub autoplay: bool,
+    /// Save a screenshot this many seconds after start (repeatable; pairs
+    /// with --screenshot-path in order).
+    #[arg(long, value_name = "SECS")]
+    pub screenshot_after: Vec<f64>,
+    /// Where to save the screenshot(s) (PNG).
+    #[arg(long, value_name = "PATH")]
+    pub screenshot_path: Vec<PathBuf>,
+    /// Synthetic input for captures and tests: `SECS:ACTION[:PLAYER[:HOLD]]`,
+    /// e.g. `2.5:start`, `3:right:2`, `4:down:1:3.0` (hold Down 3 s).
+    /// ACTION is left, down, up, right, start, back, prev_group, next_group,
+    /// random, toggle_filter, range_down or range_up. Repeatable.
+    #[arg(long, hide = true, value_name = "SPEC")]
+    pub inject: Vec<String>,
+    /// Synthetic pointer / typing steps for captures and tests:
+    /// `SECS:move:X:Y`, `SECS:click:X:Y`, `SECS:right`, `SECS:wheel:N`,
+    /// `SECS:hwheel:N`, `SECS:spin:N`, `SECS:type:TEXT`,
+    /// `SECS:key:enter|backspace|escape|tab` (X/Y in 1920x1080 canvas pixels).
+    #[arg(long, hide = true, value_name = "SPEC")]
+    pub pointer: Vec<String>,
+    /// Open the wheel with the range filter off (all songs shown).
+    #[arg(long, hide = true)]
+    pub show_all: bool,
+    /// Quit this many seconds after start.
+    #[arg(long, value_name = "SECS")]
+    pub quit_after: Option<f64>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Write a portable .stepcraft bundle (settings, launchers, bindings, scores).
+    Export {
+        file: PathBuf,
+        /// Include song folders.
+        #[arg(long)]
+        songs: bool,
+    },
+    /// Import a .stepcraft bundle.
+    Import {
+        file: PathBuf,
+        /// Also replace this machine's offsets, resolution, quality and song folders.
+        #[arg(long)]
+        override_machine: bool,
+    },
+    /// Run the MCP server on stdin/stdout (game-control tools are unavailable).
+    Mcp,
+    /// Create "STEPcraft Locked" and "STEPcraft Unlocked" shortcuts (Windows:
+    /// .lnk files on the desktop and in the Start menu; Linux and others:
+    /// .desktop files in the applications menu and on the desktop).
+    Shortcuts {
+        /// Write the shortcuts into this folder only (instead of the
+        /// desktop and the Start / applications menu).
+        #[arg(long, value_name = "PATH")]
+        dir: Option<PathBuf>,
+        /// Don't put them on the desktop.
+        #[arg(long)]
+        no_desktop: bool,
+        /// Don't put them in the Start / applications menu.
+        #[arg(long)]
+        no_menu: bool,
+    },
+    /// Write the generated test songs (self-authored audio, charts and banners) into DIR/<Pack>/.
+    #[command(hide = true)]
+    GenTestSong { dir: PathBuf },
+}
+
+/// Opens the config store from `--config-dir` or the default location.
+pub fn open_store(dir: Option<&PathBuf>) -> Result<ConfigStore> {
+    Ok(match dir {
+        Some(d) => {
+            ConfigStore::open(d).with_context(|| format!("opening config in {}", d.display()))?
+        }
+        None => ConfigStore::open_default().context("opening config")?,
+    })
+}
+
+/// Entry point for the binary.
+pub fn run() -> Result<()> {
+    env_logger::Builder::from_env(
+        env_logger::Env::default().default_filter_or("info,wgpu=warn,naga=warn"),
+    )
+    .init();
+    let cli = Cli::parse();
+    match cli.command {
+        None => {
+            if cli.play.screenshot_path.len() < cli.play.screenshot_after.len() {
+                bail!("give one --screenshot-path per --screenshot-after");
+            }
+            crate::app::run(cli.play)
+        }
+        Some(Command::Export { file, songs }) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            let m = store
+                .export_bundle(
+                    &file,
+                    &ExportOptions {
+                        include_songs: songs,
+                    },
+                )
+                .context("export")?;
+            println!(
+                "exported {} ({} songs) to {}",
+                store.dir().display(),
+                m.songs.len(),
+                file.display()
+            );
+            Ok(())
+        }
+        Some(Command::Import {
+            file,
+            override_machine,
+        }) => {
+            let mut store = open_store(cli.play.config_dir.as_ref())?;
+            let r = store
+                .import_bundle(
+                    &file,
+                    &ImportOptions {
+                        override_machine,
+                        ..ImportOptions::default()
+                    },
+                )
+                .context("import")?;
+            println!("{}", serde_json::to_string_pretty(&r)?);
+            Ok(())
+        }
+        Some(Command::Mcp) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            eprintln!(
+                "stepcraft mcp {}: config in {} (game-control tools need the running game)",
+                env!("CARGO_PKG_VERSION"),
+                store.dir().display()
+            );
+            stepcraft_mcp::McpServer::new(store)
+                .serve_stdio()
+                .context("stdio")?;
+            Ok(())
+        }
+        Some(Command::Shortcuts {
+            dir,
+            no_desktop,
+            no_menu,
+        }) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            let opts = crate::shortcuts::Options {
+                dir,
+                desktop: !no_desktop,
+                menu: !no_menu,
+                config_dir: cli.play.config_dir.clone(),
+            };
+            for p in crate::shortcuts::create(&opts, store.dir())? {
+                println!("wrote {}", p.display());
+            }
+            Ok(())
+        }
+        Some(Command::GenTestSong { dir }) => {
+            for p in crate::testsong::write_test_songs(&dir)? {
+                println!("wrote {}", p.display());
+            }
+            Ok(())
+        }
+    }
+}

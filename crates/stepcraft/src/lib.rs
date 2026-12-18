@@ -1,0 +1,41 @@
+//! STEPcraft: the game binary's code (screens, flow and wiring).
+//! See docs/SPEC.md.
+//!
+//! - [`cli`]: command line (`stepcraft [--profile NAME] ...`, `export`, `import`, `mcp`).
+//! - [`app`]: SDL3 window, renderer, audio and input wiring plus the screen
+//!   state machine and main loop.
+//! - [`screens`]: main-menu preset picker, song wheel, gameplay, results.
+//! - [`library`]: song library scanning (StepMania folder layouts) with an
+//!   on-disk cache.
+//! - [`songart`]: banners, row / text colours and step counts for the wheel.
+//! - [`images`]: off-thread image decoding and an LRU texture cache.
+//! - [`notes`] / [`autoplay`]: chart data prepared for drawing and the
+//!   autoplay input script (pure, tested).
+//! - [`background`]: background images with computed darkening.
+//! - [`assets`]: font lookup next to the exe or in the repo's `brand/fonts`.
+//! - [`testsong`]: generates a small self-authored test song.
+//! - [`skins`]: note skins by name, textured ones baked in the background.
+//! - [`lights`]: cabinet / pad lights from gameplay, menus and presses.
+//! - [`shortcuts`]: `stepcraft shortcuts` (Locked / Unlocked launchers).
+//! - [`ui`]: shared drawing helpers (cards, buttons, keycaps, difficulty strips).
+
+pub mod app;
+pub mod assets;
+pub mod autoplay;
+pub mod background;
+pub mod cli;
+pub mod images;
+pub mod library;
+pub mod lights;
+pub mod logo;
+pub mod notes;
+pub mod screens;
+pub mod shortcuts;
+pub mod skins;
+pub mod songart;
+pub mod testsong;
+pub mod theme;
+pub mod ui;
+pub mod uisound;
+
+pub use cli::run;

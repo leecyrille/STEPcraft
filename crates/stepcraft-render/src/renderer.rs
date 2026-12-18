@@ -1,0 +1,1329 @@
+//! The wgpu renderer: device setup, textures, the frame API and screenshots.
+
+use std::path::Path;
+
+use raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
+};
+
+use crate::atlas::ShelfPacker;
+use crate::color::Color;
+use crate::error::{RenderError, Result};
+use crate::math::{Letterbox, Rect, UvRect};
+use crate::notefield::{build_notefield, NotefieldView};
+use crate::shapes::{build_shapes, Image, Shape, ShapeTable};
+use crate::sprite::{Blend, DrawList, Instance, Sprite, TextureId};
+use crate::text::{self, FontId, TextStyle, TextSystem};
+
+/// Which graphics API to use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackendChoice {
+    /// Let wgpu pick (DX12 or Vulkan on Windows, Vulkan then GL on Linux).
+    #[default]
+    Auto,
+    /// Direct3D 12 (Windows).
+    Dx12,
+    /// Vulkan.
+    Vulkan,
+    /// OpenGL / OpenGL ES (Raspberry Pi 4, old drivers).
+    Gl,
+    /// Metal (macOS).
+    Metal,
+}
+
+impl BackendChoice {
+    fn backends(self) -> wgpu::Backends {
+        match self {
+            BackendChoice::Auto => wgpu::Backends::all(),
+            BackendChoice::Dx12 => wgpu::Backends::DX12,
+            BackendChoice::Vulkan => wgpu::Backends::VULKAN,
+            BackendChoice::Gl => wgpu::Backends::GL,
+            BackendChoice::Metal => wgpu::Backends::METAL,
+        }
+    }
+}
+
+/// Renderer settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderConfig {
+    /// Virtual canvas size everything is drawn in (1920x1080, or 1280x720 on low tiers).
+    pub canvas: [u32; 2],
+    /// Wait for vertical blank (no tearing). Off = lowest latency.
+    pub vsync: bool,
+    /// Graphics API.
+    pub backend: BackendChoice,
+    /// Frames the GPU may queue ahead (1 = lowest latency, 2 = smoother on weak GPUs).
+    pub max_frame_latency: u32,
+    /// Prefer the integrated / low-power GPU.
+    pub low_power: bool,
+    /// Colour of the letterbox bars and the cleared canvas.
+    pub clear_color: Color,
+    /// Side of the shared shape + glyph atlas (2048 works everywhere, incl. GLES).
+    pub atlas_size: u32,
+}
+
+impl Default for RenderConfig {
+    fn default() -> Self {
+        Self {
+            canvas: [1920, 1080],
+            vsync: true,
+            backend: BackendChoice::Auto,
+            max_frame_latency: 2,
+            low_power: false,
+            clear_color: Color::BLACK,
+            atlas_size: 2048,
+        }
+    }
+}
+
+/// Per-frame statistics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameStats {
+    /// Quads drawn.
+    pub instances: u32,
+    /// Draw calls.
+    pub draw_calls: u32,
+    /// Whether the frame reached the screen (false if the surface was lost/outdated).
+    pub presented: bool,
+}
+
+/// An owned raw display handle so the wgpu instance can hold on to it (GL/EGL needs it).
+#[derive(Debug)]
+struct RawDisplay(RawDisplayHandle);
+// SAFETY: the handle is an opaque OS identifier; the window library that produced it
+// outlives the renderer by contract (documented on the constructors).
+unsafe impl Send for RawDisplay {}
+unsafe impl Sync for RawDisplay {}
+impl HasDisplayHandle for RawDisplay {
+    fn display_handle(&self) -> std::result::Result<DisplayHandle<'_>, HandleError> {
+        // SAFETY: see above.
+        Ok(unsafe { DisplayHandle::borrow_raw(self.0) })
+    }
+}
+
+struct GpuTexture {
+    _texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+    size: [u32; 2],
+}
+
+struct SurfaceState {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+}
+
+struct Offscreen {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: [u32; 2],
+}
+
+const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const ATLAS_PADDING: u32 = 2;
+
+/// Size of mip level `level` of a texture `size` big (each level halves,
+/// rounding down, never below 1).
+pub fn mip_size(size: [u32; 2], level: u32) -> [u32; 2] {
+    [(size[0] >> level).max(1), (size[1] >> level).max(1)]
+}
+
+/// Number of mip levels down to 1x1 for a texture `size` big.
+pub fn mip_count(size: [u32; 2]) -> u32 {
+    32 - size[0].max(size[1]).max(1).leading_zeros()
+}
+
+/// The renderer. Window-agnostic: give it anything with raw window/display handles
+/// (SDL3, winit, ...), or create it headless for tests and screenshots.
+pub struct Renderer {
+    _instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    surface: Option<SurfaceState>,
+    window_size: [u32; 2],
+    config: RenderConfig,
+    pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    pipeline_layout: wgpu::PipelineLayout,
+    shader: wgpu::ShaderModule,
+    globals_buf: wgpu::Buffer,
+    globals_bg: wgpu::BindGroup,
+    tex_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// Trilinear sampler for textures with mip levels.
+    sampler_mip: wgpu::Sampler,
+    textures: Vec<Option<GpuTexture>>,
+    instance_buf: wgpu::Buffer,
+    instance_cap: usize,
+    draw: DrawList,
+    shapes: ShapeTable,
+    /// Installed textured note skins by [`crate::SkinId`].
+    skins: Vec<Option<crate::skin::SkinTable>>,
+    packer: ShelfPacker,
+    text: TextSystem,
+    offscreen: Option<Offscreen>,
+    screenshot_requested: bool,
+    screenshot: Option<Image>,
+}
+
+impl Renderer {
+    /// Create a renderer drawing into `window` (e.g. `Arc<winit::window::Window>`)
+    /// whose drawable size is `size` physical pixels.
+    pub fn new<W>(window: W, size: [u32; 2], config: RenderConfig) -> Result<Self>
+    where
+        W: HasWindowHandle + HasDisplayHandle + Send + Sync + 'static,
+    {
+        let display = window
+            .display_handle()
+            .map_err(|e| RenderError::Surface(e.to_string()))?
+            .as_raw();
+        let instance = make_instance(&config, Some(display));
+        let surface = instance
+            .create_surface(window)
+            .map_err(|e| RenderError::Surface(e.to_string()))?;
+        Self::init(instance, Some(surface), size, config)
+    }
+
+    /// Create a renderer from a borrowed window (for window types that are not
+    /// `Send + Sync`, such as SDL3's).
+    ///
+    /// # Safety
+    /// The window and its display connection must outlive the returned renderer.
+    pub unsafe fn new_from_raw(
+        window: &(impl HasWindowHandle + HasDisplayHandle),
+        size: [u32; 2],
+        config: RenderConfig,
+    ) -> Result<Self> {
+        let display = window
+            .display_handle()
+            .map_err(|e| RenderError::Surface(e.to_string()))?
+            .as_raw();
+        let instance = make_instance(&config, Some(display));
+        // SAFETY: forwarded to the caller.
+        let target = unsafe { wgpu::SurfaceTargetUnsafe::from_display_and_window(window, window) }
+            .map_err(|e| RenderError::Surface(e.to_string()))?;
+        // SAFETY: forwarded to the caller.
+        let surface = unsafe { instance.create_surface_unsafe(target) }
+            .map_err(|e| RenderError::Surface(e.to_string()))?;
+        Self::init(instance, Some(surface), size, config)
+    }
+
+    /// A renderer with no window: every frame is drawn into an offscreen canvas-sized
+    /// texture (tests, thumbnails, the MCP screenshot tool on a headless box).
+    pub fn new_headless(config: RenderConfig) -> Result<Self> {
+        let instance = make_instance(&config, None);
+        Self::init(instance, None, config.canvas, config)
+    }
+
+    fn init(
+        instance: wgpu::Instance,
+        surface: Option<wgpu::Surface<'static>>,
+        size: [u32; 2],
+        config: RenderConfig,
+    ) -> Result<Self> {
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: if config.low_power {
+                wgpu::PowerPreference::LowPower
+            } else {
+                wgpu::PowerPreference::HighPerformance
+            },
+            force_fallback_adapter: false,
+            compatible_surface: surface.as_ref(),
+            ..Default::default()
+        }))
+        .map_err(|e| RenderError::NoAdapter(e.to_string()))?;
+        let info = adapter.get_info();
+        log::info!(
+            "GPU: {} ({:?}, {:?})",
+            info.name,
+            info.backend,
+            info.device_type
+        );
+
+        // WebGL2-class limits so the same code runs on GLES 3.0 (Pi 4) and old iGPUs.
+        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("stepcraft"),
+            required_limits: limits.clone(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            ..Default::default()
+        }))
+        .map_err(|e| RenderError::Device(e.to_string()))?;
+
+        let atlas_size = config.atlas_size.min(limits.max_texture_dimension_2d);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("sprite"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("sprite.wgsl").into()),
+        });
+        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("globals"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("texture"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sprite"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&tex_layout)],
+            immediate_size: 0,
+        });
+        let globals_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals_buf.as_entire_binding(),
+            }],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("linear"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let sampler_mip = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("trilinear"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let instance_cap = 4096;
+        let instance_buf = create_instance_buffer(&device, instance_cap);
+
+        let mut r = Self {
+            _instance: instance,
+            adapter,
+            device,
+            queue,
+            surface: None,
+            window_size: size,
+            config,
+            pipelines: Vec::new(),
+            pipeline_layout,
+            shader,
+            globals_buf,
+            globals_bg,
+            tex_layout,
+            sampler,
+            sampler_mip,
+            textures: Vec::new(),
+            instance_buf,
+            instance_cap,
+            draw: DrawList::default(),
+            shapes: ShapeTable::placeholder(),
+            skins: Vec::new(),
+            packer: ShelfPacker::new(atlas_size, atlas_size, ATLAS_PADDING),
+            text: TextSystem::new(),
+            offscreen: None,
+            screenshot_requested: false,
+            screenshot: None,
+        };
+
+        // The atlas: procedural shapes now, glyphs later.
+        let mut atlas = Image::new(atlas_size, atlas_size);
+        r.shapes = build_shapes(&mut atlas, &mut r.packer);
+        r.text.set_mark(r.packer.mark());
+        let id = r.create_texture(&atlas);
+        debug_assert_eq!(id, TextureId::ATLAS);
+
+        if let Some(surface) = surface {
+            let caps = surface.get_capabilities(&r.adapter);
+            // Prefer a non-sRGB format: colours are authored in sRGB and blended as-is,
+            // like StepMania; sRGB targets would wash them out.
+            let format = caps
+                .formats
+                .iter()
+                .copied()
+                .find(|f| !f.has_srgb_suffix())
+                .or_else(|| caps.formats.first().copied())
+                .ok_or_else(|| RenderError::Surface("surface reports no formats".into()))?;
+            let alpha_mode = caps
+                .alpha_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::CompositeAlphaMode::Auto);
+            let surface_config = wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format,
+                color_space: Default::default(),
+                width: size[0].max(1),
+                height: size[1].max(1),
+                present_mode: present_mode(config.vsync),
+                desired_maximum_frame_latency: config.max_frame_latency.max(1),
+                alpha_mode,
+                view_formats: vec![],
+            };
+            surface.configure(&r.device, &surface_config);
+            r.surface = Some(SurfaceState {
+                surface,
+                config: surface_config,
+            });
+        }
+        Ok(r)
+    }
+
+    // ---- configuration --------------------------------------------------------------------
+
+    /// The window's drawable size changed.
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.window_size = [width, height];
+        if width == 0 || height == 0 {
+            return; // minimized
+        }
+        if let Some(s) = self.surface.as_mut() {
+            s.config.width = width;
+            s.config.height = height;
+            s.surface.configure(&self.device, &s.config);
+        }
+    }
+
+    /// Turn vsync on or off.
+    pub fn set_vsync(&mut self, vsync: bool) {
+        self.config.vsync = vsync;
+        if let Some(s) = self.surface.as_mut() {
+            s.config.present_mode = present_mode(vsync);
+            if s.config.width > 0 && s.config.height > 0 {
+                s.surface.configure(&self.device, &s.config);
+            }
+        }
+    }
+
+    /// Current settings.
+    pub fn config(&self) -> &RenderConfig {
+        &self.config
+    }
+
+    /// Virtual canvas size.
+    pub fn canvas_size(&self) -> [f32; 2] {
+        [self.config.canvas[0] as f32, self.config.canvas[1] as f32]
+    }
+
+    /// Where the canvas sits in the window (for mapping mouse coordinates).
+    pub fn letterbox(&self) -> Letterbox {
+        Letterbox::fit(self.canvas_size(), self.target_size())
+    }
+
+    /// GPU / backend description.
+    pub fn adapter_info(&self) -> wgpu::AdapterInfo {
+        self.adapter.get_info()
+    }
+
+    /// UVs of the built-in shapes (all in [`TextureId::ATLAS`]).
+    pub fn shapes(&self) -> &ShapeTable {
+        &self.shapes
+    }
+
+    fn target_size(&self) -> [u32; 2] {
+        if self.surface.is_some() {
+            self.window_size
+        } else {
+            self.config.canvas
+        }
+    }
+
+    // ---- resources ----------------------------------------------------------------------------
+
+    /// Upload a premultiplied RGBA8 image as a texture.
+    pub fn create_texture(&mut self, image: &Image) -> TextureId {
+        self.create_texture_levels(std::slice::from_ref(image))
+    }
+
+    /// Upload a texture with its mip levels (premultiplied RGBA8, level 0
+    /// first, each half the size of the one before: see [`mip_size`]),
+    /// sampled trilinearly, so art drawn far below its size (a logo) stays
+    /// smooth. Levels that don't have the expected size are dropped.
+    pub fn create_texture_mipmapped(&mut self, levels: &[Image]) -> TextureId {
+        let Some(base) = levels.first() else {
+            return self.create_texture(&Image::new(1, 1));
+        };
+        let n = levels
+            .iter()
+            .enumerate()
+            .take_while(|(i, l)| {
+                [l.width, l.height] == mip_size([base.width, base.height], *i as u32)
+            })
+            .count();
+        self.create_texture_levels(&levels[..n])
+    }
+
+    fn create_texture_levels(&mut self, levels: &[Image]) -> TextureId {
+        let image = &levels[0];
+        let size = wgpu::Extent3d {
+            width: image.width.max(1),
+            height: image.height.max(1),
+            depth_or_array_layers: 1,
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sprite texture"),
+            size,
+            mip_level_count: levels.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        for (level, image) in levels.iter().enumerate() {
+            if image.data.is_empty() {
+                continue;
+            }
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &image.data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(image.width * 4),
+                    rows_per_image: Some(image.height),
+                },
+                wgpu::Extent3d {
+                    width: image.width.max(1),
+                    height: image.height.max(1),
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let sampler = if levels.len() > 1 {
+            &self.sampler_mip
+        } else {
+            &self.sampler
+        };
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sprite texture"),
+            layout: &self.tex_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        let tex = GpuTexture {
+            _texture: texture,
+            bind_group,
+            size: [image.width, image.height],
+        };
+        if let Some(i) = self.textures.iter().position(Option::is_none) {
+            self.textures[i] = Some(tex);
+            TextureId(i as u32)
+        } else {
+            self.textures.push(Some(tex));
+            TextureId(self.textures.len() as u32 - 1)
+        }
+    }
+
+    /// Upload a baked textured note skin (see [`crate::skin`]) and return
+    /// its id for [`crate::NoteSkin::Textured`].
+    pub fn install_skin(&mut self, images: crate::skin::SkinImages) -> crate::SkinId {
+        let mut table = images.table;
+        table.taps_texture = self.create_texture(&images.taps);
+        table.parts_texture = self.create_texture(&images.parts);
+        match self.skins.iter().position(Option::is_none) {
+            Some(i) => {
+                self.skins[i] = Some(table);
+                crate::SkinId(i as u16)
+            }
+            None => {
+                self.skins.push(Some(table));
+                crate::SkinId(self.skins.len() as u16 - 1)
+            }
+        }
+    }
+
+    /// Free an installed skin's textures (its id may be reused).
+    pub fn free_skin(&mut self, id: crate::SkinId) {
+        if let Some(t) = self.skins.get_mut(usize::from(id.0)).and_then(Option::take) {
+            self.free_texture(t.taps_texture);
+            self.free_texture(t.parts_texture);
+        }
+    }
+
+    /// An installed skin's table.
+    pub fn skin(&self, id: crate::SkinId) -> Option<&crate::skin::SkinTable> {
+        self.skins.get(usize::from(id.0)).and_then(Option::as_ref)
+    }
+
+    /// Load a PNG file as a texture (song backgrounds, banners).
+    pub fn load_png(&mut self, path: impl AsRef<Path>) -> Result<TextureId> {
+        let bytes = std::fs::read(path)?;
+        let img = Image::from_png(&bytes).map_err(|e| RenderError::Image(e.to_string()))?;
+        Ok(self.create_texture(&img))
+    }
+
+    /// Free a texture. The atlas cannot be freed.
+    pub fn free_texture(&mut self, id: TextureId) {
+        if id != TextureId::ATLAS {
+            if let Some(slot) = self.textures.get_mut(id.0 as usize) {
+                *slot = None;
+            }
+        }
+    }
+
+    /// Size of a texture in pixels.
+    pub fn texture_size(&self, id: TextureId) -> Option<[u32; 2]> {
+        self.textures.get(id.0 as usize)?.as_ref().map(|t| t.size)
+    }
+
+    /// Load a TTF/OTF font from a file.
+    pub fn load_font(&mut self, path: impl AsRef<Path>) -> Result<FontId> {
+        let bytes = std::fs::read(path)?;
+        self.load_font_bytes(&bytes)
+    }
+
+    /// Load a TTF/OTF font from memory.
+    pub fn load_font_bytes(&mut self, bytes: &[u8]) -> Result<FontId> {
+        self.text.add_font(bytes).map_err(RenderError::Font)
+    }
+
+    /// Size `[w, h]` of text in canvas pixels.
+    pub fn measure_text(&self, font: FontId, text: &str, px: f32) -> [f32; 2] {
+        text::measure(self.text.font(font), text, px)
+    }
+
+    // ---- frames -------------------------------------------------------------------------------
+
+    /// Start recording a frame. Draw with the returned [`Frame`], then call [`Frame::end`].
+    pub fn begin_frame(&mut self) -> Frame<'_> {
+        self.draw.clear();
+        Frame { r: self }
+    }
+
+    /// Capture the next finished frame (at canvas resolution); fetch it with
+    /// [`take_screenshot`](Self::take_screenshot) after [`Frame::end`].
+    pub fn request_screenshot(&mut self) {
+        self.screenshot_requested = true;
+    }
+
+    /// The captured screenshot (straight RGBA, opaque), if one is ready.
+    pub fn take_screenshot(&mut self) -> Option<Image> {
+        self.screenshot.take()
+    }
+
+    fn pipeline(&mut self, format: wgpu::TextureFormat) -> usize {
+        if let Some(i) = self.pipelines.iter().position(|(f, _)| *f == format) {
+            return i;
+        }
+        let attributes = wgpu::vertex_attr_array![
+            0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x2
+        ];
+        let pipeline = self
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("sprite"),
+                layout: Some(&self.pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &self.shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Instance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &attributes,
+                    })],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+        self.pipelines.push((format, pipeline));
+        self.pipelines.len() - 1
+    }
+
+    fn upload(&mut self) {
+        // Newly rasterized glyphs.
+        if !self.text.glyphs.pending.is_empty() {
+            if let Some(Some(atlas)) = self.textures.first() {
+                for g in self.text.glyphs.pending.drain(..) {
+                    self.queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &atlas._texture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d {
+                                x: g.x,
+                                y: g.y,
+                                z: 0,
+                            },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &g.rgba,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(g.w * 4),
+                            rows_per_image: Some(g.h),
+                        },
+                        wgpu::Extent3d {
+                            width: g.w,
+                            height: g.h,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+            }
+        }
+        // Instances.
+        let n = self.draw.instances.len();
+        if n > self.instance_cap {
+            self.instance_cap = n.next_power_of_two();
+            self.instance_buf = create_instance_buffer(&self.device, self.instance_cap);
+        }
+        if n > 0 {
+            self.queue.write_buffer(
+                &self.instance_buf,
+                0,
+                bytemuck::cast_slice(&self.draw.instances),
+            );
+        }
+        let [w, h] = self.canvas_size();
+        let globals: [f32; 4] = [2.0 / w, -2.0 / h, -1.0, 1.0];
+        self.queue
+            .write_buffer(&self.globals_buf, 0, bytemuck::cast_slice(&globals));
+    }
+
+    fn encode_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        pipeline: usize,
+        viewport: Rect,
+    ) -> u32 {
+        let c = self.config.clear_color;
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("sprites"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: c.r as f64,
+                        g: c.g as f64,
+                        b: c.b as f64,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        if self.draw.instances.is_empty() || viewport.w < 1.0 || viewport.h < 1.0 {
+            return 0;
+        }
+        pass.set_viewport(viewport.x, viewport.y, viewport.w, viewport.h, 0.0, 1.0);
+        pass.set_scissor_rect(
+            viewport.x as u32,
+            viewport.y as u32,
+            viewport.w as u32,
+            viewport.h as u32,
+        );
+        pass.set_pipeline(&self.pipelines[pipeline].1);
+        pass.set_bind_group(0, &self.globals_bg, &[]);
+        pass.set_vertex_buffer(0, self.instance_buf.slice(..));
+        let mut calls = 0;
+        for b in &self.draw.batches {
+            let Some(Some(tex)) = self.textures.get(b.texture.0 as usize) else {
+                continue;
+            };
+            pass.set_bind_group(1, &tex.bind_group, &[]);
+            pass.draw(0..4, b.start..b.end);
+            calls += 1;
+        }
+        calls
+    }
+
+    fn ensure_offscreen(&mut self) {
+        let size = self.config.canvas;
+        if self.offscreen.as_ref().is_some_and(|o| o.size == size) {
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("offscreen canvas"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: OFFSCREEN_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.offscreen = Some(Offscreen {
+            texture,
+            view,
+            size,
+        });
+    }
+
+    fn render(&mut self) -> Result<FrameStats> {
+        self.upload();
+        let mut stats = FrameStats {
+            instances: self.draw.instances.len() as u32,
+            ..Default::default()
+        };
+        let canvas_viewport = Rect::new(
+            0.0,
+            0.0,
+            self.config.canvas[0] as f32,
+            self.config.canvas[1] as f32,
+        );
+
+        // Window.
+        let mut frame_tex = None;
+        if let Some(s) = &self.surface {
+            if s.config.width > 0 && s.config.height > 0 {
+                match s.surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(t)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(t) => frame_tex = Some(t),
+                    wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                        s.surface.configure(&self.device, &s.config);
+                    }
+                    other => log::debug!("skipping frame: {other:?}"),
+                }
+            }
+        }
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
+        if let Some(t) = &frame_tex {
+            let format = self
+                .surface
+                .as_ref()
+                .map(|s| s.config.format)
+                .unwrap_or(OFFSCREEN_FORMAT);
+            let p = self.pipeline(format);
+            let view = t
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default());
+            let vp = self.letterbox().viewport;
+            stats.draw_calls = self.encode_pass(&mut encoder, &view, p, vp);
+        }
+
+        // Offscreen canvas (headless, or a screenshot was asked for).
+        let want_capture = self.screenshot_requested;
+        let mut readback = None;
+        if self.surface.is_none() || want_capture {
+            self.ensure_offscreen();
+            let p = self.pipeline(OFFSCREEN_FORMAT);
+            let off = self.offscreen.as_ref().expect("offscreen");
+            let calls = self.encode_pass(&mut encoder, &off.view, p, canvas_viewport);
+            if self.surface.is_none() {
+                stats.draw_calls = calls;
+            }
+            if want_capture {
+                let [w, h] = off.size;
+                let row = align_up(w * 4, wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+                let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("screenshot"),
+                    size: (row * h) as u64,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                encoder.copy_texture_to_buffer(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &off.texture,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &buf,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(row),
+                            rows_per_image: Some(h),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width: w,
+                        height: h,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                readback = Some((buf, w, h, row));
+            }
+        }
+
+        self.queue.submit(Some(encoder.finish()));
+        if let Some(t) = frame_tex {
+            self.queue.present(t);
+            stats.presented = true;
+        } else if self.surface.is_none() {
+            stats.presented = true;
+        }
+
+        if let Some((buf, w, h, row)) = readback {
+            self.screenshot_requested = false;
+            self.screenshot = Some(self.read_back(&buf, w, h, row)?);
+        }
+        Ok(stats)
+    }
+
+    fn read_back(&self, buf: &wgpu::Buffer, w: u32, h: u32, row: u32) -> Result<Image> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        buf.map_async(wgpu::MapMode::Read, .., move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| RenderError::Device(e.to_string()))?;
+        rx.recv()
+            .map_err(|_| RenderError::Device("readback channel closed".into()))?
+            .map_err(|e| RenderError::Device(e.to_string()))?;
+        let mut img = Image::new(w, h);
+        {
+            let data = buf
+                .get_mapped_range(..)
+                .map_err(|e| RenderError::Device(e.to_string()))?;
+            for y in 0..h as usize {
+                let src = &data[y * row as usize..y * row as usize + w as usize * 4];
+                img.data[y * w as usize * 4..(y + 1) * w as usize * 4].copy_from_slice(src);
+            }
+        }
+        buf.unmap();
+        // Composited onto an opaque clear colour: make it opaque for the PNG.
+        for p in img.data.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+        Ok(img)
+    }
+}
+
+fn make_instance(config: &RenderConfig, display: Option<RawDisplayHandle>) -> wgpu::Instance {
+    let mut desc = match display {
+        Some(d) => wgpu::InstanceDescriptor::new_with_display_handle(Box::new(RawDisplay(d))),
+        None => wgpu::InstanceDescriptor::new_without_display_handle(),
+    };
+    desc.backends = config.backend.backends();
+    // Environment overrides (WGPU_BACKEND etc.) for troubleshooting on odd drivers.
+    wgpu::Instance::new(desc.with_env())
+}
+
+fn present_mode(vsync: bool) -> wgpu::PresentMode {
+    if vsync {
+        wgpu::PresentMode::AutoVsync
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    }
+}
+
+fn create_instance_buffer(device: &wgpu::Device, cap: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("instances"),
+        size: (cap * std::mem::size_of::<Instance>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn align_up(v: u32, a: u32) -> u32 {
+    v.div_ceil(a) * a
+}
+
+/// A frame being recorded. Everything is in canvas pixels (origin top-left, y down),
+/// drawn in call order. Finish with [`Frame::end`]; dropping it discards the frame.
+pub struct Frame<'a> {
+    r: &'a mut Renderer,
+}
+
+impl Frame<'_> {
+    /// Draw a sprite.
+    #[inline]
+    pub fn sprite(&mut self, sprite: &Sprite) {
+        self.r.draw.sprite(sprite);
+    }
+
+    /// Draw a built-in shape centred at `center`.
+    #[inline]
+    pub fn shape(
+        &mut self,
+        shape: Shape,
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        color: Color,
+        blend: Blend,
+    ) {
+        let uv = self.r.shapes.uv(shape);
+        self.r.draw.push(
+            TextureId::ATLAS,
+            Instance::new(center, size, rotation, uv, color, blend),
+        );
+    }
+
+    /// Fill a rectangle.
+    #[inline]
+    pub fn rect(&mut self, rect: Rect, color: Color) {
+        let uv = self.r.shapes.uv(Shape::White);
+        self.r.draw.push(
+            TextureId::ATLAS,
+            Instance::new(
+                rect.center(),
+                [rect.w, rect.h],
+                0.0,
+                uv,
+                color,
+                Blend::Alpha,
+            ),
+        );
+    }
+
+    /// Fill a rectangle with rounded corners of `radius` (clamped to half
+    /// the shorter side). Corners are quarter circles from the shape atlas
+    /// and the pieces never overlap, so translucent colours blend evenly.
+    pub fn round_rect(&mut self, rect: Rect, radius: f32, color: Color) {
+        let r = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
+        if r < 0.5 {
+            return self.rect(rect, color);
+        }
+        // Centre column, then the two side strips between the corners.
+        self.rect(
+            Rect::new(rect.x + r, rect.y, rect.w - 2.0 * r, rect.h),
+            color,
+        );
+        self.rect(Rect::new(rect.x, rect.y + r, r, rect.h - 2.0 * r), color);
+        self.rect(
+            Rect::new(rect.x + rect.w - r, rect.y + r, r, rect.h - 2.0 * r),
+            color,
+        );
+        let uv = self.r.shapes.uv(Shape::Circle);
+        let (mu, mv) = ((uv.u0 + uv.u1) * 0.5, (uv.v0 + uv.v1) * 0.5);
+        // The atlas circle has radius 31 in a 64 px cell: stretch so the
+        // arc meets the strips.
+        let k = 32.0 / 31.0;
+        let corners = [
+            (
+                rect.x,
+                rect.y,
+                UvRect {
+                    u0: uv.u0,
+                    v0: uv.v0,
+                    u1: mu,
+                    v1: mv,
+                },
+                [-1.0, -1.0],
+            ),
+            (
+                rect.x + rect.w - r,
+                rect.y,
+                UvRect {
+                    u0: mu,
+                    v0: uv.v0,
+                    u1: uv.u1,
+                    v1: mv,
+                },
+                [1.0, -1.0],
+            ),
+            (
+                rect.x,
+                rect.y + rect.h - r,
+                UvRect {
+                    u0: uv.u0,
+                    v0: mv,
+                    u1: mu,
+                    v1: uv.v1,
+                },
+                [-1.0, 1.0],
+            ),
+            (
+                rect.x + rect.w - r,
+                rect.y + rect.h - r,
+                UvRect {
+                    u0: mu,
+                    v0: mv,
+                    u1: uv.u1,
+                    v1: uv.v1,
+                },
+                [1.0, 1.0],
+            ),
+        ];
+        for (x, y, cuv, dir) in corners {
+            // The quarter's inner corner (the circle centre) stays put.
+            let inner = [
+                x + if dir[0] < 0.0 { r } else { 0.0 },
+                y + if dir[1] < 0.0 { r } else { 0.0 },
+            ];
+            let s = r * k;
+            let center = [inner[0] + dir[0] * s * 0.5, inner[1] + dir[1] * s * 0.5];
+            self.r.draw.push(
+                TextureId::ATLAS,
+                Instance::new(center, [s, s], 0.0, cuv, color, Blend::Alpha),
+            );
+        }
+    }
+
+    /// A rounded-rectangle outline `thickness` thick drawn inside `rect`
+    /// (straight edges plus short segments along each corner arc).
+    pub fn round_border(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
+        let t = thickness;
+        let r = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
+        self.rect(Rect::new(rect.x + r, rect.y, rect.w - 2.0 * r, t), color);
+        self.rect(
+            Rect::new(rect.x + r, rect.y + rect.h - t, rect.w - 2.0 * r, t),
+            color,
+        );
+        self.rect(Rect::new(rect.x, rect.y + r, t, rect.h - 2.0 * r), color);
+        self.rect(
+            Rect::new(rect.x + rect.w - t, rect.y + r, t, rect.h - 2.0 * r),
+            color,
+        );
+        if r < 0.5 {
+            // Square corners: fill the corner cells the edges left open.
+            for (x, y) in [
+                (rect.x, rect.y),
+                (rect.x + rect.w - t, rect.y),
+                (rect.x, rect.y + rect.h - t),
+                (rect.x + rect.w - t, rect.y + rect.h - t),
+            ] {
+                self.rect(Rect::new(x, y, t, t), color);
+            }
+            return;
+        }
+        let rm = (r - t * 0.5).max(0.0);
+        let steps = ((r * 0.35).ceil() as usize).clamp(3, 16);
+        let centers = [
+            ([rect.x + r, rect.y + r], std::f32::consts::PI),
+            (
+                [rect.x + rect.w - r, rect.y + r],
+                1.5 * std::f32::consts::PI,
+            ),
+            ([rect.x + rect.w - r, rect.y + rect.h - r], 0.0),
+            (
+                [rect.x + r, rect.y + rect.h - r],
+                0.5 * std::f32::consts::PI,
+            ),
+        ];
+        let uv = self.r.shapes.uv(Shape::White);
+        let seg = std::f32::consts::FRAC_PI_2 / steps as f32;
+        let len = 2.0 * rm * (seg * 0.5).sin() + 1.0;
+        for (c, a0) in centers {
+            for i in 0..steps {
+                let a = a0 + seg * (i as f32 + 0.5);
+                let p = [c[0] + a.cos() * rm, c[1] + a.sin() * rm];
+                // Segment runs along the tangent.
+                self.r.draw.push(
+                    TextureId::ATLAS,
+                    Instance::new(
+                        p,
+                        [len, t],
+                        a + std::f32::consts::FRAC_PI_2,
+                        uv,
+                        color,
+                        Blend::Alpha,
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Draw `texture` covering the whole canvas (cropped to keep its aspect ratio),
+    /// darkened by `brightness` (0 = black, 1 = full).
+    pub fn background(&mut self, texture: TextureId, brightness: f32) {
+        let Some(size) = self.r.texture_size(texture) else {
+            return;
+        };
+        let canvas = self.r.canvas_size();
+        let uv = UvRect::cover(size, canvas);
+        let b = brightness.clamp(0.0, 1.0);
+        let inst = Instance::new(
+            [canvas[0] * 0.5, canvas[1] * 0.5],
+            canvas,
+            0.0,
+            uv,
+            Color::rgb(b, b, b),
+            Blend::Alpha,
+        );
+        self.r.draw.push(texture, inst);
+    }
+
+    /// Draw text with its anchor (per [`TextStyle::align`]) at `pos`; `pos.y` is the top of the first line.
+    pub fn text(&mut self, font: FontId, text: &str, pos: [f32; 2], style: &TextStyle) {
+        self.text_rotated(font, text, pos, style, 0.0);
+    }
+
+    /// Like [`Frame::text`] but turned `angle` radians clockwise about `pos`
+    /// (e.g. `-PI / 2` for a label reading bottom to top).
+    pub fn text_rotated(
+        &mut self,
+        font: FontId,
+        text: &str,
+        pos: [f32; 2],
+        style: &TextStyle,
+        angle: f32,
+    ) {
+        let (s, c) = angle.sin_cos();
+        let rot = |d: [f32; 2]| [d[0] * c - d[1] * s, d[0] * s + d[1] * c];
+        if let Some((color, off)) = style.shadow {
+            let o = rot(off);
+            self.text_pass(font, text, pos, [o[0], o[1]], style, color, angle);
+        }
+        if let Some((color, w)) = style.outline {
+            const DIRS: [[f32; 2]; 8] = [
+                [1.0, 0.0],
+                [0.707, 0.707],
+                [0.0, 1.0],
+                [-0.707, 0.707],
+                [-1.0, 0.0],
+                [-0.707, -0.707],
+                [0.0, -1.0],
+                [0.707, -0.707],
+            ];
+            for d in DIRS {
+                self.text_pass(font, text, pos, [d[0] * w, d[1] * w], style, color, angle);
+            }
+        }
+        self.text_pass(font, text, pos, [0.0, 0.0], style, style.color, angle);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn text_pass(
+        &mut self,
+        font: FontId,
+        text: &str,
+        pos: [f32; 2],
+        offset: [f32; 2],
+        style: &TextStyle,
+        color: Color,
+        angle: f32,
+    ) {
+        let Renderer {
+            text: ts,
+            packer,
+            draw,
+            ..
+        } = &mut *self.r;
+        let TextSystem { fonts, glyphs } = ts;
+        let Some(f) = fonts.get(font.0 as usize) else {
+            return;
+        };
+        let (s, c) = angle.sin_cos();
+        text::layout(f, text, pos, style.px, style.align, |g, x, baseline| {
+            if let Some(gl) = glyphs.get(packer, font, f, g, style.px) {
+                let local = [
+                    x + gl.xmin + gl.w * 0.5 - pos[0],
+                    baseline - gl.top + gl.h * 0.5 - pos[1],
+                ];
+                let center = [
+                    pos[0] + offset[0] + local[0] * c - local[1] * s,
+                    pos[1] + offset[1] + local[0] * s + local[1] * c,
+                ];
+                draw.push(
+                    TextureId::ATLAS,
+                    Instance::new(center, [gl.w, gl.h], angle, gl.uv, color, Blend::Alpha),
+                );
+            }
+        });
+    }
+
+    /// Draw a notefield (receptors, holds, notes, flashes): one draw call for
+    /// the procedural skins, a few for textured skins (two textures).
+    pub fn notefield(&mut self, view: &NotefieldView<'_>) {
+        let r = &mut *self.r;
+        let textured = match view.skin {
+            crate::NoteSkin::Textured(id) => {
+                r.skins.get(usize::from(id.0)).and_then(Option::as_ref)
+            }
+            _ => None,
+        };
+        build_notefield(view, &r.shapes, textured, &mut r.draw);
+    }
+
+    /// Size `[w, h]` of text in canvas pixels.
+    pub fn measure_text(&self, font: FontId, text: &str, px: f32) -> [f32; 2] {
+        self.r.measure_text(font, text, px)
+    }
+
+    /// Distance from a text line's top to the middle of its capitals: draw
+    /// at `y = centre - cap_middle` to centre a label on `centre`.
+    pub fn cap_middle(&self, font: FontId, px: f32) -> f32 {
+        let px = text::size_key(px) as f32;
+        text::cap_middle(self.r.text.font(font), px)
+    }
+
+    /// Size of a texture in pixels.
+    pub fn texture_size(&self, id: TextureId) -> Option<[u32; 2]> {
+        self.r.texture_size(id)
+    }
+
+    /// Instances recorded so far.
+    pub fn instance_count(&self) -> usize {
+        self.r.draw.instances.len()
+    }
+
+    /// Canvas size.
+    pub fn canvas_size(&self) -> [f32; 2] {
+        self.r.canvas_size()
+    }
+
+    /// Submit the frame to the GPU and present it.
+    pub fn end(self) -> Result<FrameStats> {
+        self.r.render()
+    }
+}

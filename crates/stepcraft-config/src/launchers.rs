@@ -1,0 +1,395 @@
+//! `launchers.toml`: launcher presets (`stepcraft --profile <name>`).
+
+use std::cmp::Ordering;
+
+use schemars::JsonSchema;
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
+
+use crate::speed::SpeedMod;
+
+/// Allowed difficulty meters for min / nominal / max.
+pub const METER_RANGE: std::ops::RangeInclusive<u8> = 1..=99;
+/// Name of the built-in preset that always exists and can't be deleted.
+pub const PROTECTED_LAUNCHER: &str = "1X";
+/// Longest allowed preset name.
+pub const MAX_NAME_LEN: usize = 32;
+
+/// One launcher preset. The play mode is not part of a preset: it is picked
+/// on the preset tile (see `settings.launcher`). Older files that still
+/// name a mode load fine; the old field is ignored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(from = "LauncherFile")]
+pub struct Launcher {
+    /// Unique name, used by `stepcraft --profile <name>`.
+    pub name: String,
+    /// Speed mod, e.g. "C450" or "1X".
+    pub speed_mod: SpeedMod,
+    /// Lowest meter shown on the wheel (1-99, <= nominal).
+    pub min: u8,
+    /// Preferred meter: the wheel picks the chart closest to it. Need not be
+    /// centred between min and max.
+    pub nominal: u8,
+    /// Highest meter shown on the wheel (>= nominal).
+    pub max: u8,
+    /// Fail On stops the song when the life bar empties.
+    #[serde(default = "yes")]
+    pub fail: bool,
+    /// Background brightness, 0 (black) to 1 (full). Drives the tone-map
+    /// darkening of song backgrounds on the wheel and in gameplay.
+    #[serde(default = "default_brightness")]
+    pub background_brightness: f32,
+}
+
+/// What a preset looks like on disk: [`Launcher`] plus legacy fields that are
+/// accepted and dropped. Unknown fields are still errors.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LauncherFile {
+    name: String,
+    speed_mod: SpeedMod,
+    min: u8,
+    nominal: u8,
+    max: u8,
+    #[serde(default = "yes")]
+    fail: bool,
+    #[serde(default = "default_brightness")]
+    background_brightness: f32,
+    /// Presets used to carry their play mode; it now lives on the menu tile.
+    #[serde(default, rename = "play_mode", alias = "mode")]
+    _play_mode: Option<IgnoredAny>,
+}
+
+impl From<LauncherFile> for Launcher {
+    fn from(f: LauncherFile) -> Self {
+        Launcher {
+            name: f.name,
+            speed_mod: f.speed_mod,
+            min: f.min,
+            nominal: f.nominal,
+            max: f.max,
+            fail: f.fail,
+            background_brightness: f.background_brightness,
+        }
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+/// Background brightness of new and built-in presets.
+pub const DEFAULT_BRIGHTNESS: f32 = 0.5;
+
+fn default_brightness() -> f32 {
+    DEFAULT_BRIGHTNESS
+}
+
+impl Launcher {
+    /// A preset with default fail (on) and brightness ([`DEFAULT_BRIGHTNESS`]).
+    pub fn new(name: &str, speed_mod: SpeedMod, min: u8, nominal: u8, max: u8) -> Self {
+        Launcher {
+            name: name.into(),
+            speed_mod,
+            min,
+            nominal,
+            max,
+            fail: true,
+            background_brightness: DEFAULT_BRIGHTNESS,
+        }
+    }
+
+    /// The inclusive meter range `(min, max)`.
+    pub fn range(&self) -> (u8, u8) {
+        (self.min, self.max)
+    }
+
+    /// "MIN-MAX" for logos and lists, e.g. "7-11" (just "4" if min == max).
+    pub fn range_label(&self) -> String {
+        if self.min == self.max {
+            self.min.to_string()
+        } else {
+            format!("{}-{}", self.min, self.max)
+        }
+    }
+
+    /// Speed as a comparable number: CN counts as N, xN as N x 150 (a
+    /// multiplier read at 150 BPM, so 3X = 450 = C450).
+    pub fn speed_value(&self) -> f32 {
+        match self.speed_mod {
+            SpeedMod::X(x) => x * 150.0,
+            SpeedMod::C(c) => c as f32,
+        }
+    }
+
+    /// Check every field; returns a message naming the bad field.
+    pub fn validate(&self) -> Result<(), String> {
+        validate_name(&self.name)?;
+        for (field, v) in [
+            ("min", self.min),
+            ("nominal", self.nominal),
+            ("max", self.max),
+        ] {
+            if !METER_RANGE.contains(&v) {
+                return Err(format!(
+                    "{field} must be {}..={}, got {v}",
+                    METER_RANGE.start(),
+                    METER_RANGE.end()
+                ));
+            }
+        }
+        if !(self.min <= self.nominal && self.nominal <= self.max) {
+            return Err(format!(
+                "difficulty must satisfy min <= nominal <= max, got {}/{}/{}",
+                self.min, self.nominal, self.max
+            ));
+        }
+        if !(0.0..=1.0).contains(&self.background_brightness) {
+            return Err(format!(
+                "background_brightness must be 0..=1, got {}",
+                self.background_brightness
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Check a preset name: 1-32 chars, no `.`, `/`, `\` or control characters
+/// (names appear in config paths and on the command line).
+pub fn validate_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() || name.trim() != name {
+        return Err("launcher name must be non-empty without leading/trailing spaces".into());
+    }
+    if name.chars().count() > MAX_NAME_LEN {
+        return Err(format!(
+            "launcher name must be at most {MAX_NAME_LEN} characters"
+        ));
+    }
+    if name
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '.' | '/' | '\\' | '"'))
+    {
+        return Err(format!(
+            "launcher name {name:?} may not contain '.', '/', '\\', '\"' or control characters"
+        ));
+    }
+    Ok(())
+}
+
+/// Difficulty order of presets, easiest first: by nominal, then min, then
+/// max, then speed ([`Launcher::speed_value`]). On equal speed an xN mod ranks
+/// higher (harder) than a CN mod, because it speeds up with the BPM. Names
+/// break any remaining tie so the order is stable.
+pub fn preset_order(a: &Launcher, b: &Launcher) -> Ordering {
+    let is_x = |l: &Launcher| matches!(l.speed_mod, SpeedMod::X(_));
+    a.nominal
+        .cmp(&b.nominal)
+        .then(a.min.cmp(&b.min))
+        .then(a.max.cmp(&b.max))
+        .then(a.speed_value().total_cmp(&b.speed_value()))
+        .then(is_x(a).cmp(&is_x(b)))
+        .then_with(|| a.name.cmp(&b.name))
+}
+
+/// The whole `launchers.toml` file. Order is the order shown in pickers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Launchers {
+    #[serde(default, rename = "launcher")]
+    pub launchers: Vec<Launcher>,
+}
+
+impl Default for Launchers {
+    fn default() -> Self {
+        Launchers {
+            launchers: Launchers::builtins(),
+        }
+    }
+}
+
+impl Launchers {
+    /// Built-in presets (min / nominal / max): C450 (7/9/11), 1X (3/4/5)
+    /// and C150 (1/2/3).
+    pub fn builtins() -> Vec<Launcher> {
+        vec![
+            Launcher::new("C450", SpeedMod::C(450), 7, 9, 11),
+            Self::protected_default(),
+            Launcher::new("C150", SpeedMod::C(150), 1, 2, 3),
+        ]
+    }
+
+    /// The protected 1X preset as shipped.
+    pub fn protected_default() -> Launcher {
+        Launcher::new(PROTECTED_LAUNCHER, SpeedMod::X(1.0), 3, 4, 5)
+    }
+
+    /// Find a preset by exact name.
+    pub fn get(&self, name: &str) -> Option<&Launcher> {
+        self.launchers.iter().find(|l| l.name == name)
+    }
+
+    /// Index of a preset by name; names match case-insensitively for
+    /// uniqueness checks but lookups are exact.
+    pub fn index_of(&self, name: &str) -> Option<usize> {
+        self.launchers.iter().position(|l| l.name == name)
+    }
+
+    /// True if any preset other than `except` has this name (case-insensitive).
+    pub fn name_taken(&self, name: &str, except: Option<usize>) -> bool {
+        self.launchers
+            .iter()
+            .enumerate()
+            .any(|(i, l)| Some(i) != except && l.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Presets sorted easiest first (see [`preset_order`]). The main-menu
+    /// launcher draws them bottom-up, so the easiest sits at the bottom.
+    pub fn sorted(&self) -> Vec<&Launcher> {
+        let mut v: Vec<&Launcher> = self.launchers.iter().collect();
+        v.sort_by(|a, b| preset_order(a, b));
+        v
+    }
+
+    /// Validate every preset, unique names, and that the protected 1X exists.
+    pub fn validate(&self) -> Result<(), String> {
+        for (i, l) in self.launchers.iter().enumerate() {
+            l.validate()
+                .map_err(|e| format!("launcher {:?}: {e}", l.name))?;
+            if self.name_taken(&l.name, Some(i)) {
+                return Err(format!("duplicate launcher name {:?}", l.name));
+            }
+        }
+        Ok(())
+    }
+
+    /// Re-add the protected 1X preset if it is missing. Returns true if added.
+    pub fn ensure_protected(&mut self) -> bool {
+        if self.get(PROTECTED_LAUNCHER).is_some() {
+            return false;
+        }
+        self.launchers
+            .retain(|l| !l.name.eq_ignore_ascii_case(PROTECTED_LAUNCHER));
+        let pos = self.launchers.len().min(1);
+        self.launchers.insert(pos, Self::protected_default());
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_ranges() {
+        let l = Launchers::default();
+        assert_eq!(l.get("C450").unwrap().range(), (7, 11));
+        assert_eq!(l.get("C450").unwrap().nominal, 9);
+        assert_eq!(l.get("1X").unwrap().range(), (3, 5));
+        assert_eq!(l.get("1X").unwrap().nominal, 4);
+        assert_eq!(l.get("C150").unwrap().range(), (1, 3));
+        assert_eq!(l.get("C450").unwrap().range_label(), "7-11");
+        l.validate().unwrap();
+    }
+
+    #[test]
+    fn range_validation() {
+        let ok = Launcher::new("S", SpeedMod::C(400), 5, 9, 11);
+        ok.validate().unwrap();
+        assert!(Launcher::new("S", SpeedMod::C(400), 9, 5, 11)
+            .validate()
+            .unwrap_err()
+            .contains("min <= nominal <= max"));
+        assert!(Launcher::new("S", SpeedMod::C(400), 5, 12, 11)
+            .validate()
+            .is_err());
+        assert!(Launcher::new("S", SpeedMod::C(400), 0, 1, 2)
+            .validate()
+            .unwrap_err()
+            .starts_with("min"));
+        assert!(Launcher::new("S", SpeedMod::C(400), 5, 9, 100)
+            .validate()
+            .is_err());
+        assert_eq!(
+            Launcher::new("S", SpeedMod::C(400), 4, 4, 4).range_label(),
+            "4"
+        );
+    }
+
+    #[test]
+    fn preset_sort_order() {
+        let l = |name: &str, speed: &str, min, nom, max| {
+            Launcher::new(name, speed.parse().unwrap(), min, nom, max)
+        };
+        // Same range: speed decides; 3X (=450) ties C450 and ranks above it,
+        // 2X (=300) sits below C450.
+        let mut v = [
+            l("3X", "3X", 7, 9, 11),
+            l("C450", "C450", 7, 9, 11),
+            l("2X", "2X", 7, 9, 11),
+            l("C500", "C500", 7, 9, 11),
+        ];
+        v.sort_by(preset_order);
+        let names: Vec<_> = v.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["2X", "C450", "3X", "C500"]);
+
+        // Nominal first, then min, then max, then speed.
+        let mut v = [
+            l("hard", "C200", 7, 9, 11),
+            l("wide", "C900", 2, 4, 9),
+            l("easy", "C900", 3, 4, 5),
+            l("lowmin", "C900", 2, 4, 5),
+            l("slow", "C100", 3, 4, 5),
+        ];
+        v.sort_by(preset_order);
+        let names: Vec<_> = v.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["lowmin", "wide", "slow", "easy", "hard"]);
+
+        let d = Launchers::default();
+        let names: Vec<_> = d.sorted().iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["C150", "1X", "C450"]);
+    }
+
+    #[test]
+    fn legacy_play_mode_is_ignored() {
+        let text = "[[launcher]]
+name = \"Duo\"
+speed_mod = \"C400\"
+min = 5
+nominal = 6
+max = 7
+play_mode = \"two_player\"
+
+[[launcher]]
+name = \"Old\"
+speed_mod = \"2X\"
+min = 5
+nominal = 6
+max = 7
+mode = \"solo\"
+";
+        let l: Launchers = toml::from_str(text).unwrap();
+        assert_eq!(l.launchers.len(), 2);
+        assert_eq!(l.launchers[0].nominal, 6);
+        let out = toml::to_string(&l).unwrap();
+        assert!(!out.contains("mode"), "{out}");
+        // Unknown fields are still rejected.
+        assert!(toml::from_str::<Launchers>(&text.replace("mode = ", "colour = ")).is_err());
+    }
+
+    #[test]
+    fn toml_round_trip() {
+        let l = Launchers::default();
+        let text = toml::to_string_pretty(&l).unwrap();
+        assert!(text.contains("[[launcher]]"));
+        assert!(text.contains("speed_mod = \"C450\""));
+        let back: Launchers = toml::from_str(&text).unwrap();
+        assert_eq!(l, back);
+    }
+
+    #[test]
+    fn names_validated() {
+        assert!(validate_name("My Preset").is_ok());
+        assert!(validate_name("a.b").is_err());
+        assert!(validate_name("").is_err());
+        assert!(validate_name(" x").is_err());
+    }
+}

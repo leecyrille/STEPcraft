@@ -1,0 +1,55 @@
+STEPcraft
+Copyright (c) the STEPcraft authors. MIT licensed (see LICENSE).
+
+This product bundles third-party assets:
+
+1. Cyber note skin (assets/noteskins/cyber/)
+   By LightningXCE. From ITGmania (https://github.com/itgmania/itgmania),
+   commit 9737482f7c50dccd52ea36aecad7127fbbf942f4 (2024-08-30), when
+   ITGmania stated "All of our source code is under the MIT license" and
+   credited "LightningXCE (Cyber NoteSkin)". Details and the permission
+   notice: assets/noteskins/cyber/CREDITS.md
+
+2. Inter (brand/fonts/Inter-*.otf)
+   The Inter Project Authors. SIL Open Font License 1.1 (brand/fonts/OFL-Inter.txt).
+
+3. Titan One (brand/fonts/TitanOne-Regular.ttf)
+   Rodrigo Fuenzalida. SIL Open Font License 1.1 (brand/fonts/OFL-TitanOne.txt).
+
+4. Yellowtail (brand/fonts/Yellowtail-Regular.ttf)
+   Apache License 2.0 (brand/fonts/LICENSE-Yellowtail.txt).
+
+4b. Menu sounds (assets/sounds/)
+   From "Interface Sounds" by Kenney (www.kenney.nl), CC0 1.0 (public
+   domain). Details: assets/sounds/CREDITS.md
+
+This product includes code ported from StepMania 5:
+
+5. SextetStream lights encoding (crates/stepcraft-lights/src/sextet.rs)
+   Ported from StepMania 5 (https://github.com/stepmania/stepmania, branch
+   5_1-new), src/arch/Lights/SextetUtils.h and LightsDriver_SextetStream.cpp:
+
+   Copyright (c) 2014 Peter S. May
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the
+   "Software"), to deal in the Software without restriction, including
+   without limitation the rights to use, copy, modify, merge, publish,
+   distribute, sublicense, and/or sell copies of the Software, and to permit
+   persons to whom the Software is furnished to do so, subject to the
+   following conditions:
+
+   The above copyright notice and this permission notice shall be included
+   in all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+   NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+   USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Note skins, judgment graphics, fonts and backgrounds that users put in their
+own config folders (NoteSkins, Judgments, Fonts, Backgrounds) are loaded at run
+time and are not part of this product.

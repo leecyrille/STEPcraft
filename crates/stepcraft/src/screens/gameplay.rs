@@ -1,0 +1,1910 @@
+//! Gameplay: notes positioned from the audio clock with the preset's speed
+//! mod, judging from input timestamps converted to song time, life bar,
+//! pause and exit rules, autoplay.
+
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use stepcraft_audio::{AudioError, LoadHandle, Sound};
+use stepcraft_chart::{load_song_file, Chart, Song, TimingData};
+use stepcraft_config::bindings::{Action, PlayMode};
+use stepcraft_config::settings::JudgeWindows;
+use stepcraft_config::{AccuracyPosition, SongBackground};
+use stepcraft_config::{Launcher, Score, ScoreKey};
+use stepcraft_gameplay::{
+    ChartStyle, FailMode, FlowCommand, FlowConfig, FlowController, GameplayConfig, HoldResult,
+    JudgeEvent, PlayerSession, Screen as FlowScreen, SpeedMod, TapJudgment, TimingWindows,
+};
+use stepcraft_input::column;
+use stepcraft_render::{
+    layout_fields, Align, Color, Explosion, Frame, HoldState, LaneView, NoteView, NotefieldView,
+    Rect, Renderer, Sprite, TextureId, UvRect,
+};
+
+use super::results::{PlayerResult, ResultsData};
+use super::wheel::style_name;
+use super::Next;
+use crate::app::{Ctx, Input};
+use crate::autoplay::{self, AutoPlayer};
+use crate::images::{decode_file, Decode};
+use crate::library::SongMeta;
+use crate::notes::{self, FieldNote, Scroll};
+use crate::theme::{self, judgment_color, pal, plain, player_color, style, H, W};
+use crate::ui;
+
+/// Seconds of silence before the song's time 0 (at least).
+const LEAD_IN: f64 = 2.0;
+/// After the last note (and the music) end, wait this long before results.
+const OUTRO: f64 = 1.5;
+/// Height of the progress bar along the top edge.
+const BAR: f32 = 36.0;
+/// How long judgment text stays up.
+const JUDGMENT_SECONDS: f64 = 0.7;
+
+/// What to play: indices from the wheel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayRequest {
+    /// Index into the song library.
+    pub song: usize,
+    /// Simfile chart index per player (P1 first).
+    pub charts: Vec<usize>,
+}
+
+enum State {
+    Loading(LoadHandle),
+    Playing,
+    Paused,
+    /// Ending (song over or everyone failed), results at this app time.
+    Ending {
+        at: f64,
+    },
+}
+
+struct Player {
+    preset: Launcher,
+    chart: Chart,
+    timing: TimingData,
+    notes: Vec<FieldNote>,
+    speed: SpeedMod,
+    session: PlayerSession,
+    auto: Option<AutoPlayer>,
+    lanes: Vec<LaneView>,
+    /// Last row judgment, when (song time) and whether its last step was late.
+    judgment: Option<(TapJudgment, f64, bool)>,
+    /// Offset of the last judged step (negative = early).
+    last_offset: f64,
+    /// Last OK/NG and when.
+    hold: Option<(bool, f64)>,
+    /// Life (0-1) sampled every [`LIFE_SAMPLE`] seconds of song time, for
+    /// the results graph (and the 1P panel's).
+    life_trace: Vec<f32>,
+    /// This preset's saved best on this chart, percent (0-100).
+    best: Option<f64>,
+}
+
+/// Song seconds between life samples for the results graph.
+const LIFE_SAMPLE: f64 = 0.5;
+
+pub struct GameplayScreen {
+    /// The decoded song, kept for the results-screen replay (no second decode).
+    song: Option<Arc<Sound>>,
+    /// Judgment graphic from `<config>/Judgments` (`settings.theme.judgment`).
+    judge_sheet: Option<JudgeSheet>,
+    meta: SongMeta,
+    request: PlayRequest,
+    mode: PlayMode,
+    columns: u8,
+    players: Vec<Player>,
+    hud: Hud,
+    state: State,
+    flow: FlowController,
+    /// Song background image (tone-mapped), when the setting allows images.
+    bg: Option<TextureId>,
+    banner: Option<(TextureId, [u32; 2])>,
+    song_time: f64,
+    /// Earliest time the song starts (lead-in before the first note).
+    start: f64,
+    visual_offset: f64,
+    last_time: f64,
+    views: std::cell::RefCell<Vec<NoteView>>,
+    autoplay: bool,
+}
+
+/// A file's name for messages.
+fn file_label(p: &std::path::Path) -> String {
+    p.file_name().map_or_else(
+        || p.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// The song's music file, or why there is none to play.
+fn playable_music(meta: &SongMeta) -> Result<std::path::PathBuf, String> {
+    match (&meta.music, meta.music_name.as_deref().map(str::trim)) {
+        (Some(p), _) if p.is_file() => Ok(p.clone()),
+        (Some(p), _) => Err(format!("{} is gone", file_label(p))),
+        (None, Some(n)) if !n.is_empty() => Err(format!(
+            "its music file \"{n}\" isn't in the song folder (nor any other audio file)"
+        )),
+        (None, _) => Err("the song folder has no audio file".into()),
+    }
+}
+
+/// Logs why a song's audio can't play and leaves a notice for the wheel.
+fn audio_failed(ctx: &mut Ctx, meta: &SongMeta, why: &str) {
+    log::warn!(
+        "cannot play the audio of {} ({}): {why}",
+        meta.summary.title,
+        meta.dir.display()
+    );
+    ctx.broken_audio.insert(meta.summary.id.clone());
+    ctx.notice = Some(crate::app::Notice {
+        title: "Couldn't play this song's audio".into(),
+        detail: format!("{}: {why}", meta.summary.title),
+        until: ctx.now + crate::app::Notice::SECONDS,
+    });
+}
+
+fn windows_from(j: &JudgeWindows) -> TimingWindows {
+    let d = TimingWindows::default();
+    let ms = |v: Option<f64>, def: f64| v.map_or(def, |m| m / 1000.0);
+    TimingWindows {
+        marvelous: ms(j.marvelous_ms, d.marvelous),
+        perfect: ms(j.perfect_ms, d.perfect),
+        great: ms(j.great_ms, d.great),
+        good: ms(j.good_ms, d.good),
+        boo: ms(j.boo_ms, d.boo),
+        hold: ms(j.hold_ms, d.hold),
+        roll: ms(j.roll_ms, d.roll),
+        ..d
+    }
+}
+
+/// The game crate's speed mod type from the config's.
+pub fn speed_mod(l: &Launcher) -> SpeedMod {
+    l.speed_mod.to_string().parse().unwrap_or_default()
+}
+
+impl GameplayScreen {
+    pub fn new(ctx: &mut Ctx, renderer: &mut Renderer, request: PlayRequest) -> Result<Self> {
+        let meta = ctx
+            .library
+            .songs
+            .get(request.song)
+            .cloned()
+            .context("song index out of range")?;
+        // No playable audio: say so and stay on the wheel rather than play
+        // a silent chart.
+        let music = match playable_music(&meta) {
+            Ok(m) => m,
+            Err(why) => {
+                audio_failed(ctx, &meta, &why);
+                anyhow::bail!("{}: {why}", meta.file.display());
+            }
+        };
+        let song: Song = load_song_file(&meta.file)
+            .with_context(|| format!("loading {}", meta.file.display()))?;
+        let session = ctx.session.clone().unwrap_or_else(|| {
+            crate::app::Session::new(
+                PlayMode::Solo,
+                vec![stepcraft_config::Launchers::protected_default()],
+            )
+        });
+        let mode = session.mode;
+        let columns = ChartStyle::for_mode(mode).columns();
+        let fields = session.players();
+        let hud = Hud::new(fields, columns);
+        let s = ctx.store.settings();
+        let style = ChartStyle::for_mode(mode);
+        let profile = ctx.store.profile();
+        let autoplay = ctx.args.autoplay;
+        let mut players = Vec::with_capacity(fields);
+        for f in 0..fields {
+            let preset = session.presets[f].clone();
+            let index = request
+                .charts
+                .get(f)
+                .or(request.charts.first())
+                .copied()
+                .context("no chart picked")?;
+            let chart = song
+                .charts
+                .get(index)
+                .cloned()
+                .context("chart index out of range")?;
+            let timing = chart.timing(&song).clone();
+            let config = GameplayConfig {
+                windows: windows_from(&s.gameplay.judge_windows),
+                fail: if preset.fail {
+                    FailMode::On
+                } else {
+                    FailMode::Off
+                },
+                ..GameplayConfig::default()
+            };
+            let notes = notes::prepare(&chart.notes, &timing, columns);
+            let best = profile
+                .best_for(
+                    &preset.name,
+                    &ScoreKey {
+                        song: meta.summary.id.clone(),
+                        style: style_name(style).into(),
+                        difficulty: chart.difficulty.as_str().into(),
+                    },
+                )
+                .map(|b| b.percent);
+            players.push(Player {
+                session: PlayerSession::new(&chart.notes, &timing, columns, &config),
+                auto: autoplay
+                    .then(|| AutoPlayer::new(autoplay::script(&chart.notes, &timing, columns))),
+                lanes: hud.lanes(f),
+                judgment: None,
+                last_offset: 0.0,
+                hold: None,
+                life_trace: Vec::new(),
+                best,
+                speed: speed_mod(&preset),
+                preset,
+                chart,
+                timing,
+                notes,
+            });
+        }
+        let last_time = players
+            .iter()
+            .flat_map(|p| p.notes.iter().map(|n| n.end_time))
+            .fold(0.0_f64, f64::max);
+        let first_time = players
+            .iter()
+            .filter_map(|p| p.notes.first().map(|n| n.time))
+            .fold(0.0_f64, f64::min);
+        let start = (-LEAD_IN).min(first_time - LEAD_IN);
+        let preset = session.p1().clone();
+
+        // Song background (Settings > Display). Video playback is not built
+        // yet, so "videos or ..." can only fall through to its second choice.
+        // TODO(video): play the song's #BGCHANGES / video file when there is
+        // one, for VideosOrVisualizer and VideosOrImages.
+        // TODO(projectM): the visualizer is the animated line backdrop for now.
+        let use_image = s.video.song_background == SongBackground::VideosOrImages;
+        // No background of its own: one from <config>/Backgrounds (picked by
+        // the song's title, so a song always gets the same one).
+        let song_bg = meta.background.clone().or_else(|| {
+            let list = stepcraft_config::assets::list_backgrounds(ctx.store.dir());
+            pick_by_name(&list, &meta.summary.title).cloned()
+        });
+        let bg =
+            song_bg.as_ref().filter(|_| use_image).and_then(|p| {
+                match crate::background::load(p, preset.background_brightness) {
+                    Ok(img) => Some(renderer.create_texture(&img)),
+                    Err(e) => {
+                        log::warn!("background: {e:#}");
+                        None
+                    }
+                }
+            });
+        // Banner for the song box (1P panel, 2P centre column).
+        let banner =
+            meta.banner
+                .as_deref()
+                .filter(|_| fields <= 2)
+                .and_then(|p| {
+                    match decode_file(
+                        p,
+                        Decode::Fit {
+                            max_w: 840,
+                            max_h: 270,
+                        },
+                    ) {
+                        Ok(img) => {
+                            let size = [img.width, img.height];
+                            Some((renderer.create_texture(&img), size))
+                        }
+                        Err(e) => {
+                            log::debug!("gameplay banner: {e:#}");
+                            None
+                        }
+                    }
+                });
+
+        let state = State::Loading(ctx.audio.load_song(&music));
+        ctx.audio.stop_preview(0.1);
+        let flow = FlowController::new(FlowConfig {
+            hold_to_exit_seconds: f64::from(s.gameplay.hold_start_exit_ms) / 1000.0,
+        });
+        for (i, p) in players.iter().enumerate() {
+            log::info!(
+                "P{} playing {} [{} {}] {} {}",
+                i + 1,
+                meta.summary.title,
+                p.chart.difficulty.as_str(),
+                p.chart.meter,
+                p.preset.speed_mod,
+                mode.label()
+            );
+        }
+        let judge_sheet = s
+            .theme
+            .judgment
+            .as_deref()
+            .and_then(|name| JudgeSheet::load(ctx, renderer, name));
+        Ok(GameplayScreen {
+            song: None,
+            judge_sheet,
+            visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0,
+            meta,
+            request,
+            mode,
+            columns,
+            players,
+            hud,
+            state,
+            flow,
+            bg,
+            banner,
+            song_time: start,
+            start,
+            last_time,
+            views: std::cell::RefCell::new(Vec::new()),
+            autoplay,
+        })
+    }
+
+    fn start_time(&self) -> f64 {
+        self.start
+    }
+
+    fn flow_screen(&self) -> FlowScreen {
+        match self.state {
+            State::Paused => FlowScreen::Paused,
+            _ => FlowScreen::Playing,
+        }
+    }
+
+    fn apply_events(&mut self, p: usize, events: Vec<JudgeEvent>) {
+        let pl = &mut self.players[p];
+        for e in events {
+            match e {
+                JudgeEvent::Tap {
+                    column,
+                    judgment,
+                    offset,
+                    ..
+                } => {
+                    pl.last_offset = offset;
+                    if judgment != TapJudgment::Miss {
+                        let bright = pl.session.score.combo() >= 100;
+                        if let Some(l) = pl.lanes.get_mut(usize::from(column)) {
+                            l.flash = 1.0;
+                            l.flash_color = judgment_color(judgment);
+                            l.explosion = Some(Explosion {
+                                tier: judgment_tier(judgment),
+                                age: 0.0,
+                                bright,
+                            });
+                        }
+                    }
+                }
+                JudgeEvent::Row { judgment, time, .. } => {
+                    pl.judgment = Some((judgment, time, pl.last_offset > 0.0))
+                }
+                JudgeEvent::Hold {
+                    result,
+                    time,
+                    column,
+                    ..
+                } => {
+                    let ok = result == HoldResult::Held;
+                    if result != HoldResult::Missed {
+                        pl.hold = Some((ok, time));
+                    }
+                    if ok {
+                        if let Some(l) = pl.lanes.get_mut(usize::from(column)) {
+                            l.flash = 1.0;
+                            l.flash_color = pal().hold_ok;
+                        }
+                    }
+                }
+                JudgeEvent::Mine { .. } => {}
+            }
+        }
+    }
+
+    fn results(&self, ctx: &mut Ctx) -> Next {
+        let style = ChartStyle::for_mode(self.mode);
+        let mut players: Vec<PlayerResult> = self
+            .players
+            .iter()
+            .map(|p| {
+                let mut life = p.life_trace.clone();
+                life.push(p.session.life.life() as f32);
+                PlayerResult {
+                    grade: p.session.grade(),
+                    percent: p.session.score.percent(),
+                    counts: *p.session.score.counts(),
+                    max_combo: p.session.score.max_combo(),
+                    failed: p.session.life.is_failed(),
+                    difficulty: p.chart.difficulty,
+                    meter: p.chart.meter,
+                    speed_mod: p.preset.speed_mod.to_string(),
+                    preset: p.preset.name.clone(),
+                    life,
+                    outcome: None,
+                }
+            })
+            .collect();
+        ctx.stage += 1;
+        if !self.autoplay {
+            let id = &self.meta.summary.id;
+            if let Err(e) = ctx.store.record_play(id) {
+                log::warn!("record play: {e}");
+            }
+            // Every player's score is saved under their preset's name (their
+            // profile for now). Players go in order, so a record set by P1
+            // counts as "the record" for P2.
+            for (r, p) in players.iter_mut().zip(&self.players) {
+                let c = &r.counts;
+                let score = Score {
+                    percent: (r.percent * 100.0).clamp(0.0, 100.0),
+                    marvelous: c.marvelous,
+                    perfect: c.perfect,
+                    great: c.great,
+                    good: c.good,
+                    boo: c.boo,
+                    miss: c.miss,
+                    ok: c.held,
+                    ng: c.let_go + c.missed_hold,
+                    max_combo: r.max_combo,
+                    failed: r.failed,
+                    grade: r.grade.label().to_string(),
+                    speed_mod: Some(p.preset.speed_mod.to_string()),
+                    achieved: stepcraft_config::now_unix(),
+                };
+                let key = ScoreKey {
+                    song: id.clone(),
+                    style: style_name(style).into(),
+                    difficulty: p.chart.difficulty.as_str().into(),
+                };
+                match ctx.store.record_score(&p.preset.name, key, score) {
+                    Ok(o) => {
+                        if o.new_best {
+                            log::info!("{}: new best", p.preset.name);
+                        }
+                        r.outcome = Some(o);
+                    }
+                    Err(e) => log::warn!("record score: {e}"),
+                }
+            }
+        }
+        Next::Results(Box::new(ResultsData {
+            meta: self.meta.clone(),
+            mode: self.mode,
+            players,
+            autoplay: self.autoplay,
+            request: self.request.clone(),
+            song: self.song.clone(),
+        }))
+    }
+
+    pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], _r: &mut Renderer) -> Next {
+        // Loading → play with lead-in.
+        if let State::Loading(h) = &mut self.state {
+            if let Some(res) = h.try_take() {
+                let start = self.start_time();
+                match res {
+                    Ok(sound) => {
+                        let sound = sound as Arc<Sound>;
+                        self.song = Some(Arc::clone(&sound));
+                        ctx.audio.play(Some(sound), start);
+                    }
+                    Err(e) => {
+                        // Never play a song silently: back to the wheel.
+                        let file = self
+                            .meta
+                            .music
+                            .as_deref()
+                            .map(file_label)
+                            .unwrap_or_default();
+                        let why = match e {
+                            AudioError::Decode { message, .. } => {
+                                format!("{file} can't be decoded ({message})")
+                            }
+                            AudioError::Io { source, .. } => {
+                                format!("{file} can't be read ({source})")
+                            }
+                            e => e.to_string(),
+                        };
+                        audio_failed(ctx, &self.meta, &why);
+                        return Next::Wheel;
+                    }
+                }
+                self.state = State::Playing;
+            }
+        }
+        let loading = matches!(self.state, State::Loading(_));
+        if !loading {
+            self.song_time = ctx.audio.song_time();
+        }
+
+        // Start / Back (pause, exits, quit) and arrows.
+        for i in inputs {
+            if matches!(i.action, Action::Start | Action::Back) {
+                let screen = self.flow_screen();
+                if let Some(cmd) = self
+                    .flow
+                    .input(screen, i.player, i.action, i.pressed, i.time)
+                {
+                    match self.command(ctx, cmd) {
+                        Next::Stay => {}
+                        n => return n,
+                    }
+                }
+                continue;
+            }
+            if loading || !matches!(self.state, State::Playing) || self.autoplay {
+                continue;
+            }
+            let Some(col) = column(i.action, i.side) else {
+                continue;
+            };
+            let p = usize::from(i.player).wrapping_sub(1);
+            if p >= self.players.len() || col >= self.columns {
+                continue;
+            }
+            let t = self.song_time - i.age;
+            let ev = if i.pressed {
+                self.players[p].session.press(col, t)
+            } else {
+                self.players[p].session.release(col, t)
+            };
+            self.apply_events(p, ev);
+        }
+        if let Some(cmd) = self.flow.update(self.flow_screen(), ctx.now) {
+            match self.command(ctx, cmd) {
+                Next::Stay => {}
+                n => return n,
+            }
+        }
+        if loading {
+            return Next::Stay;
+        }
+
+        // Autoplay and clock.
+        if matches!(self.state, State::Playing | State::Ending { .. }) {
+            let now = self.song_time;
+            for p in 0..self.players.len() {
+                let due: Vec<_> = self.players[p]
+                    .auto
+                    .as_mut()
+                    .map(|a| a.due(now).to_vec())
+                    .unwrap_or_default();
+                for a in due {
+                    let ev = if a.pressed {
+                        self.players[p].session.press(a.column, a.time)
+                    } else {
+                        self.players[p].session.release(a.column, a.time)
+                    };
+                    self.apply_events(p, ev);
+                }
+                let ev = self.players[p].session.update(now);
+                self.apply_events(p, ev);
+            }
+        }
+
+        // Life graph samples (from the first beat on).
+        if matches!(self.state, State::Playing) && self.song_time >= 0.0 {
+            for pl in &mut self.players {
+                let due = (self.song_time / LIFE_SAMPLE) as usize + 1;
+                while pl.life_trace.len() < due {
+                    pl.life_trace.push(pl.session.life.life() as f32);
+                }
+            }
+        }
+
+        // Lane glow and flash decay.
+        let decay = (ctx.dt * 4.0) as f32;
+        for pl in &mut self.players {
+            for (c, lane) in pl.lanes.iter_mut().enumerate() {
+                lane.flash = (lane.flash - decay).max(0.0);
+                if let Some(e) = &mut lane.explosion {
+                    e.age += ctx.dt as f32;
+                    if e.age > 1.0 {
+                        lane.explosion = None;
+                    }
+                }
+                if pl.session.judge.is_held(c as u8) {
+                    lane.glow = 1.0;
+                } else {
+                    lane.glow = (lane.glow - decay * 2.5).max(0.0);
+                }
+            }
+        }
+
+        // End of song.
+        match self.state {
+            State::Playing => {
+                let all_stopped = self.players.iter().all(|p| p.session.is_stopped());
+                let all_done = self.players.iter().all(|p| p.session.is_finished());
+                let music_over = ctx.audio.song_ended();
+                let past_last = self.song_time - self.last_time;
+                // A long outro in the music doesn't make people wait more than 8 s.
+                let over = all_done && ((past_last > 0.5 && music_over) || past_last > 8.0);
+                if all_stopped || over {
+                    self.state = State::Ending {
+                        at: ctx.now + OUTRO,
+                    };
+                }
+            }
+            State::Ending { at } if ctx.now >= at => {
+                ctx.audio.stop();
+                return self.results(ctx);
+            }
+            _ => {}
+        }
+        Next::Stay
+    }
+
+    fn command(&mut self, ctx: &mut Ctx, cmd: FlowCommand) -> Next {
+        match cmd {
+            FlowCommand::QuitGame => Next::Quit,
+            FlowCommand::ExitToWheel => {
+                ctx.audio.stop();
+                Next::Wheel
+            }
+            FlowCommand::Pause => {
+                if matches!(self.state, State::Playing) {
+                    ctx.audio.pause();
+                    self.state = State::Paused;
+                }
+                Next::Stay
+            }
+            FlowCommand::Unpause => {
+                if matches!(self.state, State::Paused) {
+                    ctx.audio.resume();
+                    self.state = State::Playing;
+                }
+                Next::Stay
+            }
+            FlowCommand::PlaySong => Next::Stay,
+        }
+    }
+
+    pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
+        ctx.audio.stop();
+        if let Some(t) = self.bg.take() {
+            renderer.free_texture(t);
+        }
+        if let Some(j) = self.judge_sheet.take() {
+            renderer.free_texture(j.texture);
+        }
+        if let Some((t, _)) = self.banner.take() {
+            renderer.free_texture(t);
+        }
+    }
+
+    /// Lights while playing: arrows whose notes reach the receptors within
+    /// `lights.ahead_ms` (and held holds), the marquee lamp of each lit
+    /// direction (UL Left, LL Down, UR Up, LR Right), the bass on each
+    /// downbeat, and Start blinking while paused.
+    pub fn lights(&self, ctx: &Ctx) -> stepcraft_lights::LightState {
+        use stepcraft_chart::NoteKind;
+        use stepcraft_lights::{cabinet, LightState};
+        let mut s = LightState::OFF;
+        let paused = matches!(self.state, State::Paused);
+        if paused {
+            let on = (ctx.now * 2.0).fract() < 0.5;
+            for fi in 0..self.players.len() {
+                for side in 0..(self.columns / 4).max(1) {
+                    if let Some(pad) = crate::lights::pad_of(self.mode, fi as u8 + 1, side) {
+                        s.pads[pad][stepcraft_lights::button::START] = on;
+                    }
+                }
+            }
+            return s;
+        }
+        if !matches!(self.state, State::Playing) {
+            return s;
+        }
+        let ahead = f64::from(ctx.store.machine().lights.ahead_ms) / 1000.0;
+        let now = self.song_time;
+        for (fi, pl) in self.players.iter().enumerate() {
+            let next = pl.notes.partition_point(|n| n.time < now);
+            // Holds being held started earlier: look back a little way.
+            let held = pl.notes[next.saturating_sub(64)..next]
+                .iter()
+                .filter(|n| matches!(n.kind, NoteKind::Hold | NoteKind::Roll) && n.end_time >= now);
+            let coming = pl.notes[next..]
+                .iter()
+                .take_while(|n| n.time <= now + ahead)
+                .filter(|n| !matches!(n.kind, NoteKind::Mine | NoteKind::Fake));
+            for n in held.chain(coming) {
+                let Some(pad) = crate::lights::pad_of(self.mode, fi as u8 + 1, n.column / 4) else {
+                    continue;
+                };
+                let b = usize::from(n.column % 4);
+                s.pads[pad][b] = true;
+                s.cabinet[[
+                    cabinet::MARQUEE_UL,
+                    cabinet::MARQUEE_LL,
+                    cabinet::MARQUEE_UR,
+                    cabinet::MARQUEE_LR,
+                ][b]] = true;
+            }
+        }
+        if let Some(p1) = self.players.first() {
+            let beat = p1.timing.beat_at_time(now);
+            let bass = beat >= 0.0 && beat.fract() < 0.2;
+            s.cabinet[cabinet::BASS_L] = bass;
+            s.cabinet[cabinet::BASS_R] = bass;
+        }
+        s
+    }
+
+    // ---- drawing --------------------------------------------------------------------
+
+    pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = ctx.fonts;
+        let hud = &self.hud;
+        let settings = ctx.store.settings();
+        let draw_time = self.song_time - self.visual_offset;
+        let p1_beat = self
+            .players
+            .first()
+            .map_or(0.0, |p| p.timing.beat_at_time(draw_time));
+        match self.bg {
+            // Brightness is already baked in by the tone map.
+            Some(t) => frame.background(t, 1.0),
+            None => visualizer(frame, p1_beat),
+        }
+        let mut views = self.views.borrow_mut();
+        let accuracy = settings.video.accuracy_position;
+        for (fi, pl) in self.players.iter().enumerate() {
+            let scroll = Scroll {
+                speed: pl.speed,
+                receptor_y: hud.receptor_y,
+                px_per_beat: hud.lane,
+                bottom: H + hud.lane,
+                top: -hud.lane,
+            };
+            let beat = pl.timing.beat_at_time(draw_time);
+            let pulse = if beat >= 0.0 {
+                (1.0 - beat.fract() as f32).powi(3)
+            } else {
+                0.0
+            };
+            let x0 = hud.x0(fi);
+            // Lane dim behind the arrows (12 px past each side).
+            frame.rect(
+                Rect::new(x0 - 12.0, 0.0, hud.field_w() + 24.0, H),
+                Color::rgba(0.0, 0.0, 0.0, 0.55),
+            );
+            self.draw_life(frame, fi, pl);
+            notes::visible_notes(
+                &pl.notes,
+                &pl.session.judge,
+                &pl.timing,
+                draw_time,
+                &scroll,
+                &mut views,
+            );
+            // Hold explosions where a hold or roll is being held.
+            let mut lanes = pl.lanes.clone();
+            for v in views.iter() {
+                if v.hold_state == HoldState::Held {
+                    if let Some(l) = lanes.get_mut(usize::from(v.column)) {
+                        l.holding = true;
+                    }
+                }
+            }
+            frame.notefield(&NotefieldView {
+                lanes: &lanes,
+                receptor_y: hud.receptor_y,
+                note_size: hud.lane,
+                notes: &views,
+                beat_pulse: pulse,
+                beat: beat as f32,
+                alpha: 1.0,
+                skin: ctx
+                    .skins
+                    .resolve(settings.gameplay.noteskin_for(fi as u8 + 1)),
+                accent: player_color(fi + 1),
+            });
+            self.draw_field_hud(ctx, frame, fi, pl, accuracy);
+        }
+        if hud.solo_panel {
+            if let Some(pl) = self.players.first() {
+                self.draw_solo_panel(ctx, frame, pl);
+            }
+        } else if self.players.len() == 2 && self.columns == 4 {
+            self.draw_song_box(ctx, frame);
+        }
+        self.draw_progress(ctx, frame);
+        if self.autoplay {
+            // Inside the progress bar, right end.
+            ui::outlined(
+                frame,
+                f.heavy,
+                "AUTOPLAY",
+                W - 16.0,
+                BAR * 0.5,
+                16.0,
+                3.0,
+                pal().text,
+                2.0,
+                None,
+                Align::Right,
+            );
+        }
+
+        match self.state {
+            State::Loading(_) => {
+                frame.rect(Rect::new(0.0, 0.0, W, H), Color::rgba(0.0, 0.0, 0.0, 0.6));
+                frame.text(
+                    f.heading,
+                    &self.meta.summary.title,
+                    [W * 0.5, 420.0],
+                    &style(80.0, pal().text, Align::Center),
+                );
+                frame.text(
+                    f.body,
+                    "Loading...",
+                    [W * 0.5, 540.0],
+                    &plain(40.0, pal().text_dim, Align::Center),
+                );
+            }
+            State::Paused => self.draw_pause(ctx, frame, FlowScreen::Paused),
+            State::Ending { .. } if self.players.iter().all(|p| p.session.is_stopped()) => {
+                frame.text(
+                    f.heading,
+                    "FAILED",
+                    [W * 0.5, 440.0],
+                    &style(160.0, pal().judgment_miss, Align::Center),
+                );
+            }
+            _ => {
+                if self.flow.hold_progress(FlowScreen::Playing, ctx.now) > 0.0 {
+                    self.draw_pause(ctx, frame, FlowScreen::Playing);
+                }
+            }
+        }
+    }
+
+    /// The pause card (also shown while Start is held to leave a song).
+    fn draw_pause(&self, ctx: &Ctx, frame: &mut Frame<'_>, screen: FlowScreen) {
+        let f = &ctx.fonts;
+        let p = self.flow.hold_progress(screen, ctx.now);
+        let paused = screen == FlowScreen::Paused;
+        frame.rect(Rect::new(0.0, 0.0, W, H), Color::rgba(0.0, 0.0, 0.0, 0.6));
+        let (pw, ph) = (640.0, if paused { 352.0 } else { 300.0 });
+        let r = Rect::new((W - pw) * 0.5, (H - ph) * 0.5, pw, ph);
+        ui::glow(frame, r, 18.0, [-6.0, 6.0], 18.0, pal().accent, 0.45);
+        ui::glow(frame, r, 18.0, [6.0, -6.0], 18.0, pal().highlight_end, 0.35);
+        frame.round_rect(r, 18.0, Color::rgba(0.0, 0.0, 0.0, 0.85));
+        let cx = W * 0.5;
+        let mut y = r.y + 44.0;
+        let title = if paused { "PAUSED" } else { "EXIT SONG?" };
+        ui::spaced(
+            frame,
+            f.heavy,
+            title,
+            cx,
+            y + 36.0,
+            64.0,
+            6.0,
+            pal().text,
+            Align::Center,
+        );
+        y += 77.0 + 18.0;
+        let line = |frame: &mut Frame<'_>, y: f32, pre: &str, post: &str| {
+            let (px, kw) = (24.0, frame.measure_text(f.bold, "START", 24.0)[0] + 20.0);
+            let pre_w = frame.measure_text(f.semi, pre, px)[0];
+            let post_w = frame.measure_text(f.semi, post, px)[0];
+            let total = pre_w + 6.0 + kw + 6.0 + post_w;
+            let mut x = cx - total * 0.5;
+            let cy = y + 14.0;
+            ui::label(frame, f.semi, pre, x, cy, px, pal().text, Align::Left);
+            x += pre_w + 6.0;
+            frame.round_rect(Rect::new(x, cy - 16.0, kw, 32.0), 8.0, pal().accent);
+            ui::label(
+                frame,
+                f.bold,
+                "START",
+                x + kw * 0.5,
+                cy,
+                px,
+                pal().text,
+                Align::Center,
+            );
+            x += kw + 6.0;
+            ui::label(frame, f.semi, post, x, cy, px, pal().text, Align::Left);
+        };
+        if paused {
+            line(frame, y, "Tap", "to resume");
+            y += 29.0 + 18.0;
+        }
+        line(frame, y, "Hold", "to exit song");
+        y += 29.0 + 18.0;
+        let bar = Rect::new(r.x + 48.0, y, pw - 96.0, 10.0);
+        frame.round_rect(bar, 5.0, pal().text.with_alpha(0.12));
+        gradient_fill(
+            frame,
+            Rect::new(bar.x, bar.y, bar.w * p.clamp(0.0, 1.0), bar.h),
+            &[(0.0, pal().accent), (1.0, pal().highlight_end)],
+            bar.w,
+        );
+        y += 10.0 + 18.0;
+        let total = f64::from(ctx.store.settings().gameplay.hold_start_exit_ms) / 1000.0;
+        let held = format!(
+            "Holding\u{2026} {:.1} of {total:.0} s",
+            f64::from(p) * total
+        );
+        let msg = if p > 0.0 {
+            held.as_str()
+        } else {
+            "Back also exits"
+        };
+        ui::label(
+            frame,
+            f.semi,
+            msg,
+            cx,
+            y + 10.0,
+            16.0,
+            pal().text,
+            Align::Center,
+        );
+        ui::gradient_border(frame, r, 18.0, 3.0, &ui::ring_hot());
+    }
+
+    /// The full-width progress bar flush with the top edge, with the time
+    /// left centred over it.
+    fn draw_progress(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = &ctx.fonts;
+        frame.rect(Rect::new(0.0, 0.0, W, BAR), Color::rgba(0.0, 0.0, 0.0, 0.6));
+        let end = self.last_time.max(0.001);
+        let p = (self.song_time / end).clamp(0.0, 1.0) as f32;
+        let stops = [
+            (0.0, pal().accent),
+            (0.6, pal().highlight_mid),
+            (1.0, pal().highlight_end),
+        ];
+        gradient_fill(frame, Rect::new(0.0, 0.0, W * p, BAR), &stops, W);
+        let left = (self.last_time - self.song_time.max(0.0)).max(0.0).ceil() as u64;
+        let text = format!("{}:{:02}", left / 60, left % 60);
+        ui::outlined(
+            frame,
+            f.heavy,
+            &text,
+            W * 0.5,
+            BAR * 0.5,
+            34.0,
+            0.0,
+            pal().text,
+            3.0,
+            None,
+            Align::Center,
+        );
+    }
+
+    /// Vertical life bar beside a field (outside edge in 2P, left otherwise).
+    fn draw_life(&self, frame: &mut Frame<'_>, fi: usize, pl: &Player) {
+        let hud = &self.hud;
+        let s = &pl.session;
+        let pc = player_color(fi + 1);
+        let x = hud.life_x(fi);
+        let r = Rect::new(x, hud.rec_top(), 14.0, H - 40.0 - hud.rec_top());
+        let life = s.life.life().clamp(0.0, 1.0) as f32;
+        let (c1, c2) = if s.life.is_failed() {
+            (pal().life_failed, pal().life_failed)
+        } else {
+            (pc, pc.lerp(Color::WHITE, 0.35))
+        };
+        frame.round_rect(r, 6.0, Color::rgba(0.0, 0.0, 0.0, 0.8));
+        let fill_h = r.h * life;
+        if fill_h > 0.5 {
+            let fr = Rect::new(r.x, r.y + r.h - fill_h, r.w, fill_h);
+            ui::glow(frame, fr, 6.0, [0.0, 0.0], 12.0, pc, 0.35);
+            // Bottom (player colour) to top (lighter): rounded ends in the end
+            // colours, square slices between.
+            frame.round_rect(Rect::new(fr.x, fr.y, fr.w, fr.h.min(12.0)), 6.0, c2);
+            frame.round_rect(
+                Rect::new(fr.x, fr.y + fr.h - fr.h.min(12.0), fr.w, fr.h.min(12.0)),
+                6.0,
+                c1,
+            );
+            let inner = Rect::new(fr.x, fr.y + 6.0, fr.w, (fr.h - 12.0).max(0.0));
+            let n = (inner.h / 12.0).ceil().max(1.0) as usize;
+            for k in 0..n {
+                let a = (k as f32 + 0.5) / n as f32;
+                let h = inner.h / n as f32;
+                let y0 = inner.y + inner.h - (k + 1) as f32 * h;
+                frame.rect(Rect::new(inner.x, y0, inner.w, h + 0.5), c1.lerp(c2, a));
+            }
+            // Segment ticks: 3 px dark lines every 21 px, from the bottom.
+            let mut y = r.y + r.h - 18.0;
+            while y > fr.y {
+                frame.rect(
+                    Rect::new(r.x, y - 3.0, r.w, 3.0),
+                    Color::rgba(0.0, 0.0, 0.0, 0.55),
+                );
+                y -= 21.0;
+            }
+        }
+        ui::gradient_border(frame, r, 6.0, 1.5, &ui::ring_quiet());
+    }
+
+    /// Accuracy %, judgment, combo, OK/NG and (multiplayer) the bottom bar.
+    fn draw_field_hud(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        fi: usize,
+        pl: &Player,
+        accuracy: AccuracyPosition,
+    ) {
+        let f = &ctx.fonts;
+        let hud = &self.hud;
+        let s = &pl.session;
+        let pc = player_color(fi + 1);
+        let cx = hud.centers[fi];
+        let big = hud.big;
+        let multi = self.players.len() > 1;
+
+        // Accuracy %.
+        if accuracy != AccuracyPosition::Hidden {
+            let px = if big { 60.0 } else { 44.0 };
+            let top = match accuracy {
+                AccuracyPosition::Below => {
+                    H - 24.0
+                        - if multi { hud.bar_h + 8.0 } else { 0.0 }
+                        - if big { 70.0 } else { 54.0 }
+                }
+                _ => 48.0 - 6.0,
+            };
+            let text = super::wheel::pct(s.score.percent() * 100.0);
+            ui::outlined(
+                frame,
+                f.heavy,
+                &text,
+                cx,
+                top + px * 0.5,
+                px,
+                0.0,
+                pal().text,
+                4.0,
+                Some(pc),
+                Align::Center,
+            );
+            if s.life.is_failed() {
+                ui::outlined(
+                    frame,
+                    f.heavy,
+                    "FAILED",
+                    cx,
+                    top + px * 1.25,
+                    px * 0.45,
+                    3.0,
+                    pal().judgment_miss,
+                    2.5,
+                    None,
+                    Align::Center,
+                );
+            }
+        }
+
+        // Judgment and combo, mid-field.
+        let t = self.song_time;
+        let (jpx, cpx) = if big { (52.0, 76.0) } else { (40.0, 56.0) };
+        let top = 440.0;
+        if let Some((j, at, late)) = pl.judgment {
+            let age = t - at;
+            if (0.0..JUDGMENT_SECONDS).contains(&age) {
+                // Solid, then a quick fade at the end.
+                let a = ((JUDGMENT_SECONDS - age) / 0.2).clamp(0.0, 1.0) as f32;
+                let pop = 1.0 + 0.12 * (1.0 - (age / 0.08).min(1.0) as f32);
+                let jc = judgment_color(j);
+                if let Some(sheet) = &self.judge_sheet {
+                    sheet.draw(frame, j, late, [cx, top + jpx * 0.5], jpx * 1.5 * pop, a);
+                } else {
+                    ui::outlined(
+                        frame,
+                        f.heavy,
+                        &j.label().to_uppercase(),
+                        cx,
+                        top + jpx * 0.5,
+                        jpx * pop,
+                        3.0,
+                        jc.with_alpha(a),
+                        4.0,
+                        Some(jc.with_alpha(0.35)),
+                        Align::Center,
+                    );
+                }
+            }
+        }
+        let combo = s.score.combo();
+        if combo >= 4 {
+            let ctop = top + jpx + 4.0;
+            ui::outlined(
+                frame,
+                f.heavy,
+                &combo.to_string(),
+                cx,
+                ctop + cpx * 0.5,
+                cpx,
+                0.0,
+                pal().text,
+                5.0,
+                None,
+                Align::Center,
+            );
+            ui::outlined(
+                frame,
+                f.heavy,
+                "COMBO",
+                cx,
+                ctop + cpx + 4.0 + 9.0,
+                18.0,
+                4.0,
+                pal().text,
+                2.5,
+                None,
+                Align::Center,
+            );
+        }
+        if let Some((ok, at)) = pl.hold {
+            if (0.0..0.5).contains(&(t - at)) {
+                let (txt, col) = if ok {
+                    ("OK", pal().hold_ok)
+                } else {
+                    ("NG", pal().hold_ng)
+                };
+                ui::outlined(
+                    frame,
+                    f.heavy,
+                    txt,
+                    cx,
+                    top - 34.0,
+                    34.0,
+                    2.0,
+                    col,
+                    3.0,
+                    None,
+                    Align::Center,
+                );
+            }
+        }
+
+        if multi {
+            self.draw_bottom_bar(ctx, frame, fi, pl);
+        }
+    }
+
+    /// Multiplayer bottom bar: P tag, score (small) over preset · speed, level.
+    fn draw_bottom_bar(&self, ctx: &Ctx, frame: &mut Frame<'_>, fi: usize, pl: &Player) {
+        let f = &ctx.fonts;
+        let hud = &self.hud;
+        let pc = player_color(fi + 1);
+        let on_pc = ui::text_on(pc, 0.5);
+        let r = Rect::new(hud.x0(fi), H - 24.0 - hud.bar_h, hud.field_w(), hud.bar_h);
+        let tag_w = if hud.big { 64.0 } else { 52.0 };
+        // Opaque: notes scrolling up from the bottom pass behind it.
+        frame.round_rect(r, 12.0, Color::rgb(0.025, 0.025, 0.035));
+        side_block(frame, Rect::new(r.x, r.y, tag_w, r.h), 12.0, pc, true);
+        side_block(
+            frame,
+            Rect::new(r.x + r.w - tag_w, r.y, tag_w, r.h),
+            12.0,
+            pc,
+            false,
+        );
+        let cy = r.y + r.h * 0.5;
+        ui::label(
+            frame,
+            f.heavy,
+            &format!("P{}", fi + 1),
+            r.x + tag_w * 0.5,
+            cy,
+            24.0,
+            on_pc,
+            Align::Center,
+        );
+        ui::label(
+            frame,
+            f.heavy,
+            &pl.chart.meter.to_string(),
+            r.x + r.w - tag_w * 0.5,
+            cy,
+            28.0,
+            on_pc,
+            Align::Center,
+        );
+        let spx = if hud.big { 30.0 } else { 24.0 };
+        let mid = r.x + r.w * 0.5;
+        let block = spx + 3.0 + 18.0;
+        let top = cy - block * 0.5;
+        ui::label(
+            frame,
+            f.xbold,
+            &money(pl.session.score.percent()),
+            mid,
+            top + spx * 0.5,
+            spx,
+            pal().text,
+            Align::Center,
+        );
+        let speed = pl.preset.speed_mod.to_string();
+        let sw = frame.measure_text(f.heading, &speed, 15.0)[0];
+        let room = r.w - 2.0 * tag_w - 28.0;
+        let name = theme::fit_text(
+            frame,
+            f.semi,
+            &pl.preset.name,
+            15.0,
+            (room - sw - 20.0).max(30.0),
+        );
+        let name = format!("{name} \u{b7} ");
+        let nw = frame.measure_text(f.semi, &name, 15.0)[0];
+        let x = mid - (nw + sw) * 0.5;
+        let ly = top + spx + 3.0 + 9.0;
+        ui::label(frame, f.semi, &name, x, ly, 15.0, pal().text, Align::Left);
+        ui::label(frame, f.heading, &speed, x + nw, ly, 15.0, pc, Align::Left);
+        ui::gradient_border(frame, r, 12.0, 1.5, &ui::ring_quiet());
+    }
+
+    /// 2P: song title and artist over the banner, in the centre column.
+    fn draw_song_box(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = &ctx.fonts;
+        let hud = &self.hud;
+        let gap = 960.0 - (hud.centers[0] + hud.field_w() * 0.5) - 48.0;
+        let w = gap * 2.0;
+        let x = 960.0 - gap;
+        let bh = (w / 3.2).round();
+        let br = Rect::new(x, H - 24.0 - bh, w, bh);
+        self.draw_banner(ctx, frame, br);
+        let s = &self.meta.summary;
+        let artist = theme::fit_text(frame, f.semi, &s.artist, 17.0, w);
+        ui::label(
+            frame,
+            f.semi,
+            &artist,
+            960.0,
+            br.y - 10.0 - 10.0,
+            17.0,
+            pal().text,
+            Align::Center,
+        );
+        let title = theme::fit_text(frame, f.semi, &s.title, 24.0, w + 40.0);
+        ui::label(
+            frame,
+            f.semi,
+            &title,
+            960.0,
+            br.y - 10.0 - 20.0 - 10.0 - 15.0,
+            24.0,
+            pal().text,
+            Align::Center,
+        );
+    }
+
+    fn draw_banner(&self, ctx: &Ctx, frame: &mut Frame<'_>, br: Rect) {
+        let f = &ctx.fonts;
+        frame.round_rect(
+            br,
+            12.0,
+            self.meta.row_color.map_or(pal().card, theme::rgb8),
+        );
+        match self.banner {
+            Some((t, size)) => {
+                let mut sp = Sprite::new(t, br.center(), [br.w, br.h]);
+                sp.uv = UvRect::cover(size, [br.w, br.h]);
+                frame.sprite(&sp);
+            }
+            None => {
+                let t =
+                    theme::fit_text(frame, f.heavy, &self.meta.summary.title, 26.0, br.w - 24.0);
+                let fg = self.meta.text_color.map_or(pal().text, theme::rgb8);
+                ui::label(
+                    frame,
+                    f.heavy,
+                    &t,
+                    br.x + br.w * 0.5,
+                    br.y + br.h * 0.5,
+                    26.0,
+                    fg,
+                    Align::Center,
+                );
+            }
+        }
+        ui::gradient_border(frame, br, 12.0, 1.5, &ui::ring_quiet());
+    }
+
+    /// 1P: the stats panel right of the field and the song box beside it.
+    fn draw_solo_panel(&self, ctx: &Ctx, frame: &mut Frame<'_>, pl: &Player) {
+        let f = &ctx.fonts;
+        let s = &pl.session;
+        let sc = &s.score;
+        let pc = player_color(1);
+        let on_pc = ui::text_on(pc, 0.5);
+        // Grid: panel (1fr) | 28 | song box (420), from x 820 to W - 64.
+        let (gx0, gx1, top, bottom) = (820.0, W - 64.0, 60.0, H - 40.0);
+        let song_w = 420.0;
+        let pw = gx1 - gx0 - song_w - 28.0;
+        let r = Rect::new(gx0, top, pw, bottom - top);
+        frame.round_rect(r, 18.0, Color::rgba(0.0, 0.0, 0.0, 0.8));
+        let (lx, rx) = (r.x + 32.0, r.x + r.w - 32.0);
+        let iw = rx - lx;
+        let mut y = r.y + 28.0;
+
+        // Header: [P1] name · SPEED ... DIFFICULTY [level].
+        let hh = 56.0;
+        let hr = Rect::new(lx, y, iw, hh);
+        frame.round_rect(hr, 12.0, pal().text.with_alpha(0.06));
+        side_block(frame, Rect::new(hr.x, hr.y, 72.0, hh), 12.0, pc, true);
+        side_block(
+            frame,
+            Rect::new(hr.x + hr.w - 72.0, hr.y, 72.0, hh),
+            12.0,
+            pc,
+            false,
+        );
+        let cy = y + hh * 0.5;
+        ui::label(
+            frame,
+            f.heavy,
+            "P1",
+            hr.x + 36.0,
+            cy,
+            26.0,
+            on_pc,
+            Align::Center,
+        );
+        ui::label(
+            frame,
+            f.heavy,
+            &pl.chart.meter.to_string(),
+            hr.x + hr.w - 36.0,
+            cy,
+            30.0,
+            on_pc,
+            Align::Center,
+        );
+        let diff = pl.chart.difficulty.as_str().to_uppercase();
+        let dw = ui::spaced_width(frame, f.bold, &diff, 16.0, 2.0);
+        ui::spaced(
+            frame,
+            f.bold,
+            &diff,
+            hr.x + hr.w - 72.0 - 16.0,
+            cy,
+            16.0,
+            2.0,
+            pal().text,
+            Align::Right,
+        );
+        let speed = pl.preset.speed_mod.to_string();
+        let speed_w = frame.measure_text(f.heading, &speed, 24.0)[0];
+        let room = hr.w - 144.0 - 18.0 - dw - 32.0;
+        let name = theme::fit_text(
+            frame,
+            f.bold,
+            &pl.preset.name,
+            24.0,
+            (room - speed_w - 30.0).max(40.0),
+        );
+        let name = format!("{name} \u{b7} ");
+        let mut x = hr.x + 72.0 + 18.0;
+        ui::label(frame, f.bold, &name, x, cy, 24.0, pal().text, Align::Left);
+        x += frame.measure_text(f.bold, &name, 24.0)[0];
+        ui::label(frame, f.heading, &speed, x, cy, 24.0, pc, Align::Left);
+        y += hh + 18.0;
+
+        // SCORE.
+        ui::spaced(
+            frame,
+            f.bold,
+            "SCORE",
+            lx,
+            y + 8.0,
+            15.0,
+            3.0,
+            pal().text,
+            Align::Left,
+        );
+        ui::label(
+            frame,
+            f.heavy,
+            &money(sc.percent()),
+            lx,
+            y + 22.0 + 28.0,
+            56.0,
+            pal().text,
+            Align::Left,
+        );
+        y += 22.0 + 56.0 + 18.0;
+
+        // PACE / BEST / EX chips.
+        let pace = sc.pace() * 100.0;
+        let best = match pl.best {
+            Some(b) => {
+                let d = pace - b;
+                let sign = if d < 0.0 { '\u{2212}' } else { '+' };
+                format!("BEST {b:.2}%  \u{b7}  {sign}{:.2}", d.abs())
+            }
+            None => "BEST \u{2014}".into(),
+        };
+        let chips = [
+            format!("PACE  {pace:.2}%"),
+            best,
+            format!("EX {:.2}%", sc.ex_percent() * 100.0),
+        ];
+        let mut x = lx;
+        for c in &chips {
+            let w = frame.measure_text(f.bold, c, 16.0)[0] + 28.0;
+            let cr = Rect::new(x, y, w, 32.0);
+            frame.round_rect(
+                cr,
+                16.0,
+                Color::rgba(63.0 / 255.0, 212.0 / 255.0, 232.0 / 255.0, 0.16),
+            );
+            ui::label(
+                frame,
+                f.bold,
+                c,
+                x + 14.0,
+                y + 16.0,
+                16.0,
+                pal().text,
+                Align::Left,
+            );
+            x += w + 12.0;
+        }
+        y += 32.0 + 18.0;
+
+        // Judgment rows.
+        let c = sc.counts();
+        let taps = c.marvelous + c.perfect + c.great + c.good + c.boo + c.miss;
+        let rows = [
+            ("MARVELOUS", c.marvelous, TapJudgment::Marvelous),
+            ("PERFECT", c.perfect, TapJudgment::Perfect),
+            ("GREAT", c.great, TapJudgment::Great),
+            ("GOOD", c.good, TapJudgment::Good),
+            ("BOO", c.boo, TapJudgment::Boo),
+            ("MISS", c.miss, TapJudgment::Miss),
+        ];
+        for (name, n, j) in rows {
+            let cy = y + 20.0;
+            frame.round_rect(Rect::new(lx, cy - 13.0, 6.0, 26.0), 3.0, judgment_color(j));
+            ui::spaced(
+                frame,
+                f.bold,
+                name,
+                lx + 22.0,
+                cy,
+                22.0,
+                2.0,
+                pal().text,
+                Align::Left,
+            );
+            ui::label(
+                frame,
+                f.bold,
+                &n.to_string(),
+                rx - 90.0 - 14.0,
+                cy,
+                22.0,
+                pal().text,
+                Align::Right,
+            );
+            let pcs = if taps == 0 {
+                "\u{2013}".to_string()
+            } else {
+                format!("{:.1}%", 100.0 * f64::from(n) / f64::from(taps))
+            };
+            ui::label(frame, f.semi, &pcs, rx, cy, 22.0, pal().text, Align::Right);
+            y += 40.0 + 6.0;
+        }
+        y += 18.0 - 6.0;
+        let bar = Rect::new(lx, y, iw, 16.0);
+        frame.round_rect(bar, 8.0, pal().text.with_alpha(0.06));
+        ui::judgment_bar(frame, bar, 8.0, c);
+        y += 16.0 + 18.0;
+
+        // COMBO / MAX COMBO / HOLDS boxes.
+        let bw = (iw - 24.0) / 3.0;
+        let holds = c.held + c.let_go + c.missed_hold;
+        let boxes = [
+            ("COMBO", sc.combo().to_string()),
+            ("MAX COMBO", sc.max_combo().to_string()),
+            ("HOLDS", format!("{}/{}", c.held, holds)),
+        ];
+        for (k, (label, value)) in boxes.iter().enumerate() {
+            let br = Rect::new(lx + k as f32 * (bw + 12.0), y, bw, 82.0);
+            frame.round_rect(br, 12.0, pal().text.with_alpha(0.06));
+            ui::spaced(
+                frame,
+                f.bold,
+                label,
+                br.x + 16.0,
+                br.y + 21.0,
+                14.0,
+                2.0,
+                pal().text,
+                Align::Left,
+            );
+            ui::label(
+                frame,
+                f.heavy,
+                value,
+                br.x + 16.0,
+                br.y + 52.0,
+                34.0,
+                pal().text,
+                Align::Left,
+            );
+        }
+        y += 82.0 + 18.0;
+
+        // LIFE graph.
+        ui::spaced(
+            frame,
+            f.bold,
+            "LIFE",
+            lx,
+            y + 8.0,
+            14.0,
+            2.0,
+            pal().text,
+            Align::Left,
+        );
+        let gr = Rect::new(lx, y + 23.0, iw, 70.0);
+        let mut life = pl.life_trace.clone();
+        life.push(s.life.life() as f32);
+        if life.len() == 1 {
+            life.push(life[0]);
+        }
+        ui::life_graph(frame, gr, &life, pc);
+        ui::gradient_border(frame, r, 18.0, 1.5, &ui::ring_quiet());
+
+        // Song box: title, artist, BPM · pack, banner; bottom-aligned.
+        let sx = gx1 - song_w;
+        let mid = sx + song_w * 0.5;
+        let bh = 131.0;
+        let br = Rect::new(sx, bottom - bh, song_w, bh);
+        self.draw_banner(ctx, frame, br);
+        let m = &self.meta;
+        let facts = format!("{} BPM \u{b7} {}", m.bpm_label(), m.summary.pack);
+        let facts = theme::fit_text(frame, f.semi, &facts, 16.0, song_w);
+        let fy = br.y - 18.0 - 10.0;
+        ui::label(
+            frame,
+            f.semi,
+            &facts,
+            mid,
+            fy,
+            16.0,
+            pal().text,
+            Align::Center,
+        );
+        let ay = fy - 10.0 - 18.0 - 12.0;
+        let artist = theme::fit_text(frame, f.semi, &m.summary.artist, 20.0, song_w);
+        ui::label(
+            frame,
+            f.semi,
+            &artist,
+            mid,
+            ay,
+            20.0,
+            pal().text,
+            Align::Center,
+        );
+        let ty = ay - 12.0 - 18.0 - 18.0;
+        let title = theme::fit_text(frame, f.semi, &m.summary.title, 30.0, song_w);
+        ui::label(
+            frame,
+            f.semi,
+            &title,
+            mid,
+            ty,
+            30.0,
+            pal().text,
+            Align::Center,
+        );
+    }
+}
+
+/// Where everything goes for a player count and chart width (the in-game
+/// mockups: 1P with the stats panel, 2P with the song box between the
+/// fields, 3P and 4P side by side).
+#[derive(Debug, Clone, PartialEq)]
+struct Hud {
+    columns: u8,
+    /// Column spacing and arrow size.
+    lane: f32,
+    /// Field centres.
+    centers: Vec<f32>,
+    /// Receptor centre y.
+    receptor_y: f32,
+    /// Bottom bar height.
+    bar_h: f32,
+    /// 1-2 fields: the larger type.
+    big: bool,
+    /// 1P single: the stats panel on the right.
+    solo_panel: bool,
+    /// Life bar right of the field (2P's second player), else left.
+    life_right: Vec<bool>,
+    /// Gap between a field and its life bar.
+    life_gap: f32,
+}
+
+impl Hud {
+    fn new(fields: usize, columns: u8) -> Hud {
+        let n = fields.clamp(1, 4);
+        let big = n <= 2;
+        let bar_h = if big { 76.0 } else { 68.0 };
+        let (lane, centers) = if columns == 4 {
+            let lane = match n {
+                1 | 2 => 128.0,
+                3 => 112.0,
+                _ => 96.0,
+            };
+            let c: &[f32] = match n {
+                1 => &[420.0],
+                2 => &[480.0, 1440.0],
+                3 => &[320.0, 960.0, 1600.0],
+                _ => &[240.0, 720.0, 1200.0, 1680.0],
+            };
+            (lane, c.to_vec())
+        } else {
+            // Doubles: 8 columns, centred fields.
+            let l = layout_fields(W, n, usize::from(columns), 128.0, 160.0);
+            (l.spacing, l.centers)
+        };
+        let rec_top = 48.0 + bar_h - 6.0;
+        Hud {
+            columns,
+            lane,
+            centers,
+            receptor_y: rec_top + lane * 0.5,
+            bar_h,
+            big,
+            solo_panel: n == 1 && columns == 4,
+            life_right: (0..n).map(|i| n == 2 && i == 1).collect(),
+            life_gap: if big { 48.0 } else { 24.0 },
+        }
+    }
+
+    fn field_w(&self) -> f32 {
+        self.lane * f32::from(self.columns)
+    }
+
+    fn x0(&self, fi: usize) -> f32 {
+        self.centers[fi] - self.field_w() * 0.5
+    }
+
+    fn rec_top(&self) -> f32 {
+        self.receptor_y - self.lane * 0.5
+    }
+
+    fn life_x(&self, fi: usize) -> f32 {
+        if self.life_right.get(fi).copied().unwrap_or(false) {
+            self.x0(fi) + self.field_w() + self.life_gap
+        } else {
+            self.x0(fi) - self.life_gap - 14.0
+        }
+    }
+
+    fn lanes(&self, fi: usize) -> Vec<LaneView> {
+        let x0 = self.x0(fi);
+        (0..usize::from(self.columns))
+            .map(|i| {
+                LaneView::new(
+                    x0 + (i as f32 + 0.5) * self.lane,
+                    stepcraft_render::dance_rotation(i),
+                )
+            })
+            .collect()
+    }
+}
+
+/// A StepMania judgment sprite sheet (`Name 1x6.png` / `Name 2x6.png`):
+/// rows W1..W5 and Miss, a second column for late steps.
+struct JudgeSheet {
+    texture: stepcraft_render::TextureId,
+    cols: u32,
+    rows: u32,
+    /// One frame's aspect (width / height).
+    aspect: f32,
+}
+
+impl JudgeSheet {
+    fn load(ctx: &Ctx, renderer: &mut Renderer, name: &str) -> Option<JudgeSheet> {
+        let (_, path) = stepcraft_config::assets::list_judgments(ctx.store.dir())
+            .into_iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))?;
+        let img = match decode_file(
+            &path,
+            Decode::Fit {
+                max_w: 4096,
+                max_h: 4096,
+            },
+        ) {
+            Ok(i) => i,
+            Err(e) => {
+                log::warn!("judgment sheet {}: {e:#}", path.display());
+                return None;
+            }
+        };
+        let file = path.file_name()?.to_string_lossy().into_owned();
+        let h = stepcraft_render::smskin::texture_hints(&file);
+        let fw = img.width as f32 / h.cols as f32;
+        let fh = img.height as f32 / h.rows as f32;
+        Some(JudgeSheet {
+            texture: renderer.create_texture(&img),
+            cols: h.cols,
+            rows: h.rows,
+            aspect: fw / fh.max(1.0),
+        })
+    }
+
+    fn draw(&self, frame: &mut Frame<'_>, j: TapJudgment, late: bool, c: [f32; 2], h: f32, a: f32) {
+        let row = match j {
+            TapJudgment::Marvelous => 0,
+            TapJudgment::Perfect => 1,
+            TapJudgment::Great => 2,
+            TapJudgment::Good => 3,
+            TapJudgment::Boo => 4,
+            TapJudgment::Miss => 5,
+        }
+        .min(self.rows - 1);
+        let col = if late && self.cols > 1 { 1 } else { 0 };
+        let (cw, rh) = (1.0 / self.cols as f32, 1.0 / self.rows as f32);
+        let mut sp = stepcraft_render::Sprite::new(self.texture, c, [h * self.aspect, h]);
+        sp.uv = stepcraft_render::UvRect {
+            u0: col as f32 * cw,
+            v0: row as f32 * rh,
+            u1: (col + 1) as f32 * cw,
+            v1: (row + 1) as f32 * rh,
+        };
+        sp.color = Color::WHITE.with_alpha(a);
+        frame.sprite(&sp);
+    }
+}
+
+/// A stable pick from `list` for `name` (the same song always gets the
+/// same fallback background).
+fn pick_by_name<'a, T>(list: &'a [T], name: &str) -> Option<&'a T> {
+    if list.is_empty() {
+        return None;
+    }
+    let h = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    list.get((h % list.len() as u64) as usize)
+}
+
+/// Explosion tier of a judgment: 0 = Marvelous (W1) .. 4 = Boo (W5).
+fn judgment_tier(j: TapJudgment) -> u8 {
+    match j {
+        TapJudgment::Marvelous => 0,
+        TapJudgment::Perfect => 1,
+        TapJudgment::Great => 2,
+        TapJudgment::Good => 3,
+        _ => 4,
+    }
+}
+
+/// The in-game score: the percent score out of 1,000,000, in steps of 10,
+/// with thousands separators ("612,340").
+fn money(percent: f64) -> String {
+    let v = ((percent.clamp(0.0, 1.0) * 100_000.0).round() as u64) * 10;
+    let digits = v.to_string();
+    let mut out = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// A block at one end of a rounded bar: rounded on the outer side only.
+fn side_block(frame: &mut Frame<'_>, r: Rect, radius: f32, color: Color, left: bool) {
+    frame.round_rect(r, radius, color);
+    let sq_x = if left { r.x + radius } else { r.x };
+    frame.rect(Rect::new(sq_x, r.y, r.w - radius, r.h), color);
+}
+
+/// A horizontal gradient fill; `span` is the full gradient width (so a
+/// partly filled bar shows the left part of the gradient).
+fn gradient_fill(frame: &mut Frame<'_>, r: Rect, stops: &[(f32, Color)], span: f32) {
+    if r.w <= 0.0 {
+        return;
+    }
+    let n = (r.w / 12.0).ceil().max(1.0) as usize;
+    let sw = r.w / n as f32;
+    for k in 0..n {
+        let x = r.x + k as f32 * sw;
+        let t = ((x + sw * 0.5 - r.x) / span.max(1.0)).clamp(0.0, 1.0);
+        frame.rect(Rect::new(x, r.y, sw + 0.5, r.h), ui::gradient_at(stops, t));
+    }
+}
+
+/// The visualizer stand-in during songs (TODO(projectM)): the dark line
+/// backdrop, breathing with the beat.
+fn visualizer(frame: &mut Frame<'_>, beat: f64) {
+    theme::backdrop(frame);
+    let pulse = if beat >= 0.0 {
+        (1.0 - beat.fract() as f32).powi(2)
+    } else {
+        0.0
+    };
+    let drift = (beat * 0.05).sin() as f32 * 40.0;
+    ui::visualizer_lines(
+        frame,
+        [960.0 + drift, 560.0],
+        1.46 * (1.0 + 0.015 * pulse),
+        [900.0, 210.0],
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn songs_without_audio_never_play_silently() {
+        let dir = tempfile::tempdir().unwrap();
+        let songs = dir.path().join("songs");
+        crate::testsong::write_test_song(&songs).unwrap();
+        let lib = crate::library::SongLibrary::scan(&[songs], None);
+        let mut meta = lib.songs[0].clone();
+        assert!(playable_music(&meta).unwrap().is_file());
+        let music = meta.music.clone().unwrap();
+        std::fs::remove_file(&music).unwrap();
+        assert_eq!(playable_music(&meta).unwrap_err(), "song.wav is gone");
+        meta.music = None;
+        meta.music_name = Some("intro.opus".into());
+        let why = playable_music(&meta).unwrap_err();
+        assert!(
+            why.contains("\"intro.opus\" isn't in the song folder"),
+            "{why}"
+        );
+        meta.music_name = None;
+        assert_eq!(
+            playable_music(&meta).unwrap_err(),
+            "the song folder has no audio file"
+        );
+    }
+
+    #[test]
+    fn money_score_formats() {
+        assert_eq!(money(0.0), "0");
+        assert_eq!(money(0.61234), "612,340");
+        assert_eq!(money(1.0), "1,000,000");
+    }
+
+    #[test]
+    fn hud_matches_the_mockups() {
+        let h = Hud::new(1, 4);
+        assert_eq!((h.lane, h.centers.clone()), (128.0, vec![420.0]));
+        assert!(h.solo_panel);
+        assert_eq!(h.rec_top(), 118.0);
+        assert_eq!(h.life_x(0), 420.0 - 256.0 - 62.0);
+        let h = Hud::new(2, 4);
+        // P1's life bar on the outside left, P2's on the outside right.
+        assert!(h.life_x(0) < h.x0(0));
+        assert_eq!(h.life_x(1), h.x0(1) + 512.0 + 48.0);
+        let h = Hud::new(3, 4);
+        assert_eq!(h.lane, 112.0);
+        assert_eq!(h.rec_top(), 110.0);
+        assert!((0..3).all(|i| h.life_x(i) == h.x0(i) - 38.0));
+        let h = Hud::new(4, 4);
+        assert_eq!(h.lane, 96.0);
+        assert_eq!(h.centers, vec![240.0, 720.0, 1200.0, 1680.0]);
+        let d = Hud::new(2, 8);
+        assert!(d.x0(0) >= 0.0 && d.x0(1) + d.field_w() <= W);
+        assert!(!d.solo_panel);
+    }
+}
