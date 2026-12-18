@@ -102,7 +102,72 @@ pub struct Binding {
     pub control: Control,
 }
 
-/// Which players are mapped. Player numbers are 1-based in config files.
+/// How many people play and on which charts. See "Play modes" in docs/SPEC.md.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayMode {
+    /// One player on dance-single; any bound device of any mapping slot drives P1.
+    #[default]
+    Solo,
+    /// One player on dance-double: mapping slot 1 = left pad, slot 2 = right pad.
+    Doubles,
+    TwoPlayer,
+    ThreePlayer,
+    FourPlayer,
+    /// Two players on dance-double: player 1 = slots 1+2, player 2 = slots 3+4.
+    TwoPlayerDouble,
+}
+
+impl PlayMode {
+    /// Number of people playing.
+    pub fn players(self) -> u8 {
+        match self {
+            PlayMode::Solo | PlayMode::Doubles => 1,
+            PlayMode::TwoPlayer | PlayMode::TwoPlayerDouble => 2,
+            PlayMode::ThreePlayer => 3,
+            PlayMode::FourPlayer => 4,
+        }
+    }
+
+    /// True when charts are dance-double (8 panels).
+    pub fn is_double(self) -> bool {
+        matches!(self, PlayMode::Doubles | PlayMode::TwoPlayerDouble)
+    }
+
+    /// For a binding in mapping slot `slot` (1-4): which player it drives and,
+    /// for doubles, which pad side (0 = left, 1 = right). `None` if the slot is
+    /// unused in this mode. In Solo every slot drives player 1 on side 0.
+    pub fn route(self, slot: u8) -> Option<(u8, u8)> {
+        match self {
+            PlayMode::Solo => Some((1, 0)),
+            PlayMode::Doubles => match slot {
+                1 => Some((1, 0)),
+                2 => Some((1, 1)),
+                _ => None,
+            },
+            PlayMode::TwoPlayerDouble => match slot {
+                1..=4 => Some(((slot + 1) / 2, (slot + 1) % 2)),
+                _ => None,
+            },
+            m => (slot >= 1 && slot <= m.players()).then_some((slot, 0)),
+        }
+    }
+
+    /// Label for the main-menu launcher.
+    pub fn label(self) -> &'static str {
+        match self {
+            PlayMode::Solo => "SOLO",
+            PlayMode::Doubles => "DOUBLES",
+            PlayMode::TwoPlayer => "2P",
+            PlayMode::ThreePlayer => "3P",
+            PlayMode::FourPlayer => "4P",
+            PlayMode::TwoPlayerDouble => "2P DOUBLE",
+        }
+    }
+}
+
+/// One binding in a mapping slot. `player` is the mapping slot P1-P4 (1-based);
+/// [`PlayMode::route`] turns a slot into an actual player and pad side.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerBinding {
     pub player: u8,
@@ -207,6 +272,18 @@ mod tests {
             t.for_action(1, BindingLayer::Game, Action::Start)
         );
         assert!(!t.for_action(1, BindingLayer::Menu, Action::Left).is_empty());
+    }
+
+    #[test]
+    fn play_mode_routes() {
+        assert_eq!(PlayMode::Solo.route(3), Some((1, 0)));
+        assert_eq!(PlayMode::Doubles.route(2), Some((1, 1)));
+        assert_eq!(PlayMode::Doubles.route(3), None);
+        assert_eq!(PlayMode::TwoPlayerDouble.route(1), Some((1, 0)));
+        assert_eq!(PlayMode::TwoPlayerDouble.route(2), Some((1, 1)));
+        assert_eq!(PlayMode::TwoPlayerDouble.route(3), Some((2, 0)));
+        assert_eq!(PlayMode::TwoPlayerDouble.route(4), Some((2, 1)));
+        assert_eq!(PlayMode::ThreePlayer.route(4), None);
     }
 
     #[test]

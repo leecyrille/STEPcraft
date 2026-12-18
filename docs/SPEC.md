@@ -20,7 +20,7 @@ Must have (v1, Windows):
 - Stable input (below).
 - Speed mods only: xN (0.25 steps) and CN constant speed (ignores BPM changes).
 - StepMania-style judging with Marvelous, life bar, fail on/off.
-- 1 to 4 players and dual-pad mode. In solo modes any device controls P1.
+- Play modes: SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE (see "Play modes").
 - Pause/exit rules (below). Background brightness setting.
 Not doing: other modifiers (turn/hidden/sudden...), online, song editor, Roku.
 
@@ -52,7 +52,8 @@ Every device has a stable key; bindings attach to that key, never a joystick ind
   An XInput controller that also appears as DirectInput is filtered from the DInput list.
 - Keyboard: key code, fixed, saved per player.
 Rules: each action (Left, Down, Up, Right, Start, Back) holds an unlimited list of
-bindings. Solo: any bound device drives P1. 2-4 player / dual pad: per player.
+bindings, stored per mapping slot P1-P4. SOLO: any bound device drives P1. Other
+modes: see "Play modes" (doubles uses two mapping slots per player).
 Menu and game mappings are separate; an unmapped menu action falls back to the game
 mapping; by default both are the same.
 Defaults: gamepads D-pad plus X=Left, A=Down, B=Right, Y=Up, Start=Start (Menu),
@@ -61,6 +62,16 @@ Gamepad wheel extras: LB/LT previous group, RB/RT next group, R3 = Random.
 Debounce on release only (~20 ms) so presses add zero latency.
 L-TEK EX PRO 2 built-in profile: "L-TEK Dance Pad PRO", VID 03EB PID 8041, HID
 buttons Left=1 Right=2 Up=3 Down=4 Back=11 Start=12 (Start and Down chatter ~1 ms).
+
+## Play modes
+| Mode | Charts | Who plays | Mapping |
+|---|---|---|---|
+| SOLO | dance-single | 1 player | any bound device of any player drives P1 |
+| DOUBLES | dance-double (8 panels) | 1 player | P1 mapping = left pad, P2 mapping = right pad |
+| 2P / 3P / 4P | dance-single | 2-4 players | each player's own mapping |
+| 2P DOUBLE | dance-double | 2 players | player 1 = P1+P2 mappings, player 2 = P3+P4 mappings |
+The main-menu launcher lists modes only for the profiles you've created, so unused
+modes add no clutter. A launcher preset stores its mode.
 
 ## Song wheel
 Band: centre C, width W in {3,5,7,9,11}; range C-(W-1)/2 .. C+(W-1)/2. Launcher sets default C, W.
@@ -91,8 +102,8 @@ The wheel shows a footer built from live bindings, e.g.
 `Quit: Esc  |  Pad/Gamepad: Back + Start` (Xbox names View + Menu).
 
 ## Launchers
-Preset: name, speed mod (xN/CN), band centre, band width, fail on/off, player mode
-(1-4, solo, dual pad), background brightness. Main-menu launcher ("STEPcraft")
+Preset: name, speed mod (xN/CN), band centre, band width, fail on/off, play mode
+(SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE), background brightness. Main-menu launcher ("STEPcraft")
 shows a preset picker of logo tiles; a 1X 3-5 preset always exists and can't be deleted.
 Logo range text ends with a small footprint icon.
 Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset tester
