@@ -23,14 +23,24 @@ use crate::app::{Ctx, Input, Request, TextKey};
 use crate::theme::{self, pal, H, W};
 use crate::ui::{self, hit, Dir};
 
-const TABS_X: f32 = 80.0;
-const TABS_W: f32 = 380.0;
-const TOP: f32 = 190.0;
-const CONTENT_X: f32 = 520.0;
-const CONTENT_W: f32 = W - CONTENT_X - 80.0;
-const ROW_H: f32 = 64.0;
-const ROW_GAP: f32 = 8.0;
-const BOTTOM: f32 = H - 96.0;
+// Layout from the Settings mockup: section list on the left, one big
+// panel on the right, key hints along the bottom.
+const TABS_X: f32 = 64.0;
+const TABS_W: f32 = 360.0;
+const TOP: f32 = 140.0;
+const TAB_H: f32 = 54.0;
+const TAB_GAP: f32 = 8.0;
+const PANEL: Rect = Rect {
+    x: 464.0,
+    y: TOP,
+    w: W - 64.0 - 464.0,
+    h: H - 110.0 - TOP,
+};
+const CONTENT_X: f32 = PANEL.x + 40.0;
+const CONTENT_W: f32 = PANEL.w - 80.0;
+const ROW_H: f32 = 66.0;
+const ROW_GAP: f32 = 10.0;
+const BOTTOM: f32 = PANEL.y + PANEL.h - 28.0;
 const REPEAT_DELAY: f64 = 0.38;
 const REPEAT_EVERY: f64 = 0.05;
 /// Press-to-bind waits this long.
@@ -49,25 +59,25 @@ pub enum Tab {
 }
 
 const TABS: [Tab; 7] = [
-    Tab::Audio,
-    Tab::Video,
-    Tab::Library,
     Tab::Controls,
-    Tab::Mice,
-    Tab::Theme,
     Tab::Offset,
+    Tab::Video,
+    Tab::Audio,
+    Tab::Library,
+    Tab::Theme,
+    Tab::Mice,
 ];
 
 impl Tab {
     fn label(self) -> &'static str {
         match self {
             Tab::Audio => "Audio",
-            Tab::Video => "Video",
-            Tab::Library => "Song folders",
+            Tab::Video => "Display",
+            Tab::Library => "Songs",
             Tab::Controls => "Controls",
-            Tab::Mice => "Mice & spinner",
-            Tab::Theme => "Theme & colours",
-            Tab::Offset => "Offset tester",
+            Tab::Mice => "Mouse & spinner",
+            Tab::Theme => "Theme",
+            Tab::Offset => "Timing offset",
         }
     }
 }
@@ -84,6 +94,8 @@ enum RowId {
     Resolution,
     Quality,
     Root(usize),
+    /// A `--songs` folder from the command line (shown, not editable).
+    ExtraRoot(usize),
     AddRoot,
     Rescan,
     CtlSlot,
@@ -133,6 +145,17 @@ enum Kind {
     Info { value: String },
     /// A colour swatch with its hex value and an Edit button.
     Swatch { hex: String, color: Color },
+    /// A song folder card: number, path, kind, songs, status and (unless
+    /// `fixed`) move up / move down / Remove buttons.
+    Folder {
+        n: usize,
+        path: String,
+        kind: String,
+        count: String,
+        status: String,
+        status_color: Color,
+        fixed: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -307,19 +330,51 @@ impl SettingsScreen {
                 ),
             ],
             Tab::Library => {
+                let infos = &ctx.library.roots;
+                let folder = |n: usize, shown: String, full: std::path::PathBuf, fixed: bool| {
+                    let info = infos.iter().find(|i| i.path == full);
+                    let (count, status, status_color) = match info {
+                        Some(i) if i.found => (
+                            plural(i.songs, "song"),
+                            "Up to date".to_string(),
+                            pal().judgment_great,
+                        ),
+                        Some(_) => ("\u{2014}".to_string(), "Not found".to_string(), pal().judgment_miss),
+                        None => ("\u{2014}".to_string(), "Not scanned".to_string(), pal().judgment_perfect),
+                    };
+                    let mut kind = folder_kind(&shown).to_string();
+                    if fixed {
+                        kind.push_str(" \u{b7} from the command line");
+                    }
+                    if let Some(i) = info.filter(|i| i.duplicates > 0) {
+                        kind = format!("{kind} \u{b7} {} hidden", plural(i.duplicates, "duplicate"));
+                    }
+                    Kind::Folder {
+                        n,
+                        path: shown,
+                        kind,
+                        count,
+                        status,
+                        status_color,
+                        fixed,
+                    }
+                };
+                let dir = ctx.store.dir().to_path_buf();
                 let mut rows: Vec<Row> = m
                     .library
                     .song_roots
                     .iter()
                     .enumerate()
-                    .map(|(i, r)| {
-                        row(
-                            RowId::Root(i),
-                            &format!("Folder {}", i + 1),
-                            Kind::Item { value: r.clone() },
-                        )
-                    })
+                    .map(|(i, r)| row(RowId::Root(i), "", folder(i + 1, r.clone(), dir.join(r), false)))
                     .collect();
+                let n0 = rows.len();
+                for (i, extra) in ctx.args.songs.iter().enumerate() {
+                    rows.push(row(
+                        RowId::ExtraRoot(i),
+                        "",
+                        folder(n0 + i + 1, extra.display().to_string(), extra.clone(), true),
+                    ));
+                }
                 rows.push(
                     match self
                         .entry
@@ -335,16 +390,16 @@ impl SettingsScreen {
                             RowId::AddRoot,
                             "",
                             Kind::Button {
-                                label: "+ Add folder".into(),
+                                label: "+ Add folder\u{2026}".into(),
                             },
                         ),
                     },
                 );
                 rows.push(row(
                     RowId::Rescan,
-                    &format!("{} songs", ctx.library.songs.len()),
+                    "Look for new and changed songs",
                     Kind::Button {
-                        label: "Rescan".into(),
+                        label: "Rescan now".into(),
                     },
                 ));
                 rows
@@ -741,9 +796,22 @@ impl SettingsScreen {
             (RowId::Root(i), _) => {
                 let mut roots = ctx.store.machine().library.song_roots;
                 if i < roots.len() {
-                    let gone = roots.remove(i);
-                    self.set_roots(ctx, roots);
-                    self.say(format!("Removed {gone}"), false);
+                    match self.sub {
+                        // Move up / down: earlier folders win duplicates.
+                        0 | 1 => {
+                            let j = if self.sub == 0 { i.checked_sub(1) } else { Some(i + 1) };
+                            if let Some(j) = j.filter(|j| *j < roots.len()) {
+                                roots.swap(i, j);
+                                self.set_roots(ctx, roots);
+                                self.row = j;
+                            }
+                        }
+                        _ => {
+                            let gone = roots.remove(i);
+                            self.set_roots(ctx, roots);
+                            self.say(format!("Removed {gone}"), false);
+                        }
+                    }
                 }
             }
             (RowId::AddRoot, Kind::Button { .. }) => {
@@ -925,9 +993,13 @@ impl SettingsScreen {
                 self.scroll = 0;
             }
             Column::Rows => {
-                let n = self.rows(ctx).len() as i32;
+                let rows = self.rows(ctx);
+                let n = rows.len() as i32;
                 self.row = (self.row as i32 + d).clamp(0, (n - 1).max(0)) as usize;
-                self.sub = 0;
+                // Folder rows keep the column of buttons; others start left.
+                if !matches!(rows.get(self.row).map(|r| &r.kind), Some(Kind::Folder { .. })) {
+                    self.sub = 0;
+                }
             }
         }
         self.confirm_reset = false;
@@ -947,6 +1019,14 @@ impl SettingsScreen {
         match &row.kind {
             Kind::Value { dec, inc, .. } if (d < 0 && *dec) || (d > 0 && *inc) => {
                 self.change(ctx, row.id, d, step);
+            }
+            Kind::Folder { fixed: false, .. } => {
+                let s = self.sub as i32 + d;
+                if s < 0 {
+                    self.column = Column::Tabs;
+                } else {
+                    self.sub = s.min(2) as usize;
+                }
             }
             Kind::Bindings { chips, .. } => {
                 let n = chips.len() as i32 + 1;
@@ -1065,13 +1145,23 @@ impl SettingsScreen {
         }
     }
 
-    fn per_page() -> usize {
-        ((BOTTOM - TOP + ROW_GAP) / (ROW_H + ROW_GAP)).floor() as usize
+    /// Top of the first row: under the section title (and, for Songs,
+    /// under the "SONG FOLDERS" line).
+    fn rows_top(&self) -> f32 {
+        if self.tab() == Tab::Library {
+            PANEL.y + 122.0
+        } else {
+            PANEL.y + 96.0
+        }
+    }
+
+    fn per_page(&self) -> usize {
+        ((BOTTOM - self.rows_top() + ROW_GAP) / (ROW_H + ROW_GAP)).floor() as usize
     }
 
     fn keep_visible(&mut self, ctx: &Ctx) {
         let n = self.rows(ctx).len();
-        let per = Self::per_page();
+        let per = self.per_page();
         self.row = self.row.min(n.saturating_sub(1));
         if self.column == Column::Rows {
             if self.row < self.scroll {
@@ -1085,20 +1175,21 @@ impl SettingsScreen {
 
     // ---- mouse ------------------------------------------------------------------------
 
+    /// The BACK key hint in the footer (clicking it leaves Settings).
     fn back_button() -> Rect {
-        Rect::new(TABS_X, 64.0, 132.0, 50.0)
+        Rect::new(BACK_HINT_X, H - 36.0 - 34.0, 160.0, 34.0)
     }
 
     fn tab_rect(i: usize) -> Rect {
-        Rect::new(TABS_X, TOP + i as f32 * (ROW_H + ROW_GAP), TABS_W, ROW_H)
+        Rect::new(TABS_X, TOP + i as f32 * (TAB_H + TAB_GAP), TABS_W, TAB_H)
     }
 
     fn row_rect(&self, i: usize) -> Option<Rect> {
         let k = i.checked_sub(self.scroll)?;
-        (k < Self::per_page()).then(|| {
+        (k < self.per_page()).then(|| {
             Rect::new(
                 CONTENT_X,
-                TOP + k as f32 * (ROW_H + ROW_GAP),
+                self.rows_top() + k as f32 * (ROW_H + ROW_GAP),
                 CONTENT_W,
                 ROW_H,
             )
@@ -1106,15 +1197,25 @@ impl SettingsScreen {
     }
 
     fn value_arrows(r: Rect) -> (Rect, Rect) {
-        let s = r.h - 12.0;
+        let s = 44.0;
+        let y = r.y + (r.h - s) * 0.5;
         (
-            Rect::new(r.x + 470.0, r.y + 6.0, s, s),
-            Rect::new(r.x + r.w - 16.0 - s, r.y + 6.0, s, s),
+            Rect::new(r.x + 560.0, y, s, s),
+            Rect::new(r.x + r.w - 20.0 - s, y, s, s),
         )
     }
 
     fn right_button(r: Rect, w: f32) -> Rect {
-        Rect::new(r.x + r.w - 12.0 - w, r.y + 8.0, w, r.h - 16.0)
+        Rect::new(r.x + r.w - 12.0 - w, r.y + (r.h - 44.0) * 0.5, w, 44.0)
+    }
+
+    /// Move up, move down and Remove on a folder card.
+    fn folder_buttons(r: Rect) -> [Rect; 3] {
+        let y = r.y + (r.h - 44.0) * 0.5;
+        let rm = Rect::new(r.x + r.w - 12.0 - 104.0, y, 104.0, 44.0);
+        let dn = Rect::new(rm.x - 16.0 - 44.0, y, 44.0, 44.0);
+        let up = Rect::new(dn.x - 16.0 - 44.0, y, 44.0, 44.0);
+        [up, dn, rm]
     }
 
     /// Chip rects of a bindings row (the last is "+ Add", kept at the right
@@ -1143,7 +1244,7 @@ impl SettingsScreen {
         let scroll = ctx.pointer.take_scroll();
         if scroll != 0 {
             let n = self.rows(ctx).len();
-            let per = Self::per_page();
+            let per = self.per_page();
             self.scroll =
                 (self.scroll as i32 + scroll).clamp(0, n.saturating_sub(per) as i32) as usize;
         }
@@ -1216,13 +1317,21 @@ impl SettingsScreen {
                     }
                 }
                 Kind::Button { .. } => {
-                    if Self::right_button(r, 320.0).contains(c) {
+                    if row.label.is_empty() || Self::right_button(r, 320.0).contains(c) {
                         return self.activate(ctx, row);
                     }
                 }
                 Kind::Item { .. } => {
                     if Self::right_button(r, 160.0).contains(c) {
                         return self.activate(ctx, row);
+                    }
+                }
+                Kind::Folder { fixed: false, .. } => {
+                    for (k, b) in Self::folder_buttons(r).iter().enumerate() {
+                        if b.contains(c) {
+                            self.sub = k;
+                            return self.activate(ctx, row);
+                        }
                     }
                 }
                 Kind::Swatch { .. } => {
@@ -1257,115 +1366,76 @@ impl SettingsScreen {
 
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         let f = &ctx.fonts;
-        frame.rect(Rect::new(0.0, 0.0, W, H), pal().menu_background);
-        // Back button and title.
-        let bb = Self::back_button();
-        let hot = hit(ctx.pointer.pos, bb);
-        ui::card(
-            frame,
-            bb,
-            12.0,
-            if hot { pal().card_selected } else { pal().card },
-            if hot { pal().text } else { pal().keycap },
-            2.0,
-        );
-        ui::chevron(
-            frame,
-            [bb.x + 26.0, bb.y + 25.0],
-            16.0,
-            Dir::Left,
-            pal().text,
-            3.0,
-        );
+        theme::backdrop(frame);
+        ui::visualizer_lines(frame, [1200.0, 560.0], 1.3, [900.0, 2000.0]);
+
+        // Title line.
+        ui::label(frame, f.bold, "Settings", TABS_X, 77.0, 48.0, pal().text, Align::Left);
+        let tw = frame.measure_text(f.bold, "Settings", 48.0)[0];
         ui::label(
             frame,
-            f.bold,
-            "Back",
-            bb.x + 44.0,
-            bb.y + 25.0,
+            f.semi,
+            "Saved as you change things",
+            TABS_X + tw + 20.0,
+            84.0,
             20.0,
             pal().text,
             Align::Left,
         );
-        let tx = TABS_X + 164.0;
-        ui::label(
-            frame,
-            f.bold,
-            "Settings",
-            tx,
-            bb.y + 25.0,
-            52.0,
-            pal().text,
-            Align::Left,
-        );
-        let bx = tx + frame.measure_text(f.bold, "Settings", 52.0)[0] + 24.0;
-        let bw = ui::spaced_width(frame, f.bold, "UNLOCKED", 15.0, 3.0) + 20.0;
-        frame.round_rect(Rect::new(bx, bb.y + 9.0, bw, 32.0), 8.0, pal().text);
-        ui::spaced(
-            frame,
-            f.bold,
-            "UNLOCKED",
-            bx + 10.0,
-            bb.y + 25.0,
-            15.0,
-            3.0,
-            pal().menu_background,
-            Align::Left,
-        );
 
+        // Section list.
         for (i, t) in TABS.iter().enumerate() {
             let r = Self::tab_rect(i);
             let sel = i == self.tab;
             let focused = sel && self.column == Column::Tabs;
             let hot = hit(ctx.pointer.pos, r);
+            if sel {
+                ui::glow(frame, r, 12.0, [-4.0, 4.0], 14.0, pal().accent, 0.4);
+                ui::glow(frame, r, 12.0, [4.0, -4.0], 14.0, pal().highlight_end, 0.3);
+            }
             let fill = if sel {
-                pal().card_selected
+                pal().row.lerp(pal().accent, 0.04).with_alpha(0.85)
             } else if hot {
-                pal().card
+                pal().tile_active
             } else {
-                pal().menu_background
+                pal().row.with_alpha(0.75)
             };
-            let (bc, bw) = if focused {
-                (pal().accent, 4.0)
-            } else if sel {
-                (pal().text, 2.0)
+            frame.round_rect(r, 12.0, fill);
+            if sel {
+                ui::gradient_border(frame, r, 12.0, if focused { 3.0 } else { 2.0 }, &ui::ring_hot());
+                frame.round_rect(Rect::new(r.x + 20.0, r.y + r.h * 0.5 - 12.0, 8.0, 24.0), 4.0, pal().accent);
             } else {
-                (pal().border, 2.0)
+                ui::gradient_border(frame, r, 12.0, 1.5, &ui::ring_quiet());
+            }
+            ui::label(frame, f.semi, t.label(), r.x + 42.0, r.y + r.h * 0.5, 21.0, pal().text, Align::Left);
+        }
+
+        // The panel.
+        frame.round_rect(PANEL, 16.0, pal().row.with_alpha(0.8));
+        ui::gradient_border(frame, PANEL, 16.0, 1.5, &ui::ring_quiet());
+        let title_cy = PANEL.y + 32.0 + 20.0;
+        ui::label(frame, f.bold, self.tab().label(), CONTENT_X, title_cy, 32.0, pal().text, Align::Left);
+        if self.tab() == Tab::Library {
+            let shown = ctx.library.songs.len();
+            let dups: usize = ctx.library.roots.iter().map(|r| r.duplicates).sum();
+            let total = if dups > 0 {
+                format!("{} \u{b7} {} hidden", plural(shown, "song"), plural(dups, "duplicate"))
+            } else {
+                plural(shown, "song")
             };
-            ui::card(frame, r, 16.0, fill, bc, bw);
-            ui::label(
+            ui::label(frame, f.semi, &total, CONTENT_X + CONTENT_W, title_cy, 20.0, pal().text, Align::Right);
+            ui::spaced(
                 frame,
                 f.bold,
-                t.label(),
-                r.x + 28.0,
-                r.y + r.h * 0.5,
-                24.0,
-                if sel { pal().text } else { pal().label },
+                "SONG FOLDERS \u{b7} TOP FOLDER WINS WHEN A SONG IS IN MORE THAN ONE",
+                CONTENT_X,
+                self.rows_top() - 20.0,
+                15.0,
+                3.0,
+                pal().text,
                 Align::Left,
             );
-            if sel {
-                ui::chevron(
-                    frame,
-                    [r.x + r.w - 30.0, r.y + r.h * 0.5],
-                    14.0,
-                    Dir::Right,
-                    if focused { pal().accent } else { pal().muted },
-                    3.0,
-                );
-            }
         }
-        // Section title over the rows.
-        ui::spaced(
-            frame,
-            f.bold,
-            &self.tab().label().to_uppercase(),
-            CONTENT_X,
-            TOP - 30.0,
-            16.0,
-            4.0,
-            pal().muted,
-            Align::Left,
-        );
 
         let rows = self.rows(ctx);
         for (i, row) in rows.iter().enumerate() {
@@ -1373,26 +1443,68 @@ impl SettingsScreen {
                 self.draw_row(ctx, frame, i, row, r);
             }
         }
-        let per = Self::per_page();
+        let per = self.per_page();
         if rows.len() > per {
+            let top = self.rows_top();
             let track = Rect::new(
-                CONTENT_X + CONTENT_W + 18.0,
-                TOP,
+                PANEL.x + PANEL.w - 22.0,
+                top,
                 6.0,
                 per as f32 * (ROW_H + ROW_GAP) - ROW_GAP,
             );
-            frame.round_rect(track, 3.0, pal().border);
+            frame.round_rect(track, 3.0, pal().outline.with_alpha(0.25));
             let h = track.h * per as f32 / rows.len() as f32;
             let y = track.y + (track.h - h) * self.scroll as f32 / (rows.len() - per) as f32;
-            frame.round_rect(Rect::new(track.x, y, 6.0, h), 3.0, pal().muted);
+            frame.round_rect(Rect::new(track.x, y, 6.0, h), 3.0, pal().outline);
         }
 
-        // Footer: hints or a message.
-        frame.rect(Rect::new(0.0, H - 72.0, W, 72.0), pal().background);
+        self.draw_footer(ctx, frame);
+    }
+
+    /// Key hints along the bottom; a message or the bind prompt on the right.
+    fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = &ctx.fonts;
+        let cy = H - 36.0 - 17.0;
+        let px = 19.0;
+        let mut x = TABS_X;
+        let cap = |frame: &mut Frame<'_>, x: &mut f32, cap: &str, arrows: Option<[Dir; 2]>, filled: bool, text: &str| {
+            let cw = match arrows {
+                Some(_) => 68.0,
+                None => frame.measure_text(f.xbold, cap, px)[0] + if filled { 24.0 } else { 20.0 },
+            };
+            let r = Rect::new(*x, cy - 16.0, cw, 32.0);
+            if filled {
+                frame.round_rect(r, 9.0, pal().accent);
+            } else {
+                frame.round_border(r, 9.0, 2.0, pal().outline);
+            }
+            match arrows {
+                Some([a, b]) => {
+                    ui::tri(frame, [r.x + 21.0, cy], 12.0, a, pal().text);
+                    ui::tri(frame, [r.x + 47.0, cy], 12.0, b, pal().text);
+                }
+                None => ui::label(frame, f.xbold, cap, r.x + cw * 0.5, cy, px, pal().text, Align::Center),
+            }
+            *x += cw + 10.0;
+            ui::label(frame, f.body, text, *x, cy, px, pal().text, Align::Left);
+            *x += frame.measure_text(f.body, text, px)[0] + 40.0;
+        };
+        let rows_col = self.column == Column::Rows;
+        cap(frame, &mut x, "", Some([Dir::Up, Dir::Down]), false, "Move");
+        cap(
+            frame,
+            &mut x,
+            "",
+            Some([Dir::Left, Dir::Right]),
+            false,
+            if rows_col { "Change" } else { "Open" },
+        );
+        cap(frame, &mut x, "START", None, true, if rows_col { "Select / rebind" } else { "Open" });
+        cap(frame, &mut x, "BACK", None, false, if rows_col { "Sections" } else { "Done" });
         let (text, color) = match (&self.listen, &self.message) {
             (Some(l), _) => (
                 format!(
-                    "Press any button or key for P{} {} ({:.0} s)  \u{b7}  click to cancel",
+                    "Press any button or key for P{} {} ({:.0} s) \u{b7} click to cancel",
                     self.slot,
                     action_label(l.action),
                     (LISTEN_SECS - (self.now - l.since)).max(0.0).ceil()
@@ -1401,59 +1513,61 @@ impl SettingsScreen {
             ),
             (None, Some((m, _, err))) => (m.clone(), if *err { pal().accent } else { pal().text }),
             (None, None) => (
-                match self.column {
-                    Column::Tabs => "Up/Down: section   Right / Start: open   Back: launcher".to_string(),
-                    Column::Rows => "Up/Down: choose   Left/Right: change   Start: select / remove / add   Back: sections".to_string(),
-                },
-                pal().muted,
+                "Mouse: click anything \u{b7} scroll to move \u{b7} right-click = Back".to_string(),
+                pal().text,
             ),
         };
-        ui::label(
-            frame,
-            f.body,
-            &text,
-            W * 0.5,
-            H - 36.0,
-            24.0,
-            color,
-            Align::Center,
-        );
+        let room = W - 64.0 - x;
+        let text = theme::fit_text(frame, f.body, &text, px, room.max(100.0));
+        ui::label(frame, f.body, &text, W - 64.0, cy, px, color, Align::Right);
     }
 
     fn draw_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, i: usize, row: &Row, r: Rect) {
         let f = &ctx.fonts;
         let focused = self.column == Column::Rows && i == self.row;
         let hot = hit(ctx.pointer.pos, r);
-        let (bc, bw) = if focused {
-            (pal().accent, 4.0)
-        } else if hot {
-            (pal().keycap, 2.0)
-        } else {
-            (pal().border_strong, 2.0)
-        };
-        if !matches!(row.kind, Kind::Info { .. }) {
-            ui::card(frame, r, 18.0, pal().field, bc, bw);
-        }
         let cy = r.y + r.h * 0.5;
-        let label = theme::fit_text(frame, f.body, &row.label, 22.0, 420.0);
-        ui::label(
-            frame,
-            f.body,
-            &label,
-            r.x + 28.0,
-            cy,
-            22.0,
-            pal().label,
-            Align::Left,
-        );
+        let pointer = ctx.pointer.pos;
+        // The full-width dashed "+ Add folder" button.
+        if let (RowId::AddRoot, Kind::Button { label }) = (row.id, &row.kind) {
+            if hot || focused {
+                frame.round_rect(r, 12.0, pal().tile);
+            }
+            if focused {
+                ui::gradient_border(frame, r, 12.0, 3.0, &ui::ring_hot());
+            } else {
+                ui::dashed_border(frame, r, 12.0, 2.0, pal().outline);
+            }
+            ui::label(frame, f.bold, label, r.x + r.w * 0.5, cy, 20.0, pal().text, Align::Center);
+            return;
+        }
+        match &row.kind {
+            Kind::Info { .. } => {}
+            Kind::Folder { .. } => {
+                frame.round_rect(r, 12.0, pal().tile);
+                if !focused {
+                    frame.round_border(r, 12.0, 1.5, pal().outline.with_alpha(if hot { 0.8 } else { 0.45 }));
+                }
+            }
+            _ => {
+                frame.round_rect(r, 12.0, if hot && !focused { pal().tile_active } else { pal().tile });
+            }
+        }
+        if focused && !matches!(row.kind, Kind::Info { .. }) {
+            ui::gradient_border(frame, r, 12.0, 3.0, &ui::ring_hot());
+        }
+        if !row.label.is_empty() {
+            let label = theme::fit_text(frame, f.semi, &row.label, 21.0, 520.0);
+            ui::label(frame, f.semi, &label, r.x + 20.0, cy, 21.0, pal().text, Align::Left);
+        }
         match &row.kind {
             Kind::Value { value, dec, inc } => {
                 let (l, rr) = Self::value_arrows(r);
-                ui::arrow_button(frame, l, Dir::Left, *dec, hit(ctx.pointer.pos, l));
-                ui::arrow_button(frame, rr, Dir::Right, *inc, hit(ctx.pointer.pos, rr));
+                square_arrow(frame, l, Dir::Left, *dec, hit(pointer, l));
+                square_arrow(frame, rr, Dir::Right, *inc, hit(pointer, rr));
                 let cx = (l.x + l.w + rr.x) * 0.5;
-                let v = theme::fit_text(frame, f.bold, value, 24.0, rr.x - l.x - l.w - 30.0);
-                ui::label(frame, f.bold, &v, cx, cy, 24.0, pal().text, Align::Center);
+                let v = theme::fit_text(frame, f.bold, value, 22.0, rr.x - l.x - l.w - 30.0);
+                ui::label(frame, f.bold, &v, cx, cy, 22.0, pal().text, Align::Center);
                 // Live motion meter for mice.
                 if let RowId::Mouse(m) = row.id {
                     if let Some(mouse) = ctx.mice.get(m) {
@@ -1465,81 +1579,94 @@ impl SettingsScreen {
                                 let fade = (1.0 - (ctx.now - a.at) / 0.4).clamp(0.0, 1.0) as f32;
                                 (a.amount / 20.0).min(1.0) * fade
                             });
-                        let mx = r.x + 440.0 - 70.0;
-                        frame.round_rect(Rect::new(mx, cy - 5.0, 60.0, 10.0), 5.0, pal().border);
+                        let mx = l.x - 90.0;
+                        frame.round_rect(Rect::new(mx, cy - 5.0, 60.0, 10.0), 5.0, pal().outline.with_alpha(0.3));
                         if act > 0.0 {
-                            frame.round_rect(
-                                Rect::new(mx, cy - 5.0, 60.0 * act, 10.0),
-                                5.0,
-                                pal().accent,
-                            );
+                            frame.round_rect(Rect::new(mx, cy - 5.0, 60.0 * act, 10.0), 5.0, pal().accent);
                         }
                     }
                 }
             }
             Kind::Button { label } => {
-                let b = Self::right_button(r, 320.0);
-                let bh = hit(ctx.pointer.pos, b);
-                ui::text_button(frame, f, b, label, 20.0, focused, false, bh);
+                let w = (frame.measure_text(f.bold, label, 17.0)[0] + 48.0).max(180.0);
+                let b = Self::right_button(r, w);
+                outline_button(frame, f, b, label, pal().outline, focused, hit(pointer, b));
             }
             Kind::Item { value } => {
-                let v = theme::fit_text(frame, f.bold, value, 22.0, r.w - 200.0 - 260.0);
-                ui::label(
-                    frame,
-                    f.bold,
-                    &v,
-                    r.x + 260.0,
-                    cy,
-                    22.0,
-                    pal().text,
-                    Align::Left,
-                );
-                let b = Self::right_button(r, 160.0);
-                let bh = hit(ctx.pointer.pos, b);
-                ui::text_button(frame, f, b, "Remove", 19.0, false, focused, bh);
+                let v = theme::fit_text(frame, f.semi, value, 20.0, r.w - 200.0 - 260.0);
+                ui::label(frame, f.semi, &v, r.x + 260.0, cy, 20.0, pal().text, Align::Left);
+                let b = Self::right_button(r, 104.0);
+                outline_button(frame, f, b, "Remove", pal().judgment_miss, focused, hit(pointer, b));
+            }
+            Kind::Folder {
+                n,
+                path,
+                kind,
+                count,
+                status,
+                status_color,
+                fixed,
+            } => {
+                ui::label(frame, f.xbold, &n.to_string(), r.x + 34.0, cy, 20.0, pal().text, Align::Center);
+                let [up, dn, rm] = Self::folder_buttons(r);
+                let status_r = up.x - 16.0;
+                let count_r = status_r - 150.0 - 16.0;
+                let path_w = count_r - 150.0 - 16.0 - (r.x + 64.0);
+                let pv = theme::fit_text(frame, f.semi, path, 20.0, path_w);
+                ui::label(frame, f.semi, &pv, r.x + 64.0, cy - 11.0, 20.0, pal().text, Align::Left);
+                let kv = theme::fit_text(frame, f.medium, kind, 16.0, path_w);
+                ui::label(frame, f.medium, &kv, r.x + 64.0, cy + 13.0, 16.0, pal().text, Align::Left);
+                ui::label(frame, f.semi, count, count_r, cy, 20.0, pal().text, Align::Right);
+                ui::label(frame, f.semi, status, status_r, cy, 17.0, *status_color, Align::Right);
+                if !*fixed {
+                    let sel = |k: usize| focused && self.sub == k;
+                    square_arrow(frame, up, Dir::Up, *n > 1, hit(pointer, up));
+                    square_arrow(frame, dn, Dir::Down, true, hit(pointer, dn));
+                    for (k, b) in [up, dn].iter().enumerate() {
+                        if sel(k) {
+                            frame.round_border(ui::inset(*b, -4.0), 12.0, 2.0, pal().text);
+                        }
+                    }
+                    outline_button(frame, f, rm, "Remove", pal().judgment_miss, sel(2), hit(pointer, rm));
+                }
             }
             Kind::Entry { value } => {
-                let tr = Rect::new(r.x + 250.0, r.y + 8.0, r.w - 250.0 - 190.0, r.h - 16.0);
-                frame.round_rect(tr, 10.0, pal().menu_background);
+                let tr = Rect::new(r.x + 250.0, r.y + 10.0, r.w - 250.0 - 140.0, r.h - 20.0);
+                frame.round_rect(tr, 10.0, pal().row);
                 frame.round_border(tr, 10.0, 2.0, pal().accent);
                 let colour = row.id.color_path().is_some();
                 let shown = if value.is_empty() {
                     if colour {
                         "Type a colour like #EC008C, Enter saves it"
                     } else {
-                        "Type a folder path, Enter adds it"
+                        "Type a folder path (a Dropbox or Google Drive folder works), Enter adds it"
                     }
                 } else {
                     value
                 };
-                let col = if value.is_empty() {
-                    pal().faint
-                } else {
-                    pal().text
-                };
-                let v = theme::fit_text(frame, f.body, shown, 22.0, tr.w - 30.0);
-                ui::label(frame, f.body, &v, tr.x + 14.0, cy, 22.0, col, Align::Left);
+                let col = if value.is_empty() { pal().faint } else { pal().text };
+                let v = theme::fit_text(frame, f.body, shown, 20.0, tr.w - 30.0);
+                ui::label(frame, f.body, &v, tr.x + 14.0, cy, 20.0, col, Align::Left);
                 if !value.is_empty() && (self.now * 2.0).fract() < 0.6 {
-                    let w = frame.measure_text(f.body, &v, 22.0)[0];
-                    frame.rect(
-                        Rect::new(tr.x + 16.0 + w, cy - 14.0, 2.0, 28.0),
-                        pal().accent,
-                    );
+                    let w = frame.measure_text(f.body, &v, 20.0)[0];
+                    frame.rect(Rect::new(tr.x + 16.0 + w, cy - 13.0, 2.0, 26.0), pal().accent);
                 }
-                let b = Self::right_button(r, 160.0);
-                ui::text_button(
+                let b = Self::right_button(r, 104.0);
+                let hb = hit(pointer, b);
+                frame.round_rect(b, 10.0, if hb { pal().accent.lerp(Color::WHITE, 0.12) } else { pal().accent });
+                ui::label(
                     frame,
-                    f,
-                    b,
+                    f.bold,
                     if colour { "Save" } else { "Add" },
-                    19.0,
-                    true,
-                    false,
-                    hit(ctx.pointer.pos, b),
+                    b.x + b.w * 0.5,
+                    cy,
+                    18.0,
+                    pal().text,
+                    Align::Center,
                 );
             }
             Kind::Bindings { chips, fallback } => {
-                let measure = |s: &str| frame.measure_text(f.body, s, 18.0)[0];
+                let measure = |s: &str| frame.measure_text(f.semi, s, 18.0)[0];
                 let rects = Self::chip_rects(&measure, r, chips);
                 {
                     let mut cache = self.chip_cache.borrow_mut();
@@ -1552,23 +1679,22 @@ impl SettingsScreen {
                     }
                     let is_add = k == chips.len();
                     let sel = focused && self.sub == k;
-                    let chot = hit(ctx.pointer.pos, *cr);
+                    let chot = hit(pointer, *cr);
                     let listening = is_add
                         && self
                             .listen
                             .as_ref()
                             .is_some_and(|l| RowId::CtlAction(l.action) == row.id);
-                    let fill = if sel || chot {
-                        pal().card_selected
-                    } else {
-                        pal().card
-                    };
+                    let fill = if sel || chot { pal().tile_active } else { pal().row.lerp(pal().tile, 0.6) };
+                    frame.round_rect(*cr, 10.0, fill);
                     let (bcol, bwid) = if sel {
-                        (pal().accent, 3.0)
+                        (pal().accent, 2.5)
+                    } else if is_add {
+                        (pal().outline, 1.5)
                     } else {
-                        (pal().keycap, 2.0)
+                        (pal().outline.with_alpha(0.45), 1.5)
                     };
-                    ui::card(frame, *cr, 12.0, fill, bcol, bwid);
+                    frame.round_border(*cr, 10.0, bwid, bcol);
                     let text = if listening {
                         "Press...".to_string()
                     } else if is_add {
@@ -1577,70 +1703,93 @@ impl SettingsScreen {
                         chips[k].clone()
                     };
                     let col = if is_add { pal().accent } else { pal().text };
-                    ui::label(
-                        frame,
-                        f.body,
-                        &text,
-                        cr.x + 16.0,
-                        cy,
-                        18.0,
-                        col,
-                        Align::Left,
-                    );
+                    ui::label(frame, f.semi, &text, cr.x + 16.0, cy, 18.0, col, Align::Left);
                     if !is_add && (sel || chot) {
                         ui::cross(frame, [cr.x + cr.w - 20.0, cy], 12.0, 3.0, pal().accent);
                     }
                 }
                 if *fallback && chips.is_empty() {
                     let x = rects.last().map_or(r.x + 400.0, |c| c.x + c.w + 20.0);
-                    ui::label(
-                        frame,
-                        f.body,
-                        "uses the Game binding",
-                        x,
-                        cy,
-                        18.0,
-                        pal().faint,
-                        Align::Left,
-                    );
+                    ui::label(frame, f.body, "uses the Game binding", x, cy, 18.0, pal().faint, Align::Left);
                 }
             }
             Kind::Swatch { hex, color } => {
-                let sw = Rect::new(r.x + 260.0, r.y + 12.0, 80.0, r.h - 24.0);
-                frame.round_rect(sw, 8.0, *color);
-                frame.round_border(sw, 8.0, 2.0, pal().keycap);
-                ui::label(
-                    frame,
-                    f.bold,
-                    hex,
-                    sw.x + sw.w + 24.0,
-                    cy,
-                    24.0,
-                    pal().text,
-                    Align::Left,
-                );
-                let b = Self::right_button(r, 160.0);
-                let bh = hit(ctx.pointer.pos, b);
-                ui::text_button(frame, f, b, "Edit", 19.0, focused, false, bh);
+                let sw = Rect::new(r.x + 300.0, cy - 20.0, 48.0, 40.0);
+                frame.round_rect(sw, 9.0, *color);
+                frame.round_border(sw, 9.0, 2.0, Color::WHITE.with_alpha(0.35));
+                ui::label(frame, f.bold, hex, sw.x + sw.w + 20.0, cy, 19.0, pal().text, Align::Left);
+                let b = Self::right_button(r, 104.0);
+                outline_button(frame, f, b, "Edit", pal().outline, focused, hit(pointer, b));
             }
             Kind::Info { value } => {
-                for (k, line) in ui::wrap(frame, f.body, value, 22.0, r.w - 40.0)
-                    .iter()
-                    .enumerate()
-                {
-                    ui::label(
-                        frame,
-                        f.body,
-                        line,
-                        r.x + 10.0,
-                        r.y + 20.0 + k as f32 * 32.0,
-                        22.0,
-                        pal().muted,
-                        Align::Left,
-                    );
+                for (k, line) in ui::wrap(frame, f.semi, value, 20.0, r.w - 40.0).iter().enumerate() {
+                    ui::label(frame, f.semi, line, r.x, r.y + 20.0 + k as f32 * 30.0, 20.0, pal().text, Align::Left);
                 }
             }
         }
+    }
+}
+
+/// Where the BACK hint sits in the footer (after the arrows and START hints).
+const BACK_HINT_X: f32 = 690.0;
+
+/// A square outlined button with a triangle (the mockup's arrow buttons).
+fn square_arrow(frame: &mut Frame<'_>, r: Rect, dir: Dir, enabled: bool, hot: bool) {
+    if hot && enabled {
+        frame.round_rect(r, 9.0, pal().tile_active);
+    }
+    let c = if enabled { pal().outline } else { pal().outline.with_alpha(0.3) };
+    frame.round_border(r, 9.0, 1.5, c);
+    let tc = if enabled { pal().text } else { pal().faint };
+    ui::tri(frame, [r.x + r.w * 0.5, r.y + r.h * 0.5], r.h * 0.3, dir, tc);
+}
+
+/// An outlined button in `color`; filled with it when focused.
+fn outline_button(
+    frame: &mut Frame<'_>,
+    f: &theme::Fonts,
+    r: Rect,
+    text: &str,
+    color: Color,
+    focused: bool,
+    hot: bool,
+) {
+    if focused {
+        frame.round_rect(r, 10.0, color.with_alpha(0.35));
+        frame.round_border(r, 10.0, 2.5, color.lerp(Color::WHITE, 0.3));
+    } else {
+        if hot {
+            frame.round_rect(r, 10.0, pal().tile_active);
+        }
+        frame.round_border(r, 10.0, 1.5, color);
+    }
+    ui::label(frame, f.bold, text, r.x + r.w * 0.5, r.y + r.h * 0.5, 17.0, pal().text, Align::Center);
+}
+
+/// "1 song", "3 songs".
+fn plural(n: usize, what: &str) -> String {
+    if n == 1 {
+        format!("1 {what}")
+    } else {
+        format!("{n} {what}s")
+    }
+}
+
+/// What kind of folder a song root looks like, from its path.
+fn folder_kind(path: &str) -> &'static str {
+    let p = path.to_lowercase().replace('\\', "/");
+    if p.contains("dropbox") {
+        "Dropbox (synced folder)"
+    } else if p.contains("google drive") || p.contains("my drive") || p.contains("googledrive") {
+        "Google Drive"
+    } else if p.contains("onedrive") {
+        "OneDrive (synced folder)"
+    } else if p.contains("icloud") {
+        "iCloud Drive"
+    } else if p.starts_with("//") {
+        "Network folder"
+    } else {
+        "Local folder"
     }
 }
 
