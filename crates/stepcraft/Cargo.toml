@@ -1,0 +1,18 @@
+[package]
+name = "stepcraft"
+description = "STEPcraft dance game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+stepcraft-chart.workspace = true
+stepcraft-gameplay.workspace = true
+stepcraft-config.workspace = true
+stepcraft-input.workspace = true
+stepcraft-audio.workspace = true
+stepcraft-render.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true

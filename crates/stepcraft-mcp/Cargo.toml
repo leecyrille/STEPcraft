@@ -1,0 +1,12 @@
+[package]
+name = "stepcraft-mcp"
+description = "MCP server for agent control of STEPcraft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+stepcraft-config.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/leecyrille/STEPcraft"
+rust-version = "1.80"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+thiserror = "2"
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+schemars = "0.8"
+stepcraft-chart = { path = "crates/stepcraft-chart" }
+stepcraft-gameplay = { path = "crates/stepcraft-gameplay" }
+stepcraft-config = { path = "crates/stepcraft-config" }
+stepcraft-input = { path = "crates/stepcraft-input" }
+stepcraft-audio = { path = "crates/stepcraft-audio" }
+stepcraft-render = { path = "crates/stepcraft-render" }
+stepcraft-mcp = { path = "crates/stepcraft-mcp" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

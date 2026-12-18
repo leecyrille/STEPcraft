@@ -1,0 +1,123 @@
+# STEPcraft spec (v1)
+
+Source of truth: the "Dance game engine: architecture and spec" doc
+(https://claude.ai/artifact/A9ED1UaJRnQ3ATht6fnCcy) and the controls report
+(https://claude.ai/artifact/CheZ39QKAdgWiHvTyXtjby). This file is the copy that
+lives with the code. MIT licensed. Never copy GPL code (DeadSync is GPL-3).
+StepMania 5 and ITGmania are MIT, so borrowing from them is fine with attribution.
+
+## Goals
+A clean, arcade-friendly 4-panel dance game that boots straight into a song wheel
+with preset speed mods and finds songs at your level fast. It must play on a dance
+pad and arcade sticks/gamepads at the same time without fighting over players.
+Targets: low-end Windows PC at 1080p 60 fps (first), then Linux / Raspberry Pi 4,
+then Android / Fire TV at 720p (static backgrounds only is fine there).
+
+Must have (v1, Windows):
+- Boot to the solo song wheel with no title or options screens. Each launcher
+  (`stepcraft --profile <name>`) carries its own preset: C450, 1X (band centre 4), C150.
+- Difficulty-band wheel (below).
+- Stable input (below).
+- Speed mods only: xN (0.25 steps) and CN constant speed (ignores BPM changes).
+- StepMania-style judging with Marvelous, life bar, fail on/off.
+- 1 to 4 players and dual-pad mode. In solo modes any device controls P1.
+- Pause/exit rules (below). Background brightness setting.
+Not doing: other modifiers (turn/hidden/sudden...), online, song editor, Roku.
+
+## Stack
+Rust workspace. wgpu (DX12/Vulkan/GL ES) rendering, SDL3 window + input
+(plus raw HID path for VID/PID locking), cpal audio, symphonia decode, .sm/.ssc
+parser, TOML config with JSON schema, MCP server, Tauri launcher GUI (later).
+Platform code sits behind small traits (input, audio, window).
+Timing: notes are positioned from the audio clock, not frame time; input events
+are timestamped at poll time. Global offset and visual offset are separate.
+Quality tiers: High (1080p, video bg, visualizer), Low (720p, static bg).
+
+## Crates
+| crate | role |
+|---|---|
+| stepcraft-chart | .sm/.ssc parsing, timing data (BPMs, stops, delays, offset), notes, meters |
+| stepcraft-gameplay | judging, scoring, life bar, speed mods → note positions, song wheel band/groups logic |
+| stepcraft-config | TOML config model + single config API (get/set by path, schema), launchers/presets, bindings data, `.stepcraft` export/import |
+| stepcraft-input | device registry, binding resolution, debounce, menu/game actions, hold/double-tap detection; SDL3 + raw HID backends |
+| stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
+| stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
+| stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
+| stepcraft | the game binary: screens/flow, wiring |
+
+## Input
+Every device has a stable key; bindings attach to that key, never a joystick index.
+- DirectInput / raw HID (pads, encoders): VID + PID (+ serial or port path when two identical devices).
+- XInput: slot 0-3. First XInput pad is P1, etc. DirectInput devices are never counted.
+  An XInput controller that also appears as DirectInput is filtered from the DInput list.
+- Keyboard: key code, fixed, saved per player.
+Rules: each action (Left, Down, Up, Right, Start, Back) holds an unlimited list of
+bindings. Solo: any bound device drives P1. 2-4 player / dual pad: per player.
+Menu and game mappings are separate; an unmapped menu action falls back to the game
+mapping; by default both are the same.
+Defaults: gamepads D-pad plus X=Left, A=Down, B=Right, Y=Up, Start=Start (Menu),
+Back=Back (View). P1 keyboard: arrows and WASD, Enter=Start, Esc=Back.
+Gamepad wheel extras: LB/LT previous group, RB/RT next group, R3 = Random.
+Debounce on release only (~20 ms) so presses add zero latency.
+L-TEK EX PRO 2 built-in profile: "L-TEK Dance Pad PRO", VID 03EB PID 8041, HID
+buttons Left=1 Right=2 Up=3 Down=4 Back=11 Start=12 (Start and Down chatter ~1 ms).
+
+## Song wheel
+Band: centre C, width W in {3,5,7,9,11}; range C-(W-1)/2 .. C+(W-1)/2. Launcher sets default C, W.
+Double-tap Up (two presses within ~300 ms) raises C by 1, double-tap Down lowers it.
+Single taps still scroll. Re-filters instantly and tries to stay on the same song.
+Songs with no chart in range are hidden. Chart pick: smallest |meter - C|, tie → lower.
+Display: big C with small range limits either side, e.g. `7  8  9`.
+Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
+(last N, default 30), then user collections. The N lists count only songs inside the band.
+Up+Down on a pad jumps to the next group. Each group starts with a Random entry.
+Song cache built once and saved to disk so the wheel opens instantly.
+
+## Gameplay
+Judgments: Marvelous, Perfect, Great, Good, Boo, Miss; OK/NG for holds and rolls.
+StepMania default windows (tunable): Marvelous 22.5 ms, Perfect 45, Great 90,
+Good 135, Boo 180; hold OK window 250 ms, roll 500 ms (+ SM's 1.5 ms window add).
+Life bar StepMania-style; Fail On stops at empty, Off keeps playing and marks failed.
+
+| Input | Song wheel | During a song | Paused |
+|---|---|---|---|
+| Tap Start | Play song | Pause | Unpause |
+| Hold Start 3 s | - | Exit to wheel | Exit to wheel |
+| Back (Esc) | Quit game | Exit to wheel | Exit to wheel |
+| Back + Start | Quit game | Quit game | Quit game |
+
+Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
+The wheel shows a footer built from live bindings, e.g.
+`Quit: Esc  |  Pad/Gamepad: Back + Start` (Xbox names View + Menu).
+
+## Launchers
+Preset: name, speed mod (xN/CN), band centre, band width, fail on/off, player mode
+(1-4, solo, dual pad), background brightness. Main-menu launcher ("STEPcraft")
+shows a preset picker of logo tiles; a 1X 3-5 preset always exists and can't be deleted.
+Logo range text ends with a small footprint icon.
+Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset tester
+(metronome tap-along suggests offset), CoinOps export (logo PNG + 30 s autoplay MP4).
+
+## MCP / config API
+Everything lives in TOML with a JSON schema. One config API used by GUI, game and MCP.
+MCP tool groups: settings (get/set by path, list with schema), launchers (CRUD,
+duplicate, render logo), input (list devices, live presses, add/remove bindings),
+songs (list/search, import, rescan, charts), calibration, game control (launch
+profile, quit, screenshot, read screen state), portability (export/import).
+Transport: stdio, optional localhost HTTP (off by default). Tools tagged read-only/write.
+
+## Portable `.stepcraft` bundle
+A zip holding all settings, launchers, bindings, offsets, scores and optionally songs.
+Manifest lists songs by content hash so re-imports skip existing songs. Bindings are
+stored by VID/PID and XInput slot, never OS paths. Unknown devices are kept and
+reactivate when seen. Per-machine values (audio offset, resolution, quality tier)
+are stored per platform and not overwritten on import unless asked. Song paths are
+relative to the library root. Import: GUI, `stepcraft import file.stepcraft`, or MCP.
+
+## Milestones
+1. Input core + console tool showing which player each press maps to.
+2. Playable song: parser, audio clock, notes with xN/CN, judging, life bar. Gate: 60 fps 1080p on low-end PC.
+3. Song wheel: cache, band filter, chart pick, double-tap moves, boot to wheel from profile.
+4. Flow and polish: pause, exits, results, theme, background brightness.
+5. Launcher GUI. 6. Multiplayer. 7. CoinOps export. 8. Ports.
+Config API, MCP and export/import are built from milestone 1 on.

@@ -1,0 +1,219 @@
+//! Serializable input binding data. Shared by `stepcraft-input` (which resolves
+//! live events against it) and the config API / MCP (which edit it).
+//!
+//! Devices are identified by stable keys, never by OS joystick index or path,
+//! so bindings stay put across reboots, replugs and platforms.
+
+use serde::{Deserialize, Serialize};
+
+/// The actions a player can perform. Menu and game actions share this set;
+/// whether a binding is for menus or gameplay is decided by [`BindingLayer`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Left,
+    Down,
+    Up,
+    Right,
+    Start,
+    Back,
+    /// Song wheel only: previous group (gamepad LB/LT by default).
+    PrevGroup,
+    /// Song wheel only: next group (gamepad RB/RT by default).
+    NextGroup,
+    /// Song wheel only: jump to a random song (gamepad R3 by default).
+    Random,
+}
+
+impl Action {
+    pub const ARROWS: [Action; 4] = [Action::Left, Action::Down, Action::Up, Action::Right];
+}
+
+/// Menu bindings fall back to game bindings for any action with no menu binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BindingLayer {
+    Game,
+    Menu,
+}
+
+/// A stable device identity.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DeviceKey {
+    /// The system keyboard (all keyboards are treated as one).
+    Keyboard,
+    /// A DirectInput / raw HID device locked by USB VID and PID. `instance`
+    /// (serial number or USB port path) separates two identical devices.
+    Hid {
+        vid: u16,
+        pid: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<String>,
+    },
+    /// An XInput-style gamepad by slot (0-3). Never counts DirectInput devices.
+    XInput { slot: u8 },
+}
+
+/// A control on a device.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", content = "id", rename_all = "snake_case")]
+pub enum Control {
+    /// Keyboard key by a platform-neutral name, e.g. "Left", "W", "Return", "Escape"
+    /// (SDL keycode names).
+    Key(String),
+    /// HID button number, 1-based as Windows' game controller panel shows it.
+    Button(u16),
+    /// Standard gamepad button for XInput devices.
+    Pad(PadButton),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PadButton {
+    DpadLeft,
+    DpadDown,
+    DpadUp,
+    DpadRight,
+    /// X on Xbox layout.
+    West,
+    /// A on Xbox layout.
+    South,
+    /// B on Xbox layout.
+    East,
+    /// Y on Xbox layout.
+    North,
+    /// Menu / Start.
+    Start,
+    /// View / Back.
+    Back,
+    LeftShoulder,
+    RightShoulder,
+    LeftTrigger,
+    RightTrigger,
+    LeftStick,
+    RightStick,
+    Guide,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Binding {
+    pub device: DeviceKey,
+    pub control: Control,
+}
+
+/// Which players are mapped. Player numbers are 1-based in config files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerBinding {
+    pub player: u8,
+    pub layer: BindingLayer,
+    pub action: Action,
+    pub binding: Binding,
+}
+
+/// The full binding table. Unlimited bindings per (player, layer, action).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BindingTable {
+    #[serde(default)]
+    pub bindings: Vec<PlayerBinding>,
+}
+
+impl BindingTable {
+    /// Bindings for an action, applying the menu-falls-back-to-game rule.
+    pub fn for_action(&self, player: u8, layer: BindingLayer, action: Action) -> Vec<&Binding> {
+        let pick = |l: BindingLayer| -> Vec<&Binding> {
+            self.bindings
+                .iter()
+                .filter(|b| b.player == player && b.layer == l && b.action == action)
+                .map(|b| &b.binding)
+                .collect()
+        };
+        let found = pick(layer);
+        if found.is_empty() && layer == BindingLayer::Menu {
+            pick(BindingLayer::Game)
+        } else {
+            found
+        }
+    }
+
+    pub fn add(&mut self, player: u8, layer: BindingLayer, action: Action, binding: Binding) {
+        let pb = PlayerBinding { player, layer, action, binding };
+        if !self.bindings.contains(&pb) {
+            self.bindings.push(pb);
+        }
+    }
+
+    /// Defaults from the spec: P1 keyboard arrows + WASD, Enter = Start, Esc = Back;
+    /// XInput slot N drives player N+1 with D-pad + X/A/B/Y, Start, Back, shoulders, R3;
+    /// the L-TEK EX PRO 2 (03EB:8041) drives P1.
+    pub fn defaults() -> Self {
+        use Action::*;
+        let mut t = BindingTable::default();
+        let key = |k: &str| Binding { device: DeviceKey::Keyboard, control: Control::Key(k.into()) };
+        for (a, keys) in [
+            (Left, ["Left", "A"]),
+            (Down, ["Down", "S"]),
+            (Up, ["Up", "W"]),
+            (Right, ["Right", "D"]),
+        ] {
+            for k in keys {
+                t.add(1, BindingLayer::Game, a, key(k));
+            }
+        }
+        t.add(1, BindingLayer::Game, Start, key("Return"));
+        t.add(1, BindingLayer::Game, Back, key("Escape"));
+
+        for slot in 0..4u8 {
+            let pad = |b: PadButton| Binding { device: DeviceKey::XInput { slot }, control: Control::Pad(b) };
+            let p = slot + 1;
+            use PadButton as P;
+            for (a, btns) in [
+                (Left, vec![P::DpadLeft, P::West]),
+                (Down, vec![P::DpadDown, P::South]),
+                (Up, vec![P::DpadUp, P::North]),
+                (Right, vec![P::DpadRight, P::East]),
+                (Start, vec![P::Start]),
+                (Back, vec![P::Back]),
+                (PrevGroup, vec![P::LeftShoulder, P::LeftTrigger]),
+                (NextGroup, vec![P::RightShoulder, P::RightTrigger]),
+                (Random, vec![P::RightStick]),
+            ] {
+                for b in btns {
+                    t.add(p, BindingLayer::Game, a, pad(b));
+                }
+            }
+        }
+
+        let ltek = |n: u16| Binding {
+            device: DeviceKey::Hid { vid: 0x03EB, pid: 0x8041, instance: None },
+            control: Control::Button(n),
+        };
+        for (a, n) in [(Left, 1), (Right, 2), (Up, 3), (Down, 4), (Back, 11), (Start, 12)] {
+            t.add(1, BindingLayer::Game, a, ltek(n));
+        }
+        t
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_falls_back_to_game() {
+        let t = BindingTable::defaults();
+        assert_eq!(
+            t.for_action(1, BindingLayer::Menu, Action::Start),
+            t.for_action(1, BindingLayer::Game, Action::Start)
+        );
+        assert!(!t.for_action(1, BindingLayer::Menu, Action::Left).is_empty());
+    }
+
+    #[test]
+    fn toml_round_trip() {
+        let t = BindingTable::defaults();
+        let s = toml::to_string(&t).unwrap();
+        let back: BindingTable = toml::from_str(&s).unwrap();
+        assert_eq!(t, back);
+    }
+}

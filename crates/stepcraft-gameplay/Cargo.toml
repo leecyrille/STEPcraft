@@ -1,0 +1,11 @@
+[package]
+name = "stepcraft-gameplay"
+description = "Judging, scoring, life bar, speed mods and song wheel logic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+stepcraft-chart.workspace = true
+serde.workspace = true

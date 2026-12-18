@@ -1,0 +1,11 @@
+[package]
+name = "stepcraft-input"
+description = "Stable device registry and input binding resolution"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+stepcraft-config.workspace = true
+log.workspace = true
