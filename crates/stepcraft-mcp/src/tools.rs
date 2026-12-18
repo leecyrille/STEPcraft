@@ -1,0 +1,719 @@
+//! MCP tool definitions and their implementations over [`ConfigStore`].
+
+use std::path::PathBuf;
+
+use serde_json::{json, Map, Value};
+use stepcraft_config::bindings::{
+    Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
+};
+use stepcraft_config::{ConfigFile, ConfigStore, ExportOptions, ImportOptions, Launcher, PlayMode};
+
+use crate::GameControl;
+
+/// Message for tools that need the running game.
+pub const NOT_RUNNING: &str = "not available until the game is running";
+
+/// Static description of one tool.
+pub struct ToolDef {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    /// Only reads state.
+    pub read_only: bool,
+    /// May delete or overwrite data.
+    pub destructive: bool,
+    /// Repeating the call with the same arguments has no further effect.
+    pub idempotent: bool,
+    /// Needs the running game ([`GameControl`]).
+    pub needs_game: bool,
+    schema: fn() -> Value,
+}
+
+fn obj(props: Value, required: &[&str]) -> Value {
+    json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
+}
+
+fn none() -> Value {
+    obj(json!({}), &[])
+}
+
+fn name_only() -> Value {
+    obj(
+        json!({ "name": { "type": "string", "description": "Launcher preset name, e.g. \"C450\"." } }),
+        &["name"],
+    )
+}
+
+fn song_only() -> Value {
+    obj(
+        json!({ "song": { "type": "string", "description": "Song folder relative to its song root, e.g. \"Pack/Song\"." } }),
+        &["song"],
+    )
+}
+
+fn launcher_props() -> Value {
+    json!({
+        "name": { "type": "string", "description": "Unique preset name (1-32 chars, no '.', '/', '\\')." },
+        "speed_mod": { "type": "string", "description": "xN in 0.25 steps (\"1X\", \"1.5X\") or constant speed CN (\"C450\")." },
+        "band_center": { "type": "integer", "minimum": 1, "maximum": 30, "description": "Difficulty band centre." },
+        "band_width": { "type": "integer", "enum": [3, 5, 7, 9, 11], "description": "Band width; range is centre +/- (width-1)/2." },
+        "fail": { "type": "boolean", "description": "Fail On (default true)." },
+        "play_mode": {
+            "type": "string",
+            "enum": ["solo", "doubles", "two_player", "three_player", "four_player", "two_player_double",
+                     "SOLO", "DOUBLES", "2P", "3P", "4P", "2P DOUBLE"],
+            "description": "Play mode (default solo)."
+        },
+        "background_brightness": { "type": "number", "minimum": 0, "maximum": 1, "description": "0 = black, 1 = full (default 1)." }
+    })
+}
+
+fn launcher_create_schema() -> Value {
+    obj(
+        launcher_props(),
+        &["name", "speed_mod", "band_center", "band_width"],
+    )
+}
+
+fn launcher_update_schema() -> Value {
+    obj(
+        json!({
+            "name": { "type": "string", "description": "Preset to change." },
+            "changes": {
+                "type": "object",
+                "properties": launcher_props(),
+                "additionalProperties": false,
+                "description": "Fields to change; include \"name\" to rename."
+            }
+        }),
+        &["name", "changes"],
+    )
+}
+
+fn binding_schema() -> Value {
+    obj(
+        json!({
+            "player": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Mapping slot P1-P4." },
+            "layer": { "type": "string", "enum": ["game", "menu"], "description": "Default game. Menu falls back to game when unset." },
+            "action": {
+                "type": "string",
+                "enum": ["left", "down", "up", "right", "start", "back", "prev_group", "next_group", "random"]
+            },
+            "device": {
+                "type": "object",
+                "description": "{\"kind\":\"keyboard\"} | {\"kind\":\"hid\",\"vid\":\"03EB\",\"pid\":\"8041\",\"instance\"?:\"...\"} (vid/pid hex string or number) | {\"kind\":\"x_input\",\"slot\":0}",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["keyboard", "hid", "x_input"] },
+                    "vid": { "type": ["string", "integer"] },
+                    "pid": { "type": ["string", "integer"] },
+                    "instance": { "type": "string" },
+                    "slot": { "type": "integer", "minimum": 0, "maximum": 3 }
+                },
+                "required": ["kind"]
+            },
+            "control": {
+                "type": "object",
+                "description": "{\"key\":\"Left\"} (SDL key name) | {\"button\":1} (HID button, 1-based) | {\"pad\":\"south\"} (dpad_left, west, south, east, north, start, back, left_shoulder, ...)",
+                "properties": {
+                    "key": { "type": "string" },
+                    "button": { "type": "integer", "minimum": 1 },
+                    "pad": { "type": "string" }
+                }
+            }
+        }),
+        &["player", "action", "device", "control"],
+    )
+}
+
+const fn tool(
+    name: &'static str,
+    title: &'static str,
+    description: &'static str,
+    (read_only, destructive, idempotent): (bool, bool, bool),
+    schema: fn() -> Value,
+) -> ToolDef {
+    ToolDef {
+        name,
+        title,
+        description,
+        read_only,
+        destructive,
+        idempotent,
+        needs_game: false,
+        schema,
+    }
+}
+
+const fn game(
+    name: &'static str,
+    title: &'static str,
+    description: &'static str,
+    read_only: bool,
+    schema: fn() -> Value,
+) -> ToolDef {
+    ToolDef {
+        name,
+        title,
+        description,
+        read_only,
+        destructive: false,
+        idempotent: read_only,
+        needs_game: true,
+        schema,
+    }
+}
+
+const RO: (bool, bool, bool) = (true, false, true);
+const WRITE: (bool, bool, bool) = (false, false, false);
+const WRITE_IDEM: (bool, bool, bool) = (false, false, true);
+const DESTRUCTIVE: (bool, bool, bool) = (false, true, true);
+
+/// Every tool, in listing order.
+pub const TOOLS: &[ToolDef] = &[
+    tool(
+        "settings_get",
+        "Get settings",
+        "Read config by dotted path, e.g. \"settings.audio.global_offset_ms\", \"settings\", \"launchers.C450\", \"bindings\", \"profile.favorites\". Omit path for everything.",
+        RO,
+        || obj(json!({ "path": { "type": "string" } }), &[]),
+    ),
+    tool(
+        "settings_set",
+        "Set a setting",
+        "Set one value by path (see settings_list for every path, its type and allowed values). Short paths like settings.audio.global_offset_ms change this machine's per-machine values; settings.machine.<platform>.* changes another platform's. launchers.<name>.<field> edits a preset. Saved immediately.",
+        WRITE_IDEM,
+        || obj(json!({ "path": { "type": "string" }, "value": { "description": "New value (null clears optional values)." } }), &["path", "value"]),
+    ),
+    tool(
+        "settings_list",
+        "List settings",
+        "Every settable path with type, allowed values or range, current value, description and whether it is per-machine.",
+        RO,
+        || obj(json!({ "prefix": { "type": "string", "description": "Only paths starting with this, e.g. \"settings.audio\"." } }), &[]),
+    ),
+    tool(
+        "config_schema",
+        "Config file JSON schema",
+        "JSON schema of a config file (settings, launchers, bindings or profile).",
+        RO,
+        || obj(json!({ "file": { "type": "string", "enum": ["settings", "launchers", "bindings", "profile"] } }), &["file"]),
+    ),
+    tool(
+        "launcher_list",
+        "List launcher presets",
+        "Launcher presets, grouped by play mode in main-menu order (SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE; empty modes left out), with each band's meter range.",
+        RO,
+        none,
+    ),
+    tool("launcher_create", "Create launcher preset", "Create a launcher preset (started with `stepcraft --profile <name>`).", WRITE, launcher_create_schema),
+    tool(
+        "launcher_update",
+        "Update launcher preset",
+        "Change fields of a preset. The 1X preset's name, speed mod and band are locked.",
+        WRITE_IDEM,
+        launcher_update_schema,
+    ),
+    tool("launcher_delete", "Delete launcher preset", "Delete a preset. The 1X preset can't be deleted.", DESTRUCTIVE, name_only),
+    tool(
+        "launcher_duplicate",
+        "Duplicate launcher preset",
+        "Copy a preset under a new name (placed right after the original).",
+        WRITE,
+        || obj(json!({ "name": { "type": "string" }, "new_name": { "type": "string" } }), &["name", "new_name"]),
+    ),
+    tool(
+        "bindings_list",
+        "List input bindings",
+        "Input bindings per mapping slot (P1-P4), layer and action. Filters are optional.",
+        RO,
+        || {
+            obj(
+                json!({
+                    "player": { "type": "integer", "minimum": 1, "maximum": 4 },
+                    "layer": { "type": "string", "enum": ["game", "menu"] },
+                    "action": { "type": "string" }
+                }),
+                &[],
+            )
+        },
+    ),
+    tool("binding_add", "Add input binding", "Bind a device control to an action for a mapping slot. Actions hold unlimited bindings.", WRITE_IDEM, binding_schema),
+    tool("binding_remove", "Remove input binding", "Remove one binding (same fields as binding_add).", DESTRUCTIVE, binding_schema),
+    tool("favorites_list", "List favorites", "Favorite songs.", RO, none),
+    tool("favorite_add", "Add favorite", "Mark a song as a favorite.", WRITE_IDEM, song_only),
+    tool("favorite_remove", "Remove favorite", "Unmark a favorite song.", DESTRUCTIVE, song_only),
+    tool(
+        "collections_list",
+        "List collections",
+        "User song collections (wheel groups after ALL / FAVORITES / MOST PLAYED / RECENTLY PLAYED).",
+        RO,
+        || obj(json!({ "name": { "type": "string", "description": "Only this collection." } }), &[]),
+    ),
+    tool(
+        "collection_add",
+        "Add to collection",
+        "Add a song to a collection, creating the collection if needed. Omit song to just create it.",
+        WRITE_IDEM,
+        || obj(json!({ "collection": { "type": "string" }, "song": { "type": "string" } }), &["collection"]),
+    ),
+    tool(
+        "collection_remove",
+        "Remove from collection",
+        "Remove a song from a collection. Omit song to delete the whole collection (songs are untouched).",
+        DESTRUCTIVE,
+        || obj(json!({ "collection": { "type": "string" }, "song": { "type": "string" } }), &["collection"]),
+    ),
+    tool(
+        "scores_get",
+        "Get best scores",
+        "Best scores, filtered by song, chart style (dance-single / dance-double) and difficulty. Also returns play counts for matching songs.",
+        RO,
+        || {
+            obj(
+                json!({
+                    "song": { "type": "string" },
+                    "style": { "type": "string" },
+                    "difficulty": { "type": "string" }
+                }),
+                &[],
+            )
+        },
+    ),
+    tool(
+        "bundle_export",
+        "Export .stepcraft bundle",
+        "Write settings, launchers, bindings, offsets, scores and optionally songs to a .stepcraft file. Refuses to overwrite unless overwrite is true.",
+        WRITE,
+        || {
+            obj(
+                json!({
+                    "path": { "type": "string", "description": "Output file path (absolute, or relative to the config dir)." },
+                    "include_songs": { "type": "boolean", "description": "Include song folders (default false)." },
+                    "overwrite": { "type": "boolean" }
+                }),
+                &["path"],
+            )
+        },
+    ),
+    tool(
+        "bundle_inspect",
+        "Inspect .stepcraft bundle",
+        "Read a bundle's manifest (version, platform, files, songs) without importing.",
+        RO,
+        || obj(json!({ "path": { "type": "string" } }), &["path"]),
+    ),
+    tool(
+        "bundle_import",
+        "Import .stepcraft bundle",
+        "Merge a .stepcraft bundle into this config: shared settings and launchers from the bundle, this machine's offsets/resolution kept unless override_machine, bindings merged per device, scores keep the best, songs already present (by content hash) skipped.",
+        (false, true, true),
+        || {
+            obj(
+                json!({
+                    "path": { "type": "string" },
+                    "override_machine": { "type": "boolean", "description": "Also replace this machine's per-machine values (default false)." },
+                    "import_songs": { "type": "boolean", "description": "Copy songs into the first song folder (default true)." }
+                }),
+                &["path"],
+            )
+        },
+    ),
+    game(
+        "game_launch_profile",
+        "Launch game with profile",
+        "Start or switch the game to a launcher preset.",
+        false,
+        name_only,
+    ),
+    game("game_quit", "Quit game", "Quit the running game.", false, none),
+    game("game_screenshot", "Game screenshot", "Capture the current game screen as PNG.", true, none),
+    game("game_state", "Game state", "Current screen, song, band and players of the running game.", true, none),
+    game("input_devices", "Input devices", "Connected input devices with their stable keys (VID/PID, XInput slot).", true, none),
+    game(
+        "input_live",
+        "Live input presses",
+        "Presses seen in the next few seconds, with the device, control and the player/action they map to.",
+        true,
+        || obj(json!({ "seconds": { "type": "number", "minimum": 0.5, "maximum": 30 } }), &[]),
+    ),
+    game(
+        "songs_list",
+        "List songs",
+        "Songs in the library with their charts and meters.",
+        true,
+        || obj(json!({ "query": { "type": "string" }, "limit": { "type": "integer", "minimum": 1 } }), &[]),
+    ),
+    game("songs_rescan", "Rescan songs", "Rescan song folders and rebuild the song cache.", false, none),
+    game("calibration_run", "Run offset calibration", "Start the metronome tap-along offset test.", false, none),
+];
+
+/// Tool descriptors for `tools/list`.
+pub fn list() -> Vec<Value> {
+    TOOLS
+        .iter()
+        .map(|t| {
+            json!({
+                "name": t.name,
+                "title": t.title,
+                "description": t.description,
+                "inputSchema": (t.schema)(),
+                "annotations": {
+                    "title": t.title,
+                    "readOnlyHint": t.read_only,
+                    "destructiveHint": t.destructive,
+                    "idempotentHint": t.idempotent,
+                    "openWorldHint": false
+                }
+            })
+        })
+        .collect()
+}
+
+/// True if a tool with this name exists.
+pub fn exists(name: &str) -> bool {
+    TOOLS.iter().any(|t| t.name == name)
+}
+
+type R = Result<Value, String>;
+
+fn s<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("missing string argument {key:?}"))
+}
+
+fn opt_s<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Value::as_str)
+}
+
+fn opt_b(args: &Value, key: &str) -> Option<bool> {
+    args.get(key).and_then(Value::as_bool)
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+/// Run a tool. `Err` is a tool-level failure reported with `isError: true`.
+pub fn call(
+    store: &mut ConfigStore,
+    game: Option<&mut Box<dyn GameControl>>,
+    name: &str,
+    args: &Value,
+) -> R {
+    if let Some(def) = TOOLS
+        .iter()
+        .find(|t| t.name == name)
+        .filter(|t| t.needs_game)
+    {
+        return match game {
+            Some(g) => g
+                .call(def.name, args)?
+                .ok_or_else(|| format!("{}: not supported by the running game", def.name)),
+            None => Err(format!("{}: {NOT_RUNNING}", def.name)),
+        };
+    }
+    match name {
+        "settings_get" => {
+            let path = opt_s(args, "path").unwrap_or("");
+            if path.is_empty() {
+                Ok(json!({
+                    "settings": store.get("settings").map_err(err)?,
+                    "launchers": store.get("launchers").map_err(err)?,
+                    "platform": store.platform(),
+                    "config_dir": store.dir().display().to_string(),
+                }))
+            } else {
+                Ok(json!({ "path": path, "value": store.get(path).map_err(err)? }))
+            }
+        }
+        "settings_set" => {
+            let path = s(args, "path")?;
+            let value = args
+                .get("value")
+                .cloned()
+                .ok_or("missing argument \"value\"")?;
+            Ok(json!({ "path": path, "value": store.set(path, value).map_err(err)? }))
+        }
+        "settings_list" => {
+            let prefix = opt_s(args, "prefix").unwrap_or("");
+            let items: Vec<_> = store
+                .list()
+                .into_iter()
+                .filter(|i| i.path.starts_with(prefix))
+                .collect();
+            Ok(json!({ "platform": store.platform(), "settings": items }))
+        }
+        "config_schema" => {
+            let file = match s(args, "file")? {
+                "settings" => ConfigFile::Settings,
+                "launchers" => ConfigFile::Launchers,
+                "bindings" => ConfigFile::Bindings,
+                "profile" => ConfigFile::Profile,
+                other => return Err(format!("unknown config file {other:?}")),
+            };
+            Ok(json!({ "file": file.file_name(), "schema": ConfigStore::json_schema(file) }))
+        }
+        "launcher_list" => Ok(launcher_list(store)),
+        "launcher_create" => {
+            let l = parse_launcher(args)?;
+            store.launcher_create(l.clone()).map_err(err)?;
+            Ok(json!({ "created": launcher_json(&l) }))
+        }
+        "launcher_update" => {
+            let name = s(args, "name")?;
+            let changes = args
+                .get("changes")
+                .and_then(Value::as_object)
+                .ok_or("missing object argument \"changes\"")?;
+            let l = store.launcher_update(name, changes).map_err(err)?;
+            Ok(json!({ "updated": launcher_json(&l) }))
+        }
+        "launcher_delete" => {
+            let l = store.launcher_delete(s(args, "name")?).map_err(err)?;
+            Ok(json!({ "deleted": launcher_json(&l) }))
+        }
+        "launcher_duplicate" => {
+            let l = store
+                .launcher_duplicate(s(args, "name")?, s(args, "new_name")?)
+                .map_err(err)?;
+            Ok(json!({ "created": launcher_json(&l) }))
+        }
+        "bindings_list" => bindings_list(store, args),
+        "binding_add" => {
+            let b = parse_binding(args)?;
+            let added = store.binding_add(b.clone()).map_err(err)?;
+            Ok(json!({ "added": added, "binding": b }))
+        }
+        "binding_remove" => {
+            let b = parse_binding(args)?;
+            let removed = store.binding_remove(&b).map_err(err)?;
+            Ok(json!({ "removed": removed, "binding": b }))
+        }
+        "favorites_list" => Ok(json!({ "favorites": store.profile().favorites })),
+        "favorite_add" => {
+            Ok(json!({ "added": store.favorite_add(s(args, "song")?).map_err(err)? }))
+        }
+        "favorite_remove" => {
+            Ok(json!({ "removed": store.favorite_remove(s(args, "song")?).map_err(err)? }))
+        }
+        "collections_list" => {
+            let c = &store.profile().collections;
+            match opt_s(args, "name") {
+                Some(n) => c
+                    .get(n)
+                    .map(|songs| json!({ "name": n, "songs": songs }))
+                    .ok_or_else(|| format!("no collection {n:?}")),
+                None => Ok(json!({ "collections": c })),
+            }
+        }
+        "collection_add" => {
+            let c = s(args, "collection")?;
+            match opt_s(args, "song") {
+                Some(song) => Ok(json!({ "added": store.collection_add(c, song).map_err(err)? })),
+                None => Ok(json!({ "created": store.collection_create(c).map_err(err)? })),
+            }
+        }
+        "collection_remove" => {
+            let c = s(args, "collection")?;
+            match opt_s(args, "song") {
+                Some(song) => {
+                    Ok(json!({ "removed": store.collection_remove(c, song).map_err(err)? }))
+                }
+                None => Ok(
+                    json!({ "deleted_collection": c, "songs": store.collection_delete(c).map_err(err)? }),
+                ),
+            }
+        }
+        "scores_get" => {
+            let (song, style, diff) = (
+                opt_s(args, "song"),
+                opt_s(args, "style"),
+                opt_s(args, "difficulty"),
+            );
+            let p = store.profile();
+            let scores = p.scores_matching(song, style, diff);
+            let plays: Map<String, Value> = p
+                .songs
+                .iter()
+                .filter(|(k, _)| song.is_none_or(|s| s == k.as_str()))
+                .map(|(k, v)| (k.clone(), json!(v)))
+                .collect();
+            Ok(json!({ "scores": scores, "plays": plays }))
+        }
+        "bundle_export" => {
+            let path = resolve(store, s(args, "path")?);
+            if path.exists() && opt_b(args, "overwrite") != Some(true) {
+                return Err(format!(
+                    "{} already exists; pass overwrite: true to replace it",
+                    path.display()
+                ));
+            }
+            let opts = ExportOptions {
+                include_songs: opt_b(args, "include_songs").unwrap_or(false),
+            };
+            let m = store.export_bundle(&path, &opts).map_err(err)?;
+            Ok(json!({ "path": path.display().to_string(), "manifest": m }))
+        }
+        "bundle_inspect" => {
+            let path = resolve(store, s(args, "path")?);
+            Ok(json!({ "manifest": stepcraft_config::bundle::read_manifest(&path).map_err(err)? }))
+        }
+        "bundle_import" => {
+            let path = resolve(store, s(args, "path")?);
+            let opts = ImportOptions {
+                override_machine: opt_b(args, "override_machine").unwrap_or(false),
+                import_songs: opt_b(args, "import_songs").unwrap_or(true),
+            };
+            Ok(json!({ "report": store.import_bundle(&path, &opts).map_err(err)? }))
+        }
+        other => Err(format!("unknown tool {other:?}")),
+    }
+}
+
+fn resolve(store: &ConfigStore, p: &str) -> PathBuf {
+    let p = PathBuf::from(p);
+    if p.is_absolute() {
+        p
+    } else {
+        store.dir().join(p)
+    }
+}
+
+fn launcher_json(l: &Launcher) -> Value {
+    let mut v = json!(l);
+    let (lo, hi) = l.band_range();
+    v["band_range"] = json!([lo, hi]);
+    v["play_mode_label"] = json!(l.play_mode.label());
+    v
+}
+
+fn launcher_list(store: &ConfigStore) -> Value {
+    let groups: Vec<Value> = store
+        .launcher_groups()
+        .iter()
+        .map(|g| {
+            json!({
+                "mode": g.mode,
+                "label": g.label,
+                "launchers": g.launchers.iter().map(|l| launcher_json(l)).collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    json!({ "groups": groups, "protected": stepcraft_config::launchers::PROTECTED_LAUNCHER })
+}
+
+fn parse_launcher(args: &Value) -> Result<Launcher, String> {
+    let mut v = args.as_object().cloned().unwrap_or_default();
+    if let Some(m) = v.get("play_mode").and_then(Value::as_str) {
+        let mode = PlayMode::parse(m).ok_or_else(|| format!("unknown play_mode {m:?}"))?;
+        v.insert("play_mode".into(), json!(mode));
+    }
+    let l: Launcher = serde_json::from_value(Value::Object(v)).map_err(err)?;
+    l.validate()?;
+    Ok(l)
+}
+
+fn parse_enum<T: serde::de::DeserializeOwned>(what: &str, s: &str) -> Result<T, String> {
+    let key = s.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+    serde_json::from_value(json!(key)).map_err(|_| format!("unknown {what} {s:?}"))
+}
+
+fn parse_hex16(v: &Value, what: &str) -> Result<u16, String> {
+    match v {
+        Value::Number(n) => n
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .ok_or_else(|| format!("{what} out of range")),
+        Value::String(s) => {
+            let t = s.trim().trim_start_matches("0x").trim_start_matches("0X");
+            u16::from_str_radix(t, 16).map_err(|_| format!("{what} {s:?} is not a 4-digit hex id"))
+        }
+        _ => Err(format!(
+            "{what} must be a hex string like \"03EB\" or a number"
+        )),
+    }
+}
+
+fn parse_device(v: &Value) -> Result<DeviceKey, String> {
+    let kind = v
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or("device.kind is required")?;
+    match kind.to_ascii_lowercase().replace(['-', ' '], "_").as_str() {
+        "keyboard" => Ok(DeviceKey::Keyboard),
+        "hid" => Ok(DeviceKey::Hid {
+            vid: parse_hex16(v.get("vid").ok_or("device.vid is required")?, "vid")?,
+            pid: parse_hex16(v.get("pid").ok_or("device.pid is required")?, "pid")?,
+            instance: v.get("instance").and_then(Value::as_str).map(String::from),
+        }),
+        "x_input" | "xinput" => {
+            let slot = v
+                .get("slot")
+                .and_then(Value::as_u64)
+                .filter(|s| *s < 4)
+                .ok_or("device.slot must be 0-3")?;
+            Ok(DeviceKey::XInput { slot: slot as u8 })
+        }
+        other => Err(format!(
+            "unknown device kind {other:?} (keyboard, hid, x_input)"
+        )),
+    }
+}
+
+fn parse_control(v: &Value) -> Result<Control, String> {
+    if let Some(k) = v.get("key").and_then(Value::as_str) {
+        return Ok(Control::Key(k.to_string()));
+    }
+    if let Some(b) = v.get("button") {
+        let n = b
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|n| *n >= 1)
+            .ok_or("control.button must be >= 1")?;
+        return Ok(Control::Button(n));
+    }
+    if let Some(p) = v.get("pad").and_then(Value::as_str) {
+        return Ok(Control::Pad(parse_enum("pad button", p)?));
+    }
+    // Also accept the stored form {"type": "...", "id": ...}.
+    serde_json::from_value(v.clone())
+        .map_err(|_| "control must be {\"key\":..}, {\"button\":..} or {\"pad\":..}".to_string())
+}
+
+fn parse_binding(args: &Value) -> Result<PlayerBinding, String> {
+    let player = args
+        .get("player")
+        .and_then(Value::as_u64)
+        .filter(|p| (1..=4).contains(p))
+        .ok_or("player must be 1-4")? as u8;
+    let layer: BindingLayer = parse_enum("layer", opt_s(args, "layer").unwrap_or("game"))?;
+    let action: Action = parse_enum("action", s(args, "action")?)?;
+    let device = parse_device(args.get("device").ok_or("device is required")?)?;
+    let control = parse_control(args.get("control").ok_or("control is required")?)?;
+    Ok(PlayerBinding {
+        player,
+        layer,
+        action,
+        binding: Binding { device, control },
+    })
+}
+
+fn bindings_list(store: &ConfigStore, args: &Value) -> R {
+    let player = args.get("player").and_then(Value::as_u64);
+    let layer: Option<BindingLayer> = opt_s(args, "layer")
+        .map(|l| parse_enum("layer", l))
+        .transpose()?;
+    let action: Option<Action> = opt_s(args, "action")
+        .map(|a| parse_enum("action", a))
+        .transpose()?;
+    let items: Vec<&PlayerBinding> = store
+        .bindings()
+        .bindings
+        .iter()
+        .filter(|b| player.is_none_or(|p| u64::from(b.player) == p))
+        .filter(|b| layer.is_none_or(|l| b.layer == l))
+        .filter(|b| action.is_none_or(|a| b.action == a))
+        .collect();
+    Ok(json!({ "count": items.len(), "bindings": items }))
+}

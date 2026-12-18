@@ -1,0 +1,397 @@
+use serde_json::{json, Map, Value};
+use stepcraft_config::bindings::{
+    Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
+};
+use stepcraft_config::{
+    ConfigChange, ConfigError, ConfigFile, ConfigStore, Launcher, PlayMode, Score, ScoreKey,
+    SpeedMod,
+};
+
+fn open(dir: &std::path::Path) -> ConfigStore {
+    ConfigStore::open_with_platform(dir, "windows").unwrap()
+}
+
+#[test]
+fn open_writes_defaults_and_reloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    for f in ConfigFile::ALL {
+        assert!(dir.path().join(f.file_name()).exists(), "{f:?}");
+    }
+    assert_eq!(store.launchers().launchers.len(), 3);
+    let again = open(dir.path());
+    assert_eq!(again.settings(), store.settings());
+    assert_eq!(again.bindings(), store.bindings());
+}
+
+#[test]
+fn get_and_set_settings_by_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    assert_eq!(
+        store.get("settings.gameplay.most_played_n").unwrap(),
+        json!(30)
+    );
+    assert_eq!(
+        store.get("settings.audio.global_offset_ms").unwrap(),
+        json!(0.0)
+    );
+
+    let v = store
+        .set("settings.audio.global_offset_ms", json!(-12.5))
+        .unwrap();
+    assert_eq!(v, json!(-12.5));
+    assert_eq!(store.machine().audio.global_offset_ms, -12.5);
+    assert_eq!(
+        store
+            .get("settings.machine.windows.audio.global_offset_ms")
+            .unwrap(),
+        json!(-12.5)
+    );
+
+    // Another platform's block is independent.
+    store
+        .set("settings.machine.android.audio.global_offset_ms", json!(30))
+        .unwrap();
+    assert_eq!(
+        store.settings().machine["android"].audio.global_offset_ms,
+        30.0
+    );
+    assert_eq!(store.machine().audio.global_offset_ms, -12.5);
+    assert_eq!(
+        store.settings().machine["android"].video.quality,
+        stepcraft_config::Quality::Low
+    );
+
+    store
+        .set("settings.video.resolution", json!("1280x720"))
+        .unwrap();
+    store.set("settings.video.vsync", json!(false)).unwrap();
+    store
+        .set("settings.gameplay.judge_windows.great_ms", json!(100))
+        .unwrap();
+    assert_eq!(
+        store.settings().gameplay.judge_windows.great_ms,
+        Some(100.0)
+    );
+    store
+        .set("settings.gameplay.judge_windows.great_ms", Value::Null)
+        .unwrap();
+    assert_eq!(store.settings().gameplay.judge_windows.great_ms, None);
+    store
+        .set("settings.audio.device", json!("Speakers"))
+        .unwrap();
+
+    // Persisted.
+    let again = open(dir.path());
+    assert_eq!(again.machine().video.resolution.to_string(), "1280x720");
+    assert!(!again.settings().video.vsync);
+    assert_eq!(again.machine().audio.device.as_deref(), Some("Speakers"));
+}
+
+#[test]
+fn set_rejects_bad_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    let before = store.settings().clone();
+    for (path, v) in [
+        ("settings.gameplay.recent_n", json!(0)),
+        ("settings.gameplay.recent_n", json!("ten")),
+        ("settings.video.resolution", json!("huge")),
+        ("settings.video.quality", json!("ultra")),
+        ("settings.audio.global_offset_ms", json!(5000)),
+        ("settings.video.fullscreen", json!(1)),
+    ] {
+        let e = store.set(path, v).unwrap_err();
+        assert!(matches!(e, ConfigError::Invalid { .. }), "{path}: {e}");
+    }
+    assert!(matches!(
+        store.set("settings.nope", json!(1)),
+        Err(ConfigError::UnknownPath(_))
+    ));
+    assert!(matches!(
+        store.set("settings.gameplay", json!({})),
+        Err(ConfigError::UnknownPath(_))
+    ));
+    assert!(store.set("bindings.x", json!(1)).is_err());
+    assert_eq!(store.settings(), &before);
+}
+
+#[test]
+fn list_covers_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let list = store.list();
+    let find = |p: &str| {
+        list.iter()
+            .find(|i| i.path == p)
+            .unwrap_or_else(|| panic!("{p} missing"))
+    };
+    assert_eq!(find("settings.audio.global_offset_ms").value, json!(0.0));
+    assert!(find("settings.audio.global_offset_ms").per_machine);
+    assert!(!find("settings.gameplay.double_tap_ms").per_machine);
+    assert_eq!(find("settings.gameplay.double_tap_ms").value, json!(300));
+    assert_eq!(find("launchers.C450.band_width").value, json!(5));
+    find("settings.machine.windows.video.quality");
+    // Every listed path is gettable, and settable with its own value.
+    let mut store = store;
+    for info in &list {
+        assert_eq!(
+            store.get(&info.path).unwrap_or(Value::Null),
+            info.value,
+            "{}",
+            info.path
+        );
+        store
+            .set(&info.path, info.value.clone())
+            .unwrap_or_else(|e| panic!("{}: {e}", info.path));
+    }
+    let j = serde_json::to_value(find("launchers.C450.band_width")).unwrap();
+    assert_eq!(j["type"], "choice");
+    assert_eq!(j["values"], json!([3, 5, 7, 9, 11]));
+}
+
+#[test]
+fn launcher_crud() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    store.set("launchers.C450.band_width", json!(7)).unwrap();
+    assert_eq!(store.launchers().get("C450").unwrap().band_range(), (6, 12));
+    assert!(store.set("launchers.C450.band_width", json!(4)).is_err());
+    store.set("launchers.C450.play_mode", json!("2P")).unwrap();
+    assert_eq!(
+        store.launchers().get("C450").unwrap().play_mode,
+        PlayMode::TwoPlayer
+    );
+    store
+        .set("launchers.C450.speed_mod", json!("c500"))
+        .unwrap();
+    assert_eq!(
+        store.get("launchers.C450.speed_mod").unwrap(),
+        json!("C500")
+    );
+    assert!(store
+        .set("launchers.C450.speed_mod", json!("1.1X"))
+        .is_err());
+
+    let mut l = Launcher::new("Doubles 8", SpeedMod::C(400), 8, 5);
+    l.play_mode = PlayMode::Doubles;
+    store.launcher_create(l.clone()).unwrap();
+    assert!(matches!(
+        store.launcher_create(l),
+        Err(ConfigError::AlreadyExists(_))
+    ));
+    assert!(store
+        .launcher_create(Launcher::new("c450", SpeedMod::C(1), 1, 3))
+        .is_err());
+
+    let dup = store.launcher_duplicate("Doubles 8", "Doubles 9").unwrap();
+    assert_eq!(dup.play_mode, PlayMode::Doubles);
+    let mut patch = Map::new();
+    patch.insert("band_center".into(), json!(9));
+    patch.insert("name".into(), json!("D9"));
+    let up = store.launcher_update("Doubles 9", &patch).unwrap();
+    assert_eq!((up.name.as_str(), up.band_center), ("D9", 9));
+    assert!(store.launchers().get("Doubles 9").is_none());
+
+    let groups: Vec<_> = store
+        .launcher_groups()
+        .iter()
+        .map(|g| (g.label, g.launchers.len()))
+        .collect();
+    assert_eq!(groups, [("SOLO", 2), ("DOUBLES", 2), ("2P", 1)]);
+
+    store.launcher_delete("D9").unwrap();
+    assert!(matches!(
+        store.launcher_delete("D9"),
+        Err(ConfigError::NotFound(_))
+    ));
+
+    let again = open(dir.path());
+    assert_eq!(again.launchers(), store.launchers());
+}
+
+#[test]
+fn protected_1x() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    assert!(matches!(
+        store.launcher_delete("1X"),
+        Err(ConfigError::Protected(_))
+    ));
+    assert!(matches!(
+        store.set("launchers.1X.band_center", json!(5)),
+        Err(ConfigError::Protected(_))
+    ));
+    assert!(matches!(
+        store.set("launchers.1X.name", json!("One")),
+        Err(ConfigError::Protected(_))
+    ));
+    store.set("launchers.1X.fail", json!(false)).unwrap();
+    store
+        .set("launchers.1X.background_brightness", json!(0.5))
+        .unwrap();
+
+    // A hand-edited file without 1X gets it back.
+    std::fs::write(
+        dir.path().join("launchers.toml"),
+        "[[launcher]]\nname = \"C900\"\nspeed_mod = \"C900\"\nband_center = 12\nband_width = 3\n",
+    )
+    .unwrap();
+    let again = open(dir.path());
+    let names: Vec<_> = again
+        .launchers()
+        .launchers
+        .iter()
+        .map(|l| l.name.as_str())
+        .collect();
+    assert_eq!(names, ["C900", "1X"]);
+}
+
+#[test]
+fn bad_file_is_reported_not_clobbered() {
+    let dir = tempfile::tempdir().unwrap();
+    open(dir.path());
+    let p = dir.path().join("launchers.toml");
+    std::fs::write(
+        &p,
+        "[[launcher]]\nname = \"X\"\nspeed_mod = \"C450\"\nband_center = 9\nband_width = 4\n",
+    )
+    .unwrap();
+    let err = ConfigStore::open_with_platform(dir.path(), "windows").unwrap_err();
+    assert!(matches!(err, ConfigError::Parse { .. }), "{err}");
+    assert!(std::fs::read_to_string(&p)
+        .unwrap()
+        .contains("band_width = 4"));
+}
+
+#[test]
+fn bindings_add_remove() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    let b = PlayerBinding {
+        player: 2,
+        layer: BindingLayer::Game,
+        action: Action::Left,
+        binding: Binding {
+            device: DeviceKey::Hid {
+                vid: 0x03EB,
+                pid: 0x8041,
+                instance: Some("2".into()),
+            },
+            control: Control::Button(1),
+        },
+    };
+    assert!(store.binding_add(b.clone()).unwrap());
+    assert!(!store.binding_add(b.clone()).unwrap());
+    assert!(open(dir.path()).bindings().bindings.contains(&b));
+    assert!(store.binding_remove(&b).unwrap());
+    assert!(!store.binding_remove(&b).unwrap());
+    let mut bad = b;
+    bad.player = 5;
+    assert!(store.binding_add(bad).is_err());
+}
+
+#[test]
+fn profile_ops() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    assert!(store.favorite_add("Pack/Song").unwrap());
+    assert!(!store.favorite_add("Pack/Song/").unwrap());
+    assert!(store.favorite_add("../etc").is_err());
+    assert!(store.collection_add("Warmup", "Pack/Song").unwrap());
+    assert!(store.collection_add("Warmup", "Pack/Other").unwrap());
+    assert!(store.collection_remove("Warmup", "Pack/Song").unwrap());
+    assert!(store.collection_create("Empty").unwrap());
+    store.record_play("Pack/Song").unwrap();
+    let key = ScoreKey {
+        song: "Pack/Song".into(),
+        style: "dance-single".into(),
+        difficulty: "Hard".into(),
+    };
+    assert!(store
+        .record_score(
+            key.clone(),
+            Score {
+                percent: 91.0,
+                ..Default::default()
+            }
+        )
+        .unwrap());
+    assert!(!store
+        .record_score(
+            key.clone(),
+            Score {
+                percent: 90.0,
+                ..Default::default()
+            }
+        )
+        .unwrap());
+
+    let again = open(dir.path());
+    let p = again.profile();
+    assert!(p.favorites.contains("Pack/Song"));
+    assert_eq!(p.collections["Warmup"], ["Pack/Other"]);
+    assert!(p.collections["Empty"].is_empty());
+    assert_eq!(p.songs["Pack/Song"].play_count, 1);
+    assert_eq!(p.best(&key).unwrap().percent, 91.0);
+    assert_eq!(
+        again.get("profile.favorites").unwrap(),
+        json!(["Pack/Song"])
+    );
+
+    store.collection_delete("Warmup").unwrap();
+    assert!(store.collection_remove("Warmup", "x").is_err());
+}
+
+#[test]
+fn notifications_and_external_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    let rx = store.subscribe();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let s2 = seen.clone();
+    store.on_change(move |c| s2.lock().unwrap().push(c.clone()));
+
+    store.set("settings.gameplay.recent_n", json!(12)).unwrap();
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        ConfigChange {
+            file: ConfigFile::Settings,
+            path: Some("settings.gameplay.recent_n".into())
+        }
+    );
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert!(store.reload_if_changed().unwrap().is_empty());
+
+    // Another process (e.g. the MCP server) edits the files.
+    let mut other = open(dir.path());
+    other.set("launchers.C150.band_center", json!(3)).unwrap();
+    // Ensure a different stamp even on coarse-mtime filesystems.
+    let p = dir.path().join("launchers.toml");
+    let text = std::fs::read_to_string(&p).unwrap();
+    std::fs::write(&p, format!("{text}\n")).unwrap();
+
+    assert_eq!(store.reload_if_changed().unwrap(), [ConfigFile::Launchers]);
+    assert_eq!(store.launchers().get("C150").unwrap().band_center, 3);
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        ConfigChange {
+            file: ConfigFile::Launchers,
+            path: None
+        }
+    );
+}
+
+#[test]
+fn schemas_generate() {
+    for f in ConfigFile::ALL {
+        let s = ConfigStore::json_schema(f);
+        assert!(
+            s.get("$schema").is_some() || s.get("properties").is_some(),
+            "{f:?}"
+        );
+    }
+    let s = ConfigStore::json_schema(ConfigFile::Launchers).to_string();
+    assert!(s.contains("two_player_double"));
+}

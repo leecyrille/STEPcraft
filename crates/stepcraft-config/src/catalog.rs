@@ -1,0 +1,352 @@
+//! Descriptions of every settable config path: type, allowed values, help text.
+//! Used by [`crate::ConfigStore::list`] and to validate [`crate::ConfigStore::set`].
+
+use serde::Serialize;
+use serde_json::Value;
+
+/// The type and allowed values of a settable path.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ValueKind {
+    Bool,
+    /// Whole number in `min..=max`.
+    Integer {
+        min: i64,
+        max: i64,
+    },
+    /// Number in `min..=max`; `null` allowed (meaning "use the default") if `nullable`.
+    Number {
+        min: f64,
+        max: f64,
+        nullable: bool,
+    },
+    /// One of a fixed list of values.
+    Choice {
+        values: Vec<Value>,
+    },
+    /// Free text, optionally in a described `format`; `null` allowed if `nullable`.
+    Text {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        format: Option<&'static str>,
+        nullable: bool,
+    },
+    /// A list of strings.
+    TextList,
+}
+
+impl ValueKind {
+    /// Check `v` against this kind. Returns a human-readable reason on failure.
+    pub fn check(&self, v: &Value) -> Result<(), String> {
+        match self {
+            ValueKind::Bool => v
+                .is_boolean()
+                .then_some(())
+                .ok_or_else(|| format!("expected true/false, got {v}")),
+            ValueKind::Integer { min, max } => {
+                let n = v
+                    .as_i64()
+                    .or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
+                    .ok_or_else(|| format!("expected a whole number, got {v}"))?;
+                (min..=max)
+                    .contains(&&n)
+                    .then_some(())
+                    .ok_or_else(|| format!("must be {min}..={max}, got {n}"))
+            }
+            ValueKind::Number { min, max, nullable } => {
+                if v.is_null() && *nullable {
+                    return Ok(());
+                }
+                let n = v
+                    .as_f64()
+                    .ok_or_else(|| format!("expected a number, got {v}"))?;
+                (*min..=*max)
+                    .contains(&n)
+                    .then_some(())
+                    .ok_or_else(|| format!("must be {min}..={max}, got {n}"))
+            }
+            ValueKind::Choice { values } => values
+                .iter()
+                .any(|a| a == v || (a.as_f64().is_some() && a.as_f64() == v.as_f64()))
+                .then_some(())
+                .ok_or_else(|| format!("must be one of {}, got {v}", Value::Array(values.clone()))),
+            ValueKind::Text { nullable, .. } => (v.is_string() || (v.is_null() && *nullable))
+                .then_some(())
+                .ok_or_else(|| format!("expected text, got {v}")),
+            ValueKind::TextList => v
+                .as_array()
+                .filter(|a| a.iter().all(Value::is_string))
+                .map(|_| ())
+                .ok_or_else(|| format!("expected a list of strings, got {v}")),
+        }
+    }
+}
+
+/// One settable path, as returned by [`crate::ConfigStore::list`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SettingInfo {
+    /// Full path for `get`/`set`, e.g. `settings.audio.global_offset_ms`.
+    pub path: String,
+    #[serde(flatten)]
+    pub kind: ValueKind,
+    /// Current value.
+    pub value: Value,
+    pub description: String,
+    /// True if stored per platform (not overwritten by bundle import).
+    pub per_machine: bool,
+}
+
+/// A static descriptor: path relative to its file root.
+pub(crate) struct Desc {
+    pub rel: &'static str,
+    pub kind: fn() -> ValueKind,
+    pub description: &'static str,
+}
+
+const fn d(rel: &'static str, kind: fn() -> ValueKind, description: &'static str) -> Desc {
+    Desc {
+        rel,
+        kind,
+        description,
+    }
+}
+
+fn bool_k() -> ValueKind {
+    ValueKind::Bool
+}
+fn judge_k() -> ValueKind {
+    ValueKind::Number {
+        min: 0.5,
+        max: 1000.0,
+        nullable: true,
+    }
+}
+fn list_n_k() -> ValueKind {
+    ValueKind::Integer { min: 1, max: 500 }
+}
+fn offset_k() -> ValueKind {
+    ValueKind::Number {
+        min: -1000.0,
+        max: 1000.0,
+        nullable: false,
+    }
+}
+
+/// Settings shared by all machines, relative to `settings.`.
+pub(crate) const SHARED: &[Desc] = &[
+    d("video.fullscreen", bool_k, "Run fullscreen."),
+    d("video.vsync", bool_k, "Wait for vertical sync."),
+    d(
+        "gameplay.judge_windows.marvelous_ms",
+        judge_k,
+        "Marvelous window in ms (null = default 22.5).",
+    ),
+    d(
+        "gameplay.judge_windows.perfect_ms",
+        judge_k,
+        "Perfect window in ms (null = default 45).",
+    ),
+    d(
+        "gameplay.judge_windows.great_ms",
+        judge_k,
+        "Great window in ms (null = default 90).",
+    ),
+    d(
+        "gameplay.judge_windows.good_ms",
+        judge_k,
+        "Good window in ms (null = default 135).",
+    ),
+    d(
+        "gameplay.judge_windows.boo_ms",
+        judge_k,
+        "Boo window in ms (null = default 180).",
+    ),
+    d(
+        "gameplay.judge_windows.hold_ms",
+        judge_k,
+        "Hold OK window in ms (null = default 250).",
+    ),
+    d(
+        "gameplay.judge_windows.roll_ms",
+        judge_k,
+        "Roll OK window in ms (null = default 500).",
+    ),
+    d(
+        "gameplay.most_played_n",
+        list_n_k,
+        "Songs in the MOST PLAYED wheel group.",
+    ),
+    d(
+        "gameplay.recent_n",
+        list_n_k,
+        "Songs in the RECENTLY PLAYED wheel group.",
+    ),
+    d(
+        "gameplay.double_tap_ms",
+        || ValueKind::Integer { min: 50, max: 1000 },
+        "Two Up/Down presses within this many ms move the difficulty band.",
+    ),
+    d(
+        "gameplay.hold_start_exit_ms",
+        || ValueKind::Integer {
+            min: 500,
+            max: 10_000,
+        },
+        "Hold Start this long (ms) to exit a song.",
+    ),
+    d(
+        "gameplay.debounce_release_ms",
+        || ValueKind::Integer { min: 0, max: 100 },
+        "Release debounce in ms; presses are never delayed.",
+    ),
+    d(
+        "mcp.http_enabled",
+        bool_k,
+        "Also serve MCP over localhost HTTP.",
+    ),
+    d(
+        "mcp.http_port",
+        || ValueKind::Integer {
+            min: 1024,
+            max: 65_535,
+        },
+        "Localhost HTTP port for MCP.",
+    ),
+];
+
+/// Per-machine settings, relative to `settings.machine.<platform>.`; the
+/// current platform's copy is also reachable as `settings.<rel>`.
+pub(crate) const MACHINE: &[Desc] = &[
+    d(
+        "video.resolution",
+        || ValueKind::Text {
+            format: Some("WIDTHxHEIGHT, e.g. 1920x1080"),
+            nullable: false,
+        },
+        "Render resolution.",
+    ),
+    d(
+        "video.quality",
+        || ValueKind::Choice {
+            values: vec!["high".into(), "low".into()],
+        },
+        "Quality tier: high (video backgrounds, visualizer) or low (static backgrounds).",
+    ),
+    d(
+        "audio.device",
+        || ValueKind::Text {
+            format: None,
+            nullable: true,
+        },
+        "Audio output device name (null = system default).",
+    ),
+    d(
+        "audio.buffer_size",
+        || ValueKind::Integer {
+            min: 0,
+            max: 16_384,
+        },
+        "Audio buffer size in frames (0 = driver default).",
+    ),
+    d(
+        "audio.global_offset_ms",
+        offset_k,
+        "Global offset in ms: shifts judging against the audio clock.",
+    ),
+    d(
+        "audio.visual_offset_ms",
+        offset_k,
+        "Visual offset in ms: shifts only where notes are drawn.",
+    ),
+    d(
+        "library.song_roots",
+        || ValueKind::TextList,
+        "Song folders; relative paths resolve against the config directory.",
+    ),
+];
+
+/// Launcher fields, relative to `launchers.<name>.`.
+pub(crate) const LAUNCHER: &[Desc] = &[
+    d(
+        "name",
+        || ValueKind::Text {
+            format: Some("1-32 chars, no '.', '/', '\\'"),
+            nullable: false,
+        },
+        "Preset name (renames it).",
+    ),
+    d(
+        "speed_mod",
+        || ValueKind::Text {
+            format: Some("xN in 0.25 steps (\"1.5X\") or CN (\"C450\")"),
+            nullable: false,
+        },
+        "Speed mod.",
+    ),
+    d(
+        "band_center",
+        || ValueKind::Integer { min: 1, max: 30 },
+        "Difficulty band centre.",
+    ),
+    d(
+        "band_width",
+        || ValueKind::Choice {
+            values: [3, 5, 7, 9, 11].into_iter().map(Value::from).collect(),
+        },
+        "Difficulty band width.",
+    ),
+    d(
+        "fail",
+        bool_k,
+        "Fail On: stop the song when the life bar empties.",
+    ),
+    d(
+        "play_mode",
+        || ValueKind::Choice {
+            values: crate::bindings::PlayMode::ALL
+                .into_iter()
+                .map(|m| Value::from(m.key()))
+                .collect(),
+        },
+        "Play mode (labels like \"2P DOUBLE\" are accepted too).",
+    ),
+    d(
+        "background_brightness",
+        || ValueKind::Number {
+            min: 0.0,
+            max: 1.0,
+            nullable: false,
+        },
+        "Background brightness, 0 (black) to 1.",
+    ),
+];
+
+pub(crate) fn find(table: &'static [Desc], rel: &str) -> Option<&'static Desc> {
+    table.iter().find(|d| d.rel == rel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn kinds_check() {
+        assert!(ValueKind::Integer { min: 1, max: 3 }
+            .check(&json!(2))
+            .is_ok());
+        assert!(ValueKind::Integer { min: 1, max: 3 }
+            .check(&json!(2.0))
+            .is_ok());
+        assert!(ValueKind::Integer { min: 1, max: 3 }
+            .check(&json!(4))
+            .is_err());
+        assert!(ValueKind::Integer { min: 1, max: 3 }
+            .check(&json!("2"))
+            .is_err());
+        assert!(judge_k().check(&json!(null)).is_ok());
+        assert!(offset_k().check(&json!(null)).is_err());
+        let w = (find(LAUNCHER, "band_width").unwrap().kind)();
+        assert!(w.check(&json!(5)).is_ok());
+        assert!(w.check(&json!(4)).is_err());
+    }
+}

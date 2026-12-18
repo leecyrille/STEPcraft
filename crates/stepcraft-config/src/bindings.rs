@@ -4,11 +4,12 @@
 //! Devices are identified by stable keys, never by OS joystick index or path,
 //! so bindings stay put across reboots, replugs and platforms.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The actions a player can perform. Menu and game actions share this set;
 /// whether a binding is for menus or gameplay is decided by [`BindingLayer`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Left,
@@ -30,7 +31,7 @@ impl Action {
 }
 
 /// Menu bindings fall back to game bindings for any action with no menu binding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BindingLayer {
     Game,
@@ -38,7 +39,7 @@ pub enum BindingLayer {
 }
 
 /// A stable device identity.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeviceKey {
     /// The system keyboard (all keyboards are treated as one).
@@ -56,7 +57,7 @@ pub enum DeviceKey {
 }
 
 /// A control on a device.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", content = "id", rename_all = "snake_case")]
 pub enum Control {
     /// Keyboard key by a platform-neutral name, e.g. "Left", "W", "Return", "Escape"
@@ -68,7 +69,7 @@ pub enum Control {
     Pad(PadButton),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PadButton {
     DpadLeft,
@@ -96,14 +97,14 @@ pub enum PadButton {
     Guide,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct Binding {
     pub device: DeviceKey,
     pub control: Control,
 }
 
 /// How many people play and on which charts. See "Play modes" in docs/SPEC.md.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayMode {
     /// One player on dance-single; any bound device of any mapping slot drives P1.
@@ -119,6 +120,37 @@ pub enum PlayMode {
 }
 
 impl PlayMode {
+    /// Every mode, in main-menu launcher order: SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE.
+    pub const ALL: [PlayMode; 6] = [
+        PlayMode::Solo,
+        PlayMode::Doubles,
+        PlayMode::TwoPlayer,
+        PlayMode::ThreePlayer,
+        PlayMode::FourPlayer,
+        PlayMode::TwoPlayerDouble,
+    ];
+
+    /// The name used in TOML/JSON, e.g. `"two_player_double"`.
+    pub fn key(self) -> &'static str {
+        match self {
+            PlayMode::Solo => "solo",
+            PlayMode::Doubles => "doubles",
+            PlayMode::TwoPlayer => "two_player",
+            PlayMode::ThreePlayer => "three_player",
+            PlayMode::FourPlayer => "four_player",
+            PlayMode::TwoPlayerDouble => "two_player_double",
+        }
+    }
+
+    /// Parse either the serialized key (`"two_player"`) or the launcher label
+    /// (`"2P"`), case-insensitively.
+    pub fn parse(s: &str) -> Option<PlayMode> {
+        let t = s.trim();
+        PlayMode::ALL
+            .into_iter()
+            .find(|m| m.key().eq_ignore_ascii_case(t) || m.label().eq_ignore_ascii_case(t))
+    }
+
     /// Number of people playing.
     pub fn players(self) -> u8 {
         match self {
@@ -146,7 +178,7 @@ impl PlayMode {
                 _ => None,
             },
             PlayMode::TwoPlayerDouble => match slot {
-                1..=4 => Some(((slot + 1) / 2, (slot + 1) % 2)),
+                1..=4 => Some((slot.div_ceil(2), (slot + 1) % 2)),
                 _ => None,
             },
             m => (slot >= 1 && slot <= m.players()).then_some((slot, 0)),
@@ -168,7 +200,7 @@ impl PlayMode {
 
 /// One binding in a mapping slot. `player` is the mapping slot P1-P4 (1-based);
 /// [`PlayMode::route`] turns a slot into an actual player and pad side.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PlayerBinding {
     pub player: u8,
     pub layer: BindingLayer,
@@ -177,7 +209,7 @@ pub struct PlayerBinding {
 }
 
 /// The full binding table. Unlimited bindings per (player, layer, action).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct BindingTable {
     #[serde(default)]
     pub bindings: Vec<PlayerBinding>,
@@ -284,6 +316,17 @@ mod tests {
         assert_eq!(PlayMode::TwoPlayerDouble.route(3), Some((2, 0)));
         assert_eq!(PlayMode::TwoPlayerDouble.route(4), Some((2, 1)));
         assert_eq!(PlayMode::ThreePlayer.route(4), None);
+    }
+
+    #[test]
+    fn play_mode_keys_match_serde() {
+        for m in PlayMode::ALL {
+            assert_eq!(serde_json::to_value(m).unwrap(), m.key());
+            assert_eq!(PlayMode::parse(m.label()), Some(m));
+            assert_eq!(PlayMode::parse(m.key()), Some(m));
+        }
+        assert_eq!(PlayMode::parse("2p double"), Some(PlayMode::TwoPlayerDouble));
+        assert_eq!(PlayMode::parse("5P"), None);
     }
 
     #[test]
