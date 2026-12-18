@@ -86,6 +86,8 @@ struct Player {
 const LIFE_SAMPLE: f64 = 0.5;
 
 pub struct GameplayScreen {
+    /// The decoded song, kept for the results-screen replay (no second decode).
+    song: Option<Arc<Sound>>,
     /// Judgment graphic from `<config>/Judgments` (`settings.theme.judgment`).
     judge_sheet: Option<JudgeSheet>,
     meta: SongMeta,
@@ -327,6 +329,7 @@ impl GameplayScreen {
             .as_deref()
             .and_then(|name| JudgeSheet::load(ctx, renderer, name));
         Ok(GameplayScreen {
+            song: None,
             judge_sheet,
             visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0,
             meta,
@@ -479,6 +482,7 @@ impl GameplayScreen {
             players,
             autoplay: self.autoplay,
             request: self.request.clone(),
+            song: self.song.clone(),
         }))
     }
 
@@ -488,7 +492,11 @@ impl GameplayScreen {
             if let Some(res) = h.try_take() {
                 let start = self.start_time();
                 match res {
-                    Ok(sound) => ctx.audio.play(Some(sound as Arc<Sound>), start),
+                    Ok(sound) => {
+                        let sound = sound as Arc<Sound>;
+                        self.song = Some(Arc::clone(&sound));
+                        ctx.audio.play(Some(sound), start);
+                    }
                     Err(e) => {
                         // Never play a song silently: back to the wheel.
                         let file = self

@@ -408,7 +408,7 @@ impl Default for MachineVideo {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MachineAudio {
     /// Output device name; `None` = system default.
@@ -420,6 +420,27 @@ pub struct MachineAudio {
     pub global_offset_ms: f64,
     /// Shifts only where notes are drawn (ms).
     pub visual_offset_ms: f64,
+    /// Menu click / select / back sounds, percent (0 = off). Never in a song
+    /// or on the pause screen.
+    pub menu_sound_volume: u8,
+    /// The song just played, replayed on the results screen, percent (0 = off).
+    pub results_music_volume: u8,
+    /// Where that replay starts in the song, seconds.
+    pub results_music_start_s: f64,
+}
+
+impl Default for MachineAudio {
+    fn default() -> Self {
+        MachineAudio {
+            device: None,
+            buffer_size: 0,
+            global_offset_ms: 0.0,
+            visual_offset_ms: 0.0,
+            menu_sound_volume: 80,
+            results_music_volume: 50,
+            results_music_start_s: 15.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

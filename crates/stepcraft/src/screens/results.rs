@@ -8,6 +8,9 @@
 //! and the life graph. Start goes on to the wheel, Back to the launcher,
 //! and the wheel comes back by itself after [`AUTO_RETURN`] seconds.
 
+use std::sync::Arc;
+
+use stepcraft_audio::{PreviewConfig, Sound};
 use stepcraft_chart::Difficulty;
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::ScoreOutcome;
@@ -58,6 +61,35 @@ pub struct ResultsData {
     pub players: Vec<PlayerResult>,
     pub autoplay: bool,
     pub request: PlayRequest,
+    /// The song just played (replayed quietly behind the results).
+    pub song: Option<Arc<Sound>>,
+}
+
+/// Replays the song just played from `results_music_start_s` (15 s) at
+/// `results_music_volume` (50 %), fading in, once through to the end. A song
+/// shorter than the start point replays from its beginning.
+fn play_results_music(ctx: &Ctx, song: Option<Arc<Sound>>) {
+    let a = &ctx.store.machine().audio;
+    let Some(song) = song else { return };
+    if a.results_music_volume == 0 {
+        return;
+    }
+    let start = if a.results_music_start_s + 5.0 < song.duration() {
+        a.results_music_start_s.max(0.0)
+    } else {
+        0.0
+    };
+    ctx.audio.play_preview(
+        song,
+        PreviewConfig {
+            start,
+            length: None,
+            fade_in: 1.0,
+            fade_out: 2.0,
+            looping: false,
+            volume: f32::from(a.results_music_volume.min(100)) / 100.0,
+        },
+    );
 }
 
 pub struct ResultsScreen {
@@ -70,7 +102,7 @@ pub struct ResultsScreen {
 }
 
 impl ResultsScreen {
-    pub fn new(ctx: &mut Ctx, renderer: &mut Renderer, data: ResultsData) -> Self {
+    pub fn new(ctx: &mut Ctx, renderer: &mut Renderer, mut data: ResultsData) -> Self {
         let banner = data.meta.banner.as_deref().and_then(|p| {
             match decode_file(
                 p,
@@ -89,6 +121,7 @@ impl ResultsScreen {
                 }
             }
         });
+        play_results_music(ctx, data.song.take());
         ResultsScreen {
             data,
             entered: ctx.now,
@@ -99,7 +132,8 @@ impl ResultsScreen {
     }
 
     /// Frees the banner texture.
-    pub fn leave(&mut self, renderer: &mut Renderer) {
+    pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
+        ctx.audio.stop_preview(0.4);
         if let Some((t, _)) = self.banner.take() {
             renderer.free_texture(t);
         }

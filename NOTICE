@@ -19,6 +19,10 @@ This product bundles third-party assets:
 4. Yellowtail (brand/fonts/Yellowtail-Regular.ttf)
    Apache License 2.0 (brand/fonts/LICENSE-Yellowtail.txt).
 
+4b. Menu sounds (assets/sounds/)
+   From "Interface Sounds" by Kenney (www.kenney.nl), CC0 1.0 (public
+   domain). Details: assets/sounds/CREDITS.md
+
 This product includes code ported from StepMania 5:
 
 5. SextetStream lights encoding (crates/stepcraft-lights/src/sextet.rs)

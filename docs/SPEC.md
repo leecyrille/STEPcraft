@@ -385,6 +385,12 @@ left, then Boo, Good, Great, Perfect, Marvelous white on the right) and the life
 graph. Start goes to the song wheel, Back to the launcher (to the wheel without
 one); it returns to the wheel by itself after 20 s.
 
+
+On the results screen the song just played replays quietly behind the board:
+from 0:15 (`settings.audio.results_music_start_s`), at 50 %
+(`settings.audio.results_music_volume`, 0 = off), fading in, once through.
+It reuses the decoded song from gameplay, so there's no second decode.
+
 ## Song folder layout
 Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,
 audio, banner, background and video side by side, so packs move between those games
@@ -399,6 +405,18 @@ Default to a curated set of lighter presets.
 Darkening is computed, not a flat dim: backgrounds go through a tone-map post pass
 (lower exposure/gamma, saturation kept, blacks crushed) so they read dark and rich
 instead of faded. The background brightness setting drives that pass.
+
+## Menu sounds
+
+A family of clean stock sounds (Kenney's Interface Sounds, CC0, in
+`assets/sounds`): a light click when moving (cursor, song, difficulty, group,
+scroll wheel and spinner, at most one click per 35 ms so ripping through the
+wheel doesn't buzz), a thunk on select / Start / a click, and a softer sound
+on Back / right click. One sound per frame at most. They never play in a song,
+on the pause screen or in the offset tester. Volume:
+`settings.audio.menu_sound_volume` (percent, default 80, 0 = off; Settings >
+Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
+the shipped ones.
 
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:

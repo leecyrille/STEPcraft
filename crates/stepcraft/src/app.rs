@@ -260,10 +260,18 @@ pub struct Ctx {
     pub notice: Option<Notice>,
     /// Songs (ids) whose audio failed this run: autoplay skips them.
     pub broken_audio: std::collections::HashSet<String>,
+    /// Menu click / select / back sounds.
+    pub ui_sounds: crate::uisound::UiSounds,
     seed: u64,
 }
 
 impl Ctx {
+    /// Plays a menu sound at the configured volume.
+    pub fn ui_sound(&mut self, sound: crate::uisound::UiSound) {
+        let vol = self.store.machine().audio.menu_sound_volume;
+        self.ui_sounds.play(&self.audio, sound, vol, self.now);
+    }
+
     /// A pseudo-random number (wheel Random entry).
     pub fn random(&mut self) -> u64 {
         self.seed ^= self.seed << 13;
@@ -422,6 +430,42 @@ fn open_audio(store: &ConfigStore) -> AudioEngine {
             log::warn!("no audio device ({e}); running silent");
             AudioEngine::null(48_000)
         }
+    }
+}
+
+/// Menu sounds for this frame's input: one per kind, at most (a pad press
+/// and a mouse click in the same frame make one sound). Back beats select
+/// beats move.
+fn menu_sounds(ctx: &mut Ctx, inputs: &[Input]) {
+    use crate::uisound::{menu_sound_for, UiSound};
+    let mut best: Option<UiSound> = None;
+    let mut offer = |s: UiSound| {
+        let rank = |s: UiSound| match s {
+            UiSound::Move => 0,
+            UiSound::Select => 1,
+            UiSound::Back => 2,
+        };
+        if best.is_none_or(|b| rank(s) > rank(b)) {
+            best = Some(s);
+        }
+    };
+    for i in inputs.iter().filter(|i| i.pressed) {
+        if let Some(s) = menu_sound_for(i.action) {
+            offer(s);
+        }
+    }
+    let p = &ctx.pointer;
+    if p.right_click {
+        offer(UiSound::Back);
+    }
+    if p.click.is_some() {
+        offer(UiSound::Select);
+    }
+    if p.wheel_rows != 0 || p.wheel_x != 0 || p.spin_rows != 0 {
+        offer(UiSound::Move);
+    }
+    if let Some(s) = best {
+        ctx.ui_sound(s);
     }
 }
 
@@ -691,6 +735,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
 
     crate::theme::apply(&store.settings().theme);
     let show_all = args.show_all;
+    let sounds_dir = store.dir().join("Sounds");
     let mut ctx = Ctx {
         store,
         audio,
@@ -723,6 +768,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         menu_focus: None,
         notice: None,
         broken_audio: Default::default(),
+        ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
         skins: crate::skins::Skins::default(),
         lights: stepcraft_lights::Lights::new(),
         seed: 0x2545_F491_4F6C_DD1D
@@ -1051,6 +1097,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
         }
 
         // ---- update ---------------------------------------------------------------
+        if screen.menu_sounds() && !ctx.text_active {
+            menu_sounds(&mut ctx, &inputs);
+        }
         let next = screen.update(&mut ctx, &inputs, &mut renderer);
         match next {
             Next::Stay => {}

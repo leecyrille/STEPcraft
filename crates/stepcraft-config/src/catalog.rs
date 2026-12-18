@@ -417,6 +417,25 @@ pub(crate) const MACHINE: &[Desc] = &[
         "Visual offset in ms: shifts only where notes are drawn.",
     ),
     d(
+        "audio.menu_sound_volume",
+        || ValueKind::Integer { min: 0, max: 100 },
+        "Menu sounds in percent (0 = off): a light click when moving, a thunk on select, a softer sound on back / exit. Never during a song or on the pause screen. Default 80.",
+    ),
+    d(
+        "audio.results_music_volume",
+        || ValueKind::Integer { min: 0, max: 100 },
+        "The song just played, replayed on the results screen, in percent (0 = off). Default 50.",
+    ),
+    d(
+        "audio.results_music_start_s",
+        || ValueKind::Number {
+            min: 0.0,
+            max: 600.0,
+            nullable: false,
+        },
+        "Where the results-screen replay starts in the song, seconds. Default 15.",
+    ),
+    d(
         "library.song_roots",
         || ValueKind::TextList,
         "Song folders; relative paths resolve against the config directory.",

@@ -102,6 +102,8 @@ impl Tab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowId {
+    MenuSounds,
+    ResultsMusic,
     AudioDevice,
     AudioBuffer,
     GlobalOffset,
@@ -313,6 +315,13 @@ impl SettingsScreen {
                         || m.audio.device.clone().unwrap_or_default(),
                         |d| d.1.clone(),
                     );
+                let pct = |v: u8| {
+                    if v == 0 {
+                        "Off".to_string()
+                    } else {
+                        format!("{v}%")
+                    }
+                };
                 let buf = if m.audio.buffer_size == 0 {
                     "Driver default".to_string()
                 } else {
@@ -330,6 +339,16 @@ impl SettingsScreen {
                         RowId::VisualOffset,
                         "Visual offset",
                         v(format!("{:+.0} ms", m.audio.visual_offset_ms)),
+                    ),
+                    row(
+                        RowId::MenuSounds,
+                        "Menu sounds",
+                        v(pct(m.audio.menu_sound_volume)),
+                    ),
+                    row(
+                        RowId::ResultsMusic,
+                        "Results music",
+                        v(pct(m.audio.results_music_volume)),
                     ),
                     row(
                         RowId::OffsetTester,
@@ -883,6 +902,24 @@ impl SettingsScreen {
                 let v = (cur.round() + f64::from(dir) * d).clamp(-1000.0, 1000.0);
                 if self.set(ctx, path, json!(v)) {
                     ctx.requests.push(Request::ApplyAudio);
+                }
+            }
+            RowId::MenuSounds | RowId::ResultsMusic => {
+                let (path, cur) = if id == RowId::MenuSounds {
+                    (
+                        "settings.audio.menu_sound_volume",
+                        m.audio.menu_sound_volume,
+                    )
+                } else {
+                    (
+                        "settings.audio.results_music_volume",
+                        m.audio.results_music_volume,
+                    )
+                };
+                let v = (i32::from(cur) + dir * 10).clamp(0, 100);
+                if self.set(ctx, path, json!(v)) && id == RowId::MenuSounds {
+                    // Let the new level be heard.
+                    ctx.ui_sound(crate::uisound::UiSound::Move);
                 }
             }
             RowId::HideNoAudio => {

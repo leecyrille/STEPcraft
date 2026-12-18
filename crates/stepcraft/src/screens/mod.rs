@@ -104,6 +104,12 @@ impl Screen {
         }
     }
 
+    /// Menu click sounds play here: every menu, but never in a song (or its
+    /// pause screen) or the offset tester (its metronome must stay clean).
+    pub fn menu_sounds(&self) -> bool {
+        !matches!(self, Screen::Gameplay(_) | Screen::Offset(_))
+    }
+
     /// Menu bindings on menus, game bindings while playing.
     pub fn layer(&self) -> BindingLayer {
         match self {
@@ -151,7 +157,7 @@ impl Screen {
             Screen::Wheel(s) => s.leave(ctx, renderer),
             Screen::Gameplay(s) => s.leave(ctx, renderer),
             Screen::Offset(s) => s.leave(ctx),
-            Screen::Results(s) => s.leave(renderer),
+            Screen::Results(s) => s.leave(ctx, renderer),
             Screen::Menu(_) | Screen::Preset(_) | Screen::Settings(_) => {}
         }
     }
