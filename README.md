@@ -11,11 +11,44 @@ Part of the "craft" suite. MIT licensed.
 
 See [docs/SPEC.md](docs/SPEC.md) for the full spec.
 
+| Song wheel | Gameplay | Results |
+|---|---|---|
+| ![wheel](docs/screenshots/wheel.png) | ![gameplay](docs/screenshots/gameplay.png) | ![results](docs/screenshots/results.png) |
+
+(Captured with `--autoplay` on the generated test song: `stepcraft gen-test-song DIR`.)
+
 ## Build
 ```
 cargo build --release
-cargo run -p stepcraft -- --profile C450
+cargo run --release -p stepcraft -- --profile C450 --songs path/to/Songs
 ```
+
+The game uses SDL3 for its window and input. By default (`bundled` feature) SDL3 is
+compiled from source and linked statically, so a plain `cargo build` works on
+Windows and Linux as long as **CMake** and a **C compiler** are installed
+(Visual Studio Build Tools or MinGW on Windows; `build-essential` plus the X11 /
+Wayland dev headers on Linux). To link a system SDL3 instead:
+`cargo build -p stepcraft --no-default-features`.
+
+## Run
+```
+stepcraft                          # main-menu preset picker
+stepcraft --profile C450           # straight to the song wheel with the C450 preset
+stepcraft --profile 1X --songs D:\Songs --windowed
+stepcraft --autoplay --profile C450 --screenshot-after 10 --screenshot-path shot.png --quit-after 12
+stepcraft export backup.stepcraft [--songs]
+stepcraft import backup.stepcraft [--override-machine]
+stepcraft mcp                      # MCP server on stdio (config tools)
+```
+Song folders come from `settings.machine.<platform>.library.song_roots` plus any
+`--songs`. The first scan is cached in `song-cache.json` in the config folder, so
+later boots open the wheel instantly. Config changes (from the MCP server or by
+hand) are picked up within a second. F11 toggles fullscreen.
+
+Controls (defaults): arrows / WASD, Enter = Start, Esc = Back. On the wheel:
+Up/Down scroll, double-tap Up/Down shifts the difficulty range, Up+Down together
+jumps to the next group, LB/RB change group, R3 picks a random song. In a song:
+tap Start to pause, hold Start 3 s or press Back to leave, Back + Start quits.
 
 ## Layout
 - `crates/` Rust workspace (chart, gameplay, config, input, audio, render, mcp, game)
