@@ -84,12 +84,35 @@ impl JsonSchema for Rgb {
     }
 }
 
-/// `[theme]`: theme colours and player colours.
+/// `[theme]`: theme colours and player colours, plus drop-in judgment
+/// graphics and fonts (see [`crate::assets`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ThemeSettings {
     pub colors: ThemeColors,
     pub players: PlayerColors,
+    /// Judgment graphic: the name of a sheet in `<config>/Judgments`
+    /// (`Love 2x6.png` → "Love"); none = STEPcraft's text judgments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judgment: Option<String>,
+    /// Fonts from `<config>/Fonts`.
+    pub fonts: ThemeFonts,
+}
+
+/// `[theme.fonts]`: font files in `<config>/Fonts` (none = the stock font).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct ThemeFonts {
+    /// Titles, names, labels and grades: the bold weights (stock: Inter
+    /// Bold / ExtraBold / Black).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    /// Running text, hints, artists (stock: Inter Regular / Medium / SemiBold).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// Display face: speed mods, judgment text, the wordmark (stock: Titan One).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<String>,
 }
 
 /// Declares [`ThemeColors`] (one `Rgb` per name with its default), its key

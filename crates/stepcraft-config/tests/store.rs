@@ -577,26 +577,54 @@ fn noteskin_setting() {
     store
         .set("settings.gameplay.noteskin", json!("flat"))
         .unwrap();
-    assert_eq!(
-        store.settings().gameplay.noteskin,
-        stepcraft_config::NoteSkin::Flat
-    );
+    assert_eq!(store.settings().gameplay.noteskin, "flat");
     store
         .set("settings.gameplay.noteskin", json!("classic"))
         .unwrap();
-    assert_eq!(
-        store.settings().gameplay.noteskin,
-        stepcraft_config::NoteSkin::Classic
-    );
+    assert_eq!(store.settings().gameplay.noteskin, "classic");
     assert!(store
         .set("settings.gameplay.noteskin", json!("metal"))
         .is_err());
+    // A StepMania skin dropped in <config>/NoteSkins/dance, set by name in
+    // any letter case; per player.
+    let metal = dir.path().join("NoteSkins").join("dance").join("Metal");
+    std::fs::create_dir_all(&metal).unwrap();
+    std::fs::write(metal.join("metrics.ini"), "[Global]\n").unwrap();
+    assert_eq!(
+        store
+            .set("settings.gameplay.noteskin_p2", json!("metal"))
+            .unwrap(),
+        json!("Metal")
+    );
+    assert_eq!(store.settings().gameplay.noteskin_for(2), "Metal");
+    assert_eq!(store.settings().gameplay.noteskin_for(3), "classic");
+    store
+        .set("settings.gameplay.noteskin_p2", json!(null))
+        .unwrap();
+    assert_eq!(store.settings().gameplay.noteskin_for(2), "classic");
+    let names: Vec<String> = store.noteskins().into_iter().map(|s| s.name).collect();
+    assert_eq!(names, ["flat", "classic", "cyber", "Metal"]);
+    // Fonts and judgment sheets must exist in their folders.
+    assert!(store
+        .set("settings.theme.fonts.body", json!("abc"))
+        .is_err());
+    let fonts = dir.path().join("Fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::write(fonts.join("abc.ttf"), "").unwrap();
+    store
+        .set("settings.theme.fonts.body", json!("ABC.ttf"))
+        .unwrap();
+    assert_eq!(
+        store.settings().theme.fonts.body.as_deref(),
+        Some("abc.ttf")
+    );
+    assert!(store.set("settings.theme.judgment", json!("Love")).is_err());
 }
 
 #[test]
 fn old_cel_noteskin_name_loads_as_flat() {
     let s: stepcraft_config::Settings = toml::from_str("[gameplay]\nnoteskin = \"cel\"\n").unwrap();
-    assert_eq!(s.gameplay.noteskin, stepcraft_config::NoteSkin::Flat);
+    assert_eq!(s.gameplay.noteskin, "flat");
 }
 
 #[test]

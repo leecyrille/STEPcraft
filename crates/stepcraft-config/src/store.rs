@@ -450,6 +450,9 @@ impl ConfigStore {
         (desc.kind)()
             .check(&value)
             .map_err(|m| ConfigError::invalid(path, m))?;
+        let value = self
+            .check_named_asset(&rel, value)
+            .map_err(|m| ConfigError::invalid(path, m))?;
 
         let mut root = to_json(&self.settings);
         let mut pointer: Vec<String> = Vec::new();
@@ -476,6 +479,61 @@ impl ConfigStore {
         }
         self.notify(ConfigFile::Settings, Some(path.to_string()));
         self.get(path)
+    }
+
+    /// Note skins, judgment sheets and fonts are set by name: the name must
+    /// exist (it is stored as listed, e.g. "Metal" for "metal").
+    fn check_named_asset(&self, rel: &str, value: Value) -> std::result::Result<Value, String> {
+        let Some(name) = value.as_str() else {
+            return Ok(value);
+        };
+        if rel.starts_with("gameplay.noteskin") {
+            let extra = self.machine().library.noteskin_dirs;
+            return crate::assets::find_skin(&self.dir, &extra, name)
+                .map(|s| Value::from(s.name))
+                .ok_or_else(|| {
+                    let names: Vec<String> = crate::assets::list_skins(&self.dir, &extra)
+                        .into_iter()
+                        .map(|s| s.name)
+                        .collect();
+                    format!(
+                        "no note skin named {name:?}; available: {}",
+                        names.join(", ")
+                    )
+                });
+        }
+        if rel == "theme.judgment" {
+            let list = crate::assets::list_judgments(&self.dir);
+            return list
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(n, _)| Value::from(n.clone()))
+                .ok_or_else(|| {
+                    format!(
+                        "no judgment sheet {name:?} in {}",
+                        crate::assets::user_dir(&self.dir, "Judgments").display()
+                    )
+                });
+        }
+        if rel.starts_with("theme.fonts.") {
+            let list = crate::assets::list_fonts(&self.dir);
+            return list
+                .iter()
+                .find(|f| f.eq_ignore_ascii_case(name))
+                .map(|f| Value::from(f.clone()))
+                .ok_or_else(|| {
+                    format!(
+                        "no font {name:?} in {}",
+                        crate::assets::user_dir(&self.dir, "Fonts").display()
+                    )
+                });
+        }
+        Ok(value)
+    }
+
+    /// Every note skin that can be picked (see [`crate::assets::list_skins`]).
+    pub fn noteskins(&self) -> Vec<crate::assets::SkinInfo> {
+        crate::assets::list_skins(&self.dir, &self.machine().library.noteskin_dirs)
     }
 
     /// Every settable path with its type, allowed values, current value and help.
@@ -890,7 +948,7 @@ fn normalize_setting(rel: &str, value: Value) -> Value {
             v => v,
         },
         // Colours are stored as "#RRGGBB" whatever form they came in.
-        r if r.starts_with("theme.") => match value
+        r if r.starts_with("theme.colors.") || r.starts_with("theme.players.") => match value
             .as_str()
             .and_then(|s| s.parse::<crate::theme::Rgb>().ok())
         {

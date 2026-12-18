@@ -176,6 +176,24 @@ fn mode_k() -> ValueKind {
         values: mode_values(),
     }
 }
+fn skin_k() -> ValueKind {
+    ValueKind::Text {
+        format: Some("a note skin name, see noteskins_list"),
+        nullable: false,
+    }
+}
+fn skin_opt_k() -> ValueKind {
+    ValueKind::Text {
+        format: Some("a note skin name, see noteskins_list"),
+        nullable: true,
+    }
+}
+fn font_k() -> ValueKind {
+    ValueKind::Text {
+        format: Some("a font file name in <config>/Fonts"),
+        nullable: true,
+    }
+}
 fn offset_k() -> ValueKind {
     ValueKind::Number {
         min: -1000.0,
@@ -271,10 +289,46 @@ pub(crate) const SHARED: &[Desc] = &[
     ),
     d(
         "gameplay.noteskin",
-        || ValueKind::Choice {
-            values: vec!["cyber".into(), "flat".into(), "classic".into()],
+        skin_k,
+        "Note skin by name (noteskins_list lists them): \"cyber\" (Cyber by LightningXCE, the default), \"flat\" (STEPcraft's own flat outlined arrows; \"cel\" is accepted as an old name), \"classic\" (gradient arrows), or a StepMania 5 / ITGmania / OutFox dance note skin's folder name from <config>/NoteSkins/dance or settings.library.noteskin_dirs. Player 1's, and everyone's unless noteskin_p2..p4 are set.",
+    ),
+    d(
+        "gameplay.noteskin_p2",
+        skin_opt_k,
+        "Player 2's note skin (null = the same as player 1).",
+    ),
+    d(
+        "gameplay.noteskin_p3",
+        skin_opt_k,
+        "Player 3's note skin (null = the same as player 1).",
+    ),
+    d(
+        "gameplay.noteskin_p4",
+        skin_opt_k,
+        "Player 4's note skin (null = the same as player 1).",
+    ),
+    d(
+        "theme.judgment",
+        || ValueKind::Text {
+            format: Some("a judgment sheet name from <config>/Judgments"),
+            nullable: true,
         },
-        "Note skin: \"cyber\" (Cyber by LightningXCE, the default), \"flat\" (STEPcraft's own flat outlined arrows; \"cel\" is accepted as an old name) or \"classic\" (the original gradient arrows). Arrows are coloured by rhythm quantization in all of them.",
+        "Judgment graphic: a StepMania judgment sprite sheet in <config>/Judgments (\"Love 2x6.png\" is \"Love\"; rows Marvelous, Perfect, Great, Good, Boo, Miss; 2 columns = early / late). null = STEPcraft's text judgments.",
+    ),
+    d(
+        "theme.fonts.heading",
+        font_k,
+        "Heading font for titles, names, labels and grades (the bold weights): a .ttf / .otf file name in <config>/Fonts (null = Inter Bold / ExtraBold / Black).",
+    ),
+    d(
+        "theme.fonts.body",
+        font_k,
+        "Body font for running text, hints and artists: a file name in <config>/Fonts (null = Inter Regular / Medium / SemiBold).",
+    ),
+    d(
+        "theme.fonts.numbers",
+        font_k,
+        "Display font for speed mods, the judgment text and the wordmark: a file name in <config>/Fonts (null = Titan One).",
     ),
     d(
         "launcher.default_mode",
@@ -366,6 +420,24 @@ pub(crate) const MACHINE: &[Desc] = &[
         "library.song_roots",
         || ValueKind::TextList,
         "Song folders; relative paths resolve against the config directory.",
+    ),
+    d(
+        "library.noteskin_dirs",
+        || ValueKind::TextList,
+        "More note skin folders besides <config>/NoteSkins/dance: e.g. a StepMania, ITGmania or OutFox install (or its NoteSkins folder); its dance skins become selectable. Relative paths resolve against the config directory.",
+    ),
+    d("lights.enabled", bool_k, "Send cabinet and pad lights to the outputs in lights.drivers."),
+    d(
+        "lights.ahead_ms",
+        || ValueKind::Integer { min: 0, max: 1000 },
+        "Light arrows this many ms before their notes arrive (StepMania's LightsAheadSeconds).",
+    ),
+    d(
+        "lights.drivers",
+        || ValueKind::ObjectList {
+            format: "[{kind: \"sextet_file\", path}, {kind: \"sextet_serial\", port: \"COM3\", baud: 115200}, {kind: \"wled\", host, port: 21324, protocol: \"drgb\"|\"warls\", leds, map: [{light: \"p1_left\", start: 0, count: 10, color?: \"#RRGGBB\"}]}, {kind: \"e131\", host?: (none = multicast), universe: 1, start_channel: 1, leds, priority: 100, map}]",
+        },
+        "Lights outputs: SextetStream (StepMania's format) to a file / named pipe or a serial port (Arduino, LitBoard), WLED over UDP (DRGB / WARLS) and E1.31 / sACN. Light names: marquee_ul/ur/ll/lr, bass_l/r, p1..p4_left/down/up/right/start. An empty map splits the strip evenly.",
     ),
 ];
 

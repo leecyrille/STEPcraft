@@ -118,24 +118,44 @@ pub struct GameplaySettings {
     pub hold_start_exit_ms: u32,
     /// Release debounce in ms (presses are never delayed).
     pub debounce_release_ms: u32,
-    /// Note skin.
-    pub noteskin: NoteSkin,
+    /// Note skin by name: "cyber" (default), "flat", "classic", or a
+    /// StepMania skin's folder name from a NoteSkins folder. Player 1's,
+    /// and everyone's unless set per player below.
+    #[serde(deserialize_with = "noteskin_name")]
+    pub noteskin: String,
+    /// Player 2's note skin (none = the same as player 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noteskin_p2: Option<String>,
+    /// Player 3's note skin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noteskin_p3: Option<String>,
+    /// Player 4's note skin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noteskin_p4: Option<String>,
 }
 
-/// Note skin: how arrows, receptors, holds and mines look.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum NoteSkin {
-    /// "Cyber" by LightningXCE (from ITGmania while it was MIT licensed;
-    /// textures in `assets/noteskins/cyber`). The default.
-    #[default]
-    Cyber,
-    /// STEPcraft's own flat arrows with a thick dark outline, drawn
-    /// procedurally. Was called "cel" (still accepted when reading).
-    #[serde(alias = "cel")]
-    Flat,
-    /// The original gradient arrows.
-    Classic,
+impl GameplaySettings {
+    /// The note skin of player `p` (1-4).
+    pub fn noteskin_for(&self, p: u8) -> &str {
+        let own = match p {
+            2 => self.noteskin_p2.as_deref(),
+            3 => self.noteskin_p3.as_deref(),
+            4 => self.noteskin_p4.as_deref(),
+            _ => None,
+        };
+        own.filter(|s| !s.trim().is_empty())
+            .unwrap_or(&self.noteskin)
+    }
+}
+
+/// Note skin names: "cel" (the old name) reads as "flat".
+fn noteskin_name<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    Ok(if s.trim().eq_ignore_ascii_case("cel") {
+        "flat".into()
+    } else {
+        s.trim().to_string()
+    })
 }
 
 impl Default for GameplaySettings {
@@ -147,7 +167,10 @@ impl Default for GameplaySettings {
             double_tap_ms: 300,
             hold_start_exit_ms: 3000,
             debounce_release_ms: 20,
-            noteskin: NoteSkin::Cyber,
+            noteskin: crate::assets::DEFAULT_SKIN.into(),
+            noteskin_p2: None,
+            noteskin_p3: None,
+            noteskin_p4: None,
         }
     }
 }
@@ -333,6 +356,8 @@ pub struct MachineSettings {
     pub video: MachineVideo,
     pub audio: MachineAudio,
     pub library: MachineLibrary,
+    /// Cabinet / pad lights.
+    pub lights: crate::lights::LightsSettings,
 }
 
 impl Default for MachineSettings {
@@ -359,6 +384,7 @@ impl MachineSettings {
             video,
             audio: MachineAudio::default(),
             library: MachineLibrary::default(),
+            lights: crate::lights::LightsSettings::default(),
         }
     }
 }
@@ -401,12 +427,16 @@ pub struct MachineAudio {
 pub struct MachineLibrary {
     /// Song folders. Relative paths resolve against the config directory.
     pub song_roots: Vec<String>,
+    /// More note skin folders besides `<config>/NoteSkins/dance`, e.g. a
+    /// StepMania / ITGmania / OutFox install's `NoteSkins` folder.
+    pub noteskin_dirs: Vec<String>,
 }
 
 impl Default for MachineLibrary {
     fn default() -> Self {
         MachineLibrary {
             song_roots: vec!["Songs".into()],
+            noteskin_dirs: Vec::new(),
         }
     }
 }
@@ -415,10 +445,10 @@ impl Default for MachineLibrary {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Quality {
-    /// 1080p, video backgrounds, visualizer.
+    /// Full detail: animated visualizer and effects.
     #[default]
     High,
-    /// 720p, static backgrounds.
+    /// Lighter: still backgrounds (Pi, TV sticks).
     Low,
 }
 
