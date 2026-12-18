@@ -143,7 +143,8 @@ pub struct Renderer {
     instance_cap: usize,
     draw: DrawList,
     shapes: ShapeTable,
-    cyber: Option<crate::cyber::CyberTable>,
+    /// Installed textured note skins by [`crate::SkinId`].
+    skins: Vec<Option<crate::skin::SkinTable>>,
     packer: ShelfPacker,
     text: TextSystem,
     offscreen: Option<Offscreen>,
@@ -324,7 +325,7 @@ impl Renderer {
             instance_cap,
             draw: DrawList::default(),
             shapes: ShapeTable::placeholder(),
-            cyber: None,
+            skins: Vec::new(),
             packer: ShelfPacker::new(atlas_size, atlas_size, ATLAS_PADDING),
             text: TextSystem::new(),
             offscreen: None,
@@ -500,22 +501,35 @@ impl Renderer {
         }
     }
 
-    /// Upload the baked Cyber note skin (see [`crate::cyber`]); replaces a
-    /// previously installed copy.
-    pub fn install_cyber(&mut self, images: crate::cyber::CyberImages) {
-        if let Some(old) = self.cyber.take() {
-            self.free_texture(old.taps_texture);
-            self.free_texture(old.parts_texture);
-        }
+    /// Upload a baked textured note skin (see [`crate::skin`]) and return
+    /// its id for [`crate::NoteSkin::Textured`].
+    pub fn install_skin(&mut self, images: crate::skin::SkinImages) -> crate::SkinId {
         let mut table = images.table;
         table.taps_texture = self.create_texture(&images.taps);
         table.parts_texture = self.create_texture(&images.parts);
-        self.cyber = Some(table);
+        match self.skins.iter().position(Option::is_none) {
+            Some(i) => {
+                self.skins[i] = Some(table);
+                crate::SkinId(i as u16)
+            }
+            None => {
+                self.skins.push(Some(table));
+                crate::SkinId(self.skins.len() as u16 - 1)
+            }
+        }
     }
 
-    /// Whether the Cyber skin's textures are installed.
-    pub fn has_cyber(&self) -> bool {
-        self.cyber.is_some()
+    /// Free an installed skin's textures (its id may be reused).
+    pub fn free_skin(&mut self, id: crate::SkinId) {
+        if let Some(t) = self.skins.get_mut(usize::from(id.0)).and_then(Option::take) {
+            self.free_texture(t.taps_texture);
+            self.free_texture(t.parts_texture);
+        }
+    }
+
+    /// An installed skin's table.
+    pub fn skin(&self, id: crate::SkinId) -> Option<&crate::skin::SkinTable> {
+        self.skins.get(usize::from(id.0)).and_then(Option::as_ref)
     }
 
     /// Load a PNG file as a texture (song backgrounds, banners).
@@ -1211,14 +1225,16 @@ impl Frame<'_> {
     }
 
     /// Draw a notefield (receptors, holds, notes, flashes): one draw call for
-    /// the procedural skins, a few for Cyber (two textures).
+    /// the procedural skins, a few for textured skins (two textures).
     pub fn notefield(&mut self, view: &NotefieldView<'_>) {
-        build_notefield(
-            view,
-            &self.r.shapes,
-            self.r.cyber.as_ref(),
-            &mut self.r.draw,
-        );
+        let r = &mut *self.r;
+        let textured = match view.skin {
+            crate::NoteSkin::Textured(id) => {
+                r.skins.get(usize::from(id.0)).and_then(Option::as_ref)
+            }
+            _ => None,
+        };
+        build_notefield(view, &r.shapes, textured, &mut r.draw);
     }
 
     /// Size `[w, h]` of text in canvas pixels.

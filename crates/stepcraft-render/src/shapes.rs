@@ -59,20 +59,25 @@ pub enum Shape {
 /// hold/roll bodies and caps, mines) are drawn in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NoteSkin {
-    /// "Cyber" by LightningXCE: textures loaded from `assets/noteskins/cyber`
-    /// (see [`crate::cyber`]). Its shapes in the atlas are the flat ones,
-    /// used as a fallback when the textures are not installed.
-    #[default]
-    Cyber,
     /// STEPcraft's own flat arrows with a thick dark outline (was "cel").
+    #[default]
     Flat,
     /// The original gradient arrows.
     Classic,
+    /// A StepMania-style textured skin installed with
+    /// [`crate::Renderer::install_skin`] (the bundled Cyber, or one from a
+    /// `NoteSkins` folder; see [`crate::skin`]). Drawn with the flat shapes
+    /// until its textures are installed.
+    Textured(SkinId),
 }
 
+/// An installed textured skin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SkinId(pub u16);
+
 impl NoteSkin {
-    /// Every skin.
-    pub const ALL: [NoteSkin; 3] = [NoteSkin::Cyber, NoteSkin::Flat, NoteSkin::Classic];
+    /// The procedural skins.
+    pub const PROCEDURAL: [NoteSkin; 2] = [NoteSkin::Flat, NoteSkin::Classic];
 }
 
 impl Shape {
@@ -122,7 +127,7 @@ const SHAPE_COUNT: usize = BASE_COUNT + SKINNED_COUNT;
 
 fn skin_slot(skin: NoteSkin, s: Shape) -> usize {
     match skin {
-        NoteSkin::Flat | NoteSkin::Cyber if s.skinned() => BASE_COUNT + s.slot(),
+        NoteSkin::Flat | NoteSkin::Textured(_) if s.skinned() => BASE_COUNT + s.slot(),
         _ => s.slot(),
     }
 }

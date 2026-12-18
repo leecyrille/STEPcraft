@@ -1,29 +1,51 @@
 //! Renders every note skin headless into one PNG (Cyber from assets/noteskins/cyber): arrows in all nine
 //! quantizations, receptors tinted P1-P4, a hold, a roll and a mine.
+//! Extra StepMania note skin folders given after the output path get a row
+//! each (loaded like the game does, Cyber as the last fallback).
 //!
 //! ```text
-//! cargo run -p stepcraft-render --example noteskin_sheet -- docs/screenshots/noteskin.png
+//! cargo run -p stepcraft-render --example noteskin_sheet -- docs/screenshots/noteskin.png [SKIN_DIR...]
 //! ```
 
 use stepcraft_render::*;
 
 const W: f32 = 1920.0;
-const H: f32 = 1560.0;
 
 fn main() {
     let out = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "noteskin.png".into());
+    let extra: Vec<std::path::PathBuf> = std::env::args().skip(2).map(Into::into).collect();
+    let h = 1560.0 + 515.0 * extra.len() as f32;
     let mut r = Renderer::new_headless(RenderConfig {
-        canvas: [W as u32, H as u32],
+        canvas: [W as u32, h as u32],
         clear_color: Color::hex(0x3A3A46),
         ..RenderConfig::default()
     })
     .expect("headless renderer");
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-    let cyber = cyber::CyberImages::load(&cyber::skin_dir_in(&assets), cyber::TILE)
+    let cyber = skin::SkinImages::load(&skin::cyber_dir_in(&assets), &[], None, skin::TILE)
         .expect("assets/noteskins/cyber");
-    r.install_cyber(cyber);
+    let cyber = r.install_skin(cyber);
+    let cyber_dir = skin::cyber_dir_in(&assets);
+    let mut rows: Vec<(NoteSkin, String)> = vec![
+        (
+            NoteSkin::Textured(cyber),
+            "cyber by LightningXCE (default)".into(),
+        ),
+        (NoteSkin::Flat, "flat".into()),
+        (NoteSkin::Classic, "classic".into()),
+    ];
+    for dir in &extra {
+        let roots: Vec<std::path::PathBuf> = dir.parent().into_iter().map(Into::into).collect();
+        let imgs = skin::SkinImages::load(dir, &roots, Some(&cyber_dir), skin::TILE)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        for w in &imgs.table.warnings {
+            eprintln!("{}: {w}", dir.display());
+        }
+        let name = imgs.table.name.clone();
+        rows.push((NoteSkin::Textured(r.install_skin(imgs)), name));
+    }
     let font = r
         .load_font(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -40,18 +62,11 @@ fn main() {
 
     r.request_screenshot();
     let mut frame = r.begin_frame();
-    for (row, (skin, name)) in [
-        (NoteSkin::Cyber, "cyber by LightningXCE (default)"),
-        (NoteSkin::Flat, "flat"),
-        (NoteSkin::Classic, "classic"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (row, (skin, name)) in rows.into_iter().enumerate() {
         let top = 24.0 + row as f32 * 515.0;
         frame.text(
             font,
-            name,
+            &name,
             [60.0, top],
             &TextStyle::new(40.0).color(Color::WHITE),
         );

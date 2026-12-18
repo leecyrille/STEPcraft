@@ -16,6 +16,8 @@ pollster.workspace = true
 tiny-skia.workspace = true
 fontdue.workspace = true
 png.workspace = true
+regex = "1"
 
 [dev-dependencies]
+tempfile.workspace = true
 winit.workspace = true

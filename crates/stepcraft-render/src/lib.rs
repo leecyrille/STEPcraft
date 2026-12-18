@@ -23,13 +23,14 @@
 
 mod atlas;
 mod color;
-pub mod cyber;
 mod error;
 mod flat;
 mod math;
 mod notefield;
 mod renderer;
 mod shapes;
+pub mod skin;
+pub mod smskin;
 mod sprite;
 mod text;
 
@@ -39,13 +40,13 @@ pub use error::{RenderError, Result};
 pub use flat::FLAT_ARROW_POLYGON;
 pub use math::{ortho, transform_point, Letterbox, Rect, UvRect};
 pub use notefield::{
-    build_cyber, build_notefield, dance_rotation, layout_fields, Explosion, FieldLayout, HoldState,
-    LaneView, NoteKind, NoteView, NotefieldView, DROPPED_COLOR, HOLD_COLOR, ROLL_COLOR,
+    build_notefield, build_skinned, dance_rotation, layout_fields, Explosion, FieldLayout,
+    HoldState, LaneView, NoteKind, NoteView, NotefieldView, DROPPED_COLOR, HOLD_COLOR, ROLL_COLOR,
 };
 pub use renderer::{BackendChoice, Frame, FrameStats, RenderConfig, Renderer};
 pub use shapes::{
-    rasterize, rasterize_skin, rounded_polygon, Image, NoteSkin, Shape, ShapeTable, ARROW_POLYGON,
-    BODY_TILE, BODY_WIDTH, NOTE_TEX,
+    rasterize, rasterize_skin, rounded_polygon, Image, NoteSkin, Shape, ShapeTable, SkinId,
+    ARROW_POLYGON, BODY_TILE, BODY_WIDTH, NOTE_TEX,
 };
 pub use sprite::{Batch, Blend, DrawList, Instance, Sprite, TextureId};
 pub use text::{measure as measure_text, Align, FontId, TextStyle};
