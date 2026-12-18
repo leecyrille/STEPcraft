@@ -522,12 +522,12 @@ impl Wheel {
             .is_some_and(|s| pick_chart(&s.charts, self.style, self.range).is_some())
     }
 
-    /// Double-tap Up: min, nominal and max + 1.
+    /// Range up: min, nominal and max + 1.
     pub fn raise_range(&mut self) {
         self.set_range(self.range.shifted(1));
     }
 
-    /// Double-tap Down: min, nominal and max - 1 (stops when min is 1).
+    /// Range down: min, nominal and max - 1 (stops when min is 1).
     pub fn lower_range(&mut self) {
         self.set_range(self.range.shifted(-1));
     }

@@ -2,20 +2,22 @@
 //! preview audio and the pause/quit rules of docs/SPEC.md, drawn flat and
 //! sharp ("Song wheel look").
 //!
-//! Controls: Up/Down scroll, holding repeats; double-tap Up/Down shifts the
-//! range by one; Up+Down together on a pad jumps to the next group;
-//! PrevGroup/NextGroup (LB/RB) change group; Random (R3) jumps to a random
-//! song; ToggleFilter (Tab / L3) shows every song (out-of-range ones dimmed);
-//! Start plays; Back returns to the launcher (quits when started with
-//! `--profile`); Back + Start quits. Mouse: scroll / spinner moves the wheel,
+//! Controls (pad, keyboard and XInput alike): Left/Right change song, holding
+//! repeats; Up/Down change that player's difficulty (Up easier, Down harder);
+//! Up+Down together jumps to the next group; Left+Right together toggles
+//! "show all"; RangeDown/RangeUp (PageDown/PageUp, XInput LT/RT) shift the
+//! MIN / NOMINAL / MAX range by one; PrevGroup/NextGroup (LB/RB) change
+//! group; Random (R3) jumps to a random song; ToggleFilter (Tab / L3) shows
+//! every song (out-of-range ones dimmed); Start plays; Back returns to the
+//! launcher (quits when started with `--profile`); Back + Start quits. Mouse: scroll / spinner moves the wheel,
 //! horizontal scroll changes group, click a row to select it and again to
 //! play, click the group tabs, chart rows and the filter button; right
 //! click goes back.
 //!
-//! SOLO and DOUBLES: Left/Right scroll too. Multiplayer: player 1 drives the
-//! wheel and starts the song; the wheel filters by the easiest player's range
-//! and every player's Left/Right changes their own chart (each defaults to
-//! the chart closest to their own nominal).
+//! Multiplayer: player 1 drives the wheel (song, group, range, filter) and
+//! starts the song; the wheel filters by the easiest player's range and every
+//! player's Up/Down changes their own chart (each defaults to the chart
+//! closest to their own nominal).
 
 use std::cell::RefCell;
 
@@ -23,8 +25,8 @@ use stepcraft_audio::{LoadHandle, PreviewConfig};
 use stepcraft_config::bindings::Action;
 use stepcraft_config::{Launcher, ScoreKey};
 use stepcraft_gameplay::{
-    charts_by_meter, nearest_chart, pick_chart, ChartStyle, DifficultyRange, DoubleTap,
-    FlowCommand, FlowConfig, FlowController, Screen as FlowScreen, Wheel, WheelConfig, WheelEntry,
+    charts_by_meter, nearest_chart, pick_chart, ChartStyle, DifficultyRange, FlowCommand,
+    FlowConfig, FlowController, Screen as FlowScreen, Wheel, WheelConfig, WheelEntry,
 };
 use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
 
@@ -61,8 +63,9 @@ const REPEAT_DELAY: f64 = 0.40;
 const REPEAT_EVERY: f64 = 0.07;
 /// Autoplay starts the selected song after this long on the wheel.
 const AUTOPLAY_START: f64 = 3.0;
-/// Up then Down (or the reverse) within this long counts as "together".
-const CHORD_WINDOW: f64 = 0.12;
+/// A chord (Up+Down, Left+Right) undoes the first press's step when the
+/// second press follows within this long.
+const CHORD_UNDO: f64 = 0.6;
 /// Banner textures kept around (rows scrolled past recently).
 const BANNER_CACHE: usize = 48;
 /// Textures uploaded per frame at most (keeps frames even while scrolling).
@@ -88,10 +91,11 @@ struct Preview {
     started: bool,
 }
 
+/// The last single-arrow step, undone when it turns out to start a chord.
 #[derive(Clone, Copy)]
-struct LastScroll {
+struct LastStep {
     player: u8,
-    action: Action,
+    /// Wheel rows scrolled, or difficulty steps taken (0 = nothing moved).
     delta: isize,
     time: f64,
 }
@@ -121,10 +125,10 @@ pub struct WheelScreen {
     overrides: Vec<Option<usize>>,
     overrides_song: Option<usize>,
     flow: FlowController,
-    double_tap: DoubleTap,
-    last_scroll: Option<LastScroll>,
-    /// Up / Down held, per player (index 0 unused).
-    held: [[bool; 2]; 5],
+    last_scroll: Option<LastStep>,
+    last_diff: Option<LastStep>,
+    /// Up / Down / Left / Right held, per player (index 0 unused).
+    held: [[bool; 4]; 5],
     repeat: Option<Repeat>,
     preview: Preview,
     entered: f64,
@@ -164,7 +168,6 @@ impl WheelScreen {
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(g.hold_start_exit_ms) / 1000.0,
         });
-        let double_tap = DoubleTap::new(f64::from(g.double_tap_ms) / 1000.0);
         let lib = ctx.library.wheel_library(ctx.store.profile());
         let mut wheel = Wheel::new(lib, style, range, cfg);
         wheel.set_show_all(ctx.wheel_memory.show_all);
@@ -179,9 +182,9 @@ impl WheelScreen {
             overrides: vec![None; players],
             overrides_song: None,
             flow,
-            double_tap,
             last_scroll: None,
-            held: [[false; 2]; 5],
+            last_diff: None,
+            held: [[false; 4]; 5],
             repeat: None,
             preview: Preview::default(),
             entered: ctx.now,
@@ -201,7 +204,7 @@ impl WheelScreen {
         self.session.players() > 1
     }
 
-    /// Player `p`'s (0-based) range, moved by the double-tap shift.
+    /// Player `p`'s (0-based) range, moved by the range shift.
     fn player_range(&self, p: usize) -> DifficultyRange {
         let base = preset_range(&self.session.presets[p]);
         let lowest = preset_range(&self.session.presets[self.session.lowest()]);
@@ -215,7 +218,7 @@ impl WheelScreen {
         }
     }
 
-    /// Player `p`'s chart for library song `song`: their Left/Right choice,
+    /// Player `p`'s chart for library song `song`: their Up/Down choice,
     /// else (SOLO) the wheel's pick, else the chart in their own range
     /// closest to their nominal, else the closest overall.
     fn player_chart(&self, p: usize, song: usize) -> Option<usize> {
@@ -238,10 +241,11 @@ impl WheelScreen {
             .map(|c| c.index)
     }
 
-    /// Left/Right in multiplayer: step player `p` through the song's charts.
-    fn change_difficulty(&mut self, p: usize, dir: isize) {
+    /// Up/Down: step player `p` through the song's charts. Returns whether
+    /// the chart changed.
+    fn change_difficulty(&mut self, p: usize, dir: isize) -> bool {
         let Some(song) = self.selected_song() else {
-            return;
+            return false;
         };
         if self.overrides_song != Some(song) {
             self.overrides = vec![None; self.session.players()];
@@ -250,12 +254,16 @@ impl WheelScreen {
         let cur = self.player_chart(p, song);
         let charts = charts_by_meter(&self.wheel.library().songs[song].charts, self.style);
         let Some(i) = charts.iter().position(|c| Some(c.index) == cur) else {
-            return;
+            return false;
         };
         let j = (i as isize + dir).clamp(0, charts.len() as isize - 1) as usize;
         let pick = charts[j].index;
-        if let Some(o) = self.overrides.get_mut(p) {
-            *o = Some(pick);
+        match self.overrides.get_mut(p) {
+            Some(o) if j != i => {
+                *o = Some(pick);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -299,16 +307,20 @@ impl WheelScreen {
         }
     }
 
+    /// Arrow presses: Left/Right scroll the wheel (player 1 only in
+    /// multiplayer), Up/Down change the pressing player's difficulty, and
+    /// the two chords (Up+Down: next group, Left+Right: show all) undo the
+    /// first press of the pair.
     fn arrow(&mut self, i: &Input) {
-        let up_down = match i.action {
-            Action::Up => Some(0),
-            Action::Down => Some(1),
-            _ => None,
+        let k = match i.action {
+            Action::Up => 0,
+            Action::Down => 1,
+            Action::Left => 2,
+            Action::Right => 3,
+            _ => return,
         };
         let p = usize::from(i.player.min(4));
-        if let Some(k) = up_down {
-            self.held[p][k] = i.pressed;
-        }
+        self.held[p][k] = i.pressed;
         if !i.pressed {
             if self
                 .repeat
@@ -318,49 +330,52 @@ impl WheelScreen {
             }
             return;
         }
-        let delta: isize = match i.action {
-            Action::Up | Action::Left => -1,
-            Action::Down | Action::Right => 1,
-            _ => return,
-        };
-        if let Some(k) = up_down {
-            // Up + Down together on a pad: next group (undo the first
-            // press's scroll if it just happened).
-            if self.held[p][1 - k] {
-                if let Some(l) = self.last_scroll.take() {
-                    if l.player == i.player && i.time - l.time <= CHORD_WINDOW + 0.5 {
-                        self.scroll(-l.delta);
+        let drives_wheel = !self.multi() || i.player == 1;
+        let other = k ^ 1; // Up<->Down, Left<->Right
+        let dir: isize = if k.is_multiple_of(2) { -1 } else { 1 };
+        if k < 2 {
+            if self.held[p][other] && drives_wheel {
+                // Up + Down together: next group (undo the first press's
+                // difficulty step).
+                if let Some(l) = self.last_diff.take() {
+                    if l.player == i.player && i.time - l.time <= CHORD_UNDO && l.delta != 0 {
+                        self.change_difficulty(p.saturating_sub(1), -l.delta);
                     }
                 }
-                self.double_tap.reset();
                 self.repeat = None;
                 self.wheel.next_group();
                 self.anim = 0.0;
                 return;
             }
-            if self.double_tap.press(i.action, i.time).is_some() {
-                // Second quick tap: undo its first tap's scroll and shift
-                // the range instead.
-                if let Some(l) = self.last_scroll.take() {
-                    if l.action == i.action {
-                        self.scroll(-l.delta);
-                    }
-                }
-                if i.action == Action::Up {
-                    self.wheel.raise_range();
-                } else {
-                    self.wheel.lower_range();
-                }
-                self.anim = 0.0;
-                self.repeat = None;
-                return;
-            }
+            let moved = self.change_difficulty(p.saturating_sub(1), dir);
+            self.last_diff = Some(LastStep {
+                player: i.player,
+                delta: if moved { dir } else { 0 },
+                time: i.time,
+            });
+            return;
         }
-        self.scroll(delta);
-        self.last_scroll = Some(LastScroll {
+        if !drives_wheel {
+            return;
+        }
+        if self.held[p][other] {
+            // Left + Right together: toggle "show all" (undo the first
+            // press's scroll).
+            if let Some(l) = self.last_scroll.take() {
+                if l.player == i.player && i.time - l.time <= CHORD_UNDO {
+                    self.scroll(-l.delta);
+                }
+            }
+            self.repeat = None;
+            let on = !self.wheel.show_all();
+            self.wheel.set_show_all(on);
+            self.anim = 0.0;
+            return;
+        }
+        self.scroll(dir);
+        self.last_scroll = Some(LastStep {
             player: i.player,
-            action: i.action,
-            delta,
+            delta: dir,
             time: i.time,
         });
         self.repeat = Some(Repeat {
@@ -412,14 +427,15 @@ impl WheelScreen {
                 }
             }
             match i.action {
-                Action::Left | Action::Right if multi => {
-                    if i.pressed {
-                        let dir = if i.action == Action::Left { -1 } else { 1 };
-                        self.change_difficulty(usize::from(i.player).saturating_sub(1), dir);
-                    }
-                }
-                Action::Up | Action::Down if multi && i.player != 1 => {}
                 Action::Up | Action::Down | Action::Left | Action::Right => self.arrow(i),
+                Action::RangeDown | Action::RangeUp if i.pressed && (!multi || i.player == 1) => {
+                    if i.action == Action::RangeUp {
+                        self.wheel.raise_range();
+                    } else {
+                        self.wheel.lower_range();
+                    }
+                    self.anim = 0.0;
+                }
                 Action::PrevGroup if i.pressed => {
                     self.wheel.prev_group();
                     self.anim = 0.0;
@@ -643,16 +659,16 @@ impl WheelScreen {
         let f = &ctx.fonts;
         let cy = H - 45.0;
         let mut x = PANEL_X;
-        let lr = if self.multi() {
-            "Your difficulty"
-        } else {
-            "Double-tap \u{25b2}\u{25bc}: range"
-        };
-        let items: [(Cap<'_>, bool, &str); 4] = [
-            (Cap::UpDown, false, "Song"),
-            (Cap::LeftRight, false, lr),
+        let items: [(Cap<'_>, bool, &str); 5] = [
+            (Cap::LeftRight, false, "Song"),
+            (Cap::UpDown, false, "Your difficulty"),
+            (Cap::Text("PGUP/PGDN \u{b7} LT/RT"), false, "Range"),
             (Cap::Text("START"), true, "Play"),
-            (Cap::Text("TAB \u{b7} L3"), false, "Show all"),
+            (
+                Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
+                false,
+                "Show all",
+            ),
         ];
         for (cap, filled, text) in items {
             x += ui::keycap(frame, f, x, cy, cap, filled, 68.0) + 10.0;
@@ -948,7 +964,7 @@ impl WheelScreen {
             let r = self.wheel.range();
             let msg = if empty {
                 format!(
-                    "Nothing between {} and {} in this group. Double-tap Up/Down to shift the range, or Tab / L3 to show every song.",
+                    "Nothing between {} and {} in this group. PageUp/PageDown or LT/RT shift the range; Left+Right, Tab or L3 shows every song.",
                     r.min(),
                     r.max()
                 )
