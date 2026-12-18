@@ -1,4 +1,5 @@
 /target
+/bin
 **/*.rs.bk
 # Microsoft fonts are not redistributable: never commit them
 brand/fonts/BAUHS93.TTF
