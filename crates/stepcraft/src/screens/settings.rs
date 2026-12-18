@@ -1060,7 +1060,9 @@ impl SettingsScreen {
                     let (l, rr) = Self::value_arrows(r);
                     if l.contains(c) && *dec {
                         self.change(ctx, row.id, -1, 0);
-                    } else if (rr.contains(c) && *inc) || (!l.contains(c) && *inc) {
+                    } else if *inc && (rr.contains(c) || (c[0] > l.x + l.w && c[0] < rr.x)) {
+                        // The right arrow, or the value itself, steps forward;
+                        // the label only focuses the row.
                         self.change(ctx, row.id, 1, 0);
                     }
                 }

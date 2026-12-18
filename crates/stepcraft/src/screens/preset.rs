@@ -121,6 +121,9 @@ pub struct PresetScreen {
     editing_name: bool,
     /// Name before typing started (Escape restores it).
     name_before: String,
+    /// The whole name is "selected": the first typed letter replaces it
+    /// (Backspace keeps it and edits from the end).
+    replace_name: bool,
     error: Option<String>,
     confirm_delete: bool,
     repeat: Option<(Action, f64)>,
@@ -152,6 +155,7 @@ impl PresetScreen {
             draft,
             focus: Focus::Field(0),
             editing_name: false,
+            replace_name: false,
             name_before: String::new(),
             error: None,
             confirm_delete: false,
@@ -345,6 +349,7 @@ impl PresetScreen {
             return;
         }
         self.editing_name = true;
+        self.replace_name = true;
         self.name_before = self.draft.name.clone();
         self.focus = Focus::Field(0);
         ctx.set_text_input(true);
@@ -363,6 +368,9 @@ impl PresetScreen {
         for k in std::mem::take(&mut ctx.text) {
             match k {
                 TextKey::Char(s) => {
+                    if std::mem::take(&mut self.replace_name) {
+                        self.draft.name.clear();
+                    }
                     for c in s.chars() {
                         if self.draft.name.chars().count() < MAX_NAME_LEN && !c.is_control() {
                             self.draft.name.push(c);
@@ -371,6 +379,7 @@ impl PresetScreen {
                     self.error = None;
                 }
                 TextKey::Backspace => {
+                    self.replace_name = false;
                     self.draft.name.pop();
                 }
                 TextKey::Enter | TextKey::Tab | TextKey::Down => {
@@ -734,6 +743,15 @@ impl PresetScreen {
         };
         let px = if big { 40.0 } else { 28.0 };
         ui::label(frame, font, &value, cx, cy, px, color, Align::Center);
+        if field == Field::Name && self.editing_name && self.replace_name {
+            // Whole name selected: typing replaces it.
+            let w = frame.measure_text(font, &value, px)[0];
+            frame.round_rect(
+                Rect::new(cx - w * 0.5 - 6.0, cy - 22.0, w + 12.0, 44.0),
+                6.0,
+                PINK.with_alpha(0.35),
+            );
+        }
         if field == Field::Name && self.editing_name {
             // Caret after the text.
             let w = frame.measure_text(font, &value, px)[0];
