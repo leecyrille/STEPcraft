@@ -236,3 +236,108 @@ impl<K: Eq + Hash + Clone> TextureCache<K> {
         self.failed.clear();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageEncoder, Rgba, RgbaImage};
+
+    /// 32x16: red left half, blue right half.
+    fn halves() -> RgbaImage {
+        RgbaImage::from_fn(32, 16, |x, _| {
+            if x < 16 {
+                Rgba([220, 30, 40, 255])
+            } else {
+                Rgba([30, 60, 220, 255])
+            }
+        })
+    }
+
+    fn fit() -> Decode {
+        Decode::Fit {
+            max_w: 1024,
+            max_h: 300,
+        }
+    }
+
+    /// Pixel (x, y) of a premultiplied opaque image.
+    fn px(img: &Image, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * img.width + x) * 4) as usize;
+        img.data[i..i + 4].try_into().unwrap()
+    }
+
+    fn near(a: [u8; 4], b: [u8; 3], tol: i32) -> bool {
+        (0..3).all(|k| (i32::from(a[k]) - i32::from(b[k])).abs() <= tol)
+    }
+
+    #[test]
+    fn lossless_webp_banner_is_found_and_decoded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song-banner.webp");
+        let img = halves();
+        let mut bytes = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+            .write_image(img.as_raw(), 32, 16, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(crate::songart::find_banner(dir.path()), Some(path.clone()));
+        let out = decode_file(&path, fit()).unwrap();
+        assert_eq!((out.width, out.height), (32, 16));
+        assert_eq!(px(&out, 2, 2), [220, 30, 40, 255]);
+        assert_eq!(px(&out, 30, 10), [30, 60, 220, 255]);
+        // Backgrounds load through the same decoder (darkened).
+        let bg = crate::background::load(&path, 0.5).unwrap();
+        assert_eq!((bg.width, bg.height), (32, 16));
+    }
+
+    #[test]
+    fn lossy_webp_decodes() {
+        // Made with libwebp (quality 80) from the same red / blue halves.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bg.webp");
+        std::fs::write(&path, include_bytes!("../tests/fixtures/lossy.webp")).unwrap();
+        let out = decode_file(&path, fit()).unwrap();
+        assert_eq!((out.width, out.height), (32, 16));
+        assert!(
+            near(px(&out, 3, 8), [220, 30, 40], 24),
+            "{:?}",
+            px(&out, 3, 8)
+        );
+        assert!(
+            near(px(&out, 28, 8), [30, 60, 220], 24),
+            "{:?}",
+            px(&out, 28, 8)
+        );
+    }
+
+    #[test]
+    fn jpeg_gif_and_bmp_decode() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = image::DynamicImage::ImageRgba8(halves());
+        for (name, fmt) in [
+            ("a-bn.jpeg", image::ImageFormat::Jpeg),
+            ("b.jpg", image::ImageFormat::Jpeg),
+            ("c.gif", image::ImageFormat::Gif),
+            ("d.bmp", image::ImageFormat::Bmp),
+        ] {
+            let path = dir.path().join(name);
+            let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
+            let src = if fmt == image::ImageFormat::Jpeg {
+                &rgb
+            } else {
+                &img
+            };
+            src.save_with_format(&path, fmt).unwrap();
+            let out = decode_file(&path, fit()).unwrap();
+            assert_eq!((out.width, out.height), (32, 16), "{name}");
+            assert!(
+                near(px(&out, 3, 8), [220, 30, 40], 40),
+                "{name} {:?}",
+                px(&out, 3, 8)
+            );
+        }
+        // ".jpeg" counts as a banner image too.
+        let found = crate::songart::find_banner(dir.path()).unwrap();
+        assert_eq!(found.file_name().unwrap(), "a-bn.jpeg");
+    }
+}
