@@ -267,6 +267,7 @@ impl ConfigStore {
                 let mut b: BindingTable = parse_toml(&text).map_err(parse_err)?;
                 // Tables saved before an action existed get its defaults.
                 dirty = b.add_missing_defaults(crate::bindings::Action::ToggleFilter);
+                dirty |= b.migrate_range_actions();
                 if let Some(bad) = b.bindings.iter().find(|b| !(1..=4).contains(&b.player)) {
                     return Err(parse_err(format!(
                         "binding player must be 1-4, got {}",
@@ -289,7 +290,9 @@ impl ConfigStore {
         let r = match file {
             ConfigFile::Settings => toml::to_string_pretty(&self.settings),
             ConfigFile::Launchers => toml::to_string_pretty(&self.launchers),
-            ConfigFile::Bindings => toml::to_string_pretty(&self.bindings),
+            ConfigFile::Bindings => {
+                toml::to_string_pretty(&self.bindings).map(|t| crate::bindings::file_header() + &t)
+            }
             ConfigFile::Profile => toml::to_string_pretty(&self.profile),
         };
         r.map_err(|e| ConfigError::Parse {

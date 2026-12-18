@@ -7,6 +7,28 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// How XInput and DirectInput / keyboard bindings coexist. Shown in
+/// Settings > Controls and written as the header of `bindings.toml`.
+pub const XINPUT_NOTE: &str = "NOTE: XInput controllers are matched by slot and ignore DirectInput dance pads and keyboard mappings, and the other way round. Plugging in XInput controllers or arcade encoders never displaces a dance pad mapped by DirectInput (VID/PID) or keyboard. Don't put dance pads in XInput mode.";
+
+/// The comment block at the top of a saved `bindings.toml`.
+pub fn file_header() -> String {
+    let mut out = String::from("# STEPcraft input bindings.\n#\n");
+    let mut line = String::from("#");
+    for word in XINPUT_NOTE.split(' ') {
+        if line.len() + 1 + word.len() > 78 {
+            out.push_str(&line);
+            out.push('\n');
+            line = String::from("#");
+        }
+        line.push(' ');
+        line.push_str(word);
+    }
+    out.push_str(&line);
+    out.push_str("\n\n");
+    out
+}
+
 /// The actions a player can perform. Menu and game actions share this set;
 /// whether a binding is for menus or gameplay is decided by [`BindingLayer`].
 #[derive(
@@ -20,15 +42,21 @@ pub enum Action {
     Right,
     Start,
     Back,
-    /// Song wheel only: previous group (gamepad LB/LT by default).
+    /// Song wheel only: previous group (XInput LB by default).
     PrevGroup,
-    /// Song wheel only: next group (gamepad RB/RT by default).
+    /// Song wheel only: next group (XInput RB by default).
     NextGroup,
     /// Song wheel only: jump to a random song (gamepad R3 by default).
     Random,
     /// Song wheel only: show all songs / back to the difficulty range filter
-    /// (keyboard Tab and gamepad L3 by default).
+    /// (keyboard Tab and XInput L3 by default).
     ToggleFilter,
+    /// Song wheel only: shift the difficulty range (min, nominal, max) down
+    /// by one (keyboard Page Down and XInput LT by default).
+    RangeDown,
+    /// Song wheel only: shift the difficulty range up by one (keyboard
+    /// Page Up and XInput RT by default).
+    RangeUp,
 }
 
 impl Action {
@@ -57,7 +85,11 @@ pub enum DeviceKey {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         instance: Option<String>,
     },
-    /// An XInput-style gamepad by slot (0-3). Never counts DirectInput devices.
+    /// An XInput controller by slot (0-3). XInput controllers are matched by
+    /// slot and ignore DirectInput dance pads and keyboard mappings, and the
+    /// other way round. Plugging in XInput controllers or arcade encoders
+    /// never displaces a dance pad mapped by DirectInput (VID/PID) or
+    /// keyboard. Don't put dance pads in XInput mode.
     XInput { slot: u8 },
 }
 
@@ -241,6 +273,37 @@ impl BindingTable {
     /// Adds the default bindings of `action` if the table has none for it in
     /// any slot (tables saved before the action existed). Returns true if
     /// anything was added.
+    /// Tables saved before the range-shift actions existed: the XInput
+    /// triggers move from group change (their old default, kept on the
+    /// shoulders) to range down / up, and the keyboard gets Page Down / Up.
+    /// Returns true if anything changed.
+    pub fn migrate_range_actions(&mut self) -> bool {
+        if self
+            .bindings
+            .iter()
+            .any(|b| matches!(b.action, Action::RangeDown | Action::RangeUp))
+        {
+            return false;
+        }
+        self.bindings.retain(|b| {
+            !matches!(
+                (b.action, &b.binding.device, &b.binding.control),
+                (
+                    Action::PrevGroup,
+                    DeviceKey::XInput { .. },
+                    Control::Pad(PadButton::LeftTrigger)
+                ) | (
+                    Action::NextGroup,
+                    DeviceKey::XInput { .. },
+                    Control::Pad(PadButton::RightTrigger)
+                )
+            )
+        });
+        let down = self.add_missing_defaults(Action::RangeDown);
+        let up = self.add_missing_defaults(Action::RangeUp);
+        down || up
+    }
+
     pub fn add_missing_defaults(&mut self, action: Action) -> bool {
         if self.bindings.iter().any(|b| b.action == action) {
             return false;
@@ -290,6 +353,8 @@ impl BindingTable {
         t.add(1, BindingLayer::Game, Start, key("Return"));
         t.add(1, BindingLayer::Game, Back, key("Escape"));
         t.add(1, BindingLayer::Game, ToggleFilter, key("Tab"));
+        t.add(1, BindingLayer::Game, RangeDown, key("PageDown"));
+        t.add(1, BindingLayer::Game, RangeUp, key("PageUp"));
 
         for slot in 0..4u8 {
             let pad = |b: PadButton| Binding {
@@ -305,10 +370,12 @@ impl BindingTable {
                 (Right, vec![P::DpadRight, P::East]),
                 (Start, vec![P::Start]),
                 (Back, vec![P::Back]),
-                (PrevGroup, vec![P::LeftShoulder, P::LeftTrigger]),
-                (NextGroup, vec![P::RightShoulder, P::RightTrigger]),
+                (PrevGroup, vec![P::LeftShoulder]),
+                (NextGroup, vec![P::RightShoulder]),
                 (Random, vec![P::RightStick]),
                 (ToggleFilter, vec![P::LeftStick]),
+                (RangeDown, vec![P::LeftTrigger]),
+                (RangeUp, vec![P::RightTrigger]),
             ] {
                 for b in btns {
                     t.add(p, BindingLayer::Game, a, pad(b));
@@ -350,6 +417,68 @@ mod tests {
             t.for_action(1, BindingLayer::Game, Action::Start)
         );
         assert!(!t.for_action(1, BindingLayer::Menu, Action::Left).is_empty());
+    }
+
+    #[test]
+    fn file_header_is_a_toml_comment_with_the_xinput_note() {
+        let h = file_header();
+        assert!(h.lines().all(|l| l.is_empty() || l.starts_with('#')));
+        assert!(h.lines().all(|l| l.len() <= 80));
+        let joined: String = h
+            .lines()
+            .skip(2)
+            .map(|l| l.trim_start_matches('#').trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(joined.trim(), XINPUT_NOTE);
+        let text = h + &toml::to_string_pretty(&BindingTable::defaults()).unwrap();
+        let back: BindingTable = toml::from_str(&text).unwrap();
+        assert_eq!(back, BindingTable::defaults());
+    }
+
+    #[test]
+    fn range_actions_take_the_triggers_from_group_change() {
+        let d = BindingTable::defaults();
+        let pad = |b: PadButton| Binding {
+            device: DeviceKey::XInput { slot: 0 },
+            control: Control::Pad(b),
+        };
+        let has = |t: &BindingTable, a: Action, b: &Binding| {
+            t.bindings
+                .iter()
+                .any(|pb| pb.player == 1 && pb.action == a && pb.binding == *b)
+        };
+        assert!(has(&d, Action::RangeDown, &pad(PadButton::LeftTrigger)));
+        assert!(has(&d, Action::RangeUp, &pad(PadButton::RightTrigger)));
+        assert!(!has(&d, Action::PrevGroup, &pad(PadButton::LeftTrigger)));
+        assert!(has(&d, Action::PrevGroup, &pad(PadButton::LeftShoulder)));
+        // An old table: triggers on group change, no range actions.
+        let mut old = d.clone();
+        old.bindings
+            .retain(|b| !matches!(b.action, Action::RangeDown | Action::RangeUp));
+        old.add(
+            1,
+            BindingLayer::Game,
+            Action::PrevGroup,
+            pad(PadButton::LeftTrigger),
+        );
+        old.add(
+            1,
+            BindingLayer::Game,
+            Action::NextGroup,
+            pad(PadButton::RightTrigger),
+        );
+        assert!(old.migrate_range_actions());
+        assert!(!has(&old, Action::PrevGroup, &pad(PadButton::LeftTrigger)));
+        assert!(!has(&old, Action::NextGroup, &pad(PadButton::RightTrigger)));
+        assert!(has(&old, Action::RangeDown, &pad(PadButton::LeftTrigger)));
+        let kb = Binding {
+            device: DeviceKey::Keyboard,
+            control: Control::Key("PageUp".into()),
+        };
+        assert!(has(&old, Action::RangeUp, &kb));
+        // Only once: a user who later rebinds keeps their choice.
+        assert!(!old.migrate_range_actions());
     }
 
     #[test]

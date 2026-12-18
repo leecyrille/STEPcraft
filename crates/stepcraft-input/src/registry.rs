@@ -10,7 +10,16 @@
 //!   HID/DirectInput device. A HID descriptor the backend flags as an XInput
 //!   controller, or one with the same VID/PID as a connected XInput device, is
 //!   *suppressed*: it stays known to the registry but [`key_for`] returns `None`
-//!   for it, so its events never reach the resolver.
+//!   for it, so its events never reach the resolver. Known dance pads
+//!   ([`crate::KNOWN_DEVICES`]) are never suppressed by a VID/PID twin.
+//! * **XInput and DirectInput never mix.** XInput controllers are matched by
+//!   slot and ignore DirectInput dance pads and keyboard mappings, and the
+//!   other way round: slots are picked among XInput devices only, HID
+//!   instances among HID devices only, and an XInput binding never resolves
+//!   for a HID key (or the reverse). Plugging in XInput controllers or arcade
+//!   encoders never displaces a dance pad mapped by DirectInput (VID/PID) or
+//!   keyboard. Don't put dance pads in XInput mode. (Tested in
+//!   `tests/xinput_isolation.rs`.)
 //! * **Identical devices.** HID keys carry an `instance` taken from the serial
 //!   number, or from the port path when the serial is missing or shared with a
 //!   connected twin. Bindings without an instance match every instance (see
@@ -180,7 +189,12 @@ impl DeviceRegistry {
             DescriptorKind::XInput { slot } => {
                 let slot = self.pick_slot(slot);
                 for d in &mut self.devices {
-                    if is_hid(&d.key) && d.vid == desc.vid && d.pid == desc.pid && desc.vid != 0 {
+                    if is_hid(&d.key)
+                        && d.vid == desc.vid
+                        && d.pid == desc.pid
+                        && desc.vid != 0
+                        && known_device(d.vid, d.pid).is_none()
+                    {
                         if !d.suppressed {
                             log::info!("hiding {d}: it is also XInput slot {slot}");
                         }
@@ -190,7 +204,10 @@ impl DeviceRegistry {
                 (DeviceKey::XInput { slot }, false)
             }
             DescriptorKind::Hid { is_xinput } => {
+                // A known dance pad is never the HID face of an XInput
+                // controller, whatever else shares its VID/PID.
                 let twin_xinput = desc.vid != 0
+                    && known_device(desc.vid, desc.pid).is_none()
                     && self.devices.iter().any(|d| {
                         matches!(d.key, DeviceKey::XInput { .. })
                             && d.vid == desc.vid
@@ -320,7 +337,7 @@ impl DeviceRegistry {
         }
         match key {
             DeviceKey::Keyboard => "Keyboard".into(),
-            DeviceKey::XInput { slot } => format!("Gamepad (XInput {slot})"),
+            DeviceKey::XInput { slot } => format!("XInput controller {slot}"),
             DeviceKey::Hid { vid, pid, .. } => {
                 let name = known_device(*vid, *pid).map_or("HID device", |k| k.name);
                 format!("{name} {vid:04X}:{pid:04X}")
@@ -555,7 +572,7 @@ mod tests {
         assert_eq!(r.describe(&DeviceKey::Keyboard), "Keyboard");
         assert_eq!(
             r.describe(&DeviceKey::XInput { slot: 3 }),
-            "Gamepad (XInput 3)"
+            "XInput controller 3"
         );
         assert!(r.disconnect(0).is_some());
         assert!(r.disconnect(0).is_none());

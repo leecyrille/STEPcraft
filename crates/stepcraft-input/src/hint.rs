@@ -7,7 +7,7 @@ use stepcraft_config::bindings::{
 use crate::names::{control_name, key_display_name};
 use crate::registry::{DeviceInfo, DeviceRegistry};
 
-/// Builds the wheel footer, e.g. `Quit: Esc  |  Pad/Gamepad: Back + Start`.
+/// Builds the wheel footer, e.g. `Quit: Esc  |  Pad/XInput: Back + Start`.
 ///
 /// Uses the menu layer (falling back to game bindings) of every mapping slot
 /// the mode uses. The keyboard part lists the keys bound to Back. Then, for
@@ -15,7 +15,7 @@ use crate::registry::{DeviceInfo, DeviceRegistry};
 /// combo is named the way that device labels it: known-device names for HID
 /// pads ("Back + Start" on the L-TEK), Xbox names for XInput ("View + Menu"),
 /// otherwise "Button 11 + Button 12". Device classes with the same combo are
-/// merged ("Pad/Gamepad").
+/// merged ("Pad/XInput").
 pub fn footer_hint(table: &BindingTable, mode: PlayMode, devices: &DeviceRegistry) -> String {
     let slots: Vec<u8> = (1..=4).filter(|s| mode.route(*s).is_some()).collect();
     let bindings = |action: Action| -> Vec<&Binding> {
@@ -43,7 +43,7 @@ pub fn footer_hint(table: &BindingTable, mode: PlayMode, devices: &DeviceRegistr
         let class = match dev.key {
             DeviceKey::Keyboard => continue,
             DeviceKey::Hid { .. } => "Pad",
-            DeviceKey::XInput { .. } => "Gamepad",
+            DeviceKey::XInput { .. } => "XInput",
         };
         let (Some(b), Some(s)) = (first_for(dev, &back), first_for(dev, &start)) else {
             continue;
@@ -158,7 +158,7 @@ mod tests {
         let t = BindingTable::defaults();
         assert_eq!(
             footer_hint(&t, PlayMode::Solo, &registry(true, true, false)),
-            "Quit: Esc  |  Pad: Back + Start  |  Gamepad: View + Menu"
+            "Quit: Esc  |  Pad: Back + Start  |  XInput: View + Menu"
         );
     }
 
@@ -222,7 +222,7 @@ mod tests {
         assert_eq!(footer_hint(&t, PlayMode::TwoPlayer, &r), "Quit: Esc");
         assert_eq!(
             footer_hint(&t, PlayMode::FourPlayer, &r),
-            "Quit: Esc  |  Gamepad: View + Menu"
+            "Quit: Esc  |  XInput: View + Menu"
         );
         assert_eq!(
             footer_hint(&BindingTable::default(), PlayMode::Solo, &r),
@@ -237,6 +237,6 @@ mod tests {
             .retain(|b| b.binding.device != DeviceKey::Keyboard);
         let r = registry(true, true, false);
         let s = footer_hint(&t, PlayMode::Solo, &r);
-        assert_eq!(s, "Quit: Pad: Back + Start  |  Gamepad: View + Menu");
+        assert_eq!(s, "Quit: Pad: Back + Start  |  XInput: View + Menu");
     }
 }
