@@ -308,6 +308,65 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// Shared state for a run: the screens start from it. `library` must
+    /// have been scanned from [`song_roots`] with [`scan_options`] (see
+    /// [`load_library`]); the footer hint starts empty.
+    pub(crate) fn new(
+        store: ConfigStore,
+        audio: AudioEngine,
+        library: SongLibrary,
+        fonts: Fonts,
+        args: PlayArgs,
+        session: Option<Session>,
+    ) -> Self {
+        let show_all = args.show_all;
+        let sounds_dir = store.dir().join("Sounds");
+        let scanned_roots = song_roots(&store, &args.songs);
+        let scanned_options = scan_options(&store);
+        Ctx {
+            store,
+            audio,
+            library,
+            scanned_roots,
+            scanned_options,
+            fonts,
+            args,
+            session,
+            stage: 0,
+            wheel_memory: WheelMemory {
+                show_all,
+                ..WheelMemory::default()
+            },
+            footer: String::new(),
+            now: 0.0,
+            dt: 0.0,
+            launchers_changed: false,
+            logo: None,
+            unlocked: false,
+            has_launcher: false,
+            pointer: Pointer::default(),
+            text: Vec::new(),
+            text_active: false,
+            raw: Vec::new(),
+            devices: Vec::new(),
+            mice: Vec::new(),
+            mouse_activity: Vec::new(),
+            requests: Vec::new(),
+            menu_focus: None,
+            notice: None,
+            broken_audio: Default::default(),
+            ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
+            player_options: Default::default(),
+            skins: crate::skins::Skins::default(),
+            lights: stepcraft_lights::Lights::new(),
+            seed: 0x2545_F491_4F6C_DD1D
+                ^ std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(1, |d| d.as_nanos() as u64)
+                ^ u64::from(std::process::id()),
+        }
+    }
+
     /// Plays a menu sound at the configured volume.
     pub fn ui_sound(&mut self, sound: crate::uisound::UiSound) {
         let vol = self.store.machine().audio.menu_sound_volume;
@@ -737,6 +796,15 @@ fn rescan(ctx: &mut Ctx) {
     );
 }
 
+/// Scans the configured song folders plus `extra` (with the song cache).
+pub(crate) fn load_library(store: &ConfigStore, extra: &[PathBuf]) -> SongLibrary {
+    SongLibrary::scan_with(
+        &song_roots(store, extra),
+        Some(&store.dir().join(CACHE_FILE)),
+        scan_options(store),
+    )
+}
+
 /// Library scan options from the settings.
 fn scan_options(store: &ConfigStore) -> ScanOptions {
     ScanOptions {
@@ -838,50 +906,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let footer = footer_hint(store.bindings(), mode, input.devices());
 
     crate::theme::apply(&store.settings().theme);
-    let show_all = args.show_all;
-    let sounds_dir = store.dir().join("Sounds");
-    let mut ctx = Ctx {
-        store,
-        audio,
-        library,
-        scanned_roots: roots,
-        scanned_options,
-        fonts,
-        args,
-        session,
-        stage: 0,
-        wheel_memory: WheelMemory {
-            show_all,
-            ..WheelMemory::default()
-        },
-        footer,
-        now: 0.0,
-        dt: 0.0,
-        launchers_changed: false,
-        logo: None,
-        unlocked: false,
-        has_launcher: false,
-        pointer: Pointer::default(),
-        text: Vec::new(),
-        text_active: false,
-        raw: Vec::new(),
-        devices: Vec::new(),
-        mice: Vec::new(),
-        mouse_activity: Vec::new(),
-        requests: Vec::new(),
-        menu_focus: None,
-        notice: None,
-        broken_audio: Default::default(),
-        ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
-        player_options: Default::default(),
-        skins: crate::skins::Skins::default(),
-        lights: stepcraft_lights::Lights::new(),
-        seed: 0x2545_F491_4F6C_DD1D
-            ^ std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(1, |d| d.as_nanos() as u64)
-            ^ u64::from(std::process::id()),
-    };
+    let mut ctx = Ctx::new(store, audio, library, fonts, args, session);
+    ctx.footer = footer;
 
     ctx.unlocked = ctx.args.unlocked;
     ctx.has_launcher = ctx.session.is_none();

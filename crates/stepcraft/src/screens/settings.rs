@@ -119,6 +119,8 @@ enum RowId {
     Quality,
     SongBackground,
     AccuracyPosition,
+    /// CoinOps export (logos and attract videos for every preset).
+    CoinOps,
     /// `launcher.menu_style`.
     MenuStyle,
     /// `launcher.default_speed_p1..p4` (0-based player).
@@ -239,6 +241,8 @@ pub struct SettingsScreen {
     /// Bindings chip rects from the last draw (hit-testing needs measured text).
     chip_cache: std::cell::RefCell<Vec<(RowId, Vec<Rect>)>>,
     now: f64,
+    /// A CoinOps export running in the background.
+    coinops: Option<crate::coinops::Background>,
 }
 
 impl SettingsScreen {
@@ -275,11 +279,30 @@ impl SettingsScreen {
             repeat: None,
             chip_cache: Default::default(),
             now: ctx.now,
+            coinops: None,
         }
     }
 
     fn tab(&self) -> Tab {
         TABS[self.tab]
+    }
+
+    /// Settings > Display > CoinOps: export every preset in the background.
+    fn start_coinops(&mut self, ctx: &Ctx) {
+        if self.coinops.is_some() {
+            self.say("A CoinOps export is already running", false);
+            return;
+        }
+        match crate::coinops::Background::spawn(ctx.store.dir(), &ctx.args.songs) {
+            Ok(b) => {
+                self.say(
+                    format!("Exporting CoinOps logos and videos to {}", b.out.display()),
+                    false,
+                );
+                self.coinops = Some(b);
+            }
+            Err(e) => self.say(format!("CoinOps export: {e:#}"), true),
+        }
     }
 
     fn say(&mut self, msg: impl Into<String>, error: bool) {
@@ -383,7 +406,7 @@ impl SettingsScreen {
                     RowId::Quality,
                     "Quality",
                     v(match m.video.quality {
-                        Quality::High => "High: animated visualizer and effects".into(),
+                        Quality::High => "High: videos, visualizer and effects".into(),
                         Quality::Low => "Low: still backgrounds (Pi, TV sticks)".into(),
                     }),
                 ),
@@ -400,6 +423,17 @@ impl SettingsScreen {
                         AccuracyPosition::Below => "Below arrows".into(),
                         AccuracyPosition::Hidden => "Hidden".into(),
                     }),
+                ),
+                row(
+                    RowId::CoinOps,
+                    "CoinOps logos and 30 s videos",
+                    Kind::Button {
+                        label: if self.coinops.is_some() {
+                            "Exporting...".into()
+                        } else {
+                            "Export".into()
+                        },
+                    },
                 ),
             ],
             Tab::Library => {
@@ -1269,6 +1303,7 @@ impl SettingsScreen {
                 ctx.requests.push(Request::Rescan);
                 self.say("Rescanning song folders", false);
             }
+            (RowId::CoinOps, _) => self.start_coinops(ctx),
             (RowId::CtlAction(a), Kind::Bindings { chips, .. }) => {
                 if self.sub < chips.len() {
                     let list = self.bindings(ctx, a);
@@ -1493,6 +1528,13 @@ impl SettingsScreen {
         ctx.skins.preview = (self.tab() == Tab::Theme).then(|| self.preview_skin(ctx));
         if self.message.as_ref().is_some_and(|m| ctx.now - m.1 > 4.0) {
             self.message = None;
+        }
+        if let Some(done) = self.coinops.as_mut().and_then(|b| b.poll()) {
+            let out = self.coinops.take().map(|b| b.out).unwrap_or_default();
+            match done {
+                Ok(()) => self.say(format!("CoinOps export done: {}", out.display()), false),
+                Err(e) => self.say(e, true),
+            }
         }
         if self.entry.is_some() {
             self.update_text(ctx);

@@ -20,8 +20,8 @@ pub use error::ChartError;
 pub use notes::{parse_note_data, Note, NoteKind};
 pub use scan::{find_simfile, load_song_file, scan_library, ScanReport, ScannedSong};
 pub use song::{
-    parse_simfile, parse_sm, parse_ssc, Chart, Difficulty, DisplayBpm, SimfileFormat, Song,
-    StepsType,
+    parse_bg_changes, parse_simfile, parse_sm, parse_ssc, BgChange, Chart, Difficulty, DisplayBpm,
+    SimfileFormat, Song, StepsType,
 };
 pub use timing::{BeatValue, SongPosition, TimingData, TimingSegments};
 

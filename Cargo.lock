@@ -2527,6 +2527,7 @@ dependencies = [
  "anyhow",
  "clap",
  "env_logger",
+ "fontdue",
  "image",
  "log",
  "sdl3",
@@ -2540,6 +2541,7 @@ dependencies = [
  "stepcraft-input",
  "stepcraft-lights",
  "stepcraft-mcp",
+ "stepcraft-pack-optimizer",
  "stepcraft-render",
  "tempfile",
 ]

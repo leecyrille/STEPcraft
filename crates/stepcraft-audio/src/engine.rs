@@ -25,6 +25,17 @@ struct ClockState {
     latency: f64,
 }
 
+/// A song clock moved only by [`AudioEngine::advance`] (offline captures
+/// render at a fixed time step, faster or slower than real time).
+#[derive(Debug, Clone, Copy, Default)]
+struct ManualClock {
+    time: f64,
+    active: bool,
+    paused: bool,
+    /// Song time where the playing song's audio ends.
+    end: Option<f64>,
+}
+
 /// Audio output, mixer and song clock.
 ///
 /// ```no_run
@@ -42,6 +53,7 @@ pub struct AudioEngine {
     sample_rate: u32,
     state: Mutex<ClockState>,
     global_offset: Mutex<f64>,
+    manual: Mutex<Option<ManualClock>>,
 }
 
 impl AudioEngine {
@@ -65,6 +77,7 @@ impl AudioEngine {
                 latency: 0.0,
             }),
             global_offset: Mutex::new(0.0),
+            manual: Mutex::new(None),
         })
     }
 
@@ -107,6 +120,36 @@ impl AudioEngine {
 
     // ---- transport & song clock ------------------------------------------------------------
 
+    /// Switch to a hand-stepped song clock (`true`) or back to the device
+    /// clock. With it, [`song_time`](Self::song_time) only moves by
+    /// [`advance`](Self::advance) (and play / seek), and
+    /// [`song_ended`](Self::song_ended) compares that time with the song's
+    /// length. Used for offline video captures at a fixed frame rate.
+    pub fn set_manual_clock(&self, on: bool) {
+        let mut m = self.manual.lock().unwrap();
+        match (on, m.is_some()) {
+            (true, false) => *m = Some(ManualClock::default()),
+            (false, true) => *m = None,
+            _ => {}
+        }
+    }
+
+    /// Move the hand-stepped clock on by `dt` seconds (nothing while paused
+    /// or stopped, or without [`set_manual_clock`](Self::set_manual_clock)).
+    pub fn advance(&self, dt: f64) {
+        if let Some(m) = self.manual.lock().unwrap().as_mut() {
+            if m.active && !m.paused {
+                m.time += dt;
+            }
+        }
+    }
+
+    fn with_manual(&self, f: impl FnOnce(&mut ManualClock)) {
+        if let Some(m) = self.manual.lock().unwrap().as_mut() {
+            f(m);
+        }
+    }
+
     /// Start the transport at song time `start_time` (negative = lead-in silence)
     /// with an optional song. With `None` only the metronome sounds (offset tester).
     pub fn play(&self, song: Option<Arc<Sound>>, start_time: f64) {
@@ -117,6 +160,15 @@ impl AudioEngine {
                 "sound must be at the device rate"
             );
         }
+        let end = song.as_ref().map(|s| s.duration());
+        self.with_manual(|m| {
+            *m = ManualClock {
+                time: start_time,
+                active: true,
+                paused: false,
+                end,
+            }
+        });
         let mut st = self.state.lock().unwrap();
         st.epoch += 1;
         st.active = true;
@@ -133,6 +185,7 @@ impl AudioEngine {
 
     /// Stop the transport (the clock freezes where it is).
     pub fn stop(&self) {
+        self.with_manual(|m| m.active = false);
         let mut st = self.state.lock().unwrap();
         st.epoch += 1;
         st.active = false;
@@ -141,6 +194,7 @@ impl AudioEngine {
 
     /// Jump to song time `time` (may go backwards).
     pub fn seek(&self, time: f64) {
+        self.with_manual(|m| m.time = time);
         let mut st = self.state.lock().unwrap();
         st.epoch += 1;
         let latency = st.latency;
@@ -154,12 +208,14 @@ impl AudioEngine {
 
     /// Pause the transport; the clock freezes.
     pub fn pause(&self) {
+        self.with_manual(|m| m.paused = true);
         self.state.lock().unwrap().paused = true;
         self.send(Command::Pause(true));
     }
 
     /// Resume after [`pause`](Self::pause).
     pub fn resume(&self) {
+        self.with_manual(|m| m.paused = false);
         self.state.lock().unwrap().paused = false;
         self.send(Command::Pause(false));
     }
@@ -171,6 +227,9 @@ impl AudioEngine {
 
     /// The song has played to its end (the transport and clock keep running).
     pub fn song_ended(&self) -> bool {
+        if let Some(m) = *self.manual.lock().unwrap() {
+            return m.end.is_some_and(|e| m.time >= e);
+        }
         self.shared.song_ended.load(Ordering::Relaxed)
     }
 
@@ -198,6 +257,9 @@ impl AudioEngine {
     /// event's timestamp). Instants earlier than the last query return the last value.
     pub fn song_time_at(&self, now: Instant) -> f64 {
         let offset = self.global_offset();
+        if let Some(m) = *self.manual.lock().unwrap() {
+            return m.time + offset;
+        }
         let report = *self.shared.report.lock().unwrap();
         let mut st = self.state.lock().unwrap();
         if report.valid {
@@ -313,6 +375,35 @@ mod tests {
         let d = engine.song_time();
         assert!(d >= c + 0.24, "offset applied {c} -> {d}");
         engine.stop();
+    }
+
+    #[test]
+    fn manual_clock_moves_only_when_advanced() {
+        let engine = AudioEngine::null(48_000);
+        engine.set_manual_clock(true);
+        let song = Arc::new(Sound::from_stereo(vec![0.0; 48_000 * 2], 48_000));
+        engine.play(Some(song), -2.0);
+        sleep(Duration::from_millis(30));
+        assert_eq!(engine.song_time(), -2.0);
+        for _ in 0..60 {
+            engine.advance(1.0 / 30.0);
+        }
+        assert!((engine.song_time() - 0.0).abs() < 1e-9);
+        assert!(!engine.song_ended());
+        engine.pause();
+        engine.advance(5.0);
+        assert!((engine.song_time() - 0.0).abs() < 1e-9);
+        engine.resume();
+        engine.seek(0.5);
+        engine.advance(0.75);
+        assert!((engine.song_time() - 1.25).abs() < 1e-9);
+        assert!(engine.song_ended(), "a 1 s song has ended at 1.25 s");
+        engine.set_global_offset(0.1);
+        assert!((engine.song_time() - 1.35).abs() < 1e-9);
+        engine.stop();
+        engine.advance(1.0);
+        assert!((engine.song_time() - 1.35).abs() < 1e-9);
+        engine.set_manual_clock(false);
     }
 
     #[test]

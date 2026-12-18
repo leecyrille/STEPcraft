@@ -12,10 +12,13 @@
 //! - [`notes`] / [`autoplay`]: chart data prepared for drawing and the
 //!   autoplay input script (pure, tested).
 //! - [`background`]: background images with computed darkening.
+//! - [`video`]: song background videos decoded by an FFmpeg process.
 //! - [`assets`]: font lookup next to the exe or in the repo's `brand/fonts`.
 //! - [`testsong`]: generates a small self-authored test song.
 //! - [`skins`]: note skins by name, textured ones baked in the background.
 //! - [`lights`]: cabinet / pad lights from gameplay, menus and presses.
+//! - [`coinops`] / [`launcher_logo`]: `stepcraft coinops` (front-end logo
+//!   PNG and autoplay MP4 per preset).
 //! - [`shortcuts`]: `stepcraft shortcuts` (Locked / Unlocked launchers).
 //! - [`ui`]: shared drawing helpers (cards, buttons, keycaps, difficulty strips).
 
@@ -24,7 +27,9 @@ pub mod assets;
 pub mod autoplay;
 pub mod background;
 pub mod cli;
+pub mod coinops;
 pub mod images;
+pub mod launcher_logo;
 pub mod library;
 pub mod lights;
 pub mod logo;
@@ -37,5 +42,6 @@ pub mod testsong;
 pub mod theme;
 pub mod ui;
 pub mod uisound;
+pub mod video;
 
 pub use cli::run;
