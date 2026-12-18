@@ -16,8 +16,8 @@ use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
 use stepcraft_config::{
-    assets, AccuracyPosition, LightsDriver, Quality, Resolution, SongBackground, SpinAxis,
-    SpinDevice, ThemeColors,
+    assets, AccuracyPosition, LightsDriver, MenuStyle, Quality, Resolution, SongBackground,
+    SpinAxis, SpinDevice, ThemeColors,
 };
 use stepcraft_input::{control_name, known_device};
 use stepcraft_render::{
@@ -72,12 +72,15 @@ pub enum Tab {
     Theme,
     Lights,
     Offset,
+    /// Menu style (modern launcher or traditional) and default speeds.
+    Menus,
 }
 
-const TABS: [Tab; 8] = [
+const TABS: [Tab; 9] = [
     Tab::Controls,
     Tab::Offset,
     Tab::Video,
+    Tab::Menus,
     Tab::Audio,
     Tab::Library,
     Tab::Theme,
@@ -96,6 +99,7 @@ impl Tab {
             Tab::Theme => "Theme",
             Tab::Lights => "Lights",
             Tab::Offset => "Timing offset",
+            Tab::Menus => "Game menus",
         }
     }
 }
@@ -115,6 +119,10 @@ enum RowId {
     Quality,
     SongBackground,
     AccuracyPosition,
+    /// `launcher.menu_style`.
+    MenuStyle,
+    /// `launcher.default_speed_p1..p4` (0-based player).
+    DefaultSpeed(u8),
     Root(usize),
     /// A `--songs` folder from the command line (shown, not editable).
     ExtraRoot(usize),
@@ -759,6 +767,40 @@ impl SettingsScreen {
                 );
                 rows
             }
+            Tab::Menus => {
+                let l = &s.launcher;
+                let traditional = l.menu_style == MenuStyle::Traditional;
+                let mut rows = vec![
+                    row(
+                        RowId::MenuStyle,
+                        "Menu style",
+                        v(if traditional {
+                            "Traditional: pick a style, then songs".into()
+                        } else {
+                            "Modern: preset launcher with profiles".into()
+                        }),
+                    ),
+                    row(
+                        RowId::Info,
+                        "",
+                        Kind::Info {
+                            value: if traditional {
+                                "Press START twice on a song for player options. They stay until the game restarts. Speeds below are where each player starts.".into()
+                            } else {
+                                "Speeds below apply to the traditional menu only. Modern presets keep their own speed.".into()
+                            },
+                        },
+                    ),
+                ];
+                for p in 0..4u8 {
+                    rows.push(row(
+                        RowId::DefaultSpeed(p),
+                        &format!("P{} default speed", p + 1),
+                        v(l.default_speed(p + 1).to_string()),
+                    ));
+                }
+                rows
+            }
             Tab::Offset => vec![row(
                 RowId::OffsetTester,
                 "Tap along to a metronome",
@@ -982,6 +1024,22 @@ impl SettingsScreen {
                 };
                 let next = ALL[(i + dir).rem_euclid(3) as usize];
                 self.set(ctx, "settings.video.song_background", json!(next));
+            }
+            RowId::MenuStyle => {
+                let next = match s.launcher.menu_style {
+                    MenuStyle::Modern => MenuStyle::Traditional,
+                    MenuStyle::Traditional => MenuStyle::Modern,
+                };
+                self.set(ctx, "settings.launcher.menu_style", json!(next.key()));
+            }
+            RowId::DefaultSpeed(p) => {
+                let cur = s.launcher.default_speed(p + 1);
+                let next = super::options::step_speed(cur, dir);
+                self.set(
+                    ctx,
+                    &format!("settings.launcher.default_speed_p{}", p + 1),
+                    json!(next.to_string()),
+                );
             }
             RowId::AccuracyPosition => {
                 const ALL: [&str; 3] = ["above", "below", "hidden"];
@@ -2453,7 +2511,7 @@ impl SettingsScreen {
                     if colour {
                         "Type a colour like #EC008C, Enter saves it"
                     } else if lights {
-                        "sextet:COM3  \u{b7}  sextet-file:PATH  \u{b7}  wled:192.168.1.50/60  \u{b7}  e131:multicast/1/170"
+                        "sextet:COM3  \u{b7}  sextet-file:PATH  \u{b7}  wled:192.168.1.50/60  \u{b7}  e131:multicast/1/170  \u{b7}  pacto"
                     } else {
                         "Type a folder path (a Dropbox or Google Drive folder works), Enter adds it"
                     }

@@ -10,6 +10,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use crate::analyzer::{Analyzer, LevelSlot};
 use crate::sound::Sound;
 use crate::synth::Metronome;
 
@@ -133,6 +134,8 @@ pub(crate) struct Shared {
     pub report: Mutex<Report>,
     pub song_ended: AtomicBool,
     pub preview_playing: AtomicBool,
+    /// Band levels of the mix, written each callback.
+    pub levels: LevelSlot,
 }
 
 impl Shared {
@@ -150,6 +153,7 @@ impl Shared {
             }),
             song_ended: AtomicBool::new(false),
             preview_playing: AtomicBool::new(false),
+            levels: LevelSlot::new(),
         }
     }
 }
@@ -218,6 +222,7 @@ pub(crate) struct Mixer {
     sfx: Vec<SfxVoice>,
     preview: Option<PreviewVoice>,
     volumes: Volumes,
+    analyzer: Analyzer,
 }
 
 impl Mixer {
@@ -234,6 +239,7 @@ impl Mixer {
             sfx: Vec::with_capacity(MAX_SFX_VOICES),
             preview: None,
             volumes: Volumes::default(),
+            analyzer: Analyzer::new(sample_rate),
         }
     }
 
@@ -389,6 +395,9 @@ impl Mixer {
         self.shared
             .preview_playing
             .store(self.preview.is_some(), Ordering::Relaxed);
+
+        // Lights follow the music whatever the master volume is.
+        self.analyzer.process(out, &self.shared.levels);
 
         let m = v.master;
         for s in out.iter_mut() {

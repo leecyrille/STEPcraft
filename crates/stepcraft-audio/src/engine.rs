@@ -245,6 +245,11 @@ impl AudioEngine {
         self.send(Command::StopPreview { fade_frames });
     }
 
+    /// Band levels of the mix over the latest output block (for lights).
+    pub fn levels(&self) -> crate::Levels {
+        self.shared.levels.load()
+    }
+
     /// A preview is sounding.
     pub fn preview_playing(&self) -> bool {
         self.shared.preview_playing.load(Ordering::Relaxed)

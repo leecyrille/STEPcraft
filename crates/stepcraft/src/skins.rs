@@ -110,9 +110,16 @@ impl Skins {
 
     /// Every frame: keep the skins the players (and the preview) use
     /// loading, install finished bakes, free skins nobody uses.
-    pub fn update(&mut self, store: &ConfigStore, renderer: &mut Renderer) {
+    /// `session` = skins picked in the traditional player options.
+    pub fn update(
+        &mut self,
+        store: &ConfigStore,
+        session: &[Option<String>],
+        renderer: &mut Renderer,
+    ) {
         let g = &store.settings().gameplay;
         let mut wanted: Vec<String> = (1..=4).map(|p| g.noteskin_for(p).to_string()).collect();
+        wanted.extend(session.iter().flatten().cloned());
         wanted.push(assets::DEFAULT_SKIN.into());
         wanted.extend(self.preview.clone());
         for w in &wanted {

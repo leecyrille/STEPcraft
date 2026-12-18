@@ -941,6 +941,13 @@ fn normalize_setting(rel: &str, value: Value) -> Value {
     };
     match rel {
         "launcher.default_mode" => key(&value).unwrap_or(value),
+        r if r.starts_with("launcher.default_speed_p") => match value
+            .as_str()
+            .and_then(|s| s.parse::<crate::SpeedMod>().ok())
+        {
+            Some(s) => Value::from(s.to_string()),
+            None => value,
+        },
         "launcher.hidden_modes" => match value {
             Value::Array(items) => {
                 Value::Array(items.into_iter().map(|v| key(&v).unwrap_or(v)).collect())

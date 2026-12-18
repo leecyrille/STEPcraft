@@ -194,6 +194,12 @@ fn font_k() -> ValueKind {
         nullable: true,
     }
 }
+fn speed_k() -> ValueKind {
+    ValueKind::Text {
+        format: Some("xN in 0.25 steps (\"1.5X\") or CN (\"C450\")"),
+        nullable: false,
+    }
+}
 fn offset_k() -> ValueKind {
     ValueKind::Number {
         min: -1000.0,
@@ -272,7 +278,7 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "gameplay.double_tap_ms",
         || ValueKind::Integer { min: 50, max: 1000 },
-        "Unused (kept so older config files load): the range shift moved from double-tap Up/Down to the RangeDown/RangeUp actions (PageDown/PageUp, XInput LT/RT).",
+        "Traditional menu: a second Start press on a song within this many ms opens the player options instead of starting the song (default 300).",
     ),
     d(
         "gameplay.hold_start_exit_ms",
@@ -349,6 +355,33 @@ pub(crate) const SHARED: &[Desc] = &[
             nullable: true,
         },
         "Preset the main-menu cursor starts on (null = the 1X preset).",
+    ),
+    d(
+        "launcher.menu_style",
+        || ValueKind::Choice {
+            values: vec!["modern".into(), "traditional".into()],
+        },
+        "Menu style: \"modern\" (the preset launcher, default) or \"traditional\" (pick SOLO / DOUBLES / 2P / 3P / 4P, go straight to the song wheel, Up/Down picks the difficulty, double-tap Start on a song for per-player options that last until the game restarts).",
+    ),
+    d(
+        "launcher.default_speed_p1",
+        speed_k,
+        "Traditional menu: player 1's speed mod until changed in the player options (default 1X).",
+    ),
+    d(
+        "launcher.default_speed_p2",
+        speed_k,
+        "Traditional menu: player 2's speed mod until changed in the player options (default 1X).",
+    ),
+    d(
+        "launcher.default_speed_p3",
+        speed_k,
+        "Traditional menu: player 3's speed mod until changed in the player options (default 1X).",
+    ),
+    d(
+        "launcher.default_speed_p4",
+        speed_k,
+        "Traditional menu: player 4's speed mod until changed in the player options (default 1X).",
     ),
     d(
         "input.spin_devices",
@@ -459,9 +492,9 @@ pub(crate) const MACHINE: &[Desc] = &[
     d(
         "lights.drivers",
         || ValueKind::ObjectList {
-            format: "[{kind: \"sextet_file\", path}, {kind: \"sextet_serial\", port: \"COM3\", baud: 115200}, {kind: \"wled\", host, port: 21324, protocol: \"drgb\"|\"warls\", leds, map: [{light: \"p1_left\", start: 0, count: 10, color?: \"#RRGGBB\"}]}, {kind: \"e131\", host?: (none = multicast), universe: 1, start_channel: 1, leds, priority: 100, map}]",
+            format: "[{kind: \"sextet_file\", path}, {kind: \"sextet_serial\", port: \"COM3\", baud: 115200}, {kind: \"wled\", host, port: 21324, protocol: \"drgb\"|\"warls\", leds, map: [{light: \"p1_left\", start: 0, count: 10, color?: \"#RRGGBB\"}]}, {kind: \"e131\", host?: (none = multicast), universe: 1, start_channel: 1, leds, priority: 100, map}, {kind: \"pacto\", host: \"127.117.73.87\", port: 47392}]",
         },
-        "Lights outputs: SextetStream (StepMania's format) to a file / named pipe or a serial port (Arduino, LitBoard), WLED over UDP (DRGB / WARLS) and E1.31 / sACN. Light names: marquee_ul/ur/ll/lr, bass_l/r, p1..p4_left/down/up/right/start. An empty map splits the strip evenly.",
+        "Lights outputs: SextetStream (StepMania's format) to a file / named pipe or a serial port (Arduino, LitBoard), WLED over UDP (DRGB / WARLS), E1.31 / sACN, and Pacto Game Signals (game events and music as JSON over UDP for the Pacto Tech Utility, docs/PACTO_GAME_SIGNALS.md). Light names: marquee_ul/ur/ll/lr, bass_l/r, p1..p4_left/down/up/right/start. An empty map splits the strip evenly.",
     ),
 ];
 

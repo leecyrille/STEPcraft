@@ -47,11 +47,13 @@ pub use bundle::{BundleManifest, ExportOptions, ImportOptions, ImportReport};
 pub use catalog::{SettingInfo, ValueKind};
 pub use fsutil::{atomic_write, current_platform, default_config_dir, now_unix, rfc3339, HOME_ENV};
 pub use launchers::{preset_order, Launcher, Launchers};
-pub use lights::{LedRange, LightsDriver, LightsSettings, WledProtocol, LIGHT_NAMES};
+pub use lights::{
+    LedRange, LightsDriver, LightsSettings, WledProtocol, LIGHT_NAMES, PACTO_HOST, PACTO_PORT,
+};
 pub use profile::{Profile, Score, ScoreEntry, ScoreKey, ScoreOutcome, SongStats};
 pub use settings::{
-    AccuracyPosition, InputSettings, LauncherSettings, MachineSettings, Quality, Resolution,
-    Settings, SongBackground, SpinAxis, SpinDevice,
+    AccuracyPosition, InputSettings, LauncherSettings, MachineSettings, MenuStyle, Quality,
+    Resolution, Settings, SongBackground, SpinAxis, SpinDevice,
 };
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};

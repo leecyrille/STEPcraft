@@ -68,7 +68,9 @@ fn ltek_and_gamepad_through_sdl() {
         16,
     );
     let gp_id = attach(
-        c"Virtual Gamepad",
+        // Named like SDL's XInput driver names real XInput pads, so it is
+        // XInput-class (other gamepads are matched by VID/PID instead).
+        c"XInput Controller #1",
         sys::SDL_JOYSTICK_TYPE_GAMEPAD,
         0x045E,
         0x028E,

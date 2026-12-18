@@ -676,3 +676,46 @@ fn theme_hand_edit_is_reloaded() {
     assert_eq!(store.settings().theme.colors.text.0, 0xF0F0F0);
     assert_eq!(rx.try_recv().unwrap().file, ConfigFile::Settings);
 }
+
+#[test]
+fn traditional_menu_settings() {
+    use stepcraft_config::{MenuStyle, SpeedMod};
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    assert_eq!(
+        store.get("settings.launcher.menu_style").unwrap(),
+        json!("modern")
+    );
+    assert_eq!(
+        store.get("settings.launcher.default_speed_p3").unwrap(),
+        json!("1X")
+    );
+    store
+        .set("settings.launcher.menu_style", json!("traditional"))
+        .unwrap();
+    store
+        .set("settings.launcher.default_speed_p2", json!("c450"))
+        .unwrap();
+    store
+        .set("settings.launcher.default_speed_p4", json!("1.50x"))
+        .unwrap();
+    let l = &store.settings().launcher;
+    assert_eq!(l.menu_style, MenuStyle::Traditional);
+    assert_eq!(l.default_speed(1), SpeedMod::X(1.0));
+    assert_eq!(l.default_speed(2), SpeedMod::C(450));
+    assert_eq!(l.default_speed(4), SpeedMod::X(1.5));
+    assert_eq!(
+        store.get("settings.launcher.default_speed_p2").unwrap(),
+        json!("C450")
+    );
+    assert!(store
+        .set("settings.launcher.menu_style", json!("classic"))
+        .is_err());
+    assert!(store
+        .set("settings.launcher.default_speed_p1", json!("fast"))
+        .is_err());
+    let list = store.list();
+    assert!(list
+        .iter()
+        .any(|i| i.path == "settings.launcher.default_speed_p4"));
+}
