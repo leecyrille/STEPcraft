@@ -18,7 +18,7 @@
 //! use stepcraft_config::ConfigStore;
 //! let mut store = ConfigStore::open_default()?;
 //! store.set("settings.audio.global_offset_ms", serde_json::json!(-12.0))?;
-//! store.set("launchers.C450.band_width", serde_json::json!(7))?;
+//! store.set("launchers.C450.max", serde_json::json!(12))?;
 //! for group in store.launchers().by_mode() {
 //!     println!("{}: {} presets", group.label, group.launchers.len());
 //! }

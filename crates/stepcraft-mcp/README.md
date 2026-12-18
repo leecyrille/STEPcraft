@@ -84,12 +84,12 @@ range, current value and description. Examples:
   are stored per platform: `windows`, `linux`, `android`)
 - `settings.machine.android.video.quality`: another platform's value
 - `settings.gameplay.double_tap_ms`
-- `launchers.C450.band_width` (3, 5, 7, 9 or 11)
+- `launchers.C450.nominal` (1-99; `min` <= `nominal` <= `max`)
 
 ### Example prompts
 
 - "Set my global offset to -12 ms."
-- "Make a 2P DOUBLE preset at C400 with band 8, width 5."
+- "Make a 2P DOUBLE preset at C400, nominal 8, min 6, max 9."
 - "Bind button 3 of my L-TEK pad (03EB:8041) to Up for player 2."
 - "Export everything including songs to D:\\backup.stepcraft."
 

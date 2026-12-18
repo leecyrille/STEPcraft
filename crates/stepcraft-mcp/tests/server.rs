@@ -276,24 +276,25 @@ fn launcher_tools() {
     let v = h.ok("launcher_list", json!({}));
     assert_eq!(v["groups"].as_array().unwrap().len(), 1);
     assert_eq!(v["groups"][0]["label"], "SOLO");
-    assert_eq!(v["groups"][0]["launchers"][0]["band_range"], json!([7, 11]));
+    assert_eq!(v["groups"][0]["launchers"][0]["range_label"], "7-11");
+    assert_eq!(v["groups"][0]["launchers"][0]["nominal"], 9);
 
     let v = h.ok(
         "launcher_create",
-        json!({ "name": "Team", "speed_mod": "C400", "band_center": 8, "band_width": 5, "play_mode": "2P DOUBLE" }),
+        json!({ "name": "Team", "speed_mod": "C400", "min": 6, "nominal": 8, "max": 9, "play_mode": "2P DOUBLE" }),
     );
     assert_eq!(v["created"]["play_mode"], "two_player_double");
     h.fails(
         "launcher_create",
-        json!({ "name": "Team", "speed_mod": "C400", "band_center": 8, "band_width": 5 }),
+        json!({ "name": "Team", "speed_mod": "C400", "min": 6, "nominal": 8, "max": 9 }),
     );
     h.fails(
         "launcher_create",
-        json!({ "name": "Bad", "speed_mod": "C400", "band_center": 8, "band_width": 4 }),
+        json!({ "name": "Bad", "speed_mod": "C400", "min": 9, "nominal": 8, "max": 10 }),
     );
     h.fails(
         "launcher_create",
-        json!({ "name": "Bad", "speed_mod": "fast", "band_center": 8, "band_width": 5 }),
+        json!({ "name": "Bad", "speed_mod": "fast", "min": 6, "nominal": 8, "max": 9 }),
     );
 
     h.ok(
@@ -302,9 +303,9 @@ fn launcher_tools() {
     );
     let v = h.ok(
         "launcher_update",
-        json!({ "name": "Duo", "changes": { "play_mode": "2P", "band_width": 7 } }),
+        json!({ "name": "Duo", "changes": { "play_mode": "2P", "min": 5, "max": 11 } }),
     );
-    assert_eq!(v["updated"]["band_range"], json!([5, 11]));
+    assert_eq!(v["updated"]["range_label"], "5-11");
 
     let v = h.ok("launcher_list", json!({}));
     let labels: Vec<_> = v["groups"]

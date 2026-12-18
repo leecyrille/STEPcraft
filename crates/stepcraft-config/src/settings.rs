@@ -72,7 +72,7 @@ pub struct GameplaySettings {
     pub most_played_n: u32,
     /// Size of the RECENTLY PLAYED wheel group.
     pub recent_n: u32,
-    /// Two Up/Down presses within this many ms move the difficulty band.
+    /// Two Up/Down presses within this many ms shift the difficulty range.
     pub double_tap_ms: u32,
     /// Holding Start this long exits a song.
     pub hold_start_exit_ms: u32,

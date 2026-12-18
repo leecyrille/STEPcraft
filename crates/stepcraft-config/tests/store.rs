@@ -131,7 +131,8 @@ fn list_covers_paths() {
     assert!(find("settings.audio.global_offset_ms").per_machine);
     assert!(!find("settings.gameplay.double_tap_ms").per_machine);
     assert_eq!(find("settings.gameplay.double_tap_ms").value, json!(300));
-    assert_eq!(find("launchers.C450.band_width").value, json!(5));
+    assert_eq!(find("launchers.C450.max").value, json!(11));
+    assert_eq!(find("launchers.C450.nominal").value, json!(9));
     find("settings.machine.windows.video.quality");
     // Every listed path is gettable, and settable with its own value.
     let mut store = store;
@@ -146,18 +147,23 @@ fn list_covers_paths() {
             .set(&info.path, info.value.clone())
             .unwrap_or_else(|e| panic!("{}: {e}", info.path));
     }
-    let j = serde_json::to_value(find("launchers.C450.band_width")).unwrap();
-    assert_eq!(j["type"], "choice");
-    assert_eq!(j["values"], json!([3, 5, 7, 9, 11]));
+    let j = serde_json::to_value(find("launchers.C450.min")).unwrap();
+    assert_eq!(j["type"], "integer");
+    assert_eq!(j["max"], json!(99));
 }
 
 #[test]
 fn launcher_crud() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open(dir.path());
-    store.set("launchers.C450.band_width", json!(7)).unwrap();
-    assert_eq!(store.launchers().get("C450").unwrap().band_range(), (6, 12));
-    assert!(store.set("launchers.C450.band_width", json!(4)).is_err());
+    store.set("launchers.C450.max", json!(12)).unwrap();
+    store.set("launchers.C450.min", json!(5)).unwrap();
+    assert_eq!(store.launchers().get("C450").unwrap().range(), (5, 12));
+    assert_eq!(store.launchers().get("C450").unwrap().range_label(), "5-12");
+    // nominal above max is rejected and nothing changes.
+    assert!(store.set("launchers.C450.nominal", json!(13)).is_err());
+    assert!(store.set("launchers.C450.min", json!(0)).is_err());
+    assert_eq!(store.launchers().get("C450").unwrap().nominal, 9);
     store.set("launchers.C450.play_mode", json!("2P")).unwrap();
     assert_eq!(
         store.launchers().get("C450").unwrap().play_mode,
@@ -174,7 +180,7 @@ fn launcher_crud() {
         .set("launchers.C450.speed_mod", json!("1.1X"))
         .is_err());
 
-    let mut l = Launcher::new("Doubles 8", SpeedMod::C(400), 8, 5);
+    let mut l = Launcher::new("Doubles 8", SpeedMod::C(400), 6, 8, 10);
     l.play_mode = PlayMode::Doubles;
     store.launcher_create(l.clone()).unwrap();
     assert!(matches!(
@@ -182,16 +188,26 @@ fn launcher_crud() {
         Err(ConfigError::AlreadyExists(_))
     ));
     assert!(store
-        .launcher_create(Launcher::new("c450", SpeedMod::C(1), 1, 3))
+        .launcher_create(Launcher::new("c450", SpeedMod::C(1), 1, 2, 3))
         .is_err());
 
     let dup = store.launcher_duplicate("Doubles 8", "Doubles 9").unwrap();
     assert_eq!(dup.play_mode, PlayMode::Doubles);
     let mut patch = Map::new();
-    patch.insert("band_center".into(), json!(9));
+    // Moving the whole range at once works even though setting nominal 13
+    // alone would break min <= nominal <= max.
+    patch.insert("min".into(), json!(9));
+    patch.insert("nominal".into(), json!(13));
+    patch.insert("max".into(), json!(14));
     patch.insert("name".into(), json!("D9"));
     let up = store.launcher_update("Doubles 9", &patch).unwrap();
-    assert_eq!((up.name.as_str(), up.band_center), ("D9", 9));
+    assert_eq!(
+        (up.name.as_str(), up.min, up.nominal, up.max),
+        ("D9", 9, 13, 14)
+    );
+    let mut bad = Map::new();
+    bad.insert("min".into(), json!(15));
+    assert!(store.launcher_update("D9", &bad).is_err());
     assert!(store.launchers().get("Doubles 9").is_none());
 
     let groups: Vec<_> = store
@@ -220,7 +236,7 @@ fn protected_1x() {
         Err(ConfigError::Protected(_))
     ));
     assert!(matches!(
-        store.set("launchers.1X.band_center", json!(5)),
+        store.set("launchers.1X.nominal", json!(5)),
         Err(ConfigError::Protected(_))
     ));
     assert!(matches!(
@@ -235,7 +251,7 @@ fn protected_1x() {
     // A hand-edited file without 1X gets it back.
     std::fs::write(
         dir.path().join("launchers.toml"),
-        "[[launcher]]\nname = \"C900\"\nspeed_mod = \"C900\"\nband_center = 12\nband_width = 3\n",
+        "[[launcher]]\nname = \"C900\"\nspeed_mod = \"C900\"\nmin = 11\nnominal = 12\nmax = 13\n",
     )
     .unwrap();
     let again = open(dir.path());
@@ -255,14 +271,12 @@ fn bad_file_is_reported_not_clobbered() {
     let p = dir.path().join("launchers.toml");
     std::fs::write(
         &p,
-        "[[launcher]]\nname = \"X\"\nspeed_mod = \"C450\"\nband_center = 9\nband_width = 4\n",
+        "[[launcher]]\nname = \"X\"\nspeed_mod = \"C450\"\nmin = 9\nnominal = 8\nmax = 10\n",
     )
     .unwrap();
     let err = ConfigStore::open_with_platform(dir.path(), "windows").unwrap_err();
     assert!(matches!(err, ConfigError::Parse { .. }), "{err}");
-    assert!(std::fs::read_to_string(&p)
-        .unwrap()
-        .contains("band_width = 4"));
+    assert!(std::fs::read_to_string(&p).unwrap().contains("nominal = 8"));
 }
 
 #[test]
@@ -366,14 +380,14 @@ fn notifications_and_external_reload() {
 
     // Another process (e.g. the MCP server) edits the files.
     let mut other = open(dir.path());
-    other.set("launchers.C150.band_center", json!(3)).unwrap();
+    other.set("launchers.C150.max", json!(4)).unwrap();
     // Ensure a different stamp even on coarse-mtime filesystems.
     let p = dir.path().join("launchers.toml");
     let text = std::fs::read_to_string(&p).unwrap();
     std::fs::write(&p, format!("{text}\n")).unwrap();
 
     assert_eq!(store.reload_if_changed().unwrap(), [ConfigFile::Launchers]);
-    assert_eq!(store.launchers().get("C150").unwrap().band_center, 3);
+    assert_eq!(store.launchers().get("C150").unwrap().max, 4);
     assert_eq!(
         rx.try_recv().unwrap(),
         ConfigChange {

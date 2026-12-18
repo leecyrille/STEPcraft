@@ -55,8 +55,9 @@ fn launcher_props() -> Value {
     json!({
         "name": { "type": "string", "description": "Unique preset name (1-32 chars, no '.', '/', '\\')." },
         "speed_mod": { "type": "string", "description": "xN in 0.25 steps (\"1X\", \"1.5X\") or constant speed CN (\"C450\")." },
-        "band_center": { "type": "integer", "minimum": 1, "maximum": 30, "description": "Difficulty band centre." },
-        "band_width": { "type": "integer", "enum": [3, 5, 7, 9, 11], "description": "Band width; range is centre +/- (width-1)/2." },
+        "min": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Lowest difficulty meter shown on the wheel (min <= nominal <= max)." },
+        "nominal": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Preferred meter: the chart closest to it is picked (ties go to the lower meter). Need not be centred, e.g. min 5, nominal 9, max 11." },
+        "max": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Highest difficulty meter shown on the wheel." },
         "fail": { "type": "boolean", "description": "Fail On (default true)." },
         "play_mode": {
             "type": "string",
@@ -71,7 +72,7 @@ fn launcher_props() -> Value {
 fn launcher_create_schema() -> Value {
     obj(
         launcher_props(),
-        &["name", "speed_mod", "band_center", "band_width"],
+        &["name", "speed_mod", "min", "nominal", "max"],
     )
 }
 
@@ -201,7 +202,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "launcher_list",
         "List launcher presets",
-        "Launcher presets, grouped by play mode in main-menu order (SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE; empty modes left out), with each band's meter range.",
+        "Launcher presets, grouped by play mode in main-menu order (SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE; empty modes left out), with each preset's MIN-MAX range label.",
         RO,
         none,
     ),
@@ -209,7 +210,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "launcher_update",
         "Update launcher preset",
-        "Change fields of a preset. The 1X preset's name, speed mod and band are locked.",
+        "Change fields of a preset. Change min, nominal and max together to move a range. The 1X preset's name, speed mod and 3/4/5 range are locked.",
         WRITE_IDEM,
         launcher_update_schema,
     ),
@@ -327,7 +328,7 @@ pub const TOOLS: &[ToolDef] = &[
     ),
     game("game_quit", "Quit game", "Quit the running game.", false, none),
     game("game_screenshot", "Game screenshot", "Capture the current game screen as PNG.", true, none),
-    game("game_state", "Game state", "Current screen, song, band and players of the running game.", true, none),
+    game("game_state", "Game state", "Current screen, song, difficulty range and players of the running game.", true, none),
     game("input_devices", "Input devices", "Connected input devices with their stable keys (VID/PID, XInput slot).", true, none),
     game(
         "input_live",
@@ -582,8 +583,7 @@ fn resolve(store: &ConfigStore, p: &str) -> PathBuf {
 
 fn launcher_json(l: &Launcher) -> Value {
     let mut v = json!(l);
-    let (lo, hi) = l.band_range();
-    v["band_range"] = json!([lo, hi]);
+    v["range_label"] = json!(l.range_label());
     v["play_mode_label"] = json!(l.play_mode.label());
     v
 }

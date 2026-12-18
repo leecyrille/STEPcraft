@@ -58,8 +58,8 @@ fn export_import_round_trip_with_merge_rules() {
     a.set("settings.gameplay.recent_n", json!(15)).unwrap();
     a.set("settings.machine.android.audio.global_offset_ms", json!(42))
         .unwrap();
-    a.set("launchers.C450.band_center", json!(10)).unwrap();
-    a.launcher_create(Launcher::new("C600", SpeedMod::C(600), 12, 3))
+    a.set("launchers.C450.nominal", json!(10)).unwrap();
+    a.launcher_create(Launcher::new("C600", SpeedMod::C(600), 11, 12, 13))
         .unwrap();
     a.binding_add(hid(7)).unwrap();
     a.favorite_add("Pack/Shared").unwrap();
@@ -88,7 +88,7 @@ fn export_import_round_trip_with_merge_rules() {
     let b_dir = tempfile::tempdir().unwrap();
     let mut b = ConfigStore::open_with_platform(b_dir.path(), "linux").unwrap();
     b.set("settings.audio.global_offset_ms", json!(7)).unwrap();
-    b.launcher_create(Launcher::new("Mine", SpeedMod::X(2.0), 6, 5))
+    b.launcher_create(Launcher::new("Mine", SpeedMod::X(2.0), 4, 6, 8))
         .unwrap();
     let local_pad = PlayerBinding {
         binding: Binding {
@@ -135,7 +135,7 @@ fn export_import_round_trip_with_merge_rules() {
     assert_eq!(b.settings().machine["android"].audio.global_offset_ms, 42.0);
     // Launchers merged.
     assert!(b.launchers().get("Mine").is_some());
-    assert_eq!(b.launchers().get("C450").unwrap().band_center, 10);
+    assert_eq!(b.launchers().get("C450").unwrap().nominal, 10);
     // Bindings: local-only device kept, shared device replaced by the bundle's.
     let bb = &b.bindings().bindings;
     assert!(bb.contains(&local_pad));

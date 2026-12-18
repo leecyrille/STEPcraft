@@ -183,7 +183,7 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "gameplay.double_tap_ms",
         || ValueKind::Integer { min: 50, max: 1000 },
-        "Two Up/Down presses within this many ms move the difficulty band.",
+        "Two Up/Down presses within this many ms shift the difficulty range (min, nominal and max).",
     ),
     d(
         "gameplay.hold_start_exit_ms",
@@ -283,16 +283,19 @@ pub(crate) const LAUNCHER: &[Desc] = &[
         "Speed mod.",
     ),
     d(
-        "band_center",
-        || ValueKind::Integer { min: 1, max: 30 },
-        "Difficulty band centre.",
+        "min",
+        || ValueKind::Integer { min: 1, max: 99 },
+        "Lowest difficulty meter shown on the wheel (min <= nominal).",
     ),
     d(
-        "band_width",
-        || ValueKind::Choice {
-            values: [3, 5, 7, 9, 11].into_iter().map(Value::from).collect(),
-        },
-        "Difficulty band width.",
+        "nominal",
+        || ValueKind::Integer { min: 1, max: 99 },
+        "Preferred difficulty meter: the chart closest to it is picked; need not be centred.",
+    ),
+    d(
+        "max",
+        || ValueKind::Integer { min: 1, max: 99 },
+        "Highest difficulty meter shown on the wheel (nominal <= max).",
     ),
     d(
         "fail",
@@ -345,8 +348,9 @@ mod tests {
             .is_err());
         assert!(judge_k().check(&json!(null)).is_ok());
         assert!(offset_k().check(&json!(null)).is_err());
-        let w = (find(LAUNCHER, "band_width").unwrap().kind)();
-        assert!(w.check(&json!(5)).is_ok());
-        assert!(w.check(&json!(4)).is_err());
+        let w = (find(LAUNCHER, "nominal").unwrap().kind)();
+        assert!(w.check(&json!(9)).is_ok());
+        assert!(w.check(&json!(0)).is_err());
+        assert!(w.check(&json!(100)).is_err());
     }
 }

@@ -355,7 +355,7 @@ impl ConfigStore {
     }
 
     /// Read any value by dotted path, e.g. `settings`, `settings.audio.global_offset_ms`,
-    /// `settings.machine.android.video.quality`, `launchers`, `launchers.C450.band_width`,
+    /// `settings.machine.android.video.quality`, `launchers`, `launchers.C450.max`,
     /// `bindings`, `profile.favorites`.
     pub fn get(&self, path: &str) -> Result<Value> {
         let segs: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
@@ -544,7 +544,7 @@ impl ConfigStore {
 
     /// Change some fields of a preset. `patch` maps field names (see
     /// [`Launcher`]) to new values; `play_mode` also accepts labels like `"2P"`.
-    /// The 1X preset can't be renamed and keeps its 1X / 4 / width 3 values.
+    /// The 1X preset can't be renamed and keeps its 1X speed and 3 / 4 / 5 range.
     pub fn launcher_update(&mut self, name: &str, patch: &Map<String, Value>) -> Result<Launcher> {
         let idx = self
             .launchers
@@ -571,11 +571,11 @@ impl ConfigStore {
             let d = Launchers::protected_default();
             if updated.name != d.name
                 || updated.speed_mod != d.speed_mod
-                || updated.band_center != d.band_center
-                || updated.band_width != d.band_width
+                || updated.range() != d.range()
+                || updated.nominal != d.nominal
             {
                 return Err(ConfigError::Protected(
-                    "the 1X preset (band 3-5) always exists: its name, speed mod and band can't change; duplicate it instead".into(),
+                    "the 1X preset (3-5) always exists: its name, speed mod and difficulty range can't change; duplicate it instead".into(),
                 ));
             }
         }

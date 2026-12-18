@@ -427,8 +427,8 @@ impl ConfigStore {
             for mut l in b.launchers {
                 if l.name.eq_ignore_ascii_case(PROTECTED_LAUNCHER) {
                     let d = Launchers::protected_default();
-                    (l.name, l.speed_mod, l.band_center, l.band_width) =
-                        (d.name, d.speed_mod, d.band_center, d.band_width);
+                    (l.name, l.speed_mod, l.min, l.nominal, l.max) =
+                        (d.name, d.speed_mod, d.min, d.nominal, d.max);
                 }
                 if let Err(m) = l.validate() {
                     report

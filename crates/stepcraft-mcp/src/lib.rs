@@ -61,7 +61,7 @@ pub mod codes {
 const INSTRUCTIONS: &str =
     "STEPcraft dance game configuration. Use settings_list to discover every \
 settable path (with type, allowed values and current value), then settings_get / settings_set. \
-Launcher presets (speed mod, difficulty band, play mode) have launcher_* tools; input bindings \
+Launcher presets (speed mod, min / nominal / max difficulty, play mode) have launcher_* tools; input bindings \
 have bindings_list / binding_add / binding_remove. Changes are saved immediately and a running \
 game reloads them live. Game-control tools only work while the game is running.";
 

@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 /// The actions a player can perform. Menu and game actions share this set;
 /// whether a binding is for menus or gameplay is decided by [`BindingLayer`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     Left,
@@ -234,7 +236,12 @@ impl BindingTable {
     }
 
     pub fn add(&mut self, player: u8, layer: BindingLayer, action: Action, binding: Binding) {
-        let pb = PlayerBinding { player, layer, action, binding };
+        let pb = PlayerBinding {
+            player,
+            layer,
+            action,
+            binding,
+        };
         if !self.bindings.contains(&pb) {
             self.bindings.push(pb);
         }
@@ -246,7 +253,10 @@ impl BindingTable {
     pub fn defaults() -> Self {
         use Action::*;
         let mut t = BindingTable::default();
-        let key = |k: &str| Binding { device: DeviceKey::Keyboard, control: Control::Key(k.into()) };
+        let key = |k: &str| Binding {
+            device: DeviceKey::Keyboard,
+            control: Control::Key(k.into()),
+        };
         for (a, keys) in [
             (Left, ["Left", "A"]),
             (Down, ["Down", "S"]),
@@ -261,7 +271,10 @@ impl BindingTable {
         t.add(1, BindingLayer::Game, Back, key("Escape"));
 
         for slot in 0..4u8 {
-            let pad = |b: PadButton| Binding { device: DeviceKey::XInput { slot }, control: Control::Pad(b) };
+            let pad = |b: PadButton| Binding {
+                device: DeviceKey::XInput { slot },
+                control: Control::Pad(b),
+            };
             let p = slot + 1;
             use PadButton as P;
             for (a, btns) in [
@@ -282,10 +295,21 @@ impl BindingTable {
         }
 
         let ltek = |n: u16| Binding {
-            device: DeviceKey::Hid { vid: 0x03EB, pid: 0x8041, instance: None },
+            device: DeviceKey::Hid {
+                vid: 0x03EB,
+                pid: 0x8041,
+                instance: None,
+            },
             control: Control::Button(n),
         };
-        for (a, n) in [(Left, 1), (Right, 2), (Up, 3), (Down, 4), (Back, 11), (Start, 12)] {
+        for (a, n) in [
+            (Left, 1),
+            (Right, 2),
+            (Up, 3),
+            (Down, 4),
+            (Back, 11),
+            (Start, 12),
+        ] {
             t.add(1, BindingLayer::Game, a, ltek(n));
         }
         t
@@ -325,7 +349,10 @@ mod tests {
             assert_eq!(PlayMode::parse(m.label()), Some(m));
             assert_eq!(PlayMode::parse(m.key()), Some(m));
         }
-        assert_eq!(PlayMode::parse("2p double"), Some(PlayMode::TwoPlayerDouble));
+        assert_eq!(
+            PlayMode::parse("2p double"),
+            Some(PlayMode::TwoPlayerDouble)
+        );
         assert_eq!(PlayMode::parse("5P"), None);
     }
 

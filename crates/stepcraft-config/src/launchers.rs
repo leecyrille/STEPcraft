@@ -6,10 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::bindings::PlayMode;
 use crate::speed::SpeedMod;
 
-/// Allowed difficulty band widths.
-pub const BAND_WIDTHS: [u8; 5] = [3, 5, 7, 9, 11];
-/// Allowed band centres.
-pub const BAND_CENTER_RANGE: std::ops::RangeInclusive<u8> = 1..=30;
+/// Allowed difficulty meters for min / nominal / max.
+pub const METER_RANGE: std::ops::RangeInclusive<u8> = 1..=99;
 /// Name of the built-in preset that always exists and can't be deleted.
 pub const PROTECTED_LAUNCHER: &str = "1X";
 /// Longest allowed preset name.
@@ -23,10 +21,13 @@ pub struct Launcher {
     pub name: String,
     /// Speed mod, e.g. "C450" or "1X".
     pub speed_mod: SpeedMod,
-    /// Difficulty band centre C.
-    pub band_center: u8,
-    /// Band width W (3, 5, 7, 9 or 11); range is C-(W-1)/2 ..= C+(W-1)/2.
-    pub band_width: u8,
+    /// Lowest meter shown on the wheel (1-99, <= nominal).
+    pub min: u8,
+    /// Preferred meter: the wheel picks the chart closest to it. Need not be
+    /// centred between min and max.
+    pub nominal: u8,
+    /// Highest meter shown on the wheel (>= nominal).
+    pub max: u8,
     /// Fail On stops the song when the life bar empties.
     #[serde(default = "yes")]
     pub fail: bool,
@@ -46,42 +47,53 @@ fn full() -> f32 {
 
 impl Launcher {
     /// A preset with default fail (on), mode (SOLO) and brightness (1.0).
-    pub fn new(name: &str, speed_mod: SpeedMod, band_center: u8, band_width: u8) -> Self {
+    pub fn new(name: &str, speed_mod: SpeedMod, min: u8, nominal: u8, max: u8) -> Self {
         Launcher {
             name: name.into(),
             speed_mod,
-            band_center,
-            band_width,
+            min,
+            nominal,
+            max,
             fail: true,
             play_mode: PlayMode::Solo,
             background_brightness: 1.0,
         }
     }
 
-    /// The inclusive meter range `(low, high)` of the band. `low` is at least 1.
-    pub fn band_range(&self) -> (u8, u8) {
-        let half = self.band_width.saturating_sub(1) / 2;
-        (
-            self.band_center.saturating_sub(half).max(1),
-            self.band_center.saturating_add(half),
-        )
+    /// The inclusive meter range `(min, max)`.
+    pub fn range(&self) -> (u8, u8) {
+        (self.min, self.max)
+    }
+
+    /// "MIN-MAX" for logos and lists, e.g. "7-11" (just "4" if min == max).
+    pub fn range_label(&self) -> String {
+        if self.min == self.max {
+            self.min.to_string()
+        } else {
+            format!("{}-{}", self.min, self.max)
+        }
     }
 
     /// Check every field; returns a message naming the bad field.
     pub fn validate(&self) -> Result<(), String> {
         validate_name(&self.name)?;
-        if !BAND_CENTER_RANGE.contains(&self.band_center) {
-            return Err(format!(
-                "band_center must be {}..={}, got {}",
-                BAND_CENTER_RANGE.start(),
-                BAND_CENTER_RANGE.end(),
-                self.band_center
-            ));
+        for (field, v) in [
+            ("min", self.min),
+            ("nominal", self.nominal),
+            ("max", self.max),
+        ] {
+            if !METER_RANGE.contains(&v) {
+                return Err(format!(
+                    "{field} must be {}..={}, got {v}",
+                    METER_RANGE.start(),
+                    METER_RANGE.end()
+                ));
+            }
         }
-        if !BAND_WIDTHS.contains(&self.band_width) {
+        if !(self.min <= self.nominal && self.nominal <= self.max) {
             return Err(format!(
-                "band_width must be one of {BAND_WIDTHS:?}, got {}",
-                self.band_width
+                "difficulty must satisfy min <= nominal <= max, got {}/{}/{}",
+                self.min, self.nominal, self.max
             ));
         }
         if !(0.0..=1.0).contains(&self.background_brightness) {
@@ -141,18 +153,19 @@ pub struct ModeGroup<'a> {
 }
 
 impl Launchers {
-    /// Built-in presets: C450 (band 9, 7-11), 1X (band 4, 3-5) and C150 (band 2, 1-3).
+    /// Built-in presets (min / nominal / max): C450 (7/9/11), 1X (3/4/5)
+    /// and C150 (1/2/3).
     pub fn builtins() -> Vec<Launcher> {
         vec![
-            Launcher::new("C450", SpeedMod::C(450), 9, 5),
-            Launcher::new(PROTECTED_LAUNCHER, SpeedMod::X(1.0), 4, 3),
-            Launcher::new("C150", SpeedMod::C(150), 2, 3),
+            Launcher::new("C450", SpeedMod::C(450), 7, 9, 11),
+            Self::protected_default(),
+            Launcher::new("C150", SpeedMod::C(150), 1, 2, 3),
         ]
     }
 
     /// The protected 1X preset as shipped.
     pub fn protected_default() -> Launcher {
-        Launcher::new(PROTECTED_LAUNCHER, SpeedMod::X(1.0), 4, 3)
+        Launcher::new(PROTECTED_LAUNCHER, SpeedMod::X(1.0), 3, 4, 5)
     }
 
     /// Find a preset by exact name.
@@ -226,19 +239,46 @@ mod tests {
     #[test]
     fn builtin_ranges() {
         let l = Launchers::default();
-        assert_eq!(l.get("C450").unwrap().band_range(), (7, 11));
-        assert_eq!(l.get("1X").unwrap().band_range(), (3, 5));
-        assert_eq!(l.get("C150").unwrap().band_range(), (1, 3));
+        assert_eq!(l.get("C450").unwrap().range(), (7, 11));
+        assert_eq!(l.get("C450").unwrap().nominal, 9);
+        assert_eq!(l.get("1X").unwrap().range(), (3, 5));
+        assert_eq!(l.get("1X").unwrap().nominal, 4);
+        assert_eq!(l.get("C150").unwrap().range(), (1, 3));
+        assert_eq!(l.get("C450").unwrap().range_label(), "7-11");
         l.validate().unwrap();
+    }
+
+    #[test]
+    fn range_validation() {
+        let ok = Launcher::new("S", SpeedMod::C(400), 5, 9, 11);
+        ok.validate().unwrap();
+        assert!(Launcher::new("S", SpeedMod::C(400), 9, 5, 11)
+            .validate()
+            .unwrap_err()
+            .contains("min <= nominal <= max"));
+        assert!(Launcher::new("S", SpeedMod::C(400), 5, 12, 11)
+            .validate()
+            .is_err());
+        assert!(Launcher::new("S", SpeedMod::C(400), 0, 1, 2)
+            .validate()
+            .unwrap_err()
+            .starts_with("min"));
+        assert!(Launcher::new("S", SpeedMod::C(400), 5, 9, 100)
+            .validate()
+            .is_err());
+        assert_eq!(
+            Launcher::new("S", SpeedMod::C(400), 4, 4, 4).range_label(),
+            "4"
+        );
     }
 
     #[test]
     fn groups_skip_empty_modes_in_order() {
         let mut l = Launchers::default();
-        let mut d = Launcher::new("2PD", SpeedMod::C(300), 5, 3);
+        let mut d = Launcher::new("2PD", SpeedMod::C(300), 4, 5, 6);
         d.play_mode = PlayMode::TwoPlayerDouble;
         l.launchers.insert(0, d);
-        let mut dbl = Launcher::new("DBL", SpeedMod::C(300), 5, 3);
+        let mut dbl = Launcher::new("DBL", SpeedMod::C(300), 4, 5, 6);
         dbl.play_mode = PlayMode::Doubles;
         l.launchers.push(dbl);
         let groups = l.by_mode();

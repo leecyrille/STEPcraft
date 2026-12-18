@@ -1,4 +1,4 @@
-//! Song wheel logic: difficulty band, chart pick, groups and selection.
+//! Song wheel logic: difficulty range (min / nominal / max), chart pick, groups and selection.
 //! See "Song wheel" in docs/SPEC.md.
 
 use std::collections::{HashMap, HashSet};
@@ -44,108 +44,120 @@ impl ChartStyle {
     }
 }
 
-/// Why a band was rejected.
+/// Why a difficulty range was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum BandError {
-    #[error("band width {0} is not one of 3, 5, 7, 9, 11")]
-    Width(u8),
-    #[error("band centre {0} is out of range 1..=99")]
-    Center(i32),
+pub enum RangeError {
+    #[error("meter {0} is out of range 1..=99")]
+    Meter(i32),
+    #[error("difficulty range must satisfy min <= nominal <= max, got {min}/{nominal}/{max}")]
+    Order { min: i32, nominal: i32, max: i32 },
 }
 
-/// The difficulty band: centre `C` and width `W`; shows meters
-/// `C - (W-1)/2 ..= C + (W-1)/2`.
+/// The difficulty range: songs with a chart in `min..=max` are shown and the
+/// chart closest to `nominal` is picked. `nominal` need not be centred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "BandRaw", into = "BandRaw")]
-pub struct Band {
-    center: i32,
-    width: u8,
+#[serde(try_from = "RangeRaw", into = "RangeRaw")]
+pub struct DifficultyRange {
+    min: i32,
+    nominal: i32,
+    max: i32,
 }
 
 #[derive(Serialize, Deserialize)]
-struct BandRaw {
-    center: i32,
-    width: u8,
+struct RangeRaw {
+    min: i32,
+    nominal: i32,
+    max: i32,
 }
 
-impl TryFrom<BandRaw> for Band {
-    type Error = BandError;
-    fn try_from(r: BandRaw) -> Result<Self, BandError> {
-        Band::new(r.center, r.width)
+impl TryFrom<RangeRaw> for DifficultyRange {
+    type Error = RangeError;
+    fn try_from(r: RangeRaw) -> Result<Self, RangeError> {
+        DifficultyRange::new(r.min, r.nominal, r.max)
     }
 }
 
-impl From<Band> for BandRaw {
-    fn from(b: Band) -> Self {
-        BandRaw {
-            center: b.center,
-            width: b.width,
+impl From<DifficultyRange> for RangeRaw {
+    fn from(r: DifficultyRange) -> Self {
+        RangeRaw {
+            min: r.min,
+            nominal: r.nominal,
+            max: r.max,
         }
     }
 }
 
-impl Default for Band {
-    /// The always-present "1X 3-5" preset band: centre 4, width 3.
+impl Default for DifficultyRange {
+    /// The always-present "1X 3-5" preset: 3 / 4 / 5.
     fn default() -> Self {
-        Band {
-            center: 4,
-            width: 3,
+        DifficultyRange {
+            min: 3,
+            nominal: 4,
+            max: 5,
         }
     }
 }
 
-impl Band {
-    /// Allowed widths.
-    pub const WIDTHS: [u8; 5] = [3, 5, 7, 9, 11];
-    /// Allowed centres.
-    pub const CENTERS: RangeInclusive<i32> = 1..=99;
+impl DifficultyRange {
+    /// Allowed meters.
+    pub const METERS: RangeInclusive<i32> = 1..=99;
 
-    pub fn new(center: i32, width: u8) -> Result<Self, BandError> {
-        if !Self::WIDTHS.contains(&width) {
-            return Err(BandError::Width(width));
+    pub fn new(min: i32, nominal: i32, max: i32) -> Result<Self, RangeError> {
+        for m in [min, nominal, max] {
+            if !Self::METERS.contains(&m) {
+                return Err(RangeError::Meter(m));
+            }
         }
-        if !Self::CENTERS.contains(&center) {
-            return Err(BandError::Center(center));
+        if !(min <= nominal && nominal <= max) {
+            return Err(RangeError::Order { min, nominal, max });
         }
-        Ok(Band { center, width })
-    }
-
-    pub fn center(self) -> i32 {
-        self.center
-    }
-
-    pub fn width(self) -> u8 {
-        self.width
+        Ok(DifficultyRange { min, nominal, max })
     }
 
     /// Lowest meter shown.
     pub fn min(self) -> i32 {
-        self.center - self.half()
+        self.min
+    }
+
+    /// Preferred meter.
+    pub fn nominal(self) -> i32 {
+        self.nominal
     }
 
     /// Highest meter shown.
     pub fn max(self) -> i32 {
-        self.center + self.half()
-    }
-
-    fn half(self) -> i32 {
-        (i32::from(self.width) - 1) / 2
+        self.max
     }
 
     /// Meters shown.
     pub fn range(self) -> RangeInclusive<i32> {
-        self.min()..=self.max()
+        self.min..=self.max
     }
 
     pub fn contains(self, meter: i32) -> bool {
         self.range().contains(&meter)
     }
 
-    /// Same width, centre moved by `delta` (clamped to 1..=99).
+    /// All three moved by `delta`; the move is clamped so `min` stays >= 1
+    /// and `max` <= 99 (the shape never changes).
     pub fn shifted(self, delta: i32) -> Self {
-        Band {
-            center: (self.center + delta).clamp(*Self::CENTERS.start(), *Self::CENTERS.end()),
-            width: self.width,
+        let d = delta.clamp(
+            Self::METERS.start() - self.min,
+            Self::METERS.end() - self.max,
+        );
+        DifficultyRange {
+            min: self.min + d,
+            nominal: self.nominal + d,
+            max: self.max + d,
+        }
+    }
+
+    /// "MIN-MAX", e.g. "7-11" (just "4" when min == max).
+    pub fn label(self) -> String {
+        if self.min == self.max {
+            self.min.to_string()
+        } else {
+            format!("{}-{}", self.min, self.max)
         }
     }
 }
@@ -216,14 +228,18 @@ impl SongSummary {
     }
 }
 
-/// The chart to play for a band: a `style` chart with meter in range,
-/// smallest `|meter - C|`, ties to the lower meter (then the easier
-/// difficulty slot). `None` hides the song.
-pub fn pick_chart(charts: &[ChartSummary], style: ChartStyle, band: Band) -> Option<&ChartSummary> {
+/// The chart to play for a range: a `style` chart with meter in
+/// `min..=max`, smallest `|meter - nominal|`, ties to the lower meter (then
+/// the easier difficulty slot). `None` hides the song.
+pub fn pick_chart(
+    charts: &[ChartSummary],
+    style: ChartStyle,
+    range: DifficultyRange,
+) -> Option<&ChartSummary> {
     charts
         .iter()
-        .filter(|c| c.style == style && band.contains(c.meter))
-        .min_by_key(|c| ((c.meter - band.center()).abs(), c.meter, c.difficulty))
+        .filter(|c| c.style == style && range.contains(c.meter))
+        .min_by_key(|c| ((c.meter - range.nominal()).abs(), c.meter, c.difficulty))
 }
 
 /// A user collection.
@@ -249,9 +265,9 @@ pub struct Library {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WheelConfig {
-    /// Songs in MOST PLAYED (counting only songs inside the band).
+    /// Songs in MOST PLAYED (counting only songs inside MIN..MAX).
     pub most_played: usize,
-    /// Songs in RECENTLY PLAYED (counting only songs inside the band).
+    /// Songs in RECENTLY PLAYED (counting only songs inside MIN..MAX).
     pub recently_played: usize,
 }
 
@@ -286,12 +302,12 @@ pub enum WheelEntry {
     Song { song: usize, chart: usize },
 }
 
-/// The song wheel: band filter, groups and the selected entry.
+/// The song wheel: difficulty range filter, groups and the selected entry.
 #[derive(Debug, Clone)]
 pub struct Wheel {
     lib: Library,
     style: ChartStyle,
-    band: Band,
+    range: DifficultyRange,
     config: WheelConfig,
     groups: Vec<GroupKind>,
     group: usize,
@@ -305,7 +321,12 @@ pub struct Wheel {
 impl Wheel {
     /// Opens the wheel on ALL with the first song selected (Random when no
     /// song is visible).
-    pub fn new(lib: Library, style: ChartStyle, band: Band, config: WheelConfig) -> Self {
+    pub fn new(
+        lib: Library,
+        style: ChartStyle,
+        range: DifficultyRange,
+        config: WheelConfig,
+    ) -> Self {
         let mut by_title: Vec<usize> = (0..lib.songs.len()).collect();
         by_title.sort_by_cached_key(|&i| {
             let s = &lib.songs[i];
@@ -331,7 +352,7 @@ impl Wheel {
         let mut w = Wheel {
             lib,
             style,
-            band,
+            range,
             config,
             groups,
             group: 0,
@@ -353,8 +374,8 @@ impl Wheel {
         self.style
     }
 
-    pub fn band(&self) -> Band {
-        self.band
+    pub fn range(&self) -> DifficultyRange {
+        self.range
     }
 
     /// All groups, in order (some may be empty).
@@ -435,27 +456,27 @@ impl Wheel {
         }
     }
 
-    /// Changes the band, keeping the selected song if still visible, else the
+    /// Changes the range, keeping the selected song if still visible, else the
     /// nearest visible neighbour in the group's order.
-    pub fn set_band(&mut self, band: Band) {
-        if band == self.band {
+    pub fn set_range(&mut self, range: DifficultyRange) {
+        if range == self.range {
             return;
         }
         let keep = self.selected_song_index();
         let old_order = self.base_order(self.group);
-        self.band = band;
+        self.range = range;
         self.entries = self.build(self.group);
         self.reselect(keep, &old_order);
     }
 
-    /// Double-tap Up: centre + 1.
-    pub fn raise_band(&mut self) {
-        self.set_band(self.band.shifted(1));
+    /// Double-tap Up: min, nominal and max + 1.
+    pub fn raise_range(&mut self) {
+        self.set_range(self.range.shifted(1));
     }
 
-    /// Double-tap Down: centre - 1.
-    pub fn lower_band(&mut self) {
-        self.set_band(self.band.shifted(-1));
+    /// Double-tap Down: min, nominal and max - 1 (stops when min is 1).
+    pub fn lower_range(&mut self) {
+        self.set_range(self.range.shifted(-1));
     }
 
     /// Next non-empty group (ALL is never empty: it always has Random).
@@ -522,7 +543,7 @@ impl Wheel {
         self.selected = if self.entries.len() > 1 { 1 } else { 0 };
     }
 
-    /// Songs of a group before band filtering, in display order.
+    /// Songs of a group before range filtering, in display order.
     fn base_order(&self, group: usize) -> Vec<usize> {
         let style = self.style;
         let has_style = |i: &usize| self.lib.songs[*i].has_style(style);
@@ -584,7 +605,7 @@ impl Wheel {
             self.base_order(group)
                 .into_iter()
                 .filter_map(|song| {
-                    let c = pick_chart(&self.lib.songs[song].charts, self.style, self.band)?;
+                    let c = pick_chart(&self.lib.songs[song].charts, self.style, self.range)?;
                     Some(WheelEntry::Song {
                         song,
                         chart: c.index,
@@ -666,24 +687,49 @@ mod tests {
         }
     }
 
-    fn band(c: i32, w: u8) -> Band {
-        Band::new(c, w).unwrap()
+    fn rng(min: i32, nominal: i32, max: i32) -> DifficultyRange {
+        DifficultyRange::new(min, nominal, max).unwrap()
+    }
+
+    /// Symmetric 3-wide range around `n`.
+    fn sym(n: i32) -> DifficultyRange {
+        rng(n - 1, n, n + 1)
     }
 
     #[test]
-    fn band_ranges() {
-        assert_eq!(band(8, 3).range(), 7..=9);
-        assert_eq!(band(4, 3).range(), 3..=5);
-        assert_eq!(band(6, 11).range(), 1..=11);
-        assert_eq!(Band::new(5, 4), Err(BandError::Width(4)));
-        assert_eq!(Band::new(0, 3), Err(BandError::Center(0)));
-        assert_eq!(band(1, 3).shifted(-1).center(), 1);
-        assert_eq!(Band::default(), band(4, 3));
+    fn range_validation_and_shift() {
+        assert_eq!(sym(8).range(), 7..=9);
+        assert_eq!(rng(5, 9, 11).range(), 5..=11);
+        assert_eq!(
+            DifficultyRange::new(5, 4, 6),
+            Err(RangeError::Order {
+                min: 5,
+                nominal: 4,
+                max: 6
+            })
+        );
+        assert_eq!(DifficultyRange::new(0, 3, 4), Err(RangeError::Meter(0)));
+        assert_eq!(DifficultyRange::new(3, 4, 100), Err(RangeError::Meter(100)));
+        assert!(DifficultyRange::new(4, 4, 4).is_ok());
+        assert_eq!(DifficultyRange::default(), rng(3, 4, 5));
+        // Shifts move all three; clamped so min stays >= 1.
+        assert_eq!(rng(5, 9, 11).shifted(1), rng(6, 10, 12));
+        assert_eq!(rng(1, 2, 3).shifted(-1), rng(1, 2, 3));
+        assert_eq!(rng(2, 4, 5).shifted(-3), rng(1, 3, 4));
+        assert_eq!(rng(97, 98, 99).shifted(1), rng(97, 98, 99));
+        assert_eq!(rng(7, 9, 11).label(), "7-11");
+        assert_eq!(rng(4, 4, 4).label(), "4");
+        // serde validates
+        let j = serde_json::json!({"min": 5, "nominal": 9, "max": 11});
+        let r: DifficultyRange = serde_json::from_value(j).unwrap();
+        assert_eq!(r, rng(5, 9, 11));
+        let bad = serde_json::json!({"min": 9, "nominal": 5, "max": 11});
+        assert!(serde_json::from_value::<DifficultyRange>(bad).is_err());
     }
 
     #[test]
-    fn spec_band_table() {
-        let b = band(8, 3); // 7-9
+    fn spec_range_table() {
+        let b = rng(7, 8, 9);
         let pick = |m: &[i32]| {
             let s = song("x", "x", m);
             pick_chart(&s.charts, ChartStyle::Single, b).map(|c| c.meter)
@@ -694,6 +740,30 @@ mod tests {
         assert_eq!(pick(&[10]), None);
         assert_eq!(pick(&[3, 6, 10, 12]), None);
         assert_eq!(pick(&[9, 12]), Some(9));
+    }
+
+    #[test]
+    fn skewed_range() {
+        let b = rng(5, 9, 11);
+        let pick = |m: &[i32]| {
+            let s = song("x", "x", m);
+            pick_chart(&s.charts, ChartStyle::Single, b).map(|c| c.meter)
+        };
+        assert_eq!(pick(&[5]), Some(5));
+        assert_eq!(pick(&[12]), None);
+        assert_eq!(pick(&[8, 10]), Some(8));
+        assert_eq!(pick(&[5, 11]), Some(11));
+        assert_eq!(pick(&[4, 6, 13]), Some(6));
+        let lib = Library {
+            songs: vec![
+                song("five", "Five", &[5]),
+                song("twelve", "Twelve", &[12]),
+                song("both", "Both", &[8, 10]),
+            ],
+            ..Library::default()
+        };
+        let w = Wheel::new(lib, ChartStyle::Single, b, WheelConfig::default());
+        assert_eq!(titles(&w), vec!["?", "both", "five"]);
     }
 
     #[test]
@@ -719,13 +789,13 @@ mod tests {
             },
         ];
         assert_eq!(
-            pick_chart(&charts, ChartStyle::Double, band(8, 3))
+            pick_chart(&charts, ChartStyle::Double, sym(8))
                 .unwrap()
                 .index,
             0
         );
         assert_eq!(
-            pick_chart(&charts, ChartStyle::Single, band(8, 3))
+            pick_chart(&charts, ChartStyle::Single, sym(8))
                 .unwrap()
                 .index,
             2
@@ -784,11 +854,11 @@ mod tests {
     }
 
     #[test]
-    fn all_group_filters_by_band_and_style() {
+    fn all_group_filters_by_range_and_style() {
         let w = Wheel::new(
             library(),
             ChartStyle::Single,
-            band(8, 3),
+            sym(8),
             WheelConfig::default(),
         );
         assert_eq!(titles(&w), vec!["?", "a", "b", "e"]);
@@ -798,7 +868,7 @@ mod tests {
         let d = Wheel::new(
             library(),
             ChartStyle::Double,
-            band(8, 3),
+            sym(8),
             WheelConfig::default(),
         );
         assert_eq!(titles(&d), vec!["?", "d"]);
@@ -810,14 +880,14 @@ mod tests {
             most_played: 2,
             recently_played: 30,
         };
-        let mut w = Wheel::new(library(), ChartStyle::Single, band(8, 3), cfg);
+        let mut w = Wheel::new(library(), ChartStyle::Single, sym(8), cfg);
         assert_eq!(w.group(), &GroupKind::All);
         w.next_group();
         assert_eq!(w.group(), &GroupKind::Favorites);
-        assert_eq!(titles(&w), vec!["?", "b"]); // c (10) is out of band
+        assert_eq!(titles(&w), vec!["?", "b"]); // c (10) is out of range
         w.next_group();
         assert_eq!(w.group(), &GroupKind::MostPlayed);
-        // c has the most plays but is out of band; N counts in-band songs only.
+        // c has the most plays but is out of range; N counts in-range songs only.
         assert_eq!(titles(&w), vec!["?", "b", "a"]);
         w.next_group();
         assert_eq!(w.group(), &GroupKind::RecentlyPlayed);
@@ -836,36 +906,36 @@ mod tests {
     fn empty_groups_are_skipped() {
         let mut lib = library();
         lib.favorites.clear();
-        let mut w = Wheel::new(lib, ChartStyle::Single, band(8, 3), WheelConfig::default());
+        let mut w = Wheel::new(lib, ChartStyle::Single, sym(8), WheelConfig::default());
         w.next_group();
         assert_eq!(w.group(), &GroupKind::MostPlayed);
     }
 
     #[test]
-    fn band_change_keeps_song_or_nearest() {
+    fn range_change_keeps_song_or_nearest() {
         let mut w = Wheel::new(
             library(),
             ChartStyle::Single,
-            band(8, 3),
+            sym(8),
             WheelConfig::default(),
         );
         assert!(w.select_song("e"));
-        w.raise_band(); // 8-10: a(8), b(9), c(10); e has 7 and 12 → hidden
+        w.raise_range(); // 8-10: a(8), b(9), c(10); e has 7 and 12 → hidden
         assert_eq!(titles(&w), vec!["?", "a", "b", "c"]);
         // e sat after b in title order (a, b, c, e): nearest visible is c.
         assert_eq!(w.selected_song().unwrap().0.id, "c");
-        w.lower_band(); // back to 7-9
-        assert_eq!(w.band().range(), 7..=9);
+        w.lower_range(); // back to 7-9
+        assert_eq!(w.range().range(), 7..=9);
         // c hidden again: b and e are both one away in title order; the
         // later neighbour wins ties.
         assert_eq!(w.selected_song().unwrap().0.id, "e");
         assert!(w.select_song("b"));
-        w.set_band(band(9, 3));
+        w.set_range(sym(9));
         assert_eq!(w.selected_song().unwrap().0.id, "b");
         // Random stays Random.
         w.scroll(-(w.selected_index() as isize));
         assert_eq!(w.selected(), WheelEntry::Random);
-        w.set_band(band(4, 3));
+        w.set_range(sym(4));
         assert_eq!(w.selected(), WheelEntry::Random);
     }
 
@@ -874,7 +944,7 @@ mod tests {
         let mut w = Wheel::new(
             library(),
             ChartStyle::Single,
-            band(8, 3),
+            sym(8),
             WheelConfig::default(),
         );
         w.scroll(-2);
@@ -885,7 +955,7 @@ mod tests {
         let empty = Wheel::new(
             library(),
             ChartStyle::Single,
-            band(30, 3),
+            sym(30),
             WheelConfig::default(),
         );
         assert_eq!(empty.entries().len(), 1);

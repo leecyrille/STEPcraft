@@ -262,7 +262,7 @@ impl State {
                 [24.0, 16.0],
                 &TextStyle::new(32.0).outline(Color::BLACK, 2.0),
             );
-            // Big band number with small limits either side, like the song wheel.
+            // Big nominal meter with small min / max either side, like the song wheel.
             let band = TextStyle::new(160.0)
                 .align(Align::Center)
                 .outline(Color::BLACK, 4.0);
