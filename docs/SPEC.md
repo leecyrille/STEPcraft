@@ -106,6 +106,46 @@ Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
 The wheel shows a footer built from live bindings, e.g.
 `Quit: Esc  |  Pad/Gamepad: Back + Start` (Xbox names View + Menu).
 
+## Song wheel look
+Clean, sharp, flat layout in the spirit of the logo (hard edges, few or no gradients),
+easy to skim. Each song row shows the song's banner/logo, fitted to the row height and
+right-aligned; wide logos up to 3:1 fit as-is, wider ones scale down to a max width.
+The row's background colour is the average colour of the left part of the logo, and
+the title text uses a complementary colour picked for contrast (WCAG AA). Rows with
+no logo use a neutral theme colour. Behind the wheel a dark projectM visualizer reacts
+to the preview audio as you scroll (static image on Low tier).
+A "show all songs" toggle turns the range filter off and on (keyboard Tab, gamepad L3;
+on a pad, via the Back-held combo — to confirm). Songs outside the range are dimmed.
+
+## Multiplayer song choice
+At the launcher each player picks their own preset. Player 1 drives the wheel and
+chooses the song. The wheel filters by the lowest-difficulty player's range, so every
+player has something to play. Each player's chart defaults to the one closest to their
+own nominal, and each player can change their difficulty before the song starts.
+
+## Audio formats
+Decode with symphonia (pure Rust): OGG Vorbis, MP3 (and MP1/MP2), FLAC, WAV/AIFF/CAF
+PCM and ADPCM, AAC-LC and ALAC in MP4/M4A, and MKV/WebM containers. Opus (in OGG or
+WebM) via libopus (BSD) because symphonia has no Opus decoder. Songs are decoded fully
+into RAM before play for sample-accurate sync; that keeps Pi 4 and Fire TV fine (a
+3-minute stereo song is about 60 MB as f32, or half that if stored as i16 on Low tier).
+Opus is the recommended format for exported bundles and optimized packs.
+
+## Song pack optimizer (launcher GUI)
+Runs a bundled LGPL FFmpeg build as a separate process (never linked).
+- Audio → Opus, with an automatic #OFFSET correction for the encoder delay so sync holds.
+- Video: strip it (keep audio only), or re-encode per target: H.264 for Pi 4 and older
+  sticks (no AV1 hardware decode), AV1 or HEVC on PC.
+- Images → WebP (lossless for banners/logos, lossy for large backgrounds).
+- Non-destructive: writes to a copy, shows the size saved, keeps originals until the
+  user confirms.
+
+## Song folder layout
+Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,
+audio, banner, background and video side by side, so packs move between those games
+and STEPcraft unchanged. STEPcraft never writes into song folders except via the
+optimizer's copy; its own data (cache, scores) lives in the config dir.
+
 ## Backgrounds and visualizer
 Song background image/video, or a projectM visualizer (MilkDrop-compatible, C++,
 LGPL-2.1) via the projectm-rs bindings, dynamically linked and optional so
@@ -116,8 +156,14 @@ Darkening is computed, not a flat dim: backgrounds go through a tone-map post pa
 instead of faded. The background brightness setting drives that pass.
 
 ## Launchers
-Preset: name, speed mod (xN/CN), min / nominal / max difficulty, fail on/off, play mode
-(SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE), background brightness. Main-menu launcher ("STEPcraft")
+Preset: name, speed mod (xN/CN), min / nominal / max difficulty, fail on/off,
+background brightness.
+Play mode is picked on the preset tile itself: a left/right selector on the tile's
+right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default mode
+(SOLO) and can hide modes; all are shown by default.
+Preset order: easiest at the bottom, harder going up. Sort by nominal, then min, then
+max, then speed. For speed, an xN mod counts as N × 150 (so 3X = 450 = C450); on a tie
+the xN mod ranks higher. So 3X sits above C450 and 2X below it. Main-menu launcher ("STEPcraft")
 shows a preset picker of logo tiles; a 1X 3-5 preset always exists and can't be deleted.
 Logo range text ends with a small footprint icon.
 Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset tester
