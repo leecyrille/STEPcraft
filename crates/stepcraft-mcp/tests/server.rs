@@ -264,6 +264,31 @@ fn settings_tools() {
     assert_eq!(off["value"], json!(-15.0));
     assert_eq!(off["per_machine"], true);
 
+    // Songs without audio: hidden by default, per machine, a bool.
+    let v = h.ok(
+        "settings_get",
+        json!({ "path": "settings.library.hide_songs_without_audio" }),
+    );
+    assert_eq!(v["value"], json!(true));
+    assert_eq!(
+        h.ok("song_roots_list", json!({}))["hide_songs_without_audio"],
+        true
+    );
+    h.ok(
+        "settings_set",
+        json!({ "path": "settings.library.hide_songs_without_audio", "value": false }),
+    );
+    assert!(!h.server.store().machine().library.hide_songs_without_audio);
+    assert_eq!(
+        h.ok("song_roots_list", json!({}))["hide_songs_without_audio"],
+        false
+    );
+    let e = h.fails(
+        "settings_set",
+        json!({ "path": "settings.library.hide_songs_without_audio", "value": "yes" }),
+    );
+    assert!(e.contains("true/false"), "{e}");
+
     let all = h.ok("settings_get", json!({}));
     assert_eq!(all["platform"], "windows");
     assert!(all["settings"]["gameplay"].is_object());

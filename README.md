@@ -87,7 +87,14 @@ Song folders come from `settings.machine.<platform>.library.song_roots` plus any
 `--songs`; add several (a Dropbox or Google Drive folder works like any other) in
 Settings > Songs or with the MCP tools `song_roots_list` / `song_roots_add` /
 `song_roots_remove`. A song that is in two folders (same simfile, or same pack, title,
-artist and charts) is shown once, from the folder listed first. The first scan is cached in `song-cache.json` in the config folder, so
+artist and charts) is shown once, from the folder listed first. A song's audio is its
+`#MUSIC` file (any letter case), else the first audio file in its folder, as in
+StepMania; songs with no audio at all (e.g. a clone of a pack without its `.opus`
+files) are left off the wheel and counted in the Settings > Songs header ("N missing
+audio"), with a warning per song in the log. Turn that off with
+`settings.library.hide_songs_without_audio = false` (Settings > Songs, "Songs without
+audio"). A song whose audio can't be decoded is never played silently: the game says
+"Couldn't play this song's audio" and goes back to the wheel. The first scan is cached in `song-cache.json` in the config folder, so
 later boots open the wheel instantly. Config changes (from the MCP server, the
 Settings screen or by hand) are picked up within a second. F11 toggles fullscreen.
 

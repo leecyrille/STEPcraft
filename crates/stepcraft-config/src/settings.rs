@@ -430,6 +430,9 @@ pub struct MachineLibrary {
     /// More note skin folders besides `<config>/NoteSkins/dance`, e.g. a
     /// StepMania / ITGmania / OutFox install's `NoteSkins` folder.
     pub noteskin_dirs: Vec<String>,
+    /// Leave songs whose music file is missing (and that have no other
+    /// audio file in their folder) off the song wheel.
+    pub hide_songs_without_audio: bool,
 }
 
 impl Default for MachineLibrary {
@@ -437,6 +440,7 @@ impl Default for MachineLibrary {
         MachineLibrary {
             song_roots: vec!["Songs".into()],
             noteskin_dirs: Vec::new(),
+            hide_songs_without_audio: true,
         }
     }
 }

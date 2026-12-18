@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use stepcraft_audio::{LoadHandle, Sound};
+use stepcraft_audio::{AudioError, LoadHandle, Sound};
 use stepcraft_chart::{load_song_file, Chart, Song, TimingData};
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::settings::JudgeWindows;
@@ -104,9 +104,43 @@ pub struct GameplayScreen {
     start: f64,
     visual_offset: f64,
     last_time: f64,
-    has_music: bool,
     views: std::cell::RefCell<Vec<NoteView>>,
     autoplay: bool,
+}
+
+/// A file's name for messages.
+fn file_label(p: &std::path::Path) -> String {
+    p.file_name().map_or_else(
+        || p.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// The song's music file, or why there is none to play.
+fn playable_music(meta: &SongMeta) -> Result<std::path::PathBuf, String> {
+    match (&meta.music, meta.music_name.as_deref().map(str::trim)) {
+        (Some(p), _) if p.is_file() => Ok(p.clone()),
+        (Some(p), _) => Err(format!("{} is gone", file_label(p))),
+        (None, Some(n)) if !n.is_empty() => Err(format!(
+            "its music file \"{n}\" isn't in the song folder (nor any other audio file)"
+        )),
+        (None, _) => Err("the song folder has no audio file".into()),
+    }
+}
+
+/// Logs why a song's audio can't play and leaves a notice for the wheel.
+fn audio_failed(ctx: &mut Ctx, meta: &SongMeta, why: &str) {
+    log::warn!(
+        "cannot play the audio of {} ({}): {why}",
+        meta.summary.title,
+        meta.dir.display()
+    );
+    ctx.broken_audio.insert(meta.summary.id.clone());
+    ctx.notice = Some(crate::app::Notice {
+        title: "Couldn't play this song's audio".into(),
+        detail: format!("{}: {why}", meta.summary.title),
+        until: ctx.now + crate::app::Notice::SECONDS,
+    });
 }
 
 fn windows_from(j: &JudgeWindows) -> TimingWindows {
@@ -137,6 +171,15 @@ impl GameplayScreen {
             .get(request.song)
             .cloned()
             .context("song index out of range")?;
+        // No playable audio: say so and stay on the wheel rather than play
+        // a silent chart.
+        let music = match playable_music(&meta) {
+            Ok(m) => m,
+            Err(why) => {
+                audio_failed(ctx, &meta, &why);
+                anyhow::bail!("{}: {why}", meta.file.display());
+            }
+        };
         let song: Song = load_song_file(&meta.file)
             .with_context(|| format!("loading {}", meta.file.display()))?;
         let session = ctx.session.clone().unwrap_or_else(|| {
@@ -262,14 +305,7 @@ impl GameplayScreen {
                     }
                 });
 
-        let (state, has_music) = match &meta.music {
-            Some(m) => (State::Loading(ctx.audio.load_song(m)), true),
-            None => {
-                log::warn!("{}: no music file, playing silent", meta.summary.title);
-                ctx.audio.play(None, start);
-                (State::Playing, false)
-            }
-        };
+        let state = State::Loading(ctx.audio.load_song(&music));
         ctx.audio.stop_preview(0.1);
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(s.gameplay.hold_start_exit_ms) / 1000.0,
@@ -306,7 +342,6 @@ impl GameplayScreen {
             song_time: start,
             start,
             last_time,
-            has_music,
             views: std::cell::RefCell::new(Vec::new()),
             autoplay,
         })
@@ -455,9 +490,24 @@ impl GameplayScreen {
                 match res {
                     Ok(sound) => ctx.audio.play(Some(sound as Arc<Sound>), start),
                     Err(e) => {
-                        log::warn!("music: {e}; playing silent");
-                        self.has_music = false;
-                        ctx.audio.play(None, start);
+                        // Never play a song silently: back to the wheel.
+                        let file = self
+                            .meta
+                            .music
+                            .as_deref()
+                            .map(file_label)
+                            .unwrap_or_default();
+                        let why = match e {
+                            AudioError::Decode { message, .. } => {
+                                format!("{file} can't be decoded ({message})")
+                            }
+                            AudioError::Io { source, .. } => {
+                                format!("{file} can't be read ({source})")
+                            }
+                            e => e.to_string(),
+                        };
+                        audio_failed(ctx, &self.meta, &why);
+                        return Next::Wheel;
                     }
                 }
                 self.state = State::Playing;
@@ -567,7 +617,7 @@ impl GameplayScreen {
             State::Playing => {
                 let all_stopped = self.players.iter().all(|p| p.session.is_stopped());
                 let all_done = self.players.iter().all(|p| p.session.is_finished());
-                let music_over = !self.has_music || ctx.audio.song_ended();
+                let music_over = ctx.audio.song_ended();
                 let past_last = self.song_time - self.last_time;
                 // A long outro in the music doesn't make people wait more than 8 s.
                 let over = all_done && ((past_last > 0.5 && music_over) || past_last > 8.0);
@@ -1794,6 +1844,31 @@ fn visualizer(frame: &mut Frame<'_>, beat: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn songs_without_audio_never_play_silently() {
+        let dir = tempfile::tempdir().unwrap();
+        let songs = dir.path().join("songs");
+        crate::testsong::write_test_song(&songs).unwrap();
+        let lib = crate::library::SongLibrary::scan(&[songs], None);
+        let mut meta = lib.songs[0].clone();
+        assert!(playable_music(&meta).unwrap().is_file());
+        let music = meta.music.clone().unwrap();
+        std::fs::remove_file(&music).unwrap();
+        assert_eq!(playable_music(&meta).unwrap_err(), "song.wav is gone");
+        meta.music = None;
+        meta.music_name = Some("intro.opus".into());
+        let why = playable_music(&meta).unwrap_err();
+        assert!(
+            why.contains("\"intro.opus\" isn't in the song folder"),
+            "{why}"
+        );
+        meta.music_name = None;
+        assert_eq!(
+            playable_music(&meta).unwrap_err(),
+            "the song folder has no audio file"
+        );
+    }
 
     #[test]
     fn money_score_formats() {

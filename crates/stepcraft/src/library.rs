@@ -14,6 +14,14 @@
 //! song when their content hashes match ([`simfile_hash`]: SHA-256 with CRLF
 //! turned into LF, cached), or else when pack, title, artist and every
 //! chart's style, difficulty and meter match.
+//!
+//! Music: `#MUSIC` is looked up in the song folder (any letter case); when
+//! it is missing or names a file that isn't there, the first audio file in
+//! the folder is used, as StepMania does. That is checked on every scan
+//! (cached songs too), so adding or removing an audio file is noticed.
+//! Songs with no playable audio are counted, logged once per scan and, with
+//! [`ScanOptions::hide_without_audio`] (`library.hide_songs_without_audio`),
+//! left off the wheel.
 
 use std::collections::HashMap;
 use std::fs;
@@ -29,7 +37,7 @@ use stepcraft_gameplay::{Collection, Library, SongSummary};
 use crate::songart::{self, StepStats};
 
 /// Bump when [`SongMeta`] changes shape.
-const CACHE_VERSION: u32 = 3;
+const CACHE_VERSION: u32 = 4;
 /// Cache file name inside the config directory.
 pub const CACHE_FILE: &str = "song-cache.json";
 
@@ -42,8 +50,12 @@ pub struct SongMeta {
     pub dir: PathBuf,
     /// Absolute simfile path.
     pub file: PathBuf,
-    /// Absolute music path, if the simfile names one that exists.
+    /// Absolute music path: the simfile's `#MUSIC`, else the first audio
+    /// file in the folder; `None` if the song has no playable audio.
     pub music: Option<PathBuf>,
+    /// The simfile's `#MUSIC` as written (to look again on later scans).
+    #[serde(default)]
+    pub music_name: Option<String>,
     pub background: Option<PathBuf>,
     /// The simfile's `#BANNER`, else an image named like a banner.
     pub banner: Option<PathBuf>,
@@ -102,7 +114,8 @@ impl SongMeta {
             subtitle: song.subtitle.clone(),
             dir: dir.to_path_buf(),
             file: file.to_path_buf(),
-            music: asset(&song.music),
+            music: resolve_music(dir, song.music.as_deref()),
+            music_name: song.music.clone(),
             background,
             banner,
             row_color: colors.map(|c| c.0),
@@ -180,6 +193,42 @@ pub fn simfile_hash(file: &Path) -> std::io::Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Audio file extensions a song's music can have (what the audio engine
+/// decodes), for the "first audio file in the folder" fallback.
+pub const AUDIO_EXTS: [&str; 10] = [
+    "ogg", "oga", "opus", "mp3", "wav", "flac", "m4a", "aac", "aif", "aiff",
+];
+
+/// Whether `p` has one of [`AUDIO_EXTS`] (any letter case).
+pub fn is_audio_file(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| AUDIO_EXTS.iter().any(|a| a.eq_ignore_ascii_case(e)))
+}
+
+/// A song's music file in `dir`: `name` (the simfile's `#MUSIC`, any letter
+/// case), else the first audio file in the folder by name, as StepMania
+/// does when `#MUSIC` is missing or wrong. `None`: no playable audio.
+pub fn resolve_music(dir: &Path, name: Option<&str>) -> Option<PathBuf> {
+    if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) {
+        let p = dir.join(n);
+        if p.is_file() && is_audio_file(&p) {
+            return Some(p);
+        }
+        if let Some(p) = find_ci(dir, n).filter(|p| is_audio_file(p)) {
+            return Some(p);
+        }
+    }
+    let mut audio: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && is_audio_file(p))
+        .collect();
+    audio.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    audio.into_iter().next()
+}
+
 /// Case-insensitive file lookup in `dir` (simfiles from Windows often get
 /// the case of their asset names wrong).
 fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -221,6 +270,19 @@ pub struct ScanStats {
     pub failed: usize,
     /// Songs hidden because an earlier root (or folder) has the same song.
     pub duplicates: usize,
+    /// Songs with no playable audio (hidden or not, see [`ScanOptions`]).
+    pub missing_audio: usize,
+}
+
+/// How [`SongLibrary::scan_with`] treats what it finds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScanOptions {
+    /// Leave songs with no playable audio off the wheel
+    /// (`library.hide_songs_without_audio`). They still count in
+    /// [`ScanStats::missing_audio`] and are kept in
+    /// [`SongLibrary::no_audio`]. A copy with audio in a later root is then
+    /// shown instead of a silent duplicate.
+    pub hide_without_audio: bool,
 }
 
 /// What a scan found in one song root (for Settings > Song folders).
@@ -234,6 +296,8 @@ pub struct RootInfo {
     pub songs: usize,
     /// Songs in this root hidden as duplicates of an earlier copy.
     pub duplicates: usize,
+    /// Songs in this root with no playable audio.
+    pub missing_audio: usize,
 }
 
 /// All songs found, in root / path order, duplicates removed.
@@ -243,6 +307,8 @@ pub struct SongLibrary {
     pub stats: ScanStats,
     /// One entry per root given to [`SongLibrary::scan`], in order.
     pub roots: Vec<RootInfo>,
+    /// Songs left off the wheel because they have no playable audio.
+    pub no_audio: Vec<SongMeta>,
 }
 
 fn stamp(path: &Path) -> Option<(u64, u128)> {
@@ -327,7 +393,13 @@ pub fn song_dirs(root: &Path) -> Vec<(String, PathBuf)> {
 impl SongLibrary {
     /// Scans `roots`, reusing `cache_path` entries whose simfile size and
     /// mtime are unchanged, then rewrites the cache. Missing roots are skipped.
+    /// Songs without audio stay listed (see [`SongLibrary::scan_with`]).
     pub fn scan(roots: &[PathBuf], cache_path: Option<&Path>) -> Self {
+        Self::scan_with(roots, cache_path, ScanOptions::default())
+    }
+
+    /// [`SongLibrary::scan`] with options.
+    pub fn scan_with(roots: &[PathBuf], cache_path: Option<&Path>, opts: ScanOptions) -> Self {
         let mut old: HashMap<PathBuf, CacheEntry> = cache_path
             .and_then(|p| fs::read(p).ok())
             .and_then(|b| serde_json::from_slice::<CacheFile>(&b).ok())
@@ -421,7 +493,12 @@ impl SongLibrary {
         }
         let mut kept_roots = Vec::new();
         for (e, ri) in slots.into_iter().zip(slot_root) {
-            if let Some(e) = e {
+            if let Some(mut e) = e {
+                // Audio may have been added or removed since the cache was
+                // written (the simfile didn't change): look again.
+                if !e.meta.music.as_deref().is_some_and(Path::is_file) {
+                    e.meta.music = resolve_music(&e.meta.dir, e.meta.music_name.as_deref());
+                }
                 entries.push(e);
                 kept_roots.push(ri);
             }
@@ -444,7 +521,27 @@ impl SongLibrary {
         let mut hashes = std::collections::HashSet::new();
         let mut prints = std::collections::HashSet::new();
         let mut songs = Vec::with_capacity(entries.len());
+        let mut no_audio = Vec::new();
         for (e, ri) in entries.into_iter().zip(kept_roots) {
+            if e.meta.music.is_none() {
+                stats.missing_audio += 1;
+                infos[ri].missing_audio += 1;
+                log::warn!(
+                    "no playable audio for {} (#MUSIC:{}; no audio file in {}){}",
+                    e.meta.file.display(),
+                    e.meta.music_name.as_deref().unwrap_or(""),
+                    e.meta.dir.display(),
+                    if opts.hide_without_audio {
+                        ": hidden from the song wheel"
+                    } else {
+                        ""
+                    }
+                );
+                if opts.hide_without_audio {
+                    no_audio.push(e.meta);
+                    continue;
+                }
+            }
             let new_hash = e.meta.hash.is_empty() || hashes.insert(e.meta.hash.clone());
             let new_print = prints.insert(e.meta.fingerprint());
             if new_hash && new_print {
@@ -460,6 +557,7 @@ impl SongLibrary {
             songs,
             stats,
             roots: infos,
+            no_audio,
         }
     }
 
@@ -527,7 +625,8 @@ mod tests {
                 cached: 1,
                 parsed: 0,
                 failed: 0,
-                duplicates: 0
+                duplicates: 0,
+                missing_audio: 0,
             }
         );
         assert_eq!(b.songs, a.songs);
@@ -668,6 +767,109 @@ mod tests {
         let gone = SongLibrary::scan(&[dir.path().join("Unplugged"), local], None);
         assert!(!gone.roots[0].found);
         assert_eq!(gone.roots[1].songs, 2);
+    }
+
+    /// `#MUSIC` any letter case, else the first audio file; songs with no
+    /// audio are counted, and hidden with the option (a later copy with
+    /// audio wins over a silent duplicate); adding the file is noticed even
+    /// though the simfile (and so its cache entry) didn't change.
+    #[test]
+    fn music_fallback_and_songs_without_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let mk = |p: &Path, title: &str, music: &str, files: &[&str]| {
+            fs::create_dir_all(p).unwrap();
+            fs::write(
+                p.join("song.ssc"),
+                format!("#TITLE:{title};\n#MUSIC:{music};\n#NOTES:dance-single::Easy:3::1000;"),
+            )
+            .unwrap();
+            for f in files {
+                fs::write(p.join(f), b"x").unwrap();
+            }
+        };
+        let root = dir.path().join("Songs");
+        let other = dir.path().join("Other");
+        mk(&root.join("P/Case"), "Case", "Song.OGG", &["song.ogg"]);
+        mk(
+            &root.join("P/Fallback"),
+            "Fallback",
+            "missing.opus",
+            &["b.mp3", "A.wav", "cover.png"],
+        );
+        mk(&root.join("P/Empty"), "Empty", "", &["c.MP3"]);
+        mk(
+            &root.join("P/Silent"),
+            "Silent",
+            "gone.opus",
+            &["banner.png"],
+        );
+        // The same song as Silent, with its audio, in a later root.
+        mk(
+            &other.join("P/Silent"),
+            "Silent",
+            "gone.opus",
+            &["gone.opus"],
+        );
+        let silent_dir = root.join("P/Silent");
+
+        assert_eq!(
+            resolve_music(&root.join("P/Fallback"), Some("missing.opus"))
+                .unwrap()
+                .file_name()
+                .unwrap(),
+            "A.wav"
+        );
+        assert!(resolve_music(&silent_dir, Some("banner.png")).is_none());
+
+        let cache = dir.path().join(CACHE_FILE);
+        let roots = vec![root.clone(), other.clone()];
+        let shown = SongLibrary::scan(&roots, Some(&cache));
+        let music = |lib: &SongLibrary, title: &str| {
+            lib.songs
+                .iter()
+                .find(|m| m.summary.title == title)
+                .and_then(|m| m.music.as_ref())
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        };
+        assert_eq!(music(&shown, "Case").as_deref(), Some("song.ogg"));
+        assert_eq!(music(&shown, "Fallback").as_deref(), Some("A.wav"));
+        assert_eq!(music(&shown, "Empty").as_deref(), Some("c.MP3"));
+        // Not hidden: the silent copy is listed (and wins the duplicate).
+        assert_eq!(shown.songs.len(), 4);
+        assert_eq!(music(&shown, "Silent"), None);
+        assert_eq!(shown.stats.missing_audio, 1);
+        assert_eq!(shown.roots[0].missing_audio, 1);
+        assert_eq!(shown.stats.duplicates, 1);
+
+        let hide = ScanOptions {
+            hide_without_audio: true,
+        };
+        let hidden = SongLibrary::scan_with(&roots, Some(&cache), hide);
+        assert_eq!(hidden.stats.parsed, 0, "from the cache");
+        assert_eq!(hidden.songs.len(), 4);
+        assert_eq!(hidden.stats.missing_audio, 1);
+        assert_eq!(hidden.stats.duplicates, 0);
+        assert_eq!(hidden.no_audio.len(), 1);
+        assert!(hidden.no_audio[0].dir.ends_with("Songs/P/Silent"));
+        // The copy with audio from the second root is shown instead.
+        let silent = hidden
+            .songs
+            .iter()
+            .find(|m| m.summary.title == "Silent")
+            .unwrap();
+        assert!(silent.dir.starts_with(other.canonicalize().unwrap()));
+        assert_eq!(hidden.roots[0].songs, 3);
+        assert_eq!(hidden.roots[1].songs, 1);
+
+        // Only one root: the song is gone until its audio shows up.
+        let alone = SongLibrary::scan_with(&roots[..1], Some(&cache), hide);
+        assert_eq!(alone.songs.len(), 3);
+        fs::write(silent_dir.join("GONE.opus"), b"x").unwrap();
+        let back = SongLibrary::scan_with(&roots[..1], Some(&cache), hide);
+        assert_eq!(back.stats.parsed, 0, "simfile unchanged");
+        assert_eq!(back.songs.len(), 4);
+        assert_eq!(back.stats.missing_audio, 0);
+        assert_eq!(music(&back, "Silent").as_deref(), Some("GONE.opus"));
     }
 
     #[test]

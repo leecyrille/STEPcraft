@@ -79,6 +79,13 @@ impl Screen {
                 Ok(g) => Screen::Gameplay(Box::new(g)),
                 Err(e) => {
                     log::error!("cannot start song: {e:#}");
+                    if !ctx.notice.as_ref().is_some_and(|n| n.until > ctx.now) {
+                        ctx.notice = Some(crate::app::Notice {
+                            title: "Couldn't start this song".into(),
+                            detail: format!("{e:#}"),
+                            until: ctx.now + crate::app::Notice::SECONDS,
+                        });
+                    }
                     Self::wheel(ctx)
                 }
             },

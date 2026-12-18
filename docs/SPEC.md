@@ -352,6 +352,20 @@ same pack, title and artist (case-insensitive) with the same charts (style,
 difficulty, meter). Hashes are kept in the song cache so rescans stay fast. The
 Songs header shows "N songs · M duplicates hidden".
 
+## Songs without audio
+A song's music is its `#MUSIC` file, found in any letter case; if `#MUSIC` is missing
+or names a file that isn't there, the first audio file in the folder (by name; ogg,
+oga, opus, mp3, wav, flac, m4a, aac, aif, aiff) is used, as StepMania does. This is
+checked on every scan, cached songs included, so adding the file later is noticed.
+Songs with no playable audio are logged (one warning per song, with its path),
+counted in the Songs header ("N missing audio") and on their folder card, and with
+`library.hide_songs_without_audio` (per machine, default true; Settings > Songs
+"Songs without audio"; MCP `settings_set`, also reported by `song_roots_list`) left
+off the wheel; a copy with audio in a later folder is then shown instead. When a
+song's audio fails to load or decode at play time, or the file has gone, gameplay
+doesn't start: the wheel shows "Couldn't play this song's audio" with the song and the
+reason for a few seconds (autoplay skips that song from then on).
+
 ## Scores
 Every player's score is saved after a song (not in autoplay) under their preset's
 name, which acts as their profile: a best per preset per chart (song, style,

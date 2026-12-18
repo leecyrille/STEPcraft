@@ -426,6 +426,11 @@ pub(crate) const MACHINE: &[Desc] = &[
         || ValueKind::TextList,
         "More note skin folders besides <config>/NoteSkins/dance: e.g. a StepMania, ITGmania or OutFox install (or its NoteSkins folder); its dance skins become selectable. Relative paths resolve against the config directory.",
     ),
+    d(
+        "library.hide_songs_without_audio",
+        bool_k,
+        "Leave songs with no playable audio off the song wheel (their #MUSIC file is missing and the folder has no other audio file; a warning is logged for each). Default true.",
+    ),
     d("lights.enabled", bool_k, "Send cabinet and pad lights to the outputs in lights.drivers."),
     d(
         "lights.ahead_ms",

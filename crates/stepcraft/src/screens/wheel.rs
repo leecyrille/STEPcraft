@@ -479,9 +479,21 @@ impl WheelScreen {
         self.update_preview(ctx);
         self.update_images(ctx, renderer);
         if ctx.args.autoplay && ctx.now - self.entered >= AUTOPLAY_START {
-            let n = self.play(ctx);
-            if !matches!(n, Next::Stay) {
-                return n;
+            // Don't keep retrying a song whose audio failed.
+            let broken = |w: &Self| {
+                w.selected_song()
+                    .is_some_and(|s| ctx.broken_audio.contains(&w.wheel.library().songs[s].id))
+            };
+            let mut tries = self.wheel.entries().len();
+            while broken(self) && tries > 0 {
+                self.wheel.scroll(1);
+                tries -= 1;
+            }
+            if !broken(self) {
+                let n = self.play(ctx);
+                if !matches!(n, Next::Stay) {
+                    return n;
+                }
             }
         }
         Next::Stay
@@ -651,7 +663,49 @@ impl WheelScreen {
         self.draw_list(ctx, frame);
         self.draw_header(ctx, frame, &mut hits);
         self.draw_footer(ctx, frame);
+        self.draw_notice(ctx, frame);
         *self.hits.borrow_mut() = hits;
+    }
+
+    /// A song that couldn't be played: what went wrong, over the wheel.
+    fn draw_notice(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let Some(n) = ctx.notice.as_ref().filter(|n| n.until > ctx.now) else {
+            return;
+        };
+        let f = &ctx.fonts;
+        // Fade out over the last half second.
+        let a = ((n.until - ctx.now) / 0.5).clamp(0.0, 1.0) as f32;
+        let w = 1100.0;
+        let r = Rect::new((W - w) * 0.5, H - 260.0, w, 132.0);
+        ui::card(
+            frame,
+            r,
+            18.0,
+            pal().card.with_alpha(0.97 * a),
+            pal().judgment_miss.with_alpha(a),
+            3.0,
+        );
+        ui::label(
+            frame,
+            f.bold,
+            &n.title,
+            W * 0.5,
+            r.y + 44.0,
+            32.0,
+            pal().text.with_alpha(a),
+            Align::Center,
+        );
+        let detail = theme::fit_text(frame, f.body, &n.detail, 21.0, w - 60.0);
+        ui::label(
+            frame,
+            f.body,
+            &detail,
+            W * 0.5,
+            r.y + 94.0,
+            21.0,
+            pal().muted.with_alpha(a),
+            Align::Center,
+        );
     }
 
     /// Key hints along the bottom, the in-song hint on the right.

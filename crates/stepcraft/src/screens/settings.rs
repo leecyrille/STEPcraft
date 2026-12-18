@@ -117,6 +117,8 @@ enum RowId {
     /// A `--songs` folder from the command line (shown, not editable).
     ExtraRoot(usize),
     AddRoot,
+    /// `library.hide_songs_without_audio`.
+    HideNoAudio,
     Rescan,
     CtlSlot,
     CtlLayer,
@@ -402,6 +404,9 @@ impl SettingsScreen {
                         kind =
                             format!("{kind} \u{b7} {} hidden", plural(i.duplicates, "duplicate"));
                     }
+                    if let Some(i) = info.filter(|i| i.missing_audio > 0) {
+                        kind = format!("{kind} \u{b7} {} missing audio", i.missing_audio);
+                    }
                     Kind::Folder {
                         n,
                         path: shown,
@@ -454,6 +459,17 @@ impl SettingsScreen {
                         ),
                     },
                 );
+                let missing = ctx.library.stats.missing_audio;
+                rows.push(row(
+                    RowId::HideNoAudio,
+                    "Songs without audio",
+                    v(match (m.library.hide_songs_without_audio, missing) {
+                        (true, 0) => "Hidden".into(),
+                        (true, n) => format!("Hidden ({n})"),
+                        (false, 0) => "Shown".into(),
+                        (false, n) => format!("Shown ({n}, won't play)"),
+                    }),
+                ));
                 rows.push(row(
                     RowId::Rescan,
                     "Look for new and changed songs",
@@ -867,6 +883,12 @@ impl SettingsScreen {
                 let v = (cur.round() + f64::from(dir) * d).clamp(-1000.0, 1000.0);
                 if self.set(ctx, path, json!(v)) {
                     ctx.requests.push(Request::ApplyAudio);
+                }
+            }
+            RowId::HideNoAudio => {
+                let on = !m.library.hide_songs_without_audio;
+                if self.set(ctx, "settings.library.hide_songs_without_audio", json!(on)) {
+                    ctx.requests.push(Request::Rescan);
                 }
             }
             RowId::Fullscreen => {
@@ -1803,15 +1825,14 @@ impl SettingsScreen {
         if self.tab() == Tab::Library {
             let shown = ctx.library.songs.len();
             let dups: usize = ctx.library.roots.iter().map(|r| r.duplicates).sum();
-            let total = if dups > 0 {
-                format!(
-                    "{} \u{b7} {} hidden",
-                    plural(shown, "song"),
-                    plural(dups, "duplicate")
-                )
-            } else {
-                plural(shown, "song")
-            };
+            let missing = ctx.library.stats.missing_audio;
+            let mut total = plural(shown, "song");
+            if dups > 0 {
+                total.push_str(&format!(" \u{b7} {} hidden", plural(dups, "duplicate")));
+            }
+            if missing > 0 {
+                total.push_str(&format!(" \u{b7} {missing} missing audio"));
+            }
             ui::label(
                 frame,
                 f.semi,

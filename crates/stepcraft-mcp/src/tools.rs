@@ -311,7 +311,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "song_roots_list",
         "List song folders",
-        "This machine's song folders (settings.library.song_roots) in order, with the resolved path and whether it exists. Earlier folders win when the same song is in several (duplicates are shown once).",
+        "This machine's song folders (settings.library.song_roots) in order, with the resolved path and whether it exists. Earlier folders win when the same song is in several (duplicates are shown once). Also hide_songs_without_audio (settings.library.hide_songs_without_audio, default true): songs whose #MUSIC file is missing and whose folder has no other audio file are left off the wheel; set it with settings_set.",
         RO,
         none,
     ),
@@ -909,7 +909,10 @@ fn song_roots_json(store: &ConfigStore) -> Value {
             })
         })
         .collect();
-    json!({ "roots": roots })
+    json!({
+        "roots": roots,
+        "hide_songs_without_audio": store.machine().library.hide_songs_without_audio,
+    })
 }
 
 fn resolve(store: &ConfigStore, p: &str) -> PathBuf {

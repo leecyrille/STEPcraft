@@ -21,7 +21,7 @@ use stepcraft_render::{Color, RenderConfig, Renderer};
 
 use crate::assets;
 use crate::cli::{open_store, PlayArgs};
-use crate::library::{SongLibrary, CACHE_FILE};
+use crate::library::{ScanOptions, SongLibrary, CACHE_FILE};
 use crate::screens::{Next, Screen};
 use crate::theme::Fonts;
 
@@ -186,6 +186,22 @@ pub struct MouseActivity {
     pub at: f64,
 }
 
+/// A message shown over the song wheel for a few seconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notice {
+    /// Headline, e.g. "Couldn't play this song's audio".
+    pub title: String,
+    /// The song and what went wrong.
+    pub detail: String,
+    /// Shown until this time on [`Ctx::now`]'s clock.
+    pub until: f64,
+}
+
+impl Notice {
+    /// How long a notice stays up, seconds.
+    pub const SECONDS: f64 = 6.0;
+}
+
 /// State shared by all screens.
 pub struct Ctx {
     pub store: ConfigStore,
@@ -194,6 +210,8 @@ pub struct Ctx {
     /// The song roots `library` was scanned from (a change from MCP or by
     /// hand triggers a rescan).
     pub scanned_roots: Vec<PathBuf>,
+    /// The options `library` was scanned with (a settings change rescans).
+    pub scanned_options: ScanOptions,
     pub fonts: Fonts,
     pub args: PlayArgs,
     /// Mode and presets in use (None before the main menu picked one).
@@ -238,6 +256,10 @@ pub struct Ctx {
     pub skins: crate::skins::Skins,
     /// Cabinet / pad lights output (`settings.lights`).
     pub lights: stepcraft_lights::Lights,
+    /// A message for the song wheel (a song that couldn't be played).
+    pub notice: Option<Notice>,
+    /// Songs (ids) whose audio failed this run: autoplay skips them.
+    pub broken_audio: std::collections::HashSet<String>,
     seed: u64,
 }
 
@@ -552,15 +574,24 @@ fn to_canvas(window: &sdl3::video::Window, renderer: &Renderer, x: f32, y: f32) 
 /// Library rescan with the configured roots plus `--songs`.
 fn rescan(ctx: &mut Ctx) {
     let roots = song_roots(&ctx.store, &ctx.args.songs);
+    let opts = scan_options(&ctx.store);
     let t = Instant::now();
-    ctx.library = SongLibrary::scan(&roots, Some(&ctx.store.dir().join(CACHE_FILE)));
+    ctx.library = SongLibrary::scan_with(&roots, Some(&ctx.store.dir().join(CACHE_FILE)), opts);
     ctx.scanned_roots = roots;
+    ctx.scanned_options = opts;
     ctx.wheel_memory.song_id = None;
     log::info!(
         "rescan: {} songs in {:.0} ms",
         ctx.library.songs.len(),
         t.elapsed().as_secs_f64() * 1000.0
     );
+}
+
+/// Library scan options from the settings.
+fn scan_options(store: &ConfigStore) -> ScanOptions {
+    ScanOptions {
+        hide_without_audio: store.machine().library.hide_songs_without_audio,
+    }
 }
 
 /// Song roots: configured ones then `--songs`.
@@ -598,13 +629,16 @@ pub fn run(args: PlayArgs) -> Result<()> {
 
     let t_scan = Instant::now();
     let roots = song_roots(&store, &args.songs);
-    let library = SongLibrary::scan(&roots, Some(&store.dir().join(CACHE_FILE)));
+    let scanned_options = scan_options(&store);
+    let library =
+        SongLibrary::scan_with(&roots, Some(&store.dir().join(CACHE_FILE)), scanned_options);
     log::info!(
-        "{} songs ({} cached, {} parsed, {} failed) in {:.0} ms",
+        "{} songs ({} cached, {} parsed, {} failed, {} without audio) in {:.0} ms",
         library.songs.len(),
         library.stats.cached,
         library.stats.parsed,
         library.stats.failed,
+        library.stats.missing_audio,
         t_scan.elapsed().as_secs_f64() * 1000.0
     );
 
@@ -656,6 +690,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         audio,
         library,
         scanned_roots: roots,
+        scanned_options,
         fonts,
         args,
         session,
@@ -680,6 +715,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
         mouse_activity: Vec::new(),
         requests: Vec::new(),
         menu_focus: None,
+        notice: None,
+        broken_audio: Default::default(),
         skins: crate::skins::Skins::default(),
         lights: stepcraft_lights::Lights::new(),
         seed: 0x2545_F491_4F6C_DD1D
@@ -989,7 +1026,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
                             ConfigFile::Settings => {
                                 apply_audio_settings(&ctx.store, &ctx.audio);
                                 renderer.set_vsync(ctx.store.settings().video.vsync);
-                                if song_roots(&ctx.store, &ctx.args.songs) != ctx.scanned_roots {
+                                if song_roots(&ctx.store, &ctx.args.songs) != ctx.scanned_roots
+                                    || scan_options(&ctx.store) != ctx.scanned_options
+                                {
                                     rescan(&mut ctx);
                                 }
                             }
