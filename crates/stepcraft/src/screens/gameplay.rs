@@ -1048,7 +1048,7 @@ impl GameplayScreen {
         let on_pc = ui::text_on(pc, 0.5);
         let r = Rect::new(hud.x0(fi), H - 24.0 - hud.bar_h, hud.field_w(), hud.bar_h);
         let tag_w = if hud.big { 64.0 } else { 52.0 };
-        frame.round_rect(r, 12.0, Color::rgba(0.0, 0.0, 0.0, 0.8));
+        frame.round_rect(r, 12.0, Color::rgba(0.0, 0.0, 0.0, 0.9));
         side_block(frame, Rect::new(r.x, r.y, tag_w, r.h), 12.0, pc, true);
         side_block(
             frame,

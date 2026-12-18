@@ -44,6 +44,8 @@ const CONTENT_W: f32 = PANEL.w - 80.0;
 const ROW_H: f32 = 66.0;
 const ROW_GAP: f32 = 10.0;
 const BOTTOM: f32 = PANEL.y + PANEL.h - 28.0;
+/// Height of the XInput note box under the Controls rows.
+const NOTE_H: f32 = 124.0;
 const REPEAT_DELAY: f64 = 0.38;
 const REPEAT_EVERY: f64 = 0.05;
 /// Press-to-bind waits this long.
@@ -474,13 +476,6 @@ impl SettingsScreen {
                         } else {
                             "Reset to defaults".into()
                         },
-                    },
-                ));
-                rows.push(row(
-                    RowId::Info,
-                    "",
-                    Kind::Info {
-                        value: XINPUT_NOTE.into(),
                     },
                 ));
                 rows
@@ -1233,8 +1228,17 @@ impl SettingsScreen {
         }
     }
 
+    /// Bottom of the row list: Controls keeps the XInput note under it.
+    fn rows_bottom(&self) -> f32 {
+        if self.tab() == Tab::Controls {
+            BOTTOM - NOTE_H - 16.0
+        } else {
+            BOTTOM
+        }
+    }
+
     fn per_page(&self) -> usize {
-        ((BOTTOM - self.rows_top() + ROW_GAP) / (ROW_H + ROW_GAP)).floor() as usize
+        ((self.rows_bottom() - self.rows_top() + ROW_GAP) / (ROW_H + ROW_GAP)).floor() as usize
     }
 
     fn keep_visible(&mut self, ctx: &Ctx) {
@@ -1586,6 +1590,9 @@ impl SettingsScreen {
             frame.round_rect(Rect::new(track.x, y, 6.0, h), 3.0, pal().outline);
         }
 
+        if self.tab() == Tab::Controls {
+            draw_xinput_note(ctx, frame);
+        }
         self.draw_footer(ctx, frame);
     }
 
@@ -2050,6 +2057,40 @@ impl SettingsScreen {
                 }
             }
         }
+    }
+}
+
+/// The always-visible XInput / DirectInput note at the bottom of Controls.
+fn draw_xinput_note(ctx: &Ctx, frame: &mut Frame<'_>) {
+    let f = &ctx.fonts;
+    let r = Rect::new(CONTENT_X, BOTTOM - NOTE_H, CONTENT_W, NOTE_H);
+    frame.round_rect(r, 12.0, pal().card);
+    frame.round_rect(Rect::new(r.x, r.y, 6.0, r.h), 3.0, pal().accent2);
+    let text = XINPUT_NOTE.trim_start_matches("NOTE:").trim();
+    let tx = r.x + 96.0;
+    ui::spaced(
+        frame,
+        f.xbold,
+        "NOTE",
+        r.x + 24.0,
+        r.y + 35.0,
+        17.0,
+        3.0,
+        pal().text,
+        Align::Left,
+    );
+    let lines = ui::wrap(frame, f.semi, text, 19.0, r.x + r.w - 24.0 - tx);
+    for (k, line) in lines.iter().enumerate() {
+        ui::label(
+            frame,
+            f.semi,
+            line,
+            tx,
+            r.y + 35.0 + k as f32 * 27.0,
+            19.0,
+            pal().text,
+            Align::Left,
+        );
     }
 }
 
