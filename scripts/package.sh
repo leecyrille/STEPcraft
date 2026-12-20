@@ -28,6 +28,9 @@ stage=$(mktemp -d)
 root="$stage/STEPcraft"
 mkdir -p "$root/fonts" "$root/images/icons" "$root/assets"
 cp "$bin/stepcraft$exe" "$bin/stepcraft-pack-optimizer$exe" "$root/"
+# Double-click launchers (docs/SPEC.md "Locked and Unlocked launchers").
+cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Locked$exe"
+cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Unlocked$exe"
 cp LICENSE NOTICE "$root/"
 sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$arch/" "$readme" > "$root/README.txt"
 if [[ -n "$exe" ]]; then

@@ -65,7 +65,7 @@ same light show on its own, full screen, reacting to whatever your PC is playing
 
 1. Download **`STEPcraft-windows-x64.zip`** from the [latest release](https://github.com/leecyrille/STEPcraft/releases/latest) and unzip it anywhere.
 2. Optional: download **`STEPcraft-Starter-Songs.zip`** from the same page and unzip it into `%APPDATA%\STEPcraft\config\Songs`. You can also point STEPcraft at your existing StepMania, ITGmania or OutFox `Songs` folder in Settings > Songs.
-3. Run `stepcraft.exe --unlocked` the first time to reach Settings (controls, song folders, audio offset). Then run `stepcraft.exe shortcuts` to get **STEPcraft Locked** (kiosk mode, nothing to break) and **STEPcraft Unlocked** in the Start menu and on the desktop.
+3. Double-click **STEPcraft Unlocked** in the folder the first time to reach Settings (controls, song folders, audio offset). **STEPcraft Locked** is the kiosk mode for everyday play: presets only, nothing to break. Optionally run `stepcraft.exe shortcuts` to put both in the Start menu and on the desktop. (Releases before 0.2.0 have no launchers: run `stepcraft.exe --unlocked`.)
 4. Plug in a dance pad and play. Keyboard: arrows or WASD to step, Enter is Start, Esc is Back.
 
 For the music visualizer, add MilkDrop presets (`.milk` files, for example projectM's

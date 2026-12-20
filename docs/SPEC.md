@@ -793,6 +793,13 @@ One launcher UI, two shortcuts with the same icon and logo:
 - **STEPcraft Unlocked**: the same screen plus a "+ New preset" row and a Settings
   button (controls, audio/video, offset tester, library, pack optimizer, edit/delete
   presets). Runs `stepcraft --unlocked`.
+Release folders ship both ready to double-click, with no typed flags:
+`STEPcraft Locked` and `STEPcraft Unlocked` (`.exe` on Windows, with the app
+icon), copies of one tiny launcher (`src/bin/stepcraft-launcher.rs`) that starts
+the game beside it with `--unlocked` when its file name says "unlocked", else
+`--locked`, passing other arguments on (on Linux it `exec`s the game). Updates
+replace them along with the game. `stepcraft shortcuts` still adds Start menu /
+applications menu and desktop entries pointing at `stepcraft --locked/--unlocked`.
 The in-game Unlocked screens replace the separate Tauri GUI; everything stays reachable
 from MCP too.
 

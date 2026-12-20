@@ -11,9 +11,11 @@ Getting started
 2. Songs: unzip STEPcraft-Starter-Songs.zip (from the release page) into
    %APPDATA%\STEPcraft\config\Songs, or add your StepMania / ITGmania / OutFox
    Songs folder in Settings > Songs.
-3. Run "stepcraft.exe --unlocked" the first time to reach Settings.
-4. Run "stepcraft.exe shortcuts" to add "STEPcraft Locked" (kiosk) and
-   "STEPcraft Unlocked" to the Start menu and the desktop.
+3. Double-click "STEPcraft Unlocked" the first time to reach Settings
+   (controls, song folders, audio offset). "STEPcraft Locked" is the kiosk
+   mode for everyday play: presets only, nothing to break.
+4. Optional: run "stepcraft.exe shortcuts" (or right-click either launcher >
+   Send to > Desktop) to put both in the Start menu and on the desktop.
 
 Keyboard: arrows or WASD to step, Enter = Start, Esc = Back. F11 = fullscreen.
 In a song: tap Start to pause, hold Start for 3 s to leave the song.
