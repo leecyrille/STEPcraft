@@ -1117,9 +1117,13 @@ mod tests {
         assert_eq!(w.group_name(w.group()), "Mine");
         assert_eq!(titles(&w), vec!["?", "e", "a"]);
         w.next_group();
+        // Then the packs, A-Z (every test song is in pack "P").
+        assert_eq!(w.group(), &GroupKind::Pack("P".into()));
+        assert_eq!(w.group_name(w.group()), "P");
+        w.next_group();
         assert_eq!(w.group(), &GroupKind::All);
         w.prev_group();
-        assert_eq!(w.group(), &GroupKind::Collection(0));
+        assert_eq!(w.group(), &GroupKind::Pack("P".into()));
     }
 
     #[test]

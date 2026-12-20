@@ -14,6 +14,13 @@
 //! play, click the group tabs, chart rows and the filter button; right
 //! click goes back.
 //!
+//! Groups are folder rows: a fresh session opens on the group list (ALL,
+//! the Nonstop modes Cruise / Redline / Intervals, Favorites, Most Played,
+//! Recently Played, collections, then every pack A-Z; groups with no song
+//! in range are left out). Left/Right (or Up/Down, LB/RB) move, Start opens
+//! a group, Back on a song list returns to the groups and Back on the groups
+//! goes to the launcher. Coming back from a song reopens the same group.
+//!
 //! Start pressed twice within `gameplay.double_tap_ms` opens the Modifiers
 //! screen instead of starting the song (one press starts it once that time
 //! is up).
@@ -35,7 +42,7 @@ use stepcraft_config::bindings::Action;
 use stepcraft_config::{Launcher, ScoreKey, SpeedTier};
 use stepcraft_gameplay::{
     charts_by_meter, nearest_chart, pick_chart, ChartStyle, DifficultyRange, FlowCommand,
-    FlowConfig, FlowController, Screen as FlowScreen, Wheel, WheelConfig, WheelEntry,
+    FlowConfig, FlowController, GroupKind, Screen as FlowScreen, Wheel, WheelConfig, WheelEntry,
 };
 use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
 
@@ -212,7 +219,26 @@ pub struct WheelScreen {
     /// A check running on a worker thread: the song's id and the answer
     /// (true: the simfile is still there).
     checking: Option<(String, std::sync::mpsc::Receiver<bool>)>,
+    /// The group list is showing (instead of a group's songs), with this
+    /// row selected.
+    folders: Option<Folder>,
 }
+
+/// A row of the group list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Folder {
+    /// A wheel group (index into [`Wheel::groups`]).
+    Group(usize),
+    /// A Nonstop mode (index into [`NONSTOP`]).
+    Nonstop(usize),
+}
+
+/// The Nonstop modes, listed as groups under ALL: name and one line.
+const NONSTOP: [(&str, &str); 3] = [
+    ("CRUISE", "Nonstop \u{b7} steady songs near Solid"),
+    ("REDLINE", "Nonstop \u{b7} every song near your best"),
+    ("INTERVALS", "Nonstop \u{b7} Comfy, Solid, Comfy, Spicy"),
+];
 
 impl WheelScreen {
     pub fn new(ctx: &mut Ctx) -> Self {
@@ -239,8 +265,24 @@ impl WheelScreen {
         let lib = ctx.library.wheel_library(ctx.store.profile());
         let mut wheel = Wheel::new(lib, style, range, cfg);
         wheel.set_show_all(ctx.wheel_memory.show_all);
+        let mut folders = Some(Folder::Group(0));
+        if let Some(g) = &ctx.wheel_memory.group {
+            if let Some(i) = wheel.groups().iter().position(|x| x == g) {
+                wheel.set_group(i);
+                folders = None;
+            }
+        }
         if let Some(id) = &ctx.wheel_memory.song_id {
-            wheel.select_song(id);
+            // Not in the remembered group (an Up Next pick from another
+            // pack): show it in ALL.
+            if !wheel.select_song(id) && wheel.group_index() != 0 {
+                wheel.set_group(0);
+                wheel.select_song(id);
+            }
+            folders = None;
+        }
+        if ctx.args.autoplay {
+            folders = None;
         }
         let players = session.players();
         let double_tap = f64::from(g.double_tap_ms) / 1000.0;
@@ -273,6 +315,7 @@ impl WheelScreen {
             lib_gen: ctx.library_gen,
             checked: None,
             checking: None,
+            folders,
         }
     }
 
@@ -412,7 +455,108 @@ impl WheelScreen {
     fn remember(&self, ctx: &mut Ctx) {
         ctx.wheel_memory.range = Some(self.wheel.range());
         ctx.wheel_memory.show_all = self.wheel.show_all();
-        ctx.wheel_memory.song_id = self.wheel.selected_song().map(|(s, _)| s.id.clone());
+        if self.folders.is_some() {
+            // Left from the group list: the next session starts there too.
+            ctx.wheel_memory.song_id = None;
+            ctx.wheel_memory.group = None;
+        } else {
+            ctx.wheel_memory.song_id = self.wheel.selected_song().map(|(s, _)| s.id.clone());
+            ctx.wheel_memory.group = Some(self.wheel.group().clone());
+        }
+    }
+
+    /// Group list rows: ALL, the Nonstop modes, then every other group
+    /// with songs in range (in [`Wheel::groups`] order: Favorites, Most
+    /// and Recently Played, collections, packs A-Z).
+    fn folder_rows(&self) -> Vec<Folder> {
+        let counts = self.group_counts();
+        let mut v = vec![Folder::Group(0)];
+        v.extend((0..NONSTOP.len()).map(Folder::Nonstop));
+        v.extend(
+            (1..self.wheel.groups().len())
+                .filter(|&g| counts.get(g).copied().unwrap_or(0) > 0)
+                .map(Folder::Group),
+        );
+        v
+    }
+
+    /// Shows the group list with the current group selected.
+    fn open_folders(&mut self) {
+        self.folders = Some(Folder::Group(self.wheel.group_index()));
+        self.pending = None;
+        self.repeat = None;
+        self.anim = 0.0;
+    }
+
+    /// Moves the group list cursor by `delta` rows, wrapping.
+    fn scroll_folders(&mut self, delta: isize) {
+        let Some(cur) = self.folders else {
+            return;
+        };
+        let rows = self.folder_rows();
+        let i = rows.iter().position(|f| *f == cur).unwrap_or(0) as isize;
+        let n = rows.len() as isize;
+        self.folders = Some(rows[(i + delta).rem_euclid(n) as usize]);
+        self.anim = (self.anim + delta as f32).clamp(-3.0, 3.0);
+    }
+
+    /// Opens the selected group (Nonstop: not built yet, says so).
+    fn open_folder(&mut self, ctx: &mut Ctx) {
+        match self.folders {
+            Some(Folder::Group(g)) => {
+                if g != self.wheel.group_index() && !self.wheel.set_group(g) {
+                    return;
+                }
+                self.folders = None;
+                self.anim = 0.0;
+            }
+            Some(Folder::Nonstop(i)) => {
+                ctx.notice = Some(crate::app::Notice {
+                    title: format!("{} is coming soon", NONSTOP[i].0),
+                    detail: "Nonstop modes play songs back to back, picked for you. \
+                             They arrive with player profiles."
+                        .into(),
+                    until: ctx.now + 3.0,
+                });
+            }
+            None => {}
+        }
+    }
+
+    /// Input on the group list. Returns where to go.
+    fn folder_input(&mut self, ctx: &mut Ctx, i: &Input) -> Next {
+        if i.player == 1 || !self.multi() {
+            if let Some(cmd) =
+                self.flow
+                    .input(FlowScreen::Wheel, i.player, i.action, i.pressed, i.time)
+            {
+                match cmd {
+                    FlowCommand::Back if ctx.has_launcher => {
+                        self.remember(ctx);
+                        return Next::Menu;
+                    }
+                    FlowCommand::QuitGame => return Next::Quit,
+                    FlowCommand::PlaySong => {
+                        self.open_folder(ctx);
+                        return Next::Stay;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if !i.pressed || (self.multi() && i.player != 1) {
+            return Next::Stay;
+        }
+        match i.action {
+            Action::Left | Action::Up | Action::PrevGroup => self.scroll_folders(-1),
+            Action::Right | Action::Down | Action::NextGroup => self.scroll_folders(1),
+            Action::ToggleFilter => {
+                let on = !self.wheel.show_all();
+                self.wheel.set_show_all(on);
+            }
+            _ => {}
+        }
+        Next::Stay
     }
 
     fn select_random(&mut self, ctx: &mut Ctx) {
@@ -647,6 +791,13 @@ impl WheelScreen {
         let multi = self.multi();
         let traditional = self.session.traditional;
         for i in inputs {
+            if self.folders.is_some() {
+                let n = self.folder_input(ctx, i);
+                if !matches!(n, Next::Stay) {
+                    return n;
+                }
+                continue;
+            }
             if let Some(t) = self.pending {
                 // Between the two taps of a double tap: a second Start opens
                 // the Modifiers screen, Back cancels, the rest waits.
@@ -673,11 +824,11 @@ impl WheelScreen {
                         .input(FlowScreen::Wheel, i.player, i.action, i.pressed, i.time)
                 {
                     match cmd {
-                        // Back alone goes back to the launcher when there
-                        // is one; holding it (or Back + Start) quits.
-                        FlowCommand::Back if ctx.has_launcher => {
-                            self.remember(ctx);
-                            return Next::Menu;
+                        // Back alone goes back to the group list; holding
+                        // it (or Back + Start) quits.
+                        FlowCommand::Back => {
+                            self.open_folders();
+                            continue;
                         }
                         FlowCommand::QuitGame => return Next::Quit,
                         FlowCommand::PlaySong if self.double_tap > 0.0 => {
@@ -769,6 +920,9 @@ impl WheelScreen {
         self.update_preview(ctx);
         self.update_images(ctx, renderer);
         ctx.update_visualizer(renderer);
+        if ctx.args.autoplay && self.folders.is_some() {
+            self.folders = None;
+        }
         if ctx.args.autoplay && ctx.now - self.entered.max(self.last_input) >= AUTOPLAY_START {
             // Don't keep retrying a song whose audio failed.
             let broken = |w: &Self| {
@@ -1000,8 +1154,13 @@ impl WheelScreen {
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         self.draw_backdrop(ctx, frame);
         let mut hits = Hits::default();
-        self.draw_info(ctx, frame, &mut hits);
-        self.draw_list(ctx, frame);
+        if self.folders.is_some() {
+            self.draw_folder_info(ctx, frame);
+            self.draw_folders(ctx, frame);
+        } else {
+            self.draw_info(ctx, frame, &mut hits);
+            self.draw_list(ctx, frame);
+        }
         self.draw_header(ctx, frame, &mut hits);
         self.draw_footer(ctx, frame);
         self.draw_notice(ctx, frame);
@@ -1084,7 +1243,18 @@ impl WheelScreen {
         let f = &ctx.fonts;
         let cy = H - 45.0;
         let mut x = PANEL_X;
-        let items: Vec<(Cap<'_>, bool, &str)> = if self.session.traditional {
+        let items: Vec<(Cap<'_>, bool, &str)> = if self.folders.is_some() {
+            vec![
+                (Cap::LeftRight, false, "Group"),
+                (Cap::Text("START"), true, "Open"),
+                (Cap::Text("BACK"), false, "Launcher"),
+                (
+                    Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
+                    false,
+                    "Show all",
+                ),
+            ]
+        } else if self.session.traditional {
             vec![
                 (Cap::LeftRight, false, "Song"),
                 (Cap::UpDown, false, "Your difficulty"),
@@ -1292,6 +1462,20 @@ impl WheelScreen {
             Align::Center,
         );
         hits.filter = Some(pill);
+        if self.folders.is_some() {
+            ui::spaced(
+                frame,
+                f.xbold,
+                "GROUPS",
+                PANEL_X,
+                cy,
+                22.0,
+                4.0,
+                pal().text,
+                Align::Left,
+            );
+            return;
+        }
 
         // LB, tabs, RB.
         let limit = pill.x - 24.0;
@@ -2076,6 +2260,9 @@ impl WheelScreen {
     /// horizontal scroll changes group, clicks select / play, right click
     /// goes back to the launcher.
     fn update_mouse(&mut self, ctx: &mut Ctx) -> Next {
+        if self.folders.is_some() {
+            return self.folder_mouse(ctx);
+        }
         let scroll = ctx.pointer.take_scroll();
         if scroll != 0 && self.wheel.entries().len() > 1 {
             self.wheel.scroll(scroll as isize);
@@ -2151,6 +2338,256 @@ impl WheelScreen {
             }
         }
         Next::Stay
+    }
+}
+
+impl WheelScreen {
+    /// Mouse on the group list: scroll moves, click a row to select it
+    /// and again to open it, right click goes back to the launcher.
+    fn folder_mouse(&mut self, ctx: &mut Ctx) -> Next {
+        let scroll = ctx.pointer.take_scroll();
+        if scroll != 0 {
+            self.scroll_folders(scroll as isize);
+        }
+        ctx.pointer.wheel_x = 0;
+        if ctx.pointer.take_right_click() && ctx.has_launcher {
+            self.remember(ctx);
+            return Next::Menu;
+        }
+        let Some(c) = ctx.pointer.take_click() else {
+            return Next::Stay;
+        };
+        let hits = self.hits.borrow().clone();
+        if hits.filter.is_some_and(|r| r.contains(c)) {
+            let on = !self.wheel.show_all();
+            self.wheel.set_show_all(on);
+            return Next::Stay;
+        }
+        if hits.back.is_some_and(|r| r.contains(c)) && ctx.has_launcher {
+            self.remember(ctx);
+            return Next::Menu;
+        }
+        for (k, _) in self.folder_visible() {
+            let (r, _, al) = Self::row_rect(k as f32 + self.anim);
+            if al > 0.5 && r.contains(c) {
+                if k == 0 {
+                    self.open_folder(ctx);
+                } else {
+                    self.scroll_folders(k as isize);
+                }
+                return Next::Stay;
+            }
+        }
+        Next::Stay
+    }
+
+    /// Group list rows on screen: (offset from the selection, row).
+    fn folder_visible(&self) -> Vec<(i32, Folder)> {
+        let rows = self.folder_rows();
+        let n = rows.len() as i32;
+        let sel = self
+            .folders
+            .and_then(|f| rows.iter().position(|x| *x == f))
+            .unwrap_or(0) as i32;
+        let wrap = n > 2 * HALF_ROWS + 3;
+        let mut out = Vec::new();
+        for k in -HALF_ROWS - 1..=HALF_ROWS + 1 {
+            let idx = sel + k;
+            let idx = if wrap {
+                idx.rem_euclid(n)
+            } else if (0..n).contains(&idx) {
+                idx
+            } else {
+                continue;
+            };
+            out.push((k, rows[idx as usize]));
+        }
+        out
+    }
+
+    /// Name and one-line description of a group list row.
+    fn folder_text(&self, row: Folder) -> (String, String) {
+        match row {
+            Folder::Nonstop(i) => (NONSTOP[i].0.to_string(), NONSTOP[i].1.to_string()),
+            Folder::Group(g) => {
+                let kind = &self.wheel.groups()[g];
+                let n = self.group_counts().get(g).copied().unwrap_or(0);
+                let songs = format!("{n} song{}", if n == 1 { "" } else { "s" });
+                let what = match kind {
+                    GroupKind::All => "Every song",
+                    GroupKind::Favorites => "Your favourites",
+                    GroupKind::MostPlayed => "Played the most",
+                    GroupKind::RecentlyPlayed => "Played lately",
+                    GroupKind::Collection(_) => "Collection",
+                    GroupKind::Pack(_) => "Pack",
+                };
+                (
+                    self.wheel.group_name(kind),
+                    format!("{what} \u{b7} {songs}"),
+                )
+            }
+        }
+    }
+
+    /// The group list, drawn like the song rows.
+    fn draw_folders(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = &ctx.fonts;
+        let mut rows = self.folder_visible();
+        rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
+        for (k, row) in rows {
+            let (r, s, al) = Self::row_rect(k as f32 + self.anim);
+            if al <= 0.0 {
+                continue;
+            }
+            let radius = 12.0;
+            if s > 0.5 {
+                ui::glow(
+                    frame,
+                    r,
+                    radius,
+                    [-6.0, 6.0],
+                    18.0,
+                    pal().accent,
+                    0.5 * al * s,
+                );
+                ui::glow(
+                    frame,
+                    r,
+                    radius,
+                    [6.0, -6.0],
+                    18.0,
+                    pal().highlight_end,
+                    0.4 * al * s,
+                );
+            } else {
+                ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, 0.3 * al);
+            }
+            let fill = pal().row.lerp(pal().accent, 0.03 * s);
+            frame.round_rect(r, radius, fill.with_alpha(0.8 * al));
+            let (name, line) = self.folder_text(row);
+            let nonstop = matches!(row, Folder::Nonstop(_));
+            let tp = 27.0 + 5.0 * s;
+            let ap = 20.0 + 2.0 * s;
+            let block = tp * 1.15 + 2.0 + ap * 1.21;
+            let top = r.y + (r.h - block) * 0.5;
+            let tx = r.x + 22.0;
+            let max_w = r.w - 44.0 - 220.0;
+            let title = theme::fit_text(frame, f.bold, &name, tp, max_w);
+            ui::label(
+                frame,
+                f.bold,
+                &title,
+                tx,
+                top + tp * 0.575,
+                tp,
+                if nonstop {
+                    pal().highlight_end
+                } else {
+                    pal().text
+                }
+                .with_alpha(al),
+                Align::Left,
+            );
+            ui::label(
+                frame,
+                f.semi,
+                &line,
+                tx,
+                top + tp * 1.15 + 2.0 + ap * 0.6,
+                ap,
+                pal().text.lerp(pal().label, 0.15).with_alpha(al),
+                Align::Left,
+            );
+            // Right: a tag for the Nonstop modes, a folder mark otherwise.
+            let cy = r.y + r.h * 0.5;
+            let right = r.x + r.w - 22.0;
+            if nonstop {
+                let t = "COMING SOON";
+                let w = ui::spaced_width(frame, f.xbold, t, 15.0, 2.0) + 28.0;
+                let tr = Rect::new(right - w, cy - 17.0, w, 34.0);
+                frame.round_border(tr, 9.0, 2.0, pal().highlight_end.with_alpha(al));
+                ui::spaced(
+                    frame,
+                    f.xbold,
+                    t,
+                    tr.x + 14.0,
+                    cy,
+                    15.0,
+                    2.0,
+                    pal().highlight_end.with_alpha(al),
+                    Align::Left,
+                );
+            } else {
+                // A folder: tab on top of a body.
+                let (fw, fh) = (44.0 + 8.0 * s, 32.0 + 6.0 * s);
+                let fx = right - fw;
+                let fy = cy - fh * 0.5 + 3.0;
+                let c = pal().outline.lerp(pal().text, 0.3 * s).with_alpha(al);
+                frame.round_rect(Rect::new(fx, fy - 6.0, fw * 0.42, 10.0), 3.0, c);
+                frame.round_rect(Rect::new(fx, fy, fw, fh), 4.0, c);
+            }
+            let bw = 1.5 + 1.5 * s;
+            if s > 0.5 {
+                let stops = ui::ring_hot().map(|(p, c)| (p, c.with_alpha(al)));
+                ui::gradient_border(frame, r, radius, bw, &stops);
+            } else {
+                let stops = ui::ring_quiet().map(|(p, c)| (p, c.with_alpha(al)));
+                ui::gradient_border(frame, r, radius, bw, &stops);
+            }
+        }
+    }
+
+    /// Left panel on the group list: the selected group's name and counts.
+    fn draw_folder_info(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = &ctx.fonts;
+        let (x, w) = (PANEL_X, PANEL_W);
+        let y = 136.0;
+        let Some(row) = self.folders else {
+            return;
+        };
+        let (name, line) = self.folder_text(row);
+        let br = Rect::new(x, y, w, 200.0);
+        frame.round_rect(br, 20.0, pal().tile.with_alpha(0.92));
+        frame.round_border(br, 20.0, 1.5, pal().outline.with_alpha(0.6));
+        let big = theme::fit_text(frame, f.heavy, &name, 56.0, w - 60.0);
+        ui::label(
+            frame,
+            f.heavy,
+            &big,
+            x + w * 0.5,
+            y + 84.0,
+            56.0,
+            pal().text,
+            Align::Center,
+        );
+        ui::label(
+            frame,
+            f.semi,
+            &line,
+            x + w * 0.5,
+            y + 146.0,
+            22.0,
+            pal().muted,
+            Align::Center,
+        );
+        let mut ty = y + 250.0;
+        for t in [
+            "START opens the group",
+            "BACK on a song list comes back here",
+            "BACK here returns to the launcher",
+        ] {
+            ui::label(
+                frame,
+                f.body,
+                t,
+                x + 8.0,
+                ty,
+                21.0,
+                pal().muted,
+                Align::Left,
+            );
+            ty += 38.0;
+        }
     }
 }
 

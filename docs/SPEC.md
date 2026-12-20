@@ -130,7 +130,15 @@ Display: big NOMINAL with small MIN and MAX either side, e.g. `5  9  11`.
 Launcher logo range text shows MIN-MAX (e.g. `5-11` plus the foot icon).
 Defaults: C450 = 7/9/11, 1X = 3/4/5, "Guest - Beginner" (C150) = 1/2/3, the preset for anyone who walks up to the machine. Once profiles land it is the Guest profile: it learns during a session and resets afterwards.
 Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
-(last N, default 30), then user collections. The N lists count only songs inside MIN..MAX.
+(last N, default 30), user collections, then every song pack (folder) A-Z. The N lists
+count only songs inside MIN..MAX.
+Group list (Lee, Dec 20: folder rows): a fresh session opens on a list of group rows
+drawn like song rows: ALL, then the Nonstop modes CRUISE, REDLINE and INTERVALS
+("coming soon" until Nonstop is built), then the other groups above that have songs in
+range. Left/Right (also Up/Down, LB/RB, mouse scroll) move, Start or a click opens a
+group, Back on a song list returns to the groups, Back on the groups goes to the
+launcher. After a song the wheel reopens in the same group (ALL if an Up Next pick
+isn't in it). LB/RB and the tabs still switch groups inside the song list.
 Wheel controls are the same on pads, keyboard and XInput: Left/Right change song
 (holding repeats), Up/Down change that player's difficulty (Up = easier, Down =
 harder, stepping through the song's charts by meter), Up+Down together jumps to the

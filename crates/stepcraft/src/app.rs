@@ -48,6 +48,8 @@ pub struct WheelMemory {
     pub range: Option<DifficultyRange>,
     /// Range filter off ("show all songs").
     pub show_all: bool,
+    /// The group last open (None: start on the group list).
+    pub group: Option<stepcraft_gameplay::GroupKind>,
 }
 
 /// Who is playing: the play mode picked on the menu tile and one preset per
