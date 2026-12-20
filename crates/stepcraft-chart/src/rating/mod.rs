@@ -229,9 +229,10 @@ pub fn rate_features(f: &Features, columns: u8) -> Rating {
         let v = c + w.iter().zip(x.iter()).map(|(a, b)| a * b).sum::<f64>();
         v.clamp(1.0, 25.0)
     };
+    let fitness = apply(&m.fitness, m.fitness_c);
     Rating {
         overall: apply(&m.overall, m.overall_c),
-        fitness: apply(&m.fitness, m.fitness_c),
+        fitness: (fitness + length_bonus(f.duration, fitness)).clamp(1.0, 25.0),
         technical: apply(&m.technical, m.technical_c),
         uncertain: f.warps > 0 || f.stops > 8 || f.bpm_changes > 8,
     }
@@ -285,6 +286,17 @@ pub fn transformed(f: &Features) -> [f64; N_FEATURES] {
         f.stops as f64,
         f.gap_change,
     ]
+}
+
+/// Extra Fitness for long songs. Not fitted: the contest charts used for fitting
+/// are capped at 2:30, so length barely shows in their meters. Adds 0.75 per
+/// doubling of play time past 2 minutes, phased in between Fitness 4 and 10 so
+/// a long easy song stays easy.
+fn length_bonus(duration: f64, fitness: f64) -> f64 {
+    if duration <= 120.0 {
+        return 0.0;
+    }
+    0.75 * (duration / 120.0).log2() * ((fitness - 4.0) / 6.0).clamp(0.0, 1.0)
 }
 
 fn window_max(times: &[f64], w: f64) -> usize {
@@ -386,3 +398,81 @@ fn feet(rows: &[Row], columns: u8) -> (usize, usize) {
 }
 
 mod model;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse_sm;
+
+    /// A single chart of `measures` measures, each `per` evenly spaced steps
+    /// cycling through `pattern` columns, at `bpm`.
+    fn song(bpm: f64, measures: usize, per: usize, pattern: &[u8]) -> Song {
+        let mut data = String::new();
+        let mut k = 0;
+        for m in 0..measures {
+            if m > 0 {
+                data.push_str(",\n");
+            }
+            for _ in 0..per {
+                let mut row = *b"0000";
+                row[usize::from(pattern[k % pattern.len()])] = b'1';
+                k += 1;
+                data.push_str(std::str::from_utf8(&row).unwrap());
+                data.push('\n');
+            }
+        }
+        let text = format!(
+            "#TITLE:t;#BPMS:0={bpm};#OFFSET:0;\n#NOTES:dance-single:x:Hard:9:0,0,0,0,0:\n{data};"
+        );
+        parse_sm(&text).unwrap()
+    }
+
+    fn overall(s: &Song) -> f64 {
+        rate(s, &s.charts[0]).unwrap().overall
+    }
+
+    #[test]
+    fn faster_is_harder() {
+        let walk = [0u8, 3, 1, 2];
+        let slow = song(100.0, 40, 4, &walk);
+        let mid = song(140.0, 40, 8, &walk);
+        let fast = song(180.0, 40, 16, &walk);
+        assert!(overall(&slow) < overall(&mid));
+        assert!(overall(&mid) < overall(&fast));
+    }
+
+    #[test]
+    fn range_is_sane() {
+        let easy = song(120.0, 30, 4, &[0, 3]);
+        let r = overall(&easy);
+        assert!((1.0..6.0).contains(&r), "easy chart rated {r}");
+        let stream = song(180.0, 60, 16, &[0, 1, 2, 3]);
+        let r = overall(&stream);
+        assert!((9.0..16.0).contains(&r), "180 BPM 16th stream rated {r}");
+    }
+
+    #[test]
+    fn short_charts_are_not_rated() {
+        let s = song(120.0, 1, 4, &[0]);
+        assert!(rate(&s, &s.charts[0]).is_none());
+    }
+
+    #[test]
+    fn crossovers_and_jacks_are_counted() {
+        // L D R: alternating feet puts the left foot on Right.
+        let cross = song(120.0, 20, 8, &[0, 1, 3, 1]);
+        let f = features(&cross, &cross.charts[0]).unwrap();
+        assert!(f.cross_rate > 0.5, "{}", f.cross_rate);
+        let jack = song(120.0, 20, 8, &[0, 0, 3, 3]);
+        let f = features(&jack, &jack.charts[0]).unwrap();
+        assert!(f.jack_rate > 1.0, "{}", f.jack_rate);
+    }
+
+    #[test]
+    fn long_songs_add_fitness_only() {
+        let short = song(150.0, 60, 8, &[0, 3, 1, 2]);
+        let long = song(150.0, 240, 8, &[0, 3, 1, 2]);
+        let (a, b) = (rate(&short, &short.charts[0]).unwrap(), rate(&long, &long.charts[0]).unwrap());
+        assert!(b.fitness > a.fitness + 0.3);
+    }
+}
