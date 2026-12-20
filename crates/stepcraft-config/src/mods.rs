@@ -344,7 +344,10 @@ impl Modifiers {
             };
             if let Some(n) = number("mini") {
                 m.mini = n?;
-            } else if let Some(n) = number("lane_dim").or_else(|| number("lanedim")) {
+            } else if let Some(n) = number("lane_dim")
+                .or_else(|| number("lane dim"))
+                .or_else(|| number("lanedim"))
+            {
                 m.lane_dim = u8::try_from(n?).map_err(|_| format!("{tok:?}: 0-80"))?;
             } else if let Some(r) = lower.strip_prefix("rate") {
                 let r = r.trim_start_matches(['=', ' ', ':']).trim_end_matches('x');
@@ -378,8 +381,15 @@ impl Modifiers {
     }
 
     /// Short list for score sheets and logs, e.g. "Boost, Drunk, Mirror,
-    /// Mini 35%" (empty for plain play).
+    /// Mini 35%" (empty for plain play). [`parse_list`](Self::parse_list)
+    /// reads it back.
     pub fn summary(&self) -> String {
+        self.to_list().join(", ")
+    }
+
+    /// The modifiers as menu names, one per entry (see [`summary`](Self::summary)).
+    /// Music rate is per song and left out.
+    pub fn to_list(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         if self.accel != Accel::Normal {
             out.push(self.accel.label().into());
@@ -407,7 +417,7 @@ impl Modifiers {
         if self.lane_dim != DEFAULT_LANE_DIM {
             out.push(format!("Lane dim {}%", self.lane_dim));
         }
-        out.join(", ")
+        out
     }
 }
 
@@ -424,6 +434,17 @@ mod tests {
         let s = toml::to_string(&m).unwrap();
         let back: Modifiers = toml::from_str(&s).unwrap();
         assert_eq!(back, m);
+    }
+
+    #[test]
+    fn summary_reads_back() {
+        let m = Modifiers::parse_list(
+            "boost, drunk, tipsy, mini 35, hidden, dark, mirror, no mines, echo, \
+             holds to rolls, reverse, hallway, lane dim 20",
+        )
+        .unwrap();
+        assert_eq!(Modifiers::parse_list(&m.summary()).unwrap(), m);
+        assert_eq!(m.to_list().len(), 13);
     }
 
     #[test]

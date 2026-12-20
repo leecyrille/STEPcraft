@@ -257,7 +257,7 @@ impl StyleScreen {
         ui::label(
             frame,
             f.body,
-            "On a song: Up/Down picks your difficulty \u{b7} press Start twice for player options",
+            "On a song: Up/Down picks your difficulty \u{b7} press Start twice for modifiers",
             W - 64.0,
             cy,
             19.0,

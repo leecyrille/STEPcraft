@@ -749,6 +749,26 @@ StepMania 5 (`NoteDataUtil.cpp`, `ArrowEffects.cpp`, the notefield camera in
 - Plain play draws exactly as before (the effects path only runs when a modifier
   moves arrows).
 
+### Modifiers screen
+START twice on a song (within `settings.gameplay.double_tap_ms`, 300 ms) opens it;
+one START plays the song once that time is up. One player gets COMMON (Speed, When
+you fail, Music rate, Remove), an Advanced modifiers row that opens the other 12
+(Accel, Effect, Mini, Appearance, Hide, Turn, Insert, Holds, Scroll, Perspective,
+Noteskin, Lane dim), then OK. Pick-one rows are buttons, stackable rows checkboxes
+tagged STACKS, numbers ◀ value ▶ steppers. The focused row shows a card for every
+option with a live, muted preview: a small notefield drawn by the engine with the
+real note skin and that option on, autoplaying a built-in loop (`preview.rs`;
+Remove gets a busy pattern, Insert a sparse one, Speed a stream at 150, then 300,
+then 150 BPM so X, C and M differ). Two to four players get a column each and every
+row, without cards. Up/Down change row (wrapping), Left/Right change a value or move
+along a stackable row, START toggles a stackable option, opens Advanced, readies
+on OK and otherwise jumps to OK; the song starts when everyone is ready; BACK
+un-readies, else returns to the wheel. Mouse: hover explains, click picks.
+Choices are saved to each player's preset on leaving (a preset two players share
+keeps P1's); the traditional menu keeps them per player until restart. Music rate
+is shared and for this song only. When you fail offers Immediately (Fail On) and At
+end of song (Fail Off); Drop level and Off come with profiles.
+
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
 `modern` (the preset launcher with profiles above, the default) and `traditional`,
@@ -757,14 +777,10 @@ which works like other StepMania-style games:
 2. Song wheel with every song (no difficulty-range filter). Up/Down picks each
    player's difficulty; the range tracks the last chart picked.
 3. START plays the song. A second START within `settings.gameplay.double_tap_ms`
-   (300 ms) opens Player options instead.
-4. Player options, one column per player: Speed (0.25X-8X, then C100-C1000),
-   NoteSkin, Fail, Background brightness. START readies a player; the song plays
-   when all are ready. BACK returns to the wheel.
-Options and picked difficulties stay per player until the game restarts. Each
+   (300 ms) opens the Modifiers screen instead (as in the modern menu).
+Modifiers and picked difficulties stay per player until the game restarts. Each
 player starts at `settings.launcher.default_speed_p1`..`p4` (xN or CN, default 1X).
-Scores are saved under "Player 1".."Player 4". The double-tap only applies in
-traditional mode; modern mode is unchanged.
+Scores are saved under "Player 1".."Player 4".
 
 ## MCP / config API
 Everything lives in TOML with a JSON schema. One config API used by GUI, game and MCP.

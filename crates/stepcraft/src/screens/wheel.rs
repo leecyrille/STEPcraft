@@ -14,11 +14,13 @@
 //! play, click the group tabs, chart rows and the filter button; right
 //! click goes back.
 //!
+//! Start pressed twice within `gameplay.double_tap_ms` opens the Modifiers
+//! screen instead of starting the song (one press starts it once that time
+//! is up).
+//!
 //! Traditional menu (`settings.launcher.menu_style = "traditional"`): no
-//! range filter (every song shows, the range shift is off), Up/Down set the
-//! meter later songs start on for that player, and Start pressed twice
-//! within `gameplay.double_tap_ms` opens the player options instead of
-//! starting the song (one press starts it once that time is up).
+//! range filter (every song shows, the range shift is off) and Up/Down set
+//! the meter later songs start on for that player.
 //!
 //! Multiplayer: player 1 drives the wheel (song, group, range, filter) and
 //! starts the song; the wheel filters by the easiest player's range and every
@@ -197,10 +199,10 @@ pub struct WheelScreen {
     counts: RefCell<Option<GroupCounts>>,
     /// Songs per group with the filter off.
     totals: RefCell<Vec<Option<usize>>>,
-    /// Traditional menu: when Start was tapped once on a song; a second
-    /// press within `double_tap` opens the player options, else it plays.
+    /// When Start was tapped once on a song; a second press within
+    /// `double_tap` opens the Modifiers screen, else it plays.
     pending: Option<f64>,
-    /// Traditional menu: the double-tap window, seconds.
+    /// The double-tap window, seconds (0 = Start always plays at once).
     double_tap: f64,
     /// Traditional menu: a player's difficulty changed (copy the meters
     /// back to the session and the player options).
@@ -520,7 +522,7 @@ impl WheelScreen {
         }
     }
 
-    /// Traditional menu: the second Start press of a double tap.
+    /// The second Start press of a double tap: Modifiers.
     fn options(&mut self, ctx: &mut Ctx) -> Next {
         self.pending = None;
         if !self.check_selected(ctx, true, true) {
@@ -649,7 +651,7 @@ impl WheelScreen {
         for i in inputs {
             if let Some(t) = self.pending {
                 // Between the two taps of a double tap: a second Start opens
-                // the player options, Back cancels, the rest waits.
+                // the Modifiers screen, Back cancels, the rest waits.
                 if i.player == 1 && i.pressed {
                     match i.action {
                         Action::Start if i.time - t <= self.double_tap => {
@@ -685,8 +687,8 @@ impl WheelScreen {
                             }
                             return Next::Quit;
                         }
-                        FlowCommand::PlaySong if traditional && self.double_tap > 0.0 => {
-                            // Wait for a possible second tap (options).
+                        FlowCommand::PlaySong if self.double_tap > 0.0 => {
+                            // Wait for a possible second tap (modifiers).
                             if self.wheel.selected() == WheelEntry::Random {
                                 self.select_random(ctx);
                             }
@@ -1011,7 +1013,7 @@ impl WheelScreen {
         *self.hits.borrow_mut() = hits;
     }
 
-    /// Traditional menu: between the two taps of a double tap.
+    /// Between the two taps of a double tap.
     fn draw_double_tap(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         if self.pending.is_none() {
             return;
@@ -1030,7 +1032,7 @@ impl WheelScreen {
         ui::label(
             frame,
             f.bold,
-            "Press START again for player options",
+            "Press START again for modifiers",
             W * 0.5,
             r.y + r.h * 0.5,
             26.0,
@@ -1090,7 +1092,7 @@ impl WheelScreen {
                 (Cap::LeftRight, false, "Song"),
                 (Cap::UpDown, false, "Your difficulty"),
                 (Cap::Text("START"), true, "Play"),
-                (Cap::Text("START \u{d7}2"), true, "Player options"),
+                (Cap::Text("START \u{d7}2"), true, "Modifiers"),
             ]
         } else {
             vec![
@@ -1098,6 +1100,7 @@ impl WheelScreen {
                 (Cap::UpDown, false, "Your difficulty"),
                 (Cap::Text("PGUP/PGDN \u{b7} LT/RT"), false, "Range"),
                 (Cap::Text("START"), true, "Play"),
+                (Cap::Text("START \u{d7}2"), true, "Modifiers"),
                 (
                     Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
                     false,

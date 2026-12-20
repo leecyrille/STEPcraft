@@ -974,7 +974,7 @@ impl SettingsScreen {
                         "",
                         Kind::Info {
                             value: if traditional {
-                                "Press START twice on a song for player options. They stay until the game restarts. Speeds below are where each player starts.".into()
+                                "Press START twice on a song for modifiers. They stay until the game restarts. Speeds below are where each player starts.".into()
                             } else {
                                 "Speeds below apply to the traditional menu only. Modern presets keep their own speed.".into()
                             },
@@ -1602,7 +1602,7 @@ impl SettingsScreen {
             }
             RowId::DefaultSpeed(p) => {
                 let cur = s.launcher.default_speed(p + 1);
-                let next = super::options::step_speed(cur, dir);
+                let next = super::modifiers::step_speed(cur, dir);
                 self.set(
                     ctx,
                     &format!("settings.launcher.default_speed_p{}", p + 1),

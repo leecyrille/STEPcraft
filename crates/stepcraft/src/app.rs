@@ -127,6 +127,8 @@ pub struct PlayerOptions {
     /// The meter the player last picked with Up/Down: later songs start on
     /// the chart closest to it (`None` = 4, like the 1X preset).
     pub nominal: Option<u8>,
+    /// Modifiers picked on the Modifiers screen.
+    pub mods: stepcraft_config::Modifiers,
 }
 
 /// Mouse state for one frame, in canvas pixels (see docs/SPEC.md "Mouse").
@@ -610,6 +612,7 @@ impl Ctx {
             .clamp(1, 99);
         let mut l = Launcher::new(&format!("Player {}", p + 1), speed, 1, nominal, 99);
         l.fail = !o.fail_off;
+        l.mods = o.mods.clone();
         if let Some(b) = o.brightness {
             l.background_brightness = b.clamp(0.0, 1.0);
         }

@@ -226,8 +226,8 @@ pub struct GameplaySettings {
     pub most_played_n: u32,
     /// Size of the RECENTLY PLAYED wheel group.
     pub recent_n: u32,
-    /// Traditional menu: how quickly a second Start press on a song opens
-    /// the player options instead of starting the song.
+    /// How quickly a second Start press on a song opens the Modifiers
+    /// screen instead of starting the song.
     pub double_tap_ms: u32,
     /// Holding Start this long exits a song.
     pub hold_start_exit_ms: u32,

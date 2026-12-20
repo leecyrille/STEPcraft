@@ -38,6 +38,7 @@ pub mod library;
 pub mod lights;
 pub mod logo;
 pub mod notes;
+pub mod preview;
 pub mod record;
 pub mod scan;
 pub mod screens;

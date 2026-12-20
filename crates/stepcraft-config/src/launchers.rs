@@ -48,6 +48,10 @@ pub struct Launcher {
     /// Modifiers kept with the preset (accel, effects, turn, ...).
     #[serde(default, skip_serializing_if = "Modifiers::is_default")]
     pub mods: Modifiers,
+    /// Note skin for whoever plays this preset (`None` = the player's skin
+    /// from Settings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noteskin: Option<String>,
 }
 
 /// What a preset looks like on disk: [`Launcher`] plus legacy fields that are
@@ -66,6 +70,8 @@ struct LauncherFile {
     background_brightness: f32,
     #[serde(default)]
     mods: Modifiers,
+    #[serde(default)]
+    noteskin: Option<String>,
     /// Presets used to carry their play mode; it now lives on the menu tile.
     #[serde(default, rename = "play_mode", alias = "mode")]
     _play_mode: Option<IgnoredAny>,
@@ -82,6 +88,7 @@ impl From<LauncherFile> for Launcher {
             fail: f.fail,
             background_brightness: f.background_brightness,
             mods: f.mods,
+            noteskin: f.noteskin,
         }
     }
 }
@@ -108,6 +115,7 @@ impl Launcher {
             fail: true,
             background_brightness: DEFAULT_BRIGHTNESS,
             mods: Modifiers::default(),
+            noteskin: None,
         }
     }
 

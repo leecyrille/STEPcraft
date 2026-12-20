@@ -1223,6 +1223,7 @@ impl GameplayScreen {
                     ctx.session
                         .as_ref()
                         .and_then(|s| s.noteskin(fi))
+                        .or(pl.preset.noteskin.as_deref())
                         .unwrap_or_else(|| settings.gameplay.noteskin_for(fi as u8 + 1)),
                 ),
                 accent: player_color(fi + 1),
