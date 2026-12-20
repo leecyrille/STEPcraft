@@ -1588,10 +1588,16 @@ impl Frame<'_> {
     /// Like [`end_tone_layer`](Self::end_tone_layer), with the tone-mapped
     /// layer multiplied by `tint` (e.g. less green and blue for a red cast).
     pub fn end_tone_layer_tinted(&mut self, tint: Color) {
+        self.end_tone_layer_with(tint, 1.0);
+    }
+
+    /// [`Frame::end_tone_layer_tinted`], composited `zoom` times the
+    /// canvas size about its centre (keep it >= 1 so no edge shows).
+    pub fn end_tone_layer_with(&mut self, tint: Color, zoom: f32) {
         let canvas = self.r.canvas_size();
         let quad = Instance::new(
             [canvas[0] * 0.5, canvas[1] * 0.5],
-            canvas,
+            [canvas[0] * zoom, canvas[1] * zoom],
             0.0,
             UvRect::FULL,
             tint,

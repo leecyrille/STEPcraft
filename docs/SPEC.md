@@ -189,6 +189,16 @@ Low-life warning (Lee, Dec 20): below 30% life the visualizer (and its line stan
 turns red and brighter, smoothly down to 0%, easing back as life recovers: the tone
 layer gets more exposure and is multiplied by a red tint, with a faint red wash added.
 It follows the lowest player who hasn't already failed and played on.
+Combo break drain (Lee, Dec 20, "not red"): when any player loses a combo over 20, the
+visualizer drains for 0.5 s: colour drops out (saturation down to 10%), it dims by up
+to 45% and the picture punches in and wobbles back (6 Hz), then snaps back. Strength
+grows with the lost combo (0.4 at 21, full at 200). No red, so it never reads as the
+low-life warning.
+Combo milestones (Lee, Dec 20: 50, 100, then every 100; "gold for a moment"; vary 50 vs
+100): 50 is a soft 0.45 s gold shimmer (warm tint plus a gold wash, a little brighter, no
+zoom). 100 is a full gold flash with a zoom-in pulse and a switch to the next visualizer
+preset. Each hundred after is the same, a little brighter and longer, topping out at
+500 (1.0 s). Bursts are held back while the low-life warning is on.
 
 | Input | Song wheel | During a song | Paused |
 |---|---|---|---|

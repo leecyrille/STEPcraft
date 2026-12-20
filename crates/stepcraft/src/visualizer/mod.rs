@@ -201,6 +201,14 @@ impl Visualizer {
     }
 
     /// The preset showing now, if projectM runs.
+    /// Moves on to the next preset now (a combo milestone); nothing when
+    /// projectM isn't running.
+    pub fn next_preset(&self) {
+        if let State::Live(live) = &self.state {
+            let _ = live.tx.send(Msg::Next);
+        }
+    }
+
     pub fn current_preset(&self) -> Option<String> {
         let State::Live(live) = &self.state else {
             return None;

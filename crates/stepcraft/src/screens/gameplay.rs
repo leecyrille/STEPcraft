@@ -106,6 +106,9 @@ struct Player {
     dropped_to: Option<i32>,
     /// A fail notice on the field and when it showed (song time).
     fail_note: Option<(FailNote, f64)>,
+    /// Combo last frame (a drop from over [`DRAIN_MIN_COMBO`] drains the
+    /// visualizer).
+    last_combo: u32,
 }
 
 /// An easier chart prepared for a "Drop level" switch.
@@ -196,6 +199,10 @@ pub struct GameplayScreen {
     song_ended: bool,
     /// Low-life warning on the visualizer, 0 (calm) to 1 (empty), eased.
     danger: f32,
+    /// Combo-break drain: its strength (0-1) and when it started.
+    drain: (f32, f64),
+    /// Combo milestone burst and when it started.
+    burst: (Burst, f64),
 }
 
 /// Life below which the visualizer starts turning red and brighter (Lee,
@@ -204,12 +211,135 @@ const DANGER_LIFE: f64 = 0.3;
 /// How fast the red warning follows life (per second).
 const DANGER_EASE: f64 = 3.0;
 
-/// The red warning's look at `d` (0-1): tone-map brightness multiplier,
-/// the tint the layer is multiplied by, and an added red glow's strength.
-fn danger_look(d: f32) -> (f32, Color, f32) {
+/// Combo break drain (Lee, Dec 20: "do something for breaking a combo...
+/// not red"): losing a combo over this drains the visualizer.
+const DRAIN_MIN_COMBO: u32 = 20;
+/// The drain lasts this long (s): colour and light drop out at once, then
+/// come back, snapping in at the end.
+const DRAIN_SECONDS: f64 = 0.5;
+
+/// The combo milestone reached going from `prev` to `cur` (Lee, Dec 20:
+/// 50, 100, then every 100), if any.
+fn combo_milestone(prev: u32, cur: u32) -> Option<u32> {
+    if cur <= prev {
+        return None;
+    }
+    let top = if cur >= 100 { cur / 100 * 100 } else { 50 };
+    (top > prev && top <= cur && top >= 50).then_some(top)
+}
+
+/// A combo milestone's gold burst on the visualizer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Burst {
+    /// Peak strength (0-1).
+    strength: f32,
+    /// How long it lasts (s).
+    seconds: f64,
+    /// How much of the zoom-in pulse it has (0-1).
+    zoom: f32,
+    /// Switches to the next visualizer preset.
+    next_preset: bool,
+}
+
+impl Burst {
+    const NONE: Burst = Burst {
+        strength: 0.0,
+        seconds: 0.0,
+        zoom: 0.0,
+        next_preset: false,
+    };
+
+    /// The burst for milestone `m` (Lee, Dec 20: vary 50 vs 100 and up):
+    /// 50 is a soft, short gold shimmer with no zoom; 100 is a full gold
+    /// flash with the zoom pulse and a new preset; each hundred after is
+    /// the same, a little brighter and longer, topping out at 500.
+    fn for_milestone(m: u32) -> Burst {
+        if m < 100 {
+            return Burst {
+                strength: 0.45,
+                seconds: 0.45,
+                zoom: 0.0,
+                next_preset: false,
+            };
+        }
+        let k = (m.min(500) / 100 - 1) as f32; // 0 at 100 .. 4 at 500
+        Burst {
+            strength: 0.75 + 0.0625 * k,
+            seconds: 0.6 + 0.1 * f64::from(k),
+            zoom: 1.0,
+            next_preset: true,
+        }
+    }
+
+    /// Its strength `t` seconds in: up in 0.05 s, eased back out.
+    fn at(&self, t: f64) -> f32 {
+        if !(0.0..self.seconds).contains(&t) {
+            return 0.0;
+        }
+        let attack = 0.05;
+        if t < attack {
+            return self.strength * (t / attack) as f32;
+        }
+        let k = 1.0 - (t - attack) / (self.seconds - attack);
+        self.strength * (k * k) as f32
+    }
+}
+
+/// How the background looks: tone-map brightness multiplier, saturation
+/// multiplier, the tint the layer is multiplied by, an added red glow's
+/// strength and the layer's zoom (>= 1).
+struct BgLook {
+    gain: f32,
+    saturation: f32,
+    tint: Color,
+    glow: f32,
+    /// An added gold wash's strength (combo milestones).
+    gold: f32,
+    zoom: f32,
+}
+
+/// The background's look for the low-life warning `d` (0-1: redder and
+/// brighter), a combo-break drain `e` (0-1: grey, dim, a little zoom
+/// wobble; `t` s in) and a combo milestone burst `b` (0-1: brighter, more
+/// colour, gold for a moment (Lee), a zoom-in pulse). Neither is red, so they don't clash with the
+/// warning, and the burst is held back while the warning is on.
+fn bg_look(d: f32, e: f32, t: f32, b: f32, bz: f32) -> BgLook {
     let d = d.clamp(0.0, 1.0);
+    let e = e.clamp(0.0, 1.0);
+    let b = b.clamp(0.0, 1.0) * (1.0 - 0.6 * d);
     let gb = 1.0 - 0.6 * d;
-    (1.0 + 0.9 * d, Color::rgb(1.0, gb, gb), 0.10 * d)
+    let g = 0.7 * b;
+    let wobble = 0.045 * e * (0.6 + 0.4 * (t * std::f32::consts::TAU * 6.0).cos());
+    BgLook {
+        gain: (1.0 + 0.9 * d) * (1.0 - 0.45 * e) * (1.0 + 0.6 * b),
+        saturation: (1.0 - 0.9 * e) * (1.0 + 0.3 * b),
+        tint: Color::rgb(1.0, gb * (1.0 - 0.2 * g), gb * (1.0 - 0.65 * g)),
+        glow: 0.10 * d * (1.0 - e),
+        gold: 0.14 * b,
+        // Drain: punches in and wobbles back out (6 Hz). Burst: a pulse in.
+        zoom: 1.0 + wobble + 0.06 * b * bz,
+    }
+}
+
+/// The drain's envelope `t` seconds after a break: 0.04 s in, then eases
+/// back out over the rest of [`DRAIN_SECONDS`].
+fn drain_envelope(t: f64) -> f32 {
+    if !(0.0..DRAIN_SECONDS).contains(&t) {
+        return 0.0;
+    }
+    let attack = 0.04;
+    if t < attack {
+        return (t / attack) as f32;
+    }
+    let k = 1.0 - (t - attack) / (DRAIN_SECONDS - attack);
+    (k * k * (3.0 - 2.0 * k)) as f32
+}
+
+/// How hard a lost combo of `lost` drains: from 0.4 just over the minimum
+/// to full at 200 and up.
+fn drain_strength(lost: u32) -> f32 {
+    let over = lost.saturating_sub(DRAIN_MIN_COMBO) as f32;
+    0.4 + 0.6 * (over / 180.0).min(1.0)
 }
 
 /// Seed for the shuffle turns: new each song, different per player.
@@ -419,6 +549,7 @@ impl GameplayScreen {
                 fail_handled: false,
                 dropped_to: None,
                 fail_note: None,
+                last_combo: 0,
                 hold: None,
                 life_trace: Vec::new(),
                 best,
@@ -552,6 +683,8 @@ impl GameplayScreen {
             beat_index: None,
             song_started: false,
             danger: 0.0,
+            drain: (0.0, f64::NEG_INFINITY),
+            burst: (Burst::NONE, f64::NEG_INFINITY),
             song_ended: false,
         })
     }
@@ -1337,6 +1470,30 @@ impl GameplayScreen {
         let k = 1.0 - (-ctx.dt * DANGER_EASE).exp();
         self.danger += ((target - f64::from(self.danger)) * k) as f32;
 
+        // Combo break: a lost combo over the minimum drains the visualizer.
+        for pl in &mut self.players {
+            let c = pl.session.score.combo();
+            if let Some(m) = combo_milestone(pl.last_combo, c) {
+                let b = Burst::for_milestone(m);
+                let (cur, at) = self.burst;
+                if b.strength >= cur.at(ctx.now - at) {
+                    self.burst = (b, ctx.now);
+                    if b.next_preset {
+                        ctx.visualizer.next_preset();
+                    }
+                }
+            }
+            if c < pl.last_combo && pl.last_combo > DRAIN_MIN_COMBO {
+                let s = drain_strength(pl.last_combo);
+                let (cur, at) = self.drain;
+                let live = cur * drain_envelope(ctx.now - at);
+                if s >= live {
+                    self.drain = (s, ctx.now);
+                }
+            }
+            pl.last_combo = c;
+        }
+
         // Lane glow and flash decay.
         let decay = (ctx.dt * 4.0) as f32;
         for pl in &mut self.players {
@@ -1488,6 +1645,15 @@ impl GameplayScreen {
 
     // ---- drawing --------------------------------------------------------------------
 
+    /// The background's look now (low-life warning and combo-break drain).
+    fn bg_look(&self, now: f64) -> BgLook {
+        let (s, at) = self.drain;
+        let t = now - at;
+        let (burst, bat) = self.burst;
+        let b = burst.at(now - bat);
+        bg_look(self.danger, s * drain_envelope(t), t as f32, b, burst.zoom)
+    }
+
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         let f = ctx.fonts;
         let hud = &self.hud;
@@ -1504,15 +1670,19 @@ impl GameplayScreen {
             // Brightness is already baked in by the tone map.
             (Some(t), _) => frame.background(t, 1.0),
             (None, Some((tex, size))) => {
-                // Near a fail the visualizer turns red and brighter.
-                let (gain, tint, glow) = danger_look(self.danger);
+                // Near a fail the visualizer turns red and brighter; a
+                // combo break drains it grey for a moment.
+                let look = self.bg_look(ctx.now);
                 theme::backdrop(frame);
-                frame.begin_tone_layer(visualizer::projectm_tone(self.bg_brightness * gain));
+                let mut tone = visualizer::projectm_tone(self.bg_brightness * look.gain);
+                tone.saturation *= look.saturation;
+                frame.begin_tone_layer(tone);
                 visualizer::draw_frame(frame, tex, size, 1.0);
-                frame.end_tone_layer_tinted(tint);
-                danger_glow(frame, glow);
+                frame.end_tone_layer_with(look.tint, look.zoom);
+                danger_glow(frame, look.glow);
+                gold_glow(frame, look.gold);
             }
-            (None, None) => stand_in(frame, p1_beat, self.bg_brightness, self.danger),
+            (None, None) => stand_in(frame, p1_beat, self.bg_brightness, &self.bg_look(ctx.now)),
         }
         let mut views = self.views.borrow_mut();
         let accuracy = settings.video.accuracy_position;
@@ -2791,10 +2961,11 @@ fn shows_image(setting: SongBackground, quality: Quality) -> bool {
 
 /// The visualizer stand-in during songs (when projectM isn't running): the
 /// dark line backdrop, breathing with the beat, through the tone layer.
-fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32, danger: f32) {
-    let (gain, tint, glow) = danger_look(danger);
+fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32, look: &BgLook) {
     theme::backdrop(frame);
-    frame.begin_tone_layer(visualizer::stand_in_tone(brightness * gain));
+    let mut tone = visualizer::stand_in_tone(brightness * look.gain);
+    tone.saturation *= look.saturation;
+    frame.begin_tone_layer(tone);
     let pulse = if beat >= 0.0 {
         (1.0 - beat.fract() as f32).powi(2)
     } else {
@@ -2807,8 +2978,24 @@ fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32, danger: f32) {
         1.46 * (1.0 + 0.015 * pulse),
         [900.0, 210.0],
     );
-    frame.end_tone_layer_tinted(tint);
-    danger_glow(frame, glow);
+    frame.end_tone_layer_with(look.tint, look.zoom);
+    danger_glow(frame, look.glow);
+    gold_glow(frame, look.gold);
+}
+
+/// A gold wash added over the background (a combo milestone).
+fn gold_glow(frame: &mut Frame<'_>, strength: f32) {
+    if strength <= 0.001 {
+        return;
+    }
+    frame.shape(
+        stepcraft_render::Shape::White,
+        [W * 0.5, H * 0.5],
+        [W, H],
+        0.0,
+        Color::rgba(1.0, 0.72, 0.18, strength),
+        stepcraft_render::Blend::Additive,
+    );
 }
 
 /// A red wash added over the background (the low-life warning).
@@ -2837,6 +3024,44 @@ fn showcase_start(meta: &SongMeta) -> f64 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn combo_milestones_at_50_100_then_every_100() {
+        assert_eq!(combo_milestone(49, 50), Some(50));
+        assert_eq!(combo_milestone(50, 51), None);
+        assert_eq!(combo_milestone(99, 100), Some(100));
+        assert_eq!(combo_milestone(150, 151), None);
+        assert_eq!(combo_milestone(199, 200), Some(200));
+        assert_eq!(combo_milestone(299, 302), Some(300));
+        assert_eq!(combo_milestone(30, 0), None);
+        let (b50, b100, b500) = (
+            Burst::for_milestone(50),
+            Burst::for_milestone(100),
+            Burst::for_milestone(500),
+        );
+        assert!(b50.strength < b100.strength && b50.zoom == 0.0 && !b50.next_preset);
+        assert!(b100.next_preset && b100.zoom == 1.0);
+        assert_eq!(b500.strength, 1.0);
+        assert_eq!(Burst::for_milestone(900), b500);
+        assert!(b500.seconds > b100.seconds);
+    }
+
+    #[test]
+    fn drain_only_past_20_and_never_red() {
+        assert_eq!(drain_envelope(-0.1), 0.0);
+        assert!(drain_envelope(0.04) > 0.99);
+        assert_eq!(drain_envelope(DRAIN_SECONDS), 0.0);
+        assert!(drain_strength(21) < drain_strength(200));
+        let look = bg_look(0.0, 1.0, 0.0, 0.0, 0.0);
+        assert_eq!(look.tint, Color::rgb(1.0, 1.0, 1.0));
+        assert_eq!(look.glow, 0.0);
+        assert!(look.saturation < 0.2 && look.gain < 0.6 && look.zoom >= 1.0);
+        let calm = bg_look(0.0, 0.0, 0.0, 0.0, 0.0);
+        assert_eq!((calm.gain, calm.saturation, calm.zoom), (1.0, 1.0, 1.0));
+        let gold = bg_look(0.0, 0.0, 0.0, 1.0, 1.0);
+        assert!(gold.gold > 0.0 && gold.tint.b < gold.tint.g && gold.tint.g < 1.0);
+    }
+
     use super::*;
 
     #[test]
