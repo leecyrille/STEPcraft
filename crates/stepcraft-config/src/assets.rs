@@ -199,10 +199,11 @@ pub fn list_skins(config_dir: &Path, extra: &[String]) -> Vec<SkinInfo> {
     out
 }
 
-/// A skin by name (any letter case; `cel` is the old name of `flat`).
+/// A skin by name (any letter case). `cel`, the default before Cyber
+/// replaced it, reads as the default skin.
 pub fn find_skin(config_dir: &Path, extra: &[String], name: &str) -> Option<SkinInfo> {
-    let name = if name.eq_ignore_ascii_case("cel") {
-        "flat"
+    let name = if name.trim().eq_ignore_ascii_case("cel") {
+        DEFAULT_SKIN
     } else {
         name.trim()
     };
@@ -307,7 +308,7 @@ mod tests {
                 .name,
             "Metal"
         );
-        assert_eq!(find_skin(dir.path(), &[], "cel").unwrap().name, "flat");
+        assert_eq!(find_skin(dir.path(), &[], "cel").unwrap().name, "cyber");
         assert!(find_skin(dir.path(), &[], "Metal").is_none());
     }
 

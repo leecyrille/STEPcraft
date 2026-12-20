@@ -187,11 +187,12 @@ impl GameplaySettings {
     }
 }
 
-/// Note skin names: "cel" (the old name) reads as "flat".
+/// Note skin names: "cel" (the default before Cyber replaced it, Dec 2026)
+/// reads as the default skin, Cyber.
 fn noteskin_name<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let s = String::deserialize(d)?;
     Ok(if s.trim().eq_ignore_ascii_case("cel") {
-        "flat".into()
+        crate::assets::DEFAULT_SKIN.into()
     } else {
         s.trim().to_string()
     })

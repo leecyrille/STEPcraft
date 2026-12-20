@@ -110,6 +110,8 @@ pub struct GameplayScreen {
     /// P1's preset background brightness (drives the visualizer's tone map).
     bg_brightness: f32,
     banner: Option<(TextureId, [u32; 2])>,
+    /// A mine went off this frame (its explosion plays once).
+    mine_sound: bool,
     song_time: f64,
     /// Earliest time the song starts (lead-in before the first note).
     start: f64,
@@ -373,6 +375,7 @@ impl GameplayScreen {
             video_source,
             bg_brightness: preset.background_brightness,
             banner,
+            mine_sound: false,
             song_time: start,
             start,
             last_time,
@@ -397,6 +400,7 @@ impl GameplayScreen {
     }
 
     fn apply_events(&mut self, p: usize, events: Vec<JudgeEvent>) {
+        let mut mine_hit = false;
         let mode = self.mode;
         let pl = &mut self.players[p];
         let player = p as u8 + 1;
@@ -485,9 +489,19 @@ impl GameplayScreen {
                         }
                     }
                 }
+                JudgeEvent::Mine {
+                    column, hit: true, ..
+                } => {
+                    mine_hit = true;
+                    if let Some(l) = pl.lanes.get_mut(usize::from(column)) {
+                        l.flash = 1.0;
+                        l.flash_color = pal().judgment_miss;
+                    }
+                }
                 JudgeEvent::Mine { .. } => {}
             }
         }
+        self.mine_sound |= mine_hit;
     }
 
     fn results(&self, ctx: &mut Ctx) -> Next {
@@ -868,6 +882,16 @@ impl GameplayScreen {
                 let ev = self.players[p].session.update(now);
                 self.apply_events(p, ev);
             }
+        }
+
+        // One explosion per frame however many mines went off.
+        if std::mem::take(&mut self.mine_sound) {
+            ctx.ui_sounds.play(
+                &ctx.audio,
+                crate::uisound::UiSound::Mine,
+                100,
+                ctx.now,
+            );
         }
 
         // Life graph samples (from the first beat on).

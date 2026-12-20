@@ -47,7 +47,7 @@ pub struct Skins {
 
 fn procedural(name: &str) -> Option<NoteSkin> {
     match name.trim().to_ascii_lowercase().as_str() {
-        "flat" | "cel" => Some(NoteSkin::Flat),
+        "flat" => Some(NoteSkin::Flat),
         "classic" => Some(NoteSkin::Classic),
         _ => None,
     }

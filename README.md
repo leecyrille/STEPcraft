@@ -191,7 +191,7 @@ All colours are config (hot-reloaded, also from MCP with `settings_set` or the
 `theme_get` / `theme_set` shortcuts):
 ```toml
 [gameplay]
-noteskin = "cyber"        # or "flat" ("cel" still loads as flat), "classic" or a skin folder name
+noteskin = "cyber"        # or "flat", "classic" or a skin folder name (an old "cel" loads as cyber)
 noteskin_p2 = "Metal"     # optional per player (p2..p4); unset = player 1's
 
 [theme]
@@ -225,8 +225,7 @@ unchanged in `assets/noteskins/cyber/` (credits and licence notes in its
 `CREDITS.md` and in [NOTICE](NOTICE)); STEPcraft renders its MilkShape models and
 animated textures itself the way StepMania does (depth buffer and alpha test: hollow
 neon outlines, untinted silver receptors), baking them into sprite atlases at
-startup, and a test compares the result with a screenshot of the real skin. "flat"
-(formerly "cel") is STEPcraft's own procedural, flat design (thick dark outline,
+startup, and a test compares the result with a screenshot of the real skin. "flat" is STEPcraft's own procedural, flat design (thick dark outline,
 flat quantization colour, one highlight band) and "classic" its gradient variant.
 `cargo run -p stepcraft-render --example noteskin_sheet -- out.png` renders all
 three. The `assets/` folder is found next to the executable (or in the repo when
