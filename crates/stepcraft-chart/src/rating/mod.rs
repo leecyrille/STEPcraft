@@ -146,7 +146,9 @@ pub fn features(song: &Song, chart: &Chart) -> Option<Features> {
         bins[((t - times[0]) as usize).min(nb - 1)] += 1.0;
     }
     let sm: Vec<f64> = if nb >= 4 {
-        bins.windows(4).map(|w| w.iter().sum::<f64>() / 4.0).collect()
+        bins.windows(4)
+            .map(|w| w.iter().sum::<f64>() / 4.0)
+            .collect()
     } else {
         bins
     };
@@ -236,7 +238,11 @@ pub fn rate(song: &Song, chart: &Chart) -> Option<Rating> {
 /// Applies the fitted models to measured features.
 pub fn rate_features(f: &Features, columns: u8) -> Rating {
     let x = transformed(f);
-    let m = if columns >= 8 { &model::DOUBLE } else { &model::SINGLE };
+    let m = if columns >= 8 {
+        &model::DOUBLE
+    } else {
+        &model::SINGLE
+    };
     let apply = |w: &[f64; N_FEATURES], c: f64| {
         let v = c + w.iter().zip(x.iter()).map(|(a, b)| a * b).sum::<f64>();
         v.clamp(1.0, 25.0)
@@ -255,10 +261,37 @@ pub const N_FEATURES: usize = 31;
 
 /// Feature names in model order (for tools and docs).
 pub const FEATURE_NAMES: [&str; N_FEATURES] = [
-    "peak1", "peak2", "peak4", "peak8", "peak16", "peak32", "p50", "p75", "p90", "p95", "nps_avg",
-    "dur", "jump_rate", "jump_frac", "hand_rate", "mine_rate", "hold_rate", "holdstep_rate",
-    "fast_150", "fast_100", "min_iv_p5", "longest_stream", "stream_time", "q_odd", "q_32", "q_16",
-    "cross_rate", "jack_rate", "bpm_changes", "stops", "iv_change",
+    "peak1",
+    "peak2",
+    "peak4",
+    "peak8",
+    "peak16",
+    "peak32",
+    "p50",
+    "p75",
+    "p90",
+    "p95",
+    "nps_avg",
+    "dur",
+    "jump_rate",
+    "jump_frac",
+    "hand_rate",
+    "mine_rate",
+    "hold_rate",
+    "holdstep_rate",
+    "fast_150",
+    "fast_100",
+    "min_iv_p5",
+    "longest_stream",
+    "stream_time",
+    "q_odd",
+    "q_32",
+    "q_16",
+    "cross_rate",
+    "jack_rate",
+    "bpm_changes",
+    "stops",
+    "iv_change",
 ];
 
 /// Model inputs: densities as logs, rates as log(1 + 10 x).
@@ -338,7 +371,14 @@ fn percentile(v: &[f64], p: f64) -> f64 {
 /// Note value of a beat position: 4, 8, 12, 16, 24, 32 or 64 (anything finer).
 fn quantization(beat: f64) -> u32 {
     let frac = beat.rem_euclid(1.0);
-    for (d, name) in [(1.0, 4), (2.0, 8), (3.0, 12), (4.0, 16), (6.0, 24), (8.0, 32)] {
+    for (d, name) in [
+        (1.0, 4),
+        (2.0, 8),
+        (3.0, 12),
+        (4.0, 16),
+        (6.0, 24),
+        (8.0, 32),
+    ] {
         let x: f64 = frac * d;
         if (x - x.round()).abs() < 0.02 {
             return name;
@@ -376,10 +416,10 @@ fn feet(rows: &[Row], columns: u8) -> (usize, usize) {
                 } else {
                     let left = !lf;
                     let other = if left { pos_r } else { pos_l };
-                    if (left && c > other) || (!left && c < other) {
-                        if cols != 4 || c == 0 || c == 3 {
-                            cross += 1;
-                        }
+                    if ((left && c > other) || (!left && c < other))
+                        && (cols != 4 || c == 0 || c == 3)
+                    {
+                        cross += 1;
                     }
                     left
                 }
@@ -484,7 +524,10 @@ mod tests {
     fn long_songs_add_fitness_only() {
         let short = song(150.0, 60, 8, &[0, 3, 1, 2]);
         let long = song(150.0, 240, 8, &[0, 3, 1, 2]);
-        let (a, b) = (rate(&short, &short.charts[0]).unwrap(), rate(&long, &long.charts[0]).unwrap());
+        let (a, b) = (
+            rate(&short, &short.charts[0]).unwrap(),
+            rate(&long, &long.charts[0]).unwrap(),
+        );
         assert!(b.fitness > a.fitness + 0.3);
     }
 }
