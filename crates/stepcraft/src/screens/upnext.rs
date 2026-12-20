@@ -297,6 +297,7 @@ mod tests {
             title: id.into(),
             artist: String::new(),
             pack: String::new(),
+            parent: String::new(),
             charts: meters
                 .iter()
                 .enumerate()

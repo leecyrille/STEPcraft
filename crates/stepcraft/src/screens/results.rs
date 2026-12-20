@@ -408,11 +408,7 @@ impl ResultsScreen {
         }
         let nonstop = nonstop_pick.is_some();
         let stage_title = match ctx.nonstop.as_ref().filter(|_| nonstop) {
-            Some(run) => format!(
-                "{} \u{b7} SONG {}",
-                run.mode.name().to_uppercase(),
-                run.songs
-            ),
+            Some(run) => format!("{} \u{b7} SONG {}", run.title(), run.songs),
             None => format!("RESULTS \u{b7} STAGE {}", ctx.stage.max(1)),
         };
         // Recommendations need every player's range.

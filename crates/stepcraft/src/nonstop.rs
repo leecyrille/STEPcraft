@@ -137,6 +137,18 @@ pub struct Run {
     pub rest_now: bool,
     /// The last planned song was a rest (no two in a row).
     last_rest: bool,
+    /// Play only this group's songs (Lee, Dec 20: Nonstop inside a group
+    /// or subgroup). `None` = the whole library.
+    pub scope: Option<Scope>,
+}
+
+/// The songs a Nonstop run is limited to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scope {
+    /// The group's name, shown in the run's titles.
+    pub name: String,
+    /// Song ids.
+    pub songs: HashSet<String>,
 }
 
 impl Run {
@@ -163,6 +175,17 @@ impl Run {
             step: 0,
             rest_now: false,
             last_rest: false,
+            scope: None,
+        }
+    }
+
+    /// The run's title: the mode, plus the group when limited to one
+    /// ("CRUISE IN SUMMER CONTEST 2019").
+    pub fn title(&self) -> String {
+        let mode = self.mode.name().to_uppercase();
+        match &self.scope {
+            Some(s) => format!("{mode} IN {}", s.name.to_uppercase()),
+            None => mode,
         }
     }
 
@@ -225,14 +248,33 @@ impl Run {
         let lead = self.lead();
         let lead_target = targets[lead];
         let played: HashSet<&str> = self.played.iter().map(String::as_str).collect();
-        let mut cands: Vec<(f64, usize, &'a SongSummary, usize)> = songs
+        let in_scope =
+            |s: &SongSummary| self.scope.as_ref().is_none_or(|g| g.songs.contains(&s.id));
+        let all: Vec<(f64, usize, &'a SongSummary, usize)> = songs
             .into_iter()
-            .filter(|(_, s)| !played.contains(s.id.as_str()) && !skip.contains(s.id.as_str()))
+            .filter(|(_, s)| in_scope(s))
             .filter_map(|(i, s)| {
                 let c = closest(&s.charts, style, lead_target)?;
                 Some(((c.level() - lead_target).abs(), i, s, c.index))
             })
             .collect();
+        let fresh = |c: &&(f64, usize, &'a SongSummary, usize)| {
+            !played.contains(c.2.id.as_str()) && !skip.contains(c.2.id.as_str())
+        };
+        let mut cands: Vec<_> = all.iter().filter(fresh).copied().collect();
+        if cands.is_empty() && self.scope.is_some() && skip.is_empty() {
+            // A group played through: go round it again (not the song
+            // just played, unless it's the only one).
+            let last = self.played.last().map(String::as_str);
+            cands = all
+                .iter()
+                .filter(|c| Some(c.2.id.as_str()) != last)
+                .copied()
+                .collect();
+            if cands.is_empty() {
+                cands = all.clone();
+            }
+        }
         if cands.is_empty() {
             // Ran out: allow songs played before this run.
             return None;
@@ -319,7 +361,7 @@ impl Run {
 
     /// Run header text: mode, song number and each pad player's fatigue.
     pub fn header(&self, now: f64) -> String {
-        let mut s = format!("{} \u{b7} SONG {}", self.mode.name(), self.songs + 1);
+        let mut s = format!("{} \u{b7} SONG {}", self.title(), self.songs + 1);
         if self.rest_now {
             s.push_str(" \u{b7} +REST");
         }
@@ -361,6 +403,7 @@ mod tests {
             title: id.into(),
             artist: String::new(),
             pack: String::new(),
+            parent: String::new(),
             charts: levels
                 .iter()
                 .enumerate()
@@ -395,6 +438,7 @@ mod tests {
             step: 0,
             rest_now: false,
             last_rest: false,
+            scope: None,
         }
     }
 
@@ -428,6 +472,23 @@ mod tests {
         // Comfy 6.5 -> 6, Solid 8.5 -> 8, Comfy again -> 7 (6 is played), Spicy 10.5 -> 10.
         assert_eq!(levels, vec![6, 8, 7, 10]);
         assert_eq!(r.played.len(), 4);
+    }
+
+    #[test]
+    fn a_run_in_a_group_stays_in_it_and_goes_round_again() {
+        let lib = library();
+        let mut r = run(Mode::Cruise, vec![player(9.0)]);
+        r.scope = Some(Scope {
+            name: "Pack".into(),
+            songs: ["s2", "s3"].iter().map(|s| s.to_string()).collect(),
+        });
+        assert_eq!(r.title(), "CRUISE IN PACK");
+        let ids: Vec<&str> = (0..4)
+            .map(|_| lib[plan(&mut r, &lib, 0.0).song].id.as_str())
+            .collect();
+        // Only the group's songs, never the same one twice in a row.
+        assert!(ids.iter().all(|i| *i == "s2" || *i == "s3"), "{ids:?}");
+        assert!(ids.windows(2).all(|w| w[0] != w[1]), "{ids:?}");
     }
 
     #[test]

@@ -174,8 +174,52 @@ impl PackArt {
     /// A merged series ("OutFox Serenity" from its volumes) uses the first
     /// volume with a banner, else one in the folder holding the volumes.
     fn find(ctx: &Ctx, wheel: &Wheel, name: &str) -> Self {
+        Self::find_in(ctx, |i| {
+            wheel.pack_group(&ctx.library.songs[i].summary.pack) == name
+        })
+    }
+
+    /// The same for a folder of packs: a banner in the folder, else a
+    /// collage of its songs.
+    fn find_parent(ctx: &Ctx, name: &str) -> Self {
         let songs: Vec<usize> = (0..ctx.library.songs.len())
-            .filter(|&i| wheel.pack_group(&ctx.library.songs[i].summary.pack) == name)
+            .filter(|&i| ctx.library.songs[i].summary.parent == name)
+            .collect();
+        // The folder holding the packs.
+        let banner = songs
+            .first()
+            .and_then(|&i| ctx.library.songs[i].dir.parent()?.parent())
+            .and_then(songart::find_pack_banner);
+        // One song with a banner from each of the first packs.
+        let mut pick: Vec<usize> = Vec::new();
+        let mut packs: Vec<&str> = Vec::new();
+        for &i in &songs {
+            let m = &ctx.library.songs[i];
+            if pick.len() < COLLAGE
+                && m.banner.is_some()
+                && !packs.contains(&m.summary.pack.as_str())
+            {
+                packs.push(&m.summary.pack);
+                pick.push(i);
+            }
+        }
+        for &i in &songs {
+            if pick.len() >= COLLAGE {
+                break;
+            }
+            if !pick.contains(&i) && ImgKey::row_art(ctx, i).is_some() {
+                pick.push(i);
+            }
+        }
+        PackArt {
+            banner,
+            songs: pick,
+        }
+    }
+
+    fn find_in(ctx: &Ctx, member: impl Fn(usize) -> bool) -> Self {
+        let songs: Vec<usize> = (0..ctx.library.songs.len())
+            .filter(|&i| member(i))
             .collect();
         let mut dirs: Vec<&std::path::Path> = songs
             .iter()
@@ -213,6 +257,12 @@ impl PackArt {
 
 /// Songs in a pack collage.
 const COLLAGE: usize = 4;
+
+/// [`WheelScreen::pack_art`] key of a folder of packs (kept apart from a
+/// pack of the same name).
+fn parent_art_key(name: &str) -> String {
+    format!("\u{1}{name}")
+}
 
 /// What a group row shows in its banner box.
 enum FolderArt {
@@ -334,6 +384,9 @@ pub struct WheelScreen {
     /// The group list is showing (instead of a group's songs), with this
     /// row selected.
     folders: Option<Folder>,
+    /// The group list shows the inside of this folder group (its ALL row,
+    /// Nonstop rows and subgroups) instead of the top level.
+    folder_parent: Option<usize>,
 }
 
 /// A row of the group list.
@@ -474,6 +527,7 @@ impl WheelScreen {
             checked: None,
             checking: None,
             folders,
+            folder_parent: None,
         };
         w.refresh_suggestions(ctx);
         w
@@ -575,7 +629,7 @@ impl WheelScreen {
     fn selected_song(&self) -> Option<usize> {
         match self.wheel.selected() {
             WheelEntry::Song { song, .. } | WheelEntry::Suggested { song, .. } => Some(song),
-            WheelEntry::Random => None,
+            WheelEntry::Random | WheelEntry::Nonstop(_) => None,
         }
     }
 
@@ -699,21 +753,47 @@ impl WheelScreen {
     /// Group list rows: ALL, the Nonstop modes, then every other group
     /// with songs in range (in [`Wheel::groups`] order: Favorites, Most
     /// and Recently Played, collections, packs A-Z).
+    /// Inside a folder group: its ALL row, the Nonstop modes (in that
+    /// folder) and its subgroups.
     fn folder_rows(&self) -> Vec<Folder> {
         let counts = self.group_counts();
+        let has = |g: usize| counts.get(g).copied().unwrap_or(0) > 0;
+        if let Some(p) = self.folder_parent {
+            let mut v = vec![Folder::Group(p)];
+            v.extend((0..NONSTOP.len()).map(Folder::Nonstop));
+            v.extend(
+                self.wheel
+                    .subgroups(p)
+                    .into_iter()
+                    .filter(|&g| has(g))
+                    .map(Folder::Group),
+            );
+            return v;
+        }
         let mut v = vec![Folder::Group(0)];
         v.extend((0..NONSTOP.len()).map(Folder::Nonstop));
         v.extend(
             (1..self.wheel.groups().len())
-                .filter(|&g| counts.get(g).copied().unwrap_or(0) > 0)
+                .filter(|&g| has(g) && self.wheel.parent_of(g).is_none())
                 .map(Folder::Group),
         );
         v
     }
 
-    /// Shows the group list with the current group selected.
+    fn is_folder_group(&self, g: usize) -> bool {
+        matches!(self.wheel.groups().get(g), Some(GroupKind::Parent(_)))
+    }
+
+    /// Shows the group list with the current group selected (inside its
+    /// folder when it is a subgroup or a folder's ALL).
     fn open_folders(&mut self) {
-        self.folders = Some(Folder::Group(self.wheel.group_index()));
+        let g = self.wheel.group_index();
+        self.folder_parent = if self.is_folder_group(g) {
+            Some(g)
+        } else {
+            self.wheel.parent_of(g)
+        };
+        self.folders = Some(Folder::Group(g));
         self.pending = None;
         self.repeat = None;
         self.anim = 0.0;
@@ -734,6 +814,13 @@ impl WheelScreen {
     /// Opens the selected group; a Nonstop mode starts its run.
     fn open_folder(&mut self, ctx: &mut Ctx) -> Next {
         match self.folders {
+            // A folder of packs opens to its own list.
+            Some(Folder::Group(g)) if self.folder_parent.is_none() && self.is_folder_group(g) => {
+                self.folder_parent = Some(g);
+                self.folders = Some(Folder::Group(g));
+                self.anim = 0.0;
+                Next::Stay
+            }
             Some(Folder::Group(g)) => {
                 if g != self.wheel.group_index() && !self.wheel.set_group(g) {
                     return Next::Stay;
@@ -742,17 +829,40 @@ impl WheelScreen {
                 self.anim = 0.0;
                 Next::Stay
             }
-            Some(Folder::Nonstop(i)) => self.start_nonstop(ctx, i),
+            Some(Folder::Nonstop(i)) => self.start_nonstop(ctx, i, self.folder_parent),
             None => Next::Stay,
         }
     }
 
-    /// Starts a Nonstop run (see [`crate::nonstop`]) with its first song.
-    fn start_nonstop(&mut self, ctx: &mut Ctx, i: usize) -> Next {
+    /// Back on the group list: out of a folder to the top level (on the
+    /// folder's row). False at the top level.
+    fn folder_back(&mut self) -> bool {
+        match self.folder_parent.take() {
+            Some(p) => {
+                self.folders = Some(Folder::Group(p));
+                self.anim = 0.0;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Starts a Nonstop run (see [`crate::nonstop`]) with its first song,
+    /// playing only group `scope`'s songs when given (not ALL).
+    fn start_nonstop(&mut self, ctx: &mut Ctx, i: usize, scope: Option<usize>) -> Next {
         let mode = crate::nonstop::Mode::ALL[i.min(2)];
         let now = stepcraft_config::now_unix() as f64;
         let mut run =
             crate::nonstop::Run::new(mode, ctx.store.profile(), &self.session.presets, now);
+        run.scope = scope.filter(|&g| g != 0).map(|g| crate::nonstop::Scope {
+            name: self.wheel.group_name(&self.wheel.groups()[g]),
+            songs: self
+                .wheel
+                .group_songs(g)
+                .into_iter()
+                .map(|s| self.wheel.library().songs[s].id.clone())
+                .collect(),
+        });
         let seed = ctx.random();
         let planned = {
             let songs = || {
@@ -770,7 +880,7 @@ impl WheelScreen {
         };
         let Some(p) = planned else {
             ctx.notice = Some(crate::app::Notice {
-                title: format!("No songs for {}", mode.name()),
+                title: format!("No songs for {}", run.title()),
                 detail: "Nonstop needs songs with charts for this play mode.".into(),
                 until: ctx.now + 3.0,
             });
@@ -778,7 +888,7 @@ impl WheelScreen {
         };
         let id = ctx.library.songs[p.song].summary.id.clone();
         run.start(&id);
-        log::info!("nonstop {}: first song {id}", mode.name());
+        log::info!("nonstop {}: first song {id}", run.title());
         ctx.nonstop = Some(run);
         self.remember(ctx);
         Next::Play(PlayRequest {
@@ -795,6 +905,7 @@ impl WheelScreen {
                     .input(FlowScreen::Wheel, i.player, i.action, i.pressed, i.time)
             {
                 match cmd {
+                    FlowCommand::Back if self.folder_back() => {}
                     FlowCommand::Back if ctx.has_launcher => {
                         self.remember(ctx);
                         return Next::Menu;
@@ -1001,6 +1112,11 @@ impl WheelScreen {
             self.typing = false;
             ctx.set_text_input(false);
         }
+        if let WheelEntry::Nonstop(m) = self.wheel.selected() {
+            // Nonstop in this group.
+            self.save_nominals(ctx);
+            return self.start_nonstop(ctx, usize::from(m), Some(self.wheel.group_index()));
+        }
         if !self.check_selected(ctx, true, true) {
             return Next::Stay;
         }
@@ -1188,6 +1304,10 @@ impl WheelScreen {
                         }
                         FlowCommand::QuitGame => return Next::Quit,
                         FlowCommand::PlaySong if self.double_tap > 0.0 => {
+                            // A Nonstop row starts at once.
+                            if matches!(self.wheel.selected(), WheelEntry::Nonstop(_)) {
+                                return self.play(ctx);
+                            }
                             // Wait for a possible second tap (modifiers).
                             if self.wheel.selected() == WheelEntry::Random {
                                 self.select_random(ctx);
@@ -1284,7 +1404,7 @@ impl WheelScreen {
                 .position(|m| m.name().eq_ignore_ascii_case(&mode))
                 .unwrap_or(0);
             self.folders = None;
-            return self.start_nonstop(ctx, i);
+            return self.start_nonstop(ctx, i, None);
         }
         if ctx.args.autoplay && ctx.now - self.entered.max(self.last_input) >= AUTOPLAY_START {
             // Don't keep retrying a song whose audio failed.
@@ -1344,11 +1464,17 @@ impl WheelScreen {
             folders.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
             for (_, row) in folders {
                 if let Folder::Group(g) = row {
-                    if let GroupKind::Pack(name) = &self.wheel.groups()[g] {
-                        if !self.pack_art.contains_key(name) {
+                    match &self.wheel.groups()[g] {
+                        GroupKind::Pack(name) if !self.pack_art.contains_key(name) => {
                             let art = PackArt::find(ctx, &self.wheel, name);
                             self.pack_art.insert(name.clone(), art);
                         }
+                        GroupKind::Parent(name) => {
+                            self.pack_art
+                                .entry(parent_art_key(name))
+                                .or_insert_with(|| PackArt::find_parent(ctx, name));
+                        }
+                        _ => {}
                     }
                 }
                 match self.folder_art(ctx, row) {
@@ -1636,7 +1762,15 @@ impl WheelScreen {
             vec![
                 (Cap::LeftRight, false, "Group"),
                 (Cap::Text("START"), true, "Open"),
-                (Cap::Text("BACK"), false, "Launcher"),
+                (
+                    Cap::Text("BACK"),
+                    false,
+                    if self.folder_parent.is_some() {
+                        "Back"
+                    } else {
+                        "Launcher"
+                    },
+                ),
                 (
                     Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
                     false,
@@ -1869,10 +2003,19 @@ impl WheelScreen {
         hits.search = Some(sb);
         let pill = Rect::new(sb.x - 6.0, pill.y, pill.w, pill.h);
         if self.folders.is_some() {
+            let title = match self.folder_parent {
+                Some(p) => format!(
+                    "GROUPS \u{203a} {}",
+                    self.wheel
+                        .group_name(&self.wheel.groups()[p])
+                        .to_uppercase()
+                ),
+                None => "GROUPS".to_string(),
+            };
             ui::spaced(
                 frame,
                 f.xbold,
-                "GROUPS",
+                &title,
                 PANEL_X,
                 cy,
                 22.0,
@@ -2128,14 +2271,22 @@ impl WheelScreen {
         let y = 136.0;
         let bh = 200.0;
         let Some(song) = self.selected_song() else {
-            let empty = self.wheel.song_count() == 0;
+            let nonstop = match self.wheel.selected() {
+                WheelEntry::Nonstop(m) => Some(NONSTOP[usize::from(m).min(NONSTOP.len() - 1)]),
+                _ => None,
+            };
+            let empty = nonstop.is_none() && self.wheel.song_count() == 0;
             let br = Rect::new(x, y, w, bh);
             frame.round_rect(br, 20.0, pal().tile.with_alpha(0.92));
             frame.round_border(br, 20.0, 1.5, pal().outline.with_alpha(0.6));
             ui::label(
                 frame,
                 f.heavy,
-                if empty { "NO SONGS" } else { "RANDOM" },
+                match nonstop {
+                    Some((name, _)) => name,
+                    None if empty => "NO SONGS",
+                    None => "RANDOM",
+                },
                 x + w * 0.5,
                 y + bh * 0.5,
                 72.0,
@@ -2152,6 +2303,11 @@ impl WheelScreen {
                     "Nothing between {} and {} in this group. PageUp/PageDown or LT/RT shift the range; Left+Right, Tab or L3 shows every song.",
                     r.min(),
                     r.max()
+                )
+            } else if let Some((_, line)) = nonstop {
+                format!(
+                    "{line}. Start plays songs from {} back to back, picked for you, until you press Back on a result.",
+                    self.wheel.group_name(self.wheel.group())
                 )
             } else {
                 "Start plays a random song from this group.".to_string()
@@ -2750,12 +2906,56 @@ impl WheelScreen {
                 }
                 WheelEntry::Song { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
                 WheelEntry::Suggested { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
+                WheelEntry::Nonstop(m) => self.draw_nonstop_row(ctx, frame, r, s, al, m),
             }
             Self::row_border(frame, r, radius, s, al, hot);
             if let WheelEntry::Suggested { slot, .. } = entries[idx] {
                 self.draw_suggest_tag(ctx, frame, r, al, slot);
             }
         }
+    }
+
+    /// A Nonstop row at the top of a song list: the mode, what it plays,
+    /// and that it stays in this group.
+    fn draw_nonstop_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, s: f32, al: f32, m: u8) {
+        let f = &ctx.fonts;
+        let (name, line) = NONSTOP[usize::from(m).min(NONSTOP.len() - 1)];
+        let cy = r.y + r.h * 0.5;
+        let tp = 25.0 + 5.0 * s;
+        let col = pal().highlight_end.with_alpha(al);
+        ui::label(
+            frame,
+            f.heavy,
+            "\u{bb}",
+            r.x + 20.0,
+            cy,
+            tp + 6.0,
+            col,
+            Align::Left,
+        );
+        ui::spaced(
+            frame,
+            f.xbold,
+            name,
+            r.x + 56.0,
+            cy - 9.0,
+            tp,
+            3.0,
+            col,
+            Align::Left,
+        );
+        let group = self.wheel.group_name(self.wheel.group());
+        let sub = format!("{line} \u{b7} only {group}");
+        ui::label(
+            frame,
+            f.semi,
+            &sub,
+            r.x + 56.0,
+            cy + 15.0,
+            15.0 + 2.0 * s,
+            pal().muted.with_alpha(al),
+            Align::Left,
+        );
     }
 
     /// "SUGGESTED · SOLID" straddling a suggestion row's top edge.
@@ -3104,10 +3304,12 @@ impl WheelScreen {
         let Folder::Group(g) = row else {
             return FolderArt::Card;
         };
-        let GroupKind::Pack(name) = &self.wheel.groups()[g] else {
-            return FolderArt::Card;
+        let key = match &self.wheel.groups()[g] {
+            GroupKind::Pack(name) => name.clone(),
+            GroupKind::Parent(name) => parent_art_key(name),
+            _ => return FolderArt::Card,
         };
-        match self.pack_art.get(name) {
+        match self.pack_art.get(&key) {
             Some(PackArt {
                 banner: Some(p), ..
             }) => FolderArt::Banner(ImgKey::Banner(p.clone())),
@@ -3244,7 +3446,7 @@ impl WheelScreen {
                     name("ALL SONGS", frame, cx - w * 0.5, b.w);
                 }
             }
-            (_, Some(GroupKind::Pack(p))) => {
+            (_, Some(GroupKind::Pack(p) | GroupKind::Parent(p))) => {
                 let t = theme::fit_text(frame, f.heavy, p, px, b.w - 28.0);
                 let w = frame.measure_text(f.heavy, &t, px)[0];
                 ui::label(frame, f.heavy, &t, cx - w * 0.5, cy, px, white, Align::Left);
@@ -3298,11 +3500,34 @@ impl WheelScreen {
     /// Name and one-line description of a group list row.
     fn folder_text(&self, row: Folder) -> (String, String) {
         match row {
-            Folder::Nonstop(i) => (NONSTOP[i].0.to_string(), NONSTOP[i].1.to_string()),
+            Folder::Nonstop(i) => match self.folder_parent {
+                Some(p) => (
+                    NONSTOP[i].0.to_string(),
+                    format!(
+                        "{} \u{b7} only {}",
+                        NONSTOP[i].1,
+                        self.wheel.group_name(&self.wheel.groups()[p])
+                    ),
+                ),
+                None => (NONSTOP[i].0.to_string(), NONSTOP[i].1.to_string()),
+            },
             Folder::Group(g) => {
                 let kind = &self.wheel.groups()[g];
                 let n = self.group_counts().get(g).copied().unwrap_or(0);
                 let songs = format!("{n} song{}", if n == 1 { "" } else { "s" });
+                if let GroupKind::Parent(name) = kind {
+                    if self.folder_parent == Some(g) {
+                        return (
+                            format!("ALL {name}"),
+                            format!("Every song in it \u{b7} {songs}"),
+                        );
+                    }
+                    let subs = self.wheel.subgroups(g).len();
+                    return (
+                        name.clone(),
+                        format!("Folder \u{b7} {subs} groups \u{b7} {songs}"),
+                    );
+                }
                 let what = match kind {
                     GroupKind::All => "Every song",
                     GroupKind::Favorites => "Your favourites",
@@ -3310,6 +3535,7 @@ impl WheelScreen {
                     GroupKind::RecentlyPlayed => "Played lately",
                     GroupKind::Collection(_) => "Collection",
                     GroupKind::Pack(_) => "Pack",
+                    GroupKind::Parent(_) => "Folder",
                 };
                 (
                     self.wheel.group_name(kind),
@@ -3438,7 +3664,11 @@ impl WheelScreen {
         for t in [
             "START opens the group",
             "BACK on a song list comes back here",
-            "BACK here returns to the launcher",
+            if self.folder_parent.is_some() {
+                "BACK here goes up to all groups"
+            } else {
+                "BACK here returns to the launcher"
+            },
         ] {
             ui::label(
                 frame,

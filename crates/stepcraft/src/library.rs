@@ -368,12 +368,25 @@ fn dir_name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Song folders under a song root, as (pack name, song folder), in the
-/// StepMania / ITGmania / OutFox layout `Songs/<Pack>/<Song>/`. A root may be
-/// the game folder (holding `Songs/`, and `AdditionalSongs/` if present) or
-/// a `Songs` folder itself (an AdditionalSongFolders-style extra root). A
-/// root that is a single pack (song folders directly inside) works too.
-pub fn song_dirs(root: &Path) -> Vec<(String, PathBuf)> {
+/// A song folder found under a song root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SongDir {
+    /// The folder holding the pack when packs sit in a group folder of
+    /// their own, else empty.
+    pub parent: String,
+    pub pack: String,
+    pub dir: PathBuf,
+}
+
+/// Song folders under a song root, in the StepMania / ITGmania / OutFox
+/// layout `Songs/<Pack>/<Song>/`. A root may be the game folder (holding
+/// `Songs/`, and `AdditionalSongs/` if present) or a `Songs` folder itself
+/// (an AdditionalSongFolders-style extra root). A root that is a single
+/// pack (song folders directly inside) works too. A folder in place of a
+/// pack whose subfolders are packs (`<root>/<Group>/<Pack>/<Song>/`, no
+/// songs directly inside) is a group: its packs become subgroups on the
+/// wheel (one level deep).
+pub fn song_dirs(root: &Path) -> Vec<SongDir> {
     let mut pack_roots: Vec<PathBuf> = Vec::new();
     let songs = root.join("Songs");
     if songs.is_dir() {
@@ -386,6 +399,16 @@ pub fn song_dirs(root: &Path) -> Vec<(String, PathBuf)> {
         pack_roots.push(root.to_path_buf());
     }
     let mut out = Vec::new();
+    let songs_in = |out: &mut Vec<SongDir>, parent: &str, pack_dir: &Path| {
+        let pack = dir_name(pack_dir);
+        for dir in sorted_subdirs(pack_dir) {
+            out.push(SongDir {
+                parent: parent.to_string(),
+                pack: pack.clone(),
+                dir,
+            });
+        }
+    };
     for packs in pack_roots {
         let subdirs = sorted_subdirs(&packs);
         // A pack given directly as a root: its subfolders are songs.
@@ -395,14 +418,27 @@ pub fn song_dirs(root: &Path) -> Vec<(String, PathBuf)> {
                 subdirs
                     .into_iter()
                     .filter(|d| has_simfile(d))
-                    .map(|d| (pack.clone(), d)),
+                    .map(|dir| SongDir {
+                        parent: String::new(),
+                        pack: pack.clone(),
+                        dir,
+                    }),
             );
             continue;
         }
         for pack_dir in subdirs {
-            let pack = dir_name(&pack_dir);
-            for song_dir in sorted_subdirs(&pack_dir) {
-                out.push((pack.clone(), song_dir));
+            let inner = sorted_subdirs(&pack_dir);
+            let is_group = !inner.iter().any(|d| has_simfile(d))
+                && inner
+                    .iter()
+                    .any(|d| sorted_subdirs(d).iter().any(|s| has_simfile(s)));
+            if is_group {
+                let parent = dir_name(&pack_dir);
+                for sub in inner {
+                    songs_in(&mut out, &parent, &sub);
+                }
+            } else {
+                songs_in(&mut out, "", &pack_dir);
             }
         }
     }
@@ -606,7 +642,10 @@ impl SongLibrary {
         // Root index of each slot.
         let mut slot_root: Vec<usize> = Vec::new();
         let mut infos: Vec<RootInfo> = Vec::new();
-        let mut todo: Vec<(usize, String, String, PathBuf, PathBuf, u64, u128)> = Vec::new();
+        // (slot, id, (parent, pack), song folder, simfile, size, mtime)
+        #[allow(clippy::type_complexity)]
+        let mut todo: Vec<(usize, String, (String, String), PathBuf, PathBuf, u64, u128)> =
+            Vec::new();
         for (ri, given) in roots.iter().enumerate() {
             infos.push(RootInfo {
                 path: given.clone(),
@@ -620,7 +659,12 @@ impl SongLibrary {
                 continue;
             };
             infos[ri].found = true;
-            for (pack, song_dir) in song_dirs(&root) {
+            for SongDir {
+                parent,
+                pack,
+                dir: song_dir,
+            } in song_dirs(&root)
+            {
                 if !seen_dirs.insert(song_dir.clone()) {
                     continue; // same folder given twice
                 }
@@ -642,6 +686,7 @@ impl SongLibrary {
                         && e.meta.rating_version == stepcraft_chart::rating::ALGORITHM_VERSION
                     {
                         stats.cached += 1;
+                        e.meta.summary.parent = parent.clone();
                         // Audio may have been added or removed since the
                         // cache was written (the simfile didn't change):
                         // look again.
@@ -653,7 +698,15 @@ impl SongLibrary {
                     }
                 }
                 let id = format!("{pack}/{}", dir_name(&song_dir));
-                todo.push((slots.len(), id, pack, song_dir, file, size, mtime_ns));
+                todo.push((
+                    slots.len(),
+                    id,
+                    (parent, pack),
+                    song_dir,
+                    file,
+                    size,
+                    mtime_ns,
+                ));
                 slots.push(None);
             }
         }
@@ -684,7 +737,7 @@ impl SongLibrary {
                     let (todo, next) = (&todo, &next);
                     sc.spawn(move || {
                         while ctl.proceed() {
-                            let Some((slot, id, pack, dir, file, size, mtime_ns)) =
+                            let Some((slot, id, (parent, pack), dir, file, size, mtime_ns)) =
                                 todo.get(next.fetch_add(1, Ordering::Relaxed))
                             else {
                                 break;
@@ -694,7 +747,11 @@ impl SongLibrary {
                                     file: file.clone(),
                                     size: *size,
                                     mtime_ns: *mtime_ns,
-                                    meta: SongMeta::from_song(id, pack, dir, file, &song),
+                                    meta: {
+                                        let mut m = SongMeta::from_song(id, pack, dir, file, &song);
+                                        m.summary.parent = parent.clone();
+                                        m
+                                    },
                                 })
                                 .map_err(|e| format!("skipping {}: {e}", file.display()));
                             if tx.send((*slot, r)).is_err() {
@@ -883,6 +940,51 @@ mod tests {
         assert!(c.songs[0].summary.title.starts_with("New "));
     }
 
+    /// A folder of packs is a group: its packs keep their names and ids,
+    /// and remember the group as their parent.
+    #[test]
+    fn a_folder_of_packs_is_a_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let mk = |p: &Path| {
+            fs::create_dir_all(p).unwrap();
+            let title = p.file_name().unwrap().to_string_lossy();
+            fs::write(
+                p.join("x.ssc"),
+                format!("#TITLE:{title};\n#NOTES:dance-single::Easy:3::1000;"),
+            )
+            .unwrap();
+        };
+        let root = dir.path().join("Songs");
+        mk(&root.join("Plain").join("Song 1"));
+        mk(&root.join("Contests").join("Contest 2019").join("Song 2"));
+        mk(&root.join("Contests").join("Contest 2020").join("Song 3"));
+        fs::create_dir_all(root.join("Contests").join("Empty 2021")).unwrap();
+        let got: Vec<(String, String, String)> = song_dirs(&root)
+            .into_iter()
+            .map(|d| {
+                let name = d.dir.file_name().unwrap().to_string_lossy().into_owned();
+                (d.parent, d.pack, name)
+            })
+            .collect();
+        let t = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(
+            got,
+            [
+                t("Contests", "Contest 2019", "Song 2"),
+                t("Contests", "Contest 2020", "Song 3"),
+                t("", "Plain", "Song 1"),
+            ]
+        );
+        let lib = SongLibrary::scan(&[root], None);
+        let s3 = lib
+            .songs
+            .iter()
+            .find(|m| m.summary.title == "Song 3")
+            .unwrap();
+        assert_eq!(s3.summary.id, "Contest 2020/Song 3");
+        assert_eq!(s3.summary.parent, "Contests");
+    }
+
     /// StepMania / ITGmania / OutFox layouts all give the same `Pack/Song` ids.
     #[test]
     fn stepmania_folder_layouts() {
@@ -912,7 +1014,12 @@ mod tests {
         let pairs = |r: &Path| -> Vec<(String, String)> {
             song_dirs(r)
                 .into_iter()
-                .map(|(p, d)| (p, d.file_name().unwrap().to_string_lossy().into_owned()))
+                .map(|d| {
+                    (
+                        d.pack,
+                        d.dir.file_name().unwrap().to_string_lossy().into_owned(),
+                    )
+                })
                 .collect()
         };
         let s = |a: &str, b: &str| (a.to_string(), b.to_string());

@@ -158,6 +158,17 @@ Volume 1", "... Volume 2.5", "Club Fantastic Season 2") share one group named af
 series; plain numbers and years ("Summer Contest 2019") stay separate. Settings > Songs
 "Pack volumes" (`library.merge_pack_volumes`, default on) turns it off. A series uses
 the first volume's banner, else one in the folder that holds the volumes.
+Subgroups (Lee, Dec 20): a folder in a song root whose subfolders are packs
+(`<root>/<Group>/<Pack>/<Song>/`, no songs directly inside; one level deep) is a group
+with subgroups. Its packs keep their names and song ids (`Pack/Song`), so moving packs
+into such a folder keeps scores and favourites. On the group list it is one row (art: a
+banner in the folder, else a collage of songs from its first packs) sorted A-Z among
+the packs; opening it shows its own list: "ALL <Group>" (every song in it), the
+Nonstop modes limited to it, then its packs. A "Name - " prefix every pack in it
+shares is dropped from their names ("ZIv - Summer Contest 2019" shows as "Summer
+Contest 2019"). Back there goes up to the top level; Back on a song list of a subgroup
+or of the group's ALL returns inside the group. LB/RB in a song list step through every
+group, folders and their packs included.
 Group list (Lee, Dec 20: folder rows): a fresh session opens on a list of group rows
 drawn like song rows: ALL, then the Nonstop modes CRUISE, REDLINE and INTERVALS
 (opening one starts a run, see Nonstop below), then the other groups above that have songs in
@@ -178,7 +189,10 @@ Wheel controls are the same on pads, keyboard and XInput: Left/Right change song
 (holding repeats), Up/Down change that player's difficulty (Up = easier, Down =
 harder, stepping through the song's charts by meter), Up+Down together jumps to the
 next group, Left+Right together toggles "show all" (the first press's step is undone
-in both chords). Each group starts with a Random entry.
+in both chords). Each group starts with a Random entry. Above it (above the suggested
+songs, the very top of the list) sit three Nonstop rows, CRUISE, REDLINE and
+INTERVALS, that start a Nonstop run playing only that group's songs (Lee, Dec 20:
+"continuous mode within the groups"); not shown while searching.
 Song cache built once and saved to disk so the wheel opens instantly.
 
 ### Suggested songs
@@ -960,9 +974,12 @@ and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fit
   OVERALL / TECHNICAL / FITNESS for this song and the profile with ▲ / ▼ changes, plus
   the last 15 Overall values.
 ### Nonstop
-Opening CRUISE, REDLINE or INTERVALS on the wheel's group list starts a run of songs
-picked for you (`crates/stepcraft/src/nonstop.rs`, fatigue in
-`stepcraft-gameplay/src/fatigue.rs`). The lead player is the one with the highest
+Opening CRUISE, REDLINE or INTERVALS on the wheel's group list (or inside a group with
+subgroups, or from the Nonstop rows at the top of any song list) starts a run of songs
+picked for you. Started inside a group it plays only that group's songs (titles read
+"CRUISE IN <GROUP>"); when it has played them all it goes round again (never the song
+just played twice in a row, unless the group has one song). Code:
+`crates/stepcraft/src/nonstop.rs`, fatigue in `stepcraft-gameplay/src/fatigue.rs`. The lead player is the one with the highest
 Overall; each song is the lead's chart closest to the target, picked at random among up
 to 8 songs within half a level of the best fit and never one already played this
 session; other players get their own closest chart.
