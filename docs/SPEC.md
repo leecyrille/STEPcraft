@@ -165,11 +165,14 @@ Life bar StepMania-style; Fail On stops at empty, Off keeps playing and marks fa
 |---|---|---|---|
 | Tap Start | Play song | Pause | Unpause |
 | Hold Start 3 s | - | Exit to wheel | Exit to wheel |
-| Back (Esc) | Back to the launcher (nothing when started with `--profile`, i.e. no launcher shown) | Exit to wheel | Exit to wheel |
+| Tap Back (Esc) | Back to the launcher (nothing when started with `--profile`, i.e. no launcher shown) | - | Exit to wheel |
 | Hold Back (Esc) 1 s | Quit game (also on the launcher) | - | - |
+| Hold Back (Esc) 5 s | - | Exit to wheel | - |
 | Back + Start | Quit game | Quit game | Quit game |
 
 Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
+Mid-song Back must be held (Lee, Dec 20: 5 s, `gameplay.hold_back_exit_ms`) so a stray
+press can't end a song; after a moment a "KEEP HOLDING TO EXIT SONG" bar fills.
 The wheel shows a footer built from live bindings, e.g.
 `Quit: Hold Esc  |  Pad/XInput: Back + Start` (Xbox names View + Menu).
 A tap of Esc never quits, so backing out of a menu can't close the game by

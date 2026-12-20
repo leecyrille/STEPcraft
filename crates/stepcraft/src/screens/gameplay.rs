@@ -418,6 +418,7 @@ impl GameplayScreen {
         ctx.audio.stop_preview(0.1);
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(s.gameplay.hold_start_exit_ms) / 1000.0,
+            hold_back_exit_seconds: f64::from(s.gameplay.hold_back_exit_ms) / 1000.0,
             ..FlowConfig::default()
         });
         for (i, p) in players.iter().enumerate() {
@@ -1483,6 +1484,13 @@ impl GameplayScreen {
             _ => {
                 if self.flow.hold_progress(FlowScreen::Playing, ctx.now) > 0.0 {
                     self.draw_pause(ctx, frame, FlowScreen::Playing);
+                } else {
+                    // Back held mid-song: shown after a moment, so a stray
+                    // tap doesn't flash it.
+                    let p = self.flow.back_exit_progress(FlowScreen::Playing, ctx.now);
+                    if p >= 0.08 {
+                        ui::hold_bar(frame, &ctx.fonts, p, "KEEP HOLDING TO EXIT SONG");
+                    }
                 }
             }
         }
@@ -1578,8 +1586,10 @@ impl GameplayScreen {
         );
         let msg = if p > 0.0 {
             held.as_str()
-        } else {
+        } else if paused {
             "Back also exits"
+        } else {
+            "Or hold Back to exit"
         };
         ui::label(
             frame,

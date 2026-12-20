@@ -1005,6 +1005,15 @@ pub fn quit_hold(frame: &mut Frame<'_>, fonts: &Fonts, progress: f32) {
     if progress < 0.12 {
         return;
     }
+    hold_bar(frame, fonts, progress, "KEEP HOLDING TO QUIT");
+}
+
+/// A centred "keep holding" card with `text` over a bar filled to
+/// `progress` (0..1).
+pub fn hold_bar(frame: &mut Frame<'_>, fonts: &Fonts, progress: f32, text: &str) {
+    if progress <= 0.0 {
+        return;
+    }
     let (w, h) = (420.0, 64.0);
     let r = Rect::new((theme::W - w) * 0.5, theme::H * 0.5 - h * 0.5, w, h);
     glow(frame, r, 14.0, [0.0, 0.0], 16.0, pal().accent, 0.5);
@@ -1012,7 +1021,7 @@ pub fn quit_hold(frame: &mut Frame<'_>, fonts: &Fonts, progress: f32) {
     label(
         frame,
         fonts.xbold,
-        "KEEP HOLDING TO QUIT",
+        text,
         r.x + w * 0.5,
         r.y + 26.0,
         20.0,

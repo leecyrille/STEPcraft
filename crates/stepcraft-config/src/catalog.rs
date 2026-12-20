@@ -345,6 +345,14 @@ pub(crate) const SHARED: &[Desc] = &[
         "Hold Start this long (ms) to exit a song.",
     ),
     d(
+        "gameplay.hold_back_exit_ms",
+        || ValueKind::Integer {
+            min: 500,
+            max: 10_000,
+        },
+        "Hold Back (Esc) this long (ms) to exit a song while it plays; a tap does nothing (default 5000).",
+    ),
+    d(
         "gameplay.debounce_release_ms",
         || ValueKind::Integer { min: 0, max: 100 },
         "Release debounce in ms; presses are never delayed.",

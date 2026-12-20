@@ -231,6 +231,9 @@ pub struct GameplaySettings {
     pub double_tap_ms: u32,
     /// Holding Start this long exits a song.
     pub hold_start_exit_ms: u32,
+    /// Holding Back (Esc) this long exits a song mid-play; a tap does
+    /// nothing, so a stray press can't end it (Lee, Dec 20).
+    pub hold_back_exit_ms: u32,
     /// Release debounce in ms (presses are never delayed).
     pub debounce_release_ms: u32,
     /// Note skin by name: "cyber" (default), "flat", "classic", or a
@@ -282,6 +285,7 @@ impl Default for GameplaySettings {
             recent_n: 30,
             double_tap_ms: 300,
             hold_start_exit_ms: 3000,
+            hold_back_exit_ms: 5000,
             debounce_release_ms: 20,
             noteskin: crate::assets::DEFAULT_SKIN.into(),
             noteskin_p2: None,
