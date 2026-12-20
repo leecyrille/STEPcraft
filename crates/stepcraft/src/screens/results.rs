@@ -66,6 +66,8 @@ pub struct ResultsData {
     pub song: Option<Arc<Sound>>,
     /// P1's preset background brightness (darkens the visualizer).
     pub bg_brightness: f32,
+    /// Music rate the song was played at (scores aren't saved off 1.0).
+    pub music_rate: f64,
 }
 
 /// The projectM visualizer behind the results (before the preset's
@@ -273,10 +275,18 @@ impl ResultsScreen {
         }
         ui::gradient_border(frame, br, 12.0, 1.5, &ui::ring_quiet());
         let x = br.x + br.w + 28.0;
+        let rate = if (d.music_rate - 1.0).abs() > 1e-6 {
+            format!(
+                " \u{b7} {:.1}\u{d7} RATE \u{b7} SCORES NOT SAVED",
+                d.music_rate
+            )
+        } else {
+            String::new()
+        };
         ui::spaced(
             frame,
             f.bold,
-            &format!("RESULTS \u{b7} STAGE {}", self.stage),
+            &format!("RESULTS \u{b7} STAGE {}{rate}", self.stage),
             x,
             51.0,
             16.0,

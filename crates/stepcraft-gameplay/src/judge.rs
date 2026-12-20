@@ -65,6 +65,28 @@ impl Default for TimingWindows {
 }
 
 impl TimingWindows {
+    /// The windows in song seconds at a music rate: at 1.5x a song second
+    /// passes in 2/3 of a real one, so every window is 1.5x as many song
+    /// seconds and stays the same width in real time (as in StepMania).
+    pub fn scaled(&self, music_rate: f64) -> TimingWindows {
+        let r = if music_rate.is_finite() && music_rate > 0.0 {
+            music_rate
+        } else {
+            1.0
+        };
+        TimingWindows {
+            marvelous: self.marvelous * r,
+            perfect: self.perfect * r,
+            great: self.great * r,
+            good: self.good * r,
+            boo: self.boo * r,
+            hold: self.hold * r,
+            roll: self.roll * r,
+            mine: self.mine * r,
+            add: self.add * r,
+        }
+    }
+
     /// The judgment for a step `|error|` seconds off, or `None` outside Boo.
     pub fn judge(&self, error: f64) -> Option<TapJudgment> {
         let e = error.abs();

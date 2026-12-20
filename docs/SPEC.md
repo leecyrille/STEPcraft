@@ -769,7 +769,15 @@ on OK and otherwise jumps to OK; the song starts when everyone is ready; BACK
 un-readies, else returns to the wheel. Mouse: hover explains, click picks.
 Choices are saved to each player's preset on leaving (a preset two players share
 keeps P1's); the traditional menu keeps them per player until restart. Music rate
-is shared and for this song only. When you fail offers Immediately (Fail On) and At
+is shared and for this song only (0.5-2.0x in 0.1 steps). The song is
+time-stretched with its pitch kept (WSOLA, `crates/stepcraft-audio/src/stretch.rs`,
+once on the decoder thread; ~0.6-1 s for a 3-minute song). Song time stays in the
+chart's seconds and runs `rate` times as fast as the wall clock
+(`AudioEngine::play_at_rate`); timing windows widen by the rate in song seconds so
+they keep their real-time width; C and M mods keep their real-time scroll speed (C450
+at 1.5x is C300 in song seconds), X mods follow the faster music (as in StepMania).
+The HUD clock shows real time left. A play off 1.0x doesn't save scores, bests or
+records; results say "1.5× RATE · SCORES NOT SAVED". When you fail offers Immediately (Fail On) and At
 end of song (Fail Off); Drop level and Off come with profiles.
 
 ## Traditional menu

@@ -55,6 +55,8 @@ pub struct AudioEngine {
     state: Mutex<ClockState>,
     global_offset: Mutex<f64>,
     manual: Mutex<Option<ManualClock>>,
+    /// Music rate of the playing song (see [`AudioEngine::play_at_rate`]).
+    rate: Mutex<f64>,
 }
 
 impl AudioEngine {
@@ -79,6 +81,7 @@ impl AudioEngine {
             }),
             global_offset: Mutex::new(0.0),
             manual: Mutex::new(None),
+            rate: Mutex::new(1.0),
         })
     }
 
@@ -112,6 +115,12 @@ impl AudioEngine {
     /// Decode a whole song on a background thread at the device rate.
     pub fn load_song(&self, path: impl Into<PathBuf>) -> LoadHandle {
         load_async(path, self.sample_rate, 0.0, None)
+    }
+
+    /// [`load_song`](Self::load_song), time-stretched for a music rate
+    /// (pitch kept). Play the result with [`play_at_rate`](Self::play_at_rate).
+    pub fn load_song_at_rate(&self, path: impl Into<PathBuf>, music_rate: f64) -> LoadHandle {
+        crate::sound::load_async_at_rate(path, self.sample_rate, 0.0, None, music_rate)
     }
 
     /// Decode only a preview region (`start`, `length` seconds) on a background thread.
@@ -154,6 +163,21 @@ impl AudioEngine {
     /// Start the transport at song time `start_time` (negative = lead-in silence)
     /// with an optional song. With `None` only the metronome sounds (offset tester).
     pub fn play(&self, song: Option<Arc<Sound>>, start_time: f64) {
+        self.play_at_rate(song, start_time, 1.0);
+    }
+
+    /// [`play`](Self::play) a song already stretched for `music_rate`
+    /// ([`load_song_at_rate`](Self::load_song_at_rate)). Song time (and
+    /// `start_time`, [`seek`](Self::seek)) stays in the chart's seconds: it
+    /// runs `music_rate` times as fast as the clock on the wall.
+    pub fn play_at_rate(&self, song: Option<Arc<Sound>>, start_time: f64, music_rate: f64) {
+        let rate = if music_rate.is_finite() && music_rate > 0.0 {
+            music_rate
+        } else {
+            1.0
+        };
+        *self.rate.lock().unwrap() = rate;
+        let start_time = start_time / rate;
         if let Some(s) = &song {
             debug_assert_eq!(
                 s.sample_rate(),
@@ -195,6 +219,7 @@ impl AudioEngine {
 
     /// Jump to song time `time` (may go backwards).
     pub fn seek(&self, time: f64) {
+        let time = time / *self.rate.lock().unwrap();
         self.with_manual(|m| m.time = time);
         let mut st = self.state.lock().unwrap();
         st.epoch += 1;
@@ -257,6 +282,13 @@ impl AudioEngine {
     /// [`song_time`](Self::song_time) evaluated at a given instant (e.g. an input
     /// event's timestamp). Instants earlier than the last query return the last value.
     pub fn song_time_at(&self, now: Instant) -> f64 {
+        // The clock runs in seconds of the (stretched) audio; the global
+        // offset is wall-clock seconds too. Song time is both times the rate.
+        let rate = *self.rate.lock().unwrap();
+        self.audio_time_at(now) * rate
+    }
+
+    fn audio_time_at(&self, now: Instant) -> f64 {
         let offset = self.global_offset();
         if let Some(m) = *self.manual.lock().unwrap() {
             return m.time + offset;
@@ -389,6 +421,23 @@ mod tests {
         let d = engine.song_time();
         assert!(d >= c + 0.24, "offset applied {c} -> {d}");
         engine.stop();
+    }
+
+    #[test]
+    fn music_rate_runs_song_time_faster() {
+        let e = AudioEngine::null(48_000);
+        e.set_manual_clock(true);
+        e.play_at_rate(None, 1.0, 2.0);
+        assert!((e.song_time() - 1.0).abs() < 1e-9);
+        // Half a second on the wall is a second of song at 2x.
+        e.advance(0.5);
+        assert!((e.song_time() - 2.0).abs() < 1e-9);
+        e.seek(4.0);
+        assert!((e.song_time() - 4.0).abs() < 1e-9);
+        // A plain play is back at 1x.
+        e.play(None, 0.0);
+        e.advance(0.5);
+        assert!((e.song_time() - 0.5).abs() < 1e-9);
     }
 
     #[test]

@@ -131,6 +131,9 @@ pub struct GameplayScreen {
     /// A mine went off this frame (its explosion plays once).
     mine_sound: bool,
     song_time: f64,
+    /// Music rate (1.0 = normal): song time runs this much faster than real
+    /// time.
+    music_rate: f64,
     /// Earliest time the song starts (lead-in before the first note).
     start: f64,
     visual_offset: f64,
@@ -249,6 +252,17 @@ impl GameplayScreen {
         let style = ChartStyle::for_mode(mode);
         let profile = ctx.store.profile();
         let autoplay = ctx.args.autoplay;
+        // Music rate: one for everyone (the Modifiers screen sets it on all
+        // players), so P1's. The song is time-stretched with its pitch kept;
+        // song time runs this many times as fast as the wall clock.
+        let music_rate = f64::from(
+            ctx.args
+                .mods
+                .as_ref()
+                .unwrap_or(&session.presets[0].mods)
+                .music_rate,
+        )
+        .clamp(0.5, 2.0);
         let mut players = Vec::with_capacity(fields);
         for f in 0..fields {
             let preset = session.presets[f].clone();
@@ -269,7 +283,7 @@ impl GameplayScreen {
             mods::transform_notes(&mut chart.notes, columns, &mods, shuffle_seed(&meta, f));
             let timing = chart.timing(&song).clone();
             let config = GameplayConfig {
-                windows: windows_from(&s.gameplay.judge_windows),
+                windows: windows_from(&s.gameplay.judge_windows).scaled(music_rate),
                 fail: if preset.fail {
                     FailMode::On
                 } else {
@@ -300,7 +314,7 @@ impl GameplayScreen {
                 hold: None,
                 life_trace: Vec::new(),
                 best,
-                speed: speed_mod(&preset).for_song(&timing),
+                speed: speed_mod(&preset).for_song_at_rate(&timing, music_rate),
                 preset,
                 chart,
                 timing,
@@ -376,7 +390,7 @@ impl GameplayScreen {
                     }
                 });
 
-        let state = State::Loading(ctx.audio.load_song(&music));
+        let state = State::Loading(ctx.audio.load_song_at_rate(&music, music_rate));
         ctx.audio.stop_preview(0.1);
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(s.gameplay.hold_start_exit_ms) / 1000.0,
@@ -401,7 +415,8 @@ impl GameplayScreen {
         Ok(GameplayScreen {
             song: None,
             judge_sheet,
-            visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0,
+            // Wall-clock seconds, so song seconds at a music rate.
+            visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0 * music_rate,
             meta,
             pending_seek: None,
             request,
@@ -418,6 +433,7 @@ impl GameplayScreen {
             banner,
             mine_sound: false,
             song_time: start,
+            music_rate,
             start,
             last_time,
             views: std::cell::RefCell::new(Vec::new()),
@@ -578,7 +594,16 @@ impl GameplayScreen {
             // Every player's score is saved under their preset's name (their
             // profile for now). Players go in order, so a record set by P1
             // counts as "the record" for P2.
+            // A play at another music rate isn't the same chart: it doesn't
+            // set bests or records (the play itself still counts).
+            let rate_play = (self.music_rate - 1.0).abs() > 1e-6;
+            if rate_play {
+                log::info!("music rate {:.1}x: scores not saved", self.music_rate);
+            }
             for (r, p) in players.iter_mut().zip(&self.players) {
+                if rate_play {
+                    continue;
+                }
                 let c = &r.counts;
                 let score = Score {
                     percent: (r.percent * 100.0).clamp(0.0, 100.0),
@@ -620,6 +645,7 @@ impl GameplayScreen {
             request: self.request.clone(),
             song: self.song.clone(),
             bg_brightness: self.bg_brightness,
+            music_rate: self.music_rate,
         }))
     }
 
@@ -831,7 +857,7 @@ impl GameplayScreen {
                     Ok(sound) => {
                         let sound = sound as Arc<Sound>;
                         self.song = Some(Arc::clone(&sound));
-                        ctx.audio.play(Some(sound), start);
+                        ctx.audio.play_at_rate(Some(sound), start, self.music_rate);
                         if ctx.args.from_sample {
                             self.pending_seek = Some(showcase_start(&self.meta));
                         }
@@ -899,7 +925,8 @@ impl GameplayScreen {
             if p >= self.players.len() || col >= self.columns {
                 continue;
             }
-            let t = self.song_time - i.age;
+            // `age` is wall-clock seconds.
+            let t = self.song_time - i.age * self.music_rate;
             let ev = if i.pressed {
                 self.players[p].step_glow(col);
                 self.players[p].session.press(col, t)
@@ -1410,7 +1437,9 @@ impl GameplayScreen {
             (1.0, pal().highlight_end),
         ];
         gradient_fill(frame, Rect::new(0.0, 0.0, W * p, BAR), &stops, W);
-        let left = (self.last_time - self.song_time.max(0.0)).max(0.0).ceil() as u64;
+        // Real time left (song seconds go by faster at a music rate).
+        let left =
+            ((self.last_time - self.song_time.max(0.0)).max(0.0) / self.music_rate).ceil() as u64;
         let text = format!("{}:{:02}", left / 60, left % 60);
         ui::outlined(
             frame,

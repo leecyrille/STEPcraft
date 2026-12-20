@@ -395,13 +395,39 @@ pub fn load_async(
     start: f64,
     length: Option<f64>,
 ) -> LoadHandle {
+    load_async_at_rate(path, target_rate, start, length, 1.0)
+}
+
+/// [`load_async`], then time-stretched to play `music_rate` times as fast
+/// with the pitch kept ([`Sound::time_stretched`]), still on the decoder
+/// thread.
+pub fn load_async_at_rate(
+    path: impl Into<PathBuf>,
+    target_rate: u32,
+    start: f64,
+    length: Option<f64>,
+    music_rate: f64,
+) -> LoadHandle {
     let path = path.into();
     let (tx, rx) = mpsc::channel();
     let p = path.clone();
     let spawn = thread::Builder::new()
         .name("stepcraft-audio-decode".into())
         .spawn(move || {
-            let _ = tx.send(Sound::decode_range(&p, target_rate, start, length));
+            let mut res = Sound::decode_range(&p, target_rate, start, length);
+            if (music_rate - 1.0).abs() > 1e-6 {
+                if let Ok(s) = &res {
+                    let t = std::time::Instant::now();
+                    let stretched = s.time_stretched(music_rate);
+                    log::info!(
+                        "music rate {music_rate:.2}: stretched {:.1} s of audio in {} ms",
+                        s.duration(),
+                        t.elapsed().as_millis()
+                    );
+                    res = Ok(stretched);
+                }
+            }
+            let _ = tx.send(res);
         });
     if let Err(e) = spawn {
         log::error!("cannot spawn decoder thread: {e}");
