@@ -132,6 +132,8 @@ pub struct PlayerResult {
     pub failed: bool,
     pub difficulty: Difficulty,
     pub meter: i32,
+    /// "Drop level": the meter of the easier chart the song finished on.
+    pub dropped_to: Option<i32>,
     pub speed_mod: String,
     /// The preset (player profile) the player picked.
     pub preset: String,
@@ -1189,7 +1191,11 @@ impl ResultsScreen {
         // Grade, SCORE and tags.
         let mut tags: Vec<(String, Color)> = Vec::new();
         if p.failed {
-            tags.push(("FAILED".into(), FAIL_RED));
+            let t = match p.dropped_to {
+                Some(to) => format!("FAILED LV {} \u{b7} FINISHED ON {to}", p.meter),
+                None => "FAILED".into(),
+            };
+            tags.push((t, FAIL_RED));
         }
         if p.unsaved {
             tags.push(("NOT SAVED \u{b7} MODS".into(), pal().highlight_end));

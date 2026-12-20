@@ -1582,13 +1582,19 @@ impl Frame<'_> {
 
     /// Composite the tone layer here (see [`begin_tone_layer`](Self::begin_tone_layer)).
     pub fn end_tone_layer(&mut self) {
+        self.end_tone_layer_tinted(Color::WHITE);
+    }
+
+    /// Like [`end_tone_layer`](Self::end_tone_layer), with the tone-mapped
+    /// layer multiplied by `tint` (e.g. less green and blue for a red cast).
+    pub fn end_tone_layer_tinted(&mut self, tint: Color) {
         let canvas = self.r.canvas_size();
         let quad = Instance::new(
             [canvas[0] * 0.5, canvas[1] * 0.5],
             canvas,
             0.0,
             UvRect::FULL,
-            Color::WHITE,
+            tint,
             Blend::Alpha,
         );
         self.r.draw.end_layer(quad);

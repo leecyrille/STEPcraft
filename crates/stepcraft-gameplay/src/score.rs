@@ -302,6 +302,22 @@ impl ScoreKeeper {
         }
     }
 
+    /// Carries this score on to another chart mid-song: from now on the
+    /// whole possible score is what was judged so far plus `remaining` (the
+    /// rest of the new chart). Counts, points and combo carry over.
+    pub fn continue_with(&mut self, remaining: ChartTotals) {
+        let c = &self.counts;
+        let rows = c.marvelous + c.perfect + c.great + c.good + c.boo + c.miss;
+        let holds = c.held + c.let_go + c.missed_hold;
+        self.totals = ChartTotals {
+            step_rows: rows + remaining.step_rows,
+            steps: rows + remaining.steps,
+            holds: holds + remaining.holds,
+            rolls: remaining.rolls,
+            mines: c.mines_hit + c.mines_avoided + remaining.mines,
+        };
+    }
+
     pub fn counts(&self) -> &JudgmentCounts {
         &self.counts
     }

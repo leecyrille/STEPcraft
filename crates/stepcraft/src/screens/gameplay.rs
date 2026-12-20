@@ -10,7 +10,7 @@ use stepcraft_chart::{load_song_file, Chart, Song, TimingData};
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::settings::JudgeWindows;
 use stepcraft_config::{AccuracyPosition, Quality, SongBackground};
-use stepcraft_config::{Launcher, Score, ScoreKey};
+use stepcraft_config::{FailSetting, Launcher, Score, ScoreKey};
 use stepcraft_gameplay::mods::{self, ArrowEffects, Hide, Modifiers};
 use stepcraft_gameplay::{
     ChartStyle, FailMode, FlowCommand, FlowConfig, FlowController, GameplayConfig, HoldResult,
@@ -96,7 +96,43 @@ struct Player {
     fail_sample: Option<usize>,
     /// Every judged step, hold and mine hit, for the play log.
     events: Vec<crate::playlog::StepLog>,
+    /// The chart picked (results and scores go to it, even after a drop).
+    picked: (stepcraft_chart::Difficulty, i32),
+    /// "Drop level": the next easier chart, ready to switch to.
+    drop: Option<Box<DropChart>>,
+    /// The fail has been handled (dropped, or too late to drop).
+    fail_handled: bool,
+    /// Meter of the easier chart the song finished on.
+    dropped_to: Option<i32>,
+    /// A fail notice on the field and when it showed (song time).
+    fail_note: Option<(FailNote, f64)>,
 }
+
+/// An easier chart prepared for a "Drop level" switch.
+struct DropChart {
+    chart: Chart,
+    timing: TimingData,
+    notes: Vec<FieldNote>,
+}
+
+/// What the field says after a fail with "Drop level".
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FailNote {
+    /// Big FAILED band: switched from one meter to another.
+    Dropped { from: i32, to: i32 },
+    /// Too close to the end (or no easier chart): a small pill, play on.
+    KeepGoing { near_end: bool },
+}
+
+/// No drop in the last part of a song (Lee, Dec 20): a fail there just
+/// shows "FAILED · near the end · keep going".
+const NO_DROP_AFTER: f64 = 0.8;
+/// Life after a drop.
+const DROP_LIFE: f64 = 0.5;
+/// Notes this soon after the switch are skipped (time to read the new chart).
+const DROP_GRACE: f64 = 0.75;
+/// How long the FAILED band stays up (song seconds).
+const DROP_BAND: f64 = 2.0;
 
 /// Song seconds between life samples for the results graph.
 const LIFE_SAMPLE: f64 = 0.5;
@@ -158,6 +194,22 @@ pub struct GameplayScreen {
     /// `song_start` sent, and `song_end` sent.
     song_started: bool,
     song_ended: bool,
+    /// Low-life warning on the visualizer, 0 (calm) to 1 (empty), eased.
+    danger: f32,
+}
+
+/// Life below which the visualizer starts turning red and brighter (Lee,
+/// Dec 20: "if you are getting near fail").
+const DANGER_LIFE: f64 = 0.3;
+/// How fast the red warning follows life (per second).
+const DANGER_EASE: f64 = 3.0;
+
+/// The red warning's look at `d` (0-1): tone-map brightness multiplier,
+/// the tint the layer is multiplied by, and an added red glow's strength.
+fn danger_look(d: f32) -> (f32, Color, f32) {
+    let d = d.clamp(0.0, 1.0);
+    let gb = 1.0 - 0.6 * d;
+    (1.0 + 0.9 * d, Color::rgb(1.0, gb, gb), 0.10 * d)
 }
 
 /// Seed for the shuffle turns: new each song, different per player.
@@ -293,14 +345,41 @@ impl GameplayScreen {
             let timing = chart.timing(&song).clone();
             let config = GameplayConfig {
                 windows: windows_from(&s.gameplay.judge_windows).scaled(music_rate),
-                fail: if preset.fail {
-                    FailMode::On
-                } else {
-                    FailMode::Off
+                fail: match preset.fail {
+                    FailSetting::Immediately => FailMode::On,
+                    FailSetting::DropLevel | FailSetting::AtEnd => FailMode::Off,
+                    FailSetting::Off => FailMode::Never,
                 },
                 ..GameplayConfig::default()
             };
             let notes = notes::prepare(&chart.notes, &timing, columns);
+            // "Drop level": the next easier chart of the same style, with
+            // the same mods, ready for a mid-song switch.
+            let drop = (preset.fail == FailSetting::DropLevel)
+                .then(|| {
+                    song.charts
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| c.steps_type == chart.steps_type && c.meter < chart.meter)
+                        .max_by_key(|(i, c)| (c.meter, std::cmp::Reverse(*i)))
+                        .map(|(i, c)| {
+                            let mut c = c.clone();
+                            mods::transform_notes(
+                                &mut c.notes,
+                                columns,
+                                &mods,
+                                shuffle_seed(&meta, f) ^ i as u64,
+                            );
+                            let timing = c.timing(&song).clone();
+                            let notes = notes::prepare(&c.notes, &timing, columns);
+                            Box::new(DropChart {
+                                chart: c,
+                                timing,
+                                notes,
+                            })
+                        })
+                })
+                .flatten();
             let best = profile
                 .best_for(
                     &preset.name,
@@ -335,6 +414,11 @@ impl GameplayScreen {
                 steps: 0,
                 fail_sample: None,
                 events: Vec::new(),
+                picked: (chart.difficulty, chart.meter),
+                drop,
+                fail_handled: false,
+                dropped_to: None,
+                fail_note: None,
                 hold: None,
                 life_trace: Vec::new(),
                 best,
@@ -467,6 +551,7 @@ impl GameplayScreen {
             signals: Vec::new(),
             beat_index: None,
             song_started: false,
+            danger: 0.0,
             song_ended: false,
         })
     }
@@ -608,6 +693,83 @@ impl GameplayScreen {
         self.mine_sound |= mine_hit;
     }
 
+    /// "Drop level" (docs/SPEC.md "When you fail"): the first fail switches
+    /// the player to the next easier chart, with life back at half and the
+    /// score carrying on; a fail in the last 20% (or with no easier chart)
+    /// just says so and plays on. Either way it counts as a fail.
+    fn handle_drops(&mut self) {
+        let t = self.song_time;
+        let rate = self.music_rate;
+        for pl in &mut self.players {
+            if pl.fail_handled
+                || pl.preset.fail != FailSetting::DropLevel
+                || !pl.session.life.is_failed()
+            {
+                continue;
+            }
+            pl.fail_handled = true;
+            let first = pl.notes.first().map_or(0.0, |n| n.time);
+            let last = pl.notes.iter().map(|n| n.end_time).fold(first, f64::max);
+            let done = if last > first {
+                ((t - first) / (last - first)).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let near_end = done >= NO_DROP_AFTER;
+            match pl.drop.take().filter(|_| !near_end) {
+                Some(d) => {
+                    let DropChart {
+                        chart,
+                        timing,
+                        notes,
+                    } = *d;
+                    let at = t + DROP_GRACE * rate;
+                    pl.session.drop_to(&chart.notes, &timing, at, DROP_LIFE);
+                    if pl.auto.is_some() {
+                        let mut a = AutoPlayer::new(autoplay::script_sloppy(
+                            &chart.notes,
+                            &timing,
+                            self.columns,
+                            autoplay::slop_from_env(),
+                        ));
+                        a.due(at);
+                        pl.auto = Some(a);
+                    }
+                    let from = pl.chart.meter;
+                    log::info!(
+                        "{}: failed on level {from}, dropped to {} at {t:.1} s",
+                        pl.preset.name,
+                        chart.meter
+                    );
+                    pl.fail_note = Some((
+                        FailNote::Dropped {
+                            from,
+                            to: chart.meter,
+                        },
+                        t,
+                    ));
+                    pl.dropped_to = Some(chart.meter);
+                    pl.speed = speed_mod(&pl.preset).for_song_at_rate(&timing, rate);
+                    pl.notes = notes;
+                    pl.timing = timing;
+                    pl.chart = chart;
+                }
+                None => {
+                    log::info!(
+                        "{}: failed at {t:.1} s, {}",
+                        pl.preset.name,
+                        if near_end {
+                            "near the end: no drop"
+                        } else {
+                            "no easier chart"
+                        }
+                    );
+                    pl.fail_note = Some((FailNote::KeepGoing { near_end }, t));
+                }
+            }
+        }
+    }
+
     fn results(&self, ctx: &mut Ctx) -> Next {
         let style = ChartStyle::for_mode(self.mode);
         let mut players: Vec<PlayerResult> = self
@@ -632,8 +794,9 @@ impl GameplayScreen {
                     counts: *p.session.score.counts(),
                     max_combo: p.session.score.max_combo(),
                     failed: p.session.life.is_failed(),
-                    difficulty: p.chart.difficulty,
-                    meter: p.chart.meter,
+                    difficulty: p.picked.0,
+                    meter: p.picked.1,
+                    dropped_to: p.dropped_to,
                     speed_mod: p.preset.speed_mod.to_string(),
                     preset: p.preset.name.clone(),
                     life,
@@ -706,7 +869,7 @@ impl GameplayScreen {
                 let key = ScoreKey {
                     song: id.clone(),
                     style: style_name(style).into(),
-                    difficulty: p.chart.difficulty.as_str().into(),
+                    difficulty: p.picked.0.as_str().into(),
                     rate_mod,
                     speed: stepcraft_config::SpeedTier::Any,
                 };
@@ -776,8 +939,8 @@ impl GameplayScreen {
                         hash: self.meta.hash.clone(),
                         length: self.meta.length,
                         style: style.into(),
-                        difficulty: p.chart.difficulty.as_str().into(),
-                        meter: p.chart.meter,
+                        difficulty: p.picked.0.as_str().into(),
+                        meter: p.picked.1,
                         chart,
                         counts: self.meta.chart_stats(chart),
                     },
@@ -788,7 +951,7 @@ impl GameplayScreen {
                         speed_mod: p.preset.speed_mod.to_string(),
                         mods: serde_json::to_value(&p.mods).unwrap_or_default(),
                         music_rate: self.music_rate,
-                        fail: p.preset.fail,
+                        fail: p.preset.fail.key().into(),
                         global_offset_ms: audio.global_offset_ms,
                         visual_offset_ms: audio.visual_offset_ms,
                     },
@@ -797,6 +960,7 @@ impl GameplayScreen {
                         grade: r.grade.label().into(),
                         failed: r.failed,
                         failed_at: p.fail_sample.map(|k| k as f64 * LIFE_SAMPLE),
+                        dropped_to: p.dropped_to,
                         judgments: [c.marvelous, c.perfect, c.great, c.good, c.boo, c.miss],
                         holds_ok: c.held,
                         holds_ng: c.let_go + c.missed_hold,
@@ -1153,7 +1317,25 @@ impl GameplayScreen {
                     pl.fail_sample = Some(pl.life_trace.len().saturating_sub(1));
                 }
             }
+            self.handle_drops();
         }
+
+        // Low-life warning: follows the lowest player still in danger (not
+        // one already failed and playing on at zero).
+        let low = self
+            .players
+            .iter()
+            .filter(|p| !p.session.life.is_failed() || p.dropped_to.is_some())
+            .map(|p| p.session.life.life())
+            .fold(1.0_f64, f64::min);
+        let target = ((DANGER_LIFE - low) / DANGER_LIFE).clamp(0.0, 1.0);
+        let target = if matches!(self.state, State::Playing) {
+            target * target * (3.0 - 2.0 * target)
+        } else {
+            0.0
+        };
+        let k = 1.0 - (-ctx.dt * DANGER_EASE).exp();
+        self.danger += ((target - f64::from(self.danger)) * k) as f32;
 
         // Lane glow and flash decay.
         let decay = (ctx.dt * 4.0) as f32;
@@ -1322,12 +1504,15 @@ impl GameplayScreen {
             // Brightness is already baked in by the tone map.
             (Some(t), _) => frame.background(t, 1.0),
             (None, Some((tex, size))) => {
+                // Near a fail the visualizer turns red and brighter.
+                let (gain, tint, glow) = danger_look(self.danger);
                 theme::backdrop(frame);
-                frame.begin_tone_layer(visualizer::projectm_tone(self.bg_brightness));
+                frame.begin_tone_layer(visualizer::projectm_tone(self.bg_brightness * gain));
                 visualizer::draw_frame(frame, tex, size, 1.0);
-                frame.end_tone_layer();
+                frame.end_tone_layer_tinted(tint);
+                danger_glow(frame, glow);
             }
-            (None, None) => stand_in(frame, p1_beat, self.bg_brightness),
+            (None, None) => stand_in(frame, p1_beat, self.bg_brightness, self.danger),
         }
         let mut views = self.views.borrow_mut();
         let accuracy = settings.video.accuracy_position;
@@ -1644,7 +1829,7 @@ impl GameplayScreen {
         let x = hud.life_x(fi);
         let r = Rect::new(x, hud.rec_top(), 14.0, H - 40.0 - hud.rec_top());
         let life = s.life.life().clamp(0.0, 1.0) as f32;
-        let (c1, c2) = if s.life.is_failed() {
+        let (c1, c2) = if s.life.is_failed() && pl.dropped_to.is_none() {
             (pal().life_failed, pal().life_failed)
         } else {
             (pc, pc.lerp(Color::WHITE, 0.35))
@@ -1684,6 +1869,82 @@ impl GameplayScreen {
     }
 
     /// Accuracy %, judgment, combo, OK/NG and (multiplayer) the bottom bar.
+    /// The "Drop level" notices on a player's field: a big FAILED band for
+    /// a moment after the switch, then a small pill under the accuracy.
+    fn draw_fail_note(&self, ctx: &Ctx, frame: &mut Frame<'_>, fi: usize, pl: &Player) {
+        let Some((note, at)) = pl.fail_note else {
+            return;
+        };
+        let f = &ctx.fonts;
+        let hud = &self.hud;
+        let cx = hud.centers[fi];
+        let fw = hud.lane * f32::from(hud.columns) + 24.0;
+        let age = self.song_time - at;
+        let red = pal().judgment_miss;
+        if let FailNote::Dropped { from, to } = note {
+            if (0.0..DROP_BAND).contains(&age) {
+                let a = ((DROP_BAND - age) / 0.3).clamp(0.0, 1.0) as f32;
+                let band = Rect::new(cx - fw * 0.5, 300.0, fw, 150.0);
+                frame.rect(band, Color::rgba(0.0, 0.0, 0.0, 0.78 * a));
+                frame.rect(Rect::new(band.x, band.y, band.w, 4.0), red.with_alpha(a));
+                frame.rect(
+                    Rect::new(band.x, band.y + band.h - 4.0, band.w, 4.0),
+                    red.with_alpha(a),
+                );
+                let px = if hud.big { 72.0 } else { 54.0 };
+                ui::outlined(
+                    frame,
+                    f.heavy,
+                    "FAILED",
+                    cx,
+                    band.y + 58.0,
+                    px,
+                    6.0,
+                    red.with_alpha(a),
+                    4.0,
+                    None,
+                    Align::Center,
+                );
+                ui::spaced(
+                    frame,
+                    f.xbold,
+                    &format!("LEVEL {from} \u{2192} {to} \u{b7} KEEP GOING"),
+                    cx,
+                    band.y + 116.0,
+                    if hud.big { 22.0 } else { 17.0 },
+                    2.0,
+                    pal().text.with_alpha(a),
+                    Align::Center,
+                );
+                return;
+            }
+        }
+        let text = match note {
+            FailNote::Dropped { from, to } => format!("FAILED LV {from} \u{b7} NOW {to}"),
+            FailNote::KeepGoing { near_end: true } => {
+                "FAILED \u{b7} NEAR THE END \u{b7} KEEP GOING".into()
+            }
+            FailNote::KeepGoing { near_end: false } => "FAILED \u{b7} KEEP GOING".into(),
+        };
+        let px = if hud.big { 15.0 } else { 13.0 };
+        let w = (ui::spaced_width(frame, f.xbold, &text, px, 1.5) + 28.0).min(fw);
+        let y = if hud.big { 100.0 } else { 84.0 };
+        let r = Rect::new(cx - w * 0.5, y, w, px + 16.0);
+        frame.round_rect(r, r.h * 0.5, Color::rgba(0.0, 0.0, 0.0, 0.75));
+        frame.round_border(r, r.h * 0.5, 2.0, red);
+        ui::spaced(
+            frame,
+            f.xbold,
+            &text,
+            cx,
+            r.y + r.h * 0.5,
+            px,
+            1.5,
+            red,
+            Align::Center,
+        );
+    }
+
     fn draw_field_hud(
         &self,
         ctx: &Ctx,
@@ -1725,7 +1986,7 @@ impl GameplayScreen {
                 Some(pc),
                 Align::Center,
             );
-            if s.life.is_failed() {
+            if s.life.is_failed() && pl.fail_note.is_none() {
                 ui::outlined(
                     frame,
                     f.heavy,
@@ -1741,6 +2002,8 @@ impl GameplayScreen {
                 );
             }
         }
+
+        self.draw_fail_note(ctx, frame, fi, pl);
 
         // Judgment and combo, mid-field.
         let t = self.song_time;
@@ -2528,9 +2791,10 @@ fn shows_image(setting: SongBackground, quality: Quality) -> bool {
 
 /// The visualizer stand-in during songs (when projectM isn't running): the
 /// dark line backdrop, breathing with the beat, through the tone layer.
-fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32) {
+fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32, danger: f32) {
+    let (gain, tint, glow) = danger_look(danger);
     theme::backdrop(frame);
-    frame.begin_tone_layer(visualizer::stand_in_tone(brightness));
+    frame.begin_tone_layer(visualizer::stand_in_tone(brightness * gain));
     let pulse = if beat >= 0.0 {
         (1.0 - beat.fract() as f32).powi(2)
     } else {
@@ -2543,7 +2807,23 @@ fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32) {
         1.46 * (1.0 + 0.015 * pulse),
         [900.0, 210.0],
     );
-    frame.end_tone_layer();
+    frame.end_tone_layer_tinted(tint);
+    danger_glow(frame, glow);
+}
+
+/// A red wash added over the background (the low-life warning).
+fn danger_glow(frame: &mut Frame<'_>, strength: f32) {
+    if strength <= 0.001 {
+        return;
+    }
+    frame.shape(
+        stepcraft_render::Shape::White,
+        [W * 0.5, H * 0.5],
+        [W, H],
+        0.0,
+        Color::rgba(1.0, 0.08, 0.05, strength),
+        stepcraft_render::Blend::Additive,
+    );
 }
 
 /// `--from-sample`: the song's preview point, else 40% of the way in.

@@ -38,9 +38,9 @@ pub struct Launcher {
     pub nominal: u8,
     /// Highest meter shown on the wheel (>= nominal).
     pub max: u8,
-    /// Fail On stops the song when the life bar empties.
-    #[serde(default = "yes")]
-    pub fail: bool,
+    /// What happens when the life bar empties ("When you fail").
+    #[serde(default)]
+    pub fail: FailSetting,
     /// Background brightness, 0 (black) to 1 (full). Drives the tone-map
     /// darkening of song backgrounds on the wheel and in gameplay.
     #[serde(default = "default_brightness")]
@@ -64,8 +64,8 @@ struct LauncherFile {
     min: u8,
     nominal: u8,
     max: u8,
-    #[serde(default = "yes")]
-    fail: bool,
+    #[serde(default)]
+    fail: FailSetting,
     #[serde(default = "default_brightness")]
     background_brightness: f32,
     #[serde(default)]
@@ -93,8 +93,78 @@ impl From<LauncherFile> for Launcher {
     }
 }
 
-fn yes() -> bool {
-    true
+/// "When you fail" (Lee, Dec 20): what happens when a player's life bar
+/// empties. Older files stored a bool: `true` (fail on) reads as
+/// [`FailSetting::DropLevel`], the new default, and `false` (fail off, play
+/// on and mark the fail) as [`FailSetting::AtEnd`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", try_from = "FailSettingFile")]
+pub enum FailSetting {
+    /// Switch to the next easier chart mid-song (once per song, not in the
+    /// last 20%); still counts as a fail on the chart picked.
+    #[default]
+    DropLevel,
+    /// Play on to the end at zero life; the result shows a fail.
+    AtEnd,
+    /// The song stops the moment life runs out (the arcade rule).
+    Immediately,
+    /// Never fail: life can empty but the result is a pass.
+    Off,
+}
+
+impl FailSetting {
+    pub const ALL: [FailSetting; 4] = [
+        FailSetting::DropLevel,
+        FailSetting::AtEnd,
+        FailSetting::Immediately,
+        FailSetting::Off,
+    ];
+
+    /// The config value, e.g. "drop_level".
+    pub fn key(self) -> &'static str {
+        match self {
+            FailSetting::DropLevel => "drop_level",
+            FailSetting::AtEnd => "at_end",
+            FailSetting::Immediately => "immediately",
+            FailSetting::Off => "off",
+        }
+    }
+
+    /// Menu label.
+    pub fn label(self) -> &'static str {
+        match self {
+            FailSetting::DropLevel => "Drop level",
+            FailSetting::AtEnd => "At end of song",
+            FailSetting::Immediately => "Immediately",
+            FailSetting::Off => "Off",
+        }
+    }
+
+    /// Parses a config value; the old bools are accepted too.
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.key() == s)
+    }
+}
+
+/// [`FailSetting`] on disk: its name, or an old bool.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FailSettingFile {
+    Old(bool),
+    Name(String),
+}
+
+impl TryFrom<FailSettingFile> for FailSetting {
+    type Error = String;
+    fn try_from(f: FailSettingFile) -> Result<Self, String> {
+        match f {
+            FailSettingFile::Old(true) => Ok(FailSetting::DropLevel),
+            FailSettingFile::Old(false) => Ok(FailSetting::AtEnd),
+            FailSettingFile::Name(s) => FailSetting::parse(&s).ok_or_else(|| {
+                format!("unknown fail setting \"{s}\" (drop_level, at_end, immediately, off)")
+            }),
+        }
+    }
 }
 /// Background brightness of new and built-in presets.
 pub const DEFAULT_BRIGHTNESS: f32 = 0.5;
@@ -104,7 +174,7 @@ fn default_brightness() -> f32 {
 }
 
 impl Launcher {
-    /// A preset with default fail (on) and brightness ([`DEFAULT_BRIGHTNESS`]).
+    /// A preset with default fail (drop a level) and brightness ([`DEFAULT_BRIGHTNESS`]).
     pub fn new(name: &str, speed_mod: SpeedMod, min: u8, nominal: u8, max: u8) -> Self {
         Launcher {
             name: name.into(),
@@ -112,7 +182,7 @@ impl Launcher {
             min,
             nominal,
             max,
-            fail: true,
+            fail: FailSetting::default(),
             background_brightness: DEFAULT_BRIGHTNESS,
             mods: Modifiers::default(),
             noteskin: None,
@@ -296,6 +366,30 @@ impl Launchers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fail_setting_reads_old_bools_and_names() {
+        let read = |v: &str| -> Launcher {
+            toml::from_str(&format!(
+                "name = \"A\"\nspeed_mod = \"C450\"\nmin = 1\nnominal = 2\nmax = 3\nfail = {v}\n"
+            ))
+            .unwrap()
+        };
+        assert_eq!(read("true").fail, FailSetting::DropLevel);
+        assert_eq!(read("false").fail, FailSetting::AtEnd);
+        assert_eq!(read("\"immediately\"").fail, FailSetting::Immediately);
+        assert_eq!(read("\"off\"").fail, FailSetting::Off);
+        let mut l = read("\"at_end\"");
+        assert_eq!(l.fail, FailSetting::AtEnd);
+        l.fail = FailSetting::DropLevel;
+        assert!(toml::to_string(&l)
+            .unwrap()
+            .contains("fail = \"drop_level\""));
+        assert!(toml::from_str::<Launcher>(
+            "name = \"A\"\nspeed_mod = \"C450\"\nmin = 1\nnominal = 2\nmax = 3\nfail = \"maybe\"\n"
+        )
+        .is_err());
+    }
 
     #[test]
     fn builtin_ranges() {

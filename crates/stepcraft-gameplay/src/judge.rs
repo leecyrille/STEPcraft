@@ -306,10 +306,23 @@ impl Judge {
     /// Builds a judge for `notes` (as parsed by `stepcraft-chart`) with
     /// `columns` panels (4 or 8). Notes outside the column range are ignored.
     pub fn new(notes: &[Note], timing: &TimingData, columns: u8, windows: TimingWindows) -> Self {
+        Self::new_from(notes, timing, columns, windows, f64::NEG_INFINITY)
+    }
+
+    /// Like [`Judge::new`], for only the notes at or after song time
+    /// `start` (a mid-song switch to another chart).
+    pub fn new_from(
+        notes: &[Note],
+        timing: &TimingData,
+        columns: u8,
+        windows: TimingWindows,
+        start: f64,
+    ) -> Self {
         let mut states: Vec<NoteState> = notes
             .iter()
             .filter(|n| n.column < columns && n.kind != NoteKind::Fake)
             .filter(|n| timing.is_judgable_row(n.row))
+            .filter(|n| timing.time_at_row(n.row) >= start)
             .map(|n| {
                 let time = timing.time_at_row(n.row);
                 NoteState {

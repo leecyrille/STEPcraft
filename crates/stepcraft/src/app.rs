@@ -122,8 +122,8 @@ pub struct PlayerOptions {
     pub speed: Option<SpeedMod>,
     /// `None` = the player's note skin from Settings.
     pub noteskin: Option<String>,
-    /// Fail off (the default is Fail On).
-    pub fail_off: bool,
+    /// When you fail (`None` = the default, drop a level).
+    pub fail: Option<stepcraft_config::FailSetting>,
     /// Background brightness 0-1 (`None` = the preset default, 50%).
     pub brightness: Option<f32>,
     /// The meter the player last picked with Up/Down: later songs start on
@@ -616,7 +616,7 @@ impl Ctx {
             .unwrap_or(stepcraft_config::Launchers::fallback_default().nominal)
             .clamp(1, 99);
         let mut l = Launcher::new(&format!("Player {}", p + 1), speed, 1, nominal, 99);
-        l.fail = !o.fail_off;
+        l.fail = o.fail.unwrap_or_default();
         l.mods = o.mods.clone();
         if let Some(b) = o.brightness {
             l.background_brightness = b.clamp(0.0, 1.0);

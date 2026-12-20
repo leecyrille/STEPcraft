@@ -16,7 +16,9 @@ use serde::Serialize;
 use stepcraft_gameplay::{HoldResult, TapJudgment};
 
 /// Format version of a [`PlayRecord`] line.
-pub const VERSION: u32 = 1;
+/// v2: `setup.fail` is the "When you fail" setting by name; results add
+/// `dropped_to` (the meter finished on after a Drop level fail).
+pub const VERSION: u32 = 2;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -112,8 +114,8 @@ pub struct SetupLog {
     /// The player's modifiers (as in launchers.toml).
     pub mods: serde_json::Value,
     pub music_rate: f64,
-    /// Fail on (the preset's `fail`).
-    pub fail: bool,
+    /// When you fail: "drop_level", "at_end", "immediately" or "off".
+    pub fail: String,
     pub global_offset_ms: f64,
     pub visual_offset_ms: f64,
 }
@@ -127,6 +129,9 @@ pub struct ResultLog {
     /// Song time (seconds) the player failed at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_at: Option<f64>,
+    /// "Drop level": the meter of the easier chart the song finished on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dropped_to: Option<i32>,
     /// Marvelous, Perfect, Great, Good, Boo, Miss (rows, as scored).
     pub judgments: [u32; 6],
     pub holds_ok: u32,
@@ -224,7 +229,7 @@ mod tests {
                 speed_mod: "C450".into(),
                 mods: serde_json::json!({}),
                 music_rate: 1.0,
-                fail: true,
+                fail: "drop_level".into(),
                 global_offset_ms: 0.0,
                 visual_offset_ms: 0.0,
             },
@@ -233,6 +238,7 @@ mod tests {
                 grade: "AA".into(),
                 failed: false,
                 failed_at: None,
+                dropped_to: None,
                 judgments: [1, 2, 3, 4, 5, 6],
                 holds_ok: 1,
                 holds_ng: 0,

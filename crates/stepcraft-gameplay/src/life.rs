@@ -15,6 +15,8 @@ pub enum FailMode {
     On,
     /// Fail Off: play continues; the run is only marked failed.
     Off,
+    /// Never fail: life can reach 0 but the run is never marked failed.
+    Never,
 }
 
 /// Life bar tuning. Defaults are SM5's.
@@ -149,9 +151,16 @@ impl LifeMeter {
             return;
         }
         self.life = (self.life + delta).clamp(0.0, 1.0);
-        if self.life <= 0.0 {
+        if self.life <= 0.0 && self.mode != FailMode::Never {
             self.failed = true;
         }
+    }
+
+    /// Refills life to `life` after a fail (the "Drop level" fail option):
+    /// the fail stays recorded, play goes on.
+    pub fn revive(&mut self, life: f64) {
+        self.life = life.clamp(0.0, 1.0);
+        self.combo_to_regain = 0;
     }
 
     /// Current life, `0.0..=1.0`.

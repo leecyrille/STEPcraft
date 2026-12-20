@@ -60,7 +60,7 @@ fn launcher_props() -> Value {
         "min": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Lowest difficulty meter shown on the wheel (min <= nominal <= max)." },
         "nominal": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Preferred meter: the chart closest to it is picked (ties go to the lower meter). Need not be centred, e.g. min 5, nominal 9, max 11." },
         "max": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Highest difficulty meter shown on the wheel." },
-        "fail": { "type": "boolean", "description": "Fail On (default true)." },
+        "fail": { "type": "string", "enum": ["drop_level", "at_end", "immediately", "off"], "description": "When you fail: drop_level (default; switch to the next easier chart mid-song, still a fail), at_end (play on, result shows a fail), immediately (the song stops), off (never fail). Old true/false still read as drop_level/at_end." },
         "background_brightness": { "type": "number", "minimum": 0, "maximum": 1, "description": "0 = black, 1 = full (default 0.5)." }
     })
 }

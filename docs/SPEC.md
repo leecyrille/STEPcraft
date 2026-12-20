@@ -23,7 +23,7 @@ Must have (v1, Windows):
 - Stable input (below).
 - Speed mods: xN (0.25 steps), CN constant speed (ignores BPM changes) and MN max
   speed (an xN picked per song so its fastest BPM scrolls at N).
-- StepMania-style judging with Marvelous, life bar, fail on/off.
+- StepMania-style judging with Marvelous, life bar, "When you fail" options.
 - Play modes: SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE (see "Play modes").
 - Pause/exit rules (below). Background brightness setting.
 - Modifiers (StepMania 5's set, see "Modifiers"), saved per preset.
@@ -159,7 +159,25 @@ Song cache built once and saved to disk so the wheel opens instantly.
 Judgments: Marvelous, Perfect, Great, Good, Boo, Miss; OK/NG for holds and rolls.
 StepMania default windows (tunable): Marvelous 22.5 ms, Perfect 45, Great 90,
 Good 135, Boo 180; hold OK window 250 ms, roll 500 ms (+ SM's 1.5 ms window add).
-Life bar StepMania-style; Fail On stops at empty, Off keeps playing and marks failed.
+Life bar StepMania-style. "When you fail" (`fail` on each preset, also on the Modifiers
+screen; Lee, Dec 20):
+- **Drop level** (default): the first time life empties, a big FAILED band ("LEVEL 9 → 3 ·
+  KEEP GOING") and the player switches mid-song to the next easier chart of the same
+  style (same mods), notes from 0.75 s on; life refills to 50% and the score carries on
+  (its total becomes what was judged plus the rest of the new chart). Once per song: a
+  second empty bar plays on. No drop in the last 20% of the song or when there is no
+  easier chart, just a "FAILED · NEAR THE END · KEEP GOING" pill. It still counts as a
+  fail on the chart picked: results tag "FAILED LV 9 · FINISHED ON 3", the score and play
+  log go to the original chart (play log v2 adds `dropped_to`).
+- **At end of song**: play on at zero life; the result is a fail.
+- **Immediately**: the song stops (the arcade rule).
+- **Off**: never fail; life can empty but the result is a pass.
+Old presets with `fail = true` read as Drop level, `fail = false` as At end of song.
+
+Low-life warning (Lee, Dec 20): below 30% life the visualizer (and its line stand-in)
+turns red and brighter, smoothly down to 0%, easing back as life recovers: the tone
+layer gets more exposure and is multiplied by a red tint, with a faint red wash added.
+It follows the lowest player who hasn't already failed and played on.
 
 | Input | Song wheel | During a song | Paused |
 |---|---|---|---|
@@ -787,7 +805,7 @@ like an arcade spinner. Other mice keep normal behaviour. In Locked mode the mou
 still pick presets and songs but can't reach settings.
 
 ## Launchers
-Preset: name, speed mod (xN/CN/MN), min / nominal / max difficulty, fail on/off,
+Preset: name, speed mod (xN/CN/MN), min / nominal / max difficulty, when you fail,
 background brightness.
 Play mode is picked on the preset tile itself: a left/right selector on the tile's
 right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default mode
@@ -900,8 +918,8 @@ before tiers get their 1X / X scores copied into those tiers on load. Speed
 (X/C/M), Mirror / Left / Right turns and visual mods don't matter. Mods that make
 the chart easier or harder (Remove, Insert, holds to rolls, and Shuffle / Soft
 Shuffle / Super Shuffle, which rewrite the patterns; Lee, Dec 20:
-`Modifiers::changes_difficulty`) save nothing for that player; results tag "NOT SAVED · MODS". When you fail offers Immediately (Fail On) and At
-end of song (Fail Off); Drop level and Off come with profiles.
+`Modifiers::changes_difficulty`) save nothing for that player; results tag "NOT SAVED · MODS". When you fail offers Drop level, At end of song,
+Immediately and Off (see Gameplay).
 
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between

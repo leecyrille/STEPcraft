@@ -1,6 +1,7 @@
 //! Descriptions of every settable config path: type, allowed values, help text.
 //! Used by [`crate::ConfigStore::list`] and to validate [`crate::ConfigStore::set`].
 
+use crate::launchers::FailSetting;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -629,8 +630,13 @@ pub(crate) const LAUNCHER: &[Desc] = &[
     ),
     d(
         "fail",
-        bool_k,
-        "Fail On: stop the song when the life bar empties.",
+        || ValueKind::Choice {
+            values: FailSetting::ALL
+                .iter()
+                .map(|f| Value::String(f.key().into()))
+                .collect(),
+        },
+        "When you fail: drop_level (switch to the next easier chart mid-song, still a fail; default), at_end (play on, result shows a fail), immediately (the song stops), off (never fail).",
     ),
     d(
         "background_brightness",

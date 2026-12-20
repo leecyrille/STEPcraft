@@ -34,7 +34,7 @@ use stepcraft_config::mods::{
     Accel, Appearance, Effect, Hide, Insert, Modifiers, Perspective, Remove, Scroll, Turn,
     MAX_LANE_DIM, MINI_RANGE, MUSIC_RATE_RANGE,
 };
-use stepcraft_config::SpeedMod;
+use stepcraft_config::{FailSetting, SpeedMod};
 use stepcraft_gameplay::{ChartStyle, SpeedMod as PlaySpeed};
 use stepcraft_render::{Align, Color, Frame, Rect, Renderer, TextureId};
 
@@ -225,12 +225,16 @@ impl Row {
 /// One option's explainer text.
 fn option_about(row: Row, label: &str) -> &'static str {
     match (row, label) {
+        (Row::Fail, "Drop level") => {
+            "Switch to the next easier chart and keep going (once a song, not near the end). Still counts as a fail."
+        }
         (Row::Fail, "Immediately") => {
             "The song stops the moment your life runs out, like the arcade."
         }
         (Row::Fail, "At end of song") => {
             "Keep playing to the end even at zero life; the result shows a fail."
         }
+        (Row::Fail, "Off") => "Never fail: play to the end and it counts as a pass.",
         (Row::Remove, "Little") => "Keeps only the main beats (quarter and eighth notes).",
         (Row::Remove, "No Jumps") => "Two-arrow jumps become single steps.",
         (Row::Remove, "No Hands") => "Removes three- and four-arrow hands.",
@@ -328,7 +332,7 @@ const SPEED_TYPES: [(&str, &str, &str, &str); 3] = [
 #[derive(Debug, Clone, PartialEq)]
 struct Pick {
     speed: SpeedMod,
-    fail: bool,
+    fail: FailSetting,
     mods: Modifiers,
     noteskin: Option<String>,
 }
@@ -565,7 +569,7 @@ impl ModifiersScreen {
             all.iter().map(|v| f(*v).to_string()).collect()
         }
         match row {
-            Row::Fail => vec!["Immediately".into(), "At end of song".into()],
+            Row::Fail => FailSetting::ALL.iter().map(|f| f.label().into()).collect(),
             Row::Remove => labels(&self.removes, Remove::label),
             Row::Accel => labels(Accel::ALL, Accel::label),
             Row::Effect => labels(Effect::ALL, Effect::label),
@@ -586,7 +590,7 @@ impl ModifiersScreen {
         let pk = &self.picks[p];
         let at = |pos: Option<usize>| pos.unwrap_or(0);
         match row {
-            Row::Fail => usize::from(!pk.fail),
+            Row::Fail => at(FailSetting::ALL.iter().position(|v| *v == pk.fail)),
             Row::Accel => at(Accel::ALL.iter().position(|v| *v == pk.mods.accel)),
             Row::Turn => at(Turn::ALL.iter().position(|v| *v == pk.mods.turn)),
             Row::Holds => usize::from(pk.mods.holds_to_rolls),
@@ -621,7 +625,7 @@ impl ModifiersScreen {
     fn set_one(&mut self, row: Row, p: usize, i: usize) {
         let pk = &mut self.picks[p];
         match row {
-            Row::Fail => pk.fail = i == 0,
+            Row::Fail => pk.fail = FailSetting::ALL[i.min(FailSetting::ALL.len() - 1)],
             Row::Accel => pk.mods.accel = Accel::ALL[i.min(Accel::ALL.len() - 1)],
             Row::Turn => pk.mods.turn = Turn::ALL[i.min(Turn::ALL.len() - 1)],
             Row::Holds => pk.mods.holds_to_rolls = i == 1,
@@ -783,7 +787,7 @@ impl ModifiersScreen {
             for (p, pk) in self.picks.iter().enumerate() {
                 let o = &mut ctx.player_options[p.min(3)];
                 o.speed = Some(pk.speed);
-                o.fail_off = !pk.fail;
+                o.fail = Some(pk.fail);
                 o.noteskin = pk.noteskin.clone();
                 o.mods = pk.mods.clone();
             }
@@ -829,7 +833,7 @@ impl ModifiersScreen {
             }
             let mut patch = Map::new();
             patch.insert("speed_mod".into(), json!(pk.speed.to_string()));
-            patch.insert("fail".into(), Value::Bool(pk.fail));
+            patch.insert("fail".into(), json!(pk.fail.key()));
             patch.insert("mods".into(), json!(pk.mods.to_list()));
             patch.insert(
                 "noteskin".into(),

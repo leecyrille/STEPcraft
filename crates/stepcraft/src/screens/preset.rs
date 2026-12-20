@@ -9,7 +9,7 @@
 //! applies: unique names, min <= nominal <= max, and the 1X preset keeps its
 //! name, speed and 3 / 4 / 5 range.
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map};
 use stepcraft_config::bindings::Action;
 use stepcraft_config::launchers::{validate_name, MAX_NAME_LEN};
 use stepcraft_config::{Launcher, SpeedMod};
@@ -255,7 +255,11 @@ impl PresetScreen {
             Field::Min => l.min = step(l.min, dir),
             Field::Nominal => l.nominal = step(l.nominal, dir),
             Field::Max => l.max = step(l.max, dir),
-            Field::Fail => l.fail = !l.fail,
+            Field::Fail => {
+                let all = stepcraft_config::FailSetting::ALL;
+                let i = all.iter().position(|f| *f == l.fail).unwrap_or(0) as i32;
+                l.fail = all[(i + dir).rem_euclid(all.len() as i32) as usize];
+            }
             Field::Brightness => {
                 let b = (l.background_brightness * 20.0).round() as i32 + dir;
                 l.background_brightness = (b.clamp(0, 20) as f32) / 20.0;
@@ -293,7 +297,7 @@ impl PresetScreen {
                 patch.insert("min".into(), json!(l.min));
                 patch.insert("nominal".into(), json!(l.nominal));
                 patch.insert("max".into(), json!(l.max));
-                patch.insert("fail".into(), Value::Bool(l.fail));
+                patch.insert("fail".into(), json!(l.fail.key()));
                 patch.insert(
                     "background_brightness".into(),
                     json!((f64::from(l.background_brightness) * 100.0).round() / 100.0),
@@ -664,7 +668,7 @@ impl PresetScreen {
         );
         let sub = format!(
             "FAIL {} \u{b7} BG {}%",
-            if l.fail { "ON" } else { "OFF" },
+            l.fail.label().to_uppercase(),
             (l.background_brightness * 100.0).round()
         );
         ui::spaced(
@@ -745,10 +749,13 @@ impl PresetScreen {
             Field::Nominal => (l.nominal.to_string(), true, true),
             Field::Max => (l.max.to_string(), true, false),
             Field::Fail => (
-                if l.fail {
-                    "On: stop when the life bar empties"
-                } else {
-                    "Off: play to the end"
+                match l.fail {
+                    stepcraft_config::FailSetting::DropLevel => {
+                        "Drop level: switch to an easier chart"
+                    }
+                    stepcraft_config::FailSetting::AtEnd => "At end of song: play on",
+                    stepcraft_config::FailSetting::Immediately => "Immediately: the song stops",
+                    stepcraft_config::FailSetting::Off => "Off: never fail",
                 }
                 .to_string(),
                 false,
