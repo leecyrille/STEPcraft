@@ -86,6 +86,17 @@ struct Player {
 
 /// Song seconds between life samples for the results graph.
 const LIFE_SAMPLE: f64 = 0.5;
+/// Receptor glow while a panel stays down, after the step's flash.
+const RECEPTOR_HELD_GLOW: f32 = 0.3;
+
+impl Player {
+    /// A step on `column`: its receptor flashes (docs/SPEC.md "Gameplay").
+    fn step_glow(&mut self, column: u8) {
+        if let Some(l) = self.lanes.get_mut(usize::from(column)) {
+            l.glow = 1.0;
+        }
+    }
+}
 
 pub struct GameplayScreen {
     /// The decoded song, kept for the results-screen replay (no second decode).
@@ -846,6 +857,7 @@ impl GameplayScreen {
             }
             let t = self.song_time - i.age;
             let ev = if i.pressed {
+                self.players[p].step_glow(col);
                 self.players[p].session.press(col, t)
             } else {
                 self.players[p].session.release(col, t)
@@ -873,6 +885,7 @@ impl GameplayScreen {
                     .unwrap_or_default();
                 for a in due {
                     let ev = if a.pressed {
+                        self.players[p].step_glow(a.column);
                         self.players[p].session.press(a.column, a.time)
                     } else {
                         self.players[p].session.release(a.column, a.time)
@@ -911,11 +924,14 @@ impl GameplayScreen {
                         lane.explosion = None;
                     }
                 }
-                if pl.session.judge.is_held(c as u8) {
-                    lane.glow = 1.0;
+                // A quick flash on each step (set on the press), settling
+                // to a faint glow while the panel stays down.
+                let floor = if pl.session.judge.is_held(c as u8) {
+                    RECEPTOR_HELD_GLOW
                 } else {
-                    lane.glow = (lane.glow - decay * 2.5).max(0.0);
-                }
+                    0.0
+                };
+                lane.glow = (lane.glow - decay * 2.0).max(floor);
             }
         }
 

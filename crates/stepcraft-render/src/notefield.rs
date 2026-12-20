@@ -432,15 +432,18 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
         if lane.glow > 0.0 {
             let c = [lane.x, view.receptor_y];
             let g = lane.glow.clamp(0.0, 1.0) * fa;
-            let (p, a) = match t.receptor_press {
-                Some(p) => (p, 0.8 * g),
-                None => (rp, 0.2 * g),
+            // A skin without a press texture glows with its receptor,
+            // added over itself and swelling a little with the flash.
+            let (p, a, grow) = match t.receptor_press {
+                Some(p) => (p, 0.8 * g, 1.0),
+                None => (rp, 0.7 * g, 1.0 + 0.12 * g),
             };
+            let [w, h] = sz(p);
             out.push(
                 parts,
                 Instance::new(
                     c,
-                    sz(p),
+                    [w * grow, h * grow],
                     rrot(lane),
                     p.uv,
                     Color::WHITE.with_alpha(a),
