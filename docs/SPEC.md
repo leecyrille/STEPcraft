@@ -780,7 +780,15 @@ The HUD clock shows real time left. Scores (Lee, Dec 20): each chart keeps a 1.0
 best and record and, apart from them, a rate-mod best and record (`rate_mod = true`
 on the key, the rate on the score). One slot for every rate: the wheel shows
 "BEST (RATE MOD) 97.10% @1.5×" beside BEST, results say "@1.5× RATE MOD" and tag
-"NEW BEST (RATE MOD)". Speed
+"NEW BEST (RATE MOD)".
+Speed tiers (Lee, Dec 20: "a 3X best is sometimes much harder than a C best"): every
+chart also keeps three bests and records by scroll speed, **1X** (exactly 1X), **X**
+(any plain multiplier) and **ANY** (C and M too). A play counts in every tier it
+qualifies for (a 1X play can set all three; `SpeedTier::for_speed_mod`). The 1P wheel
+shows 1X BEST / X BEST / ANY BEST side by side with the player's own tier outlined;
+2-4P show only their own tier's best. RECORD follows the player's tier ("1X RECORD"),
+and results name it ("NEW 1X RECORD"; ANY reads as plain "NEW RECORD"). Files from
+before tiers get their 1X / X scores copied into those tiers on load. Speed
 (X/C/M), turns and visual mods don't matter. Mods that make the chart easier or
 harder (Remove, Insert, holds to rolls: `Modifiers::changes_difficulty`) save
 nothing for that player; results tag "NOT SAVED · MODS". When you fail offers Immediately (Fail On) and At

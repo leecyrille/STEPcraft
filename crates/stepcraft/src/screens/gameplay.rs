@@ -300,6 +300,10 @@ impl GameplayScreen {
                         style: style_name(style).into(),
                         difficulty: chart.difficulty.as_str().into(),
                         rate_mod: (music_rate - 1.0).abs() > 1e-6,
+                        // Pace against the best in this speed's narrowest tier.
+                        speed: stepcraft_config::SpeedTier::for_speed_mod(
+                            &preset.speed_mod.to_string(),
+                        )[0],
                     },
                 )
                 .map(|b| b.percent);
@@ -583,6 +587,7 @@ impl GameplayScreen {
                     preset: p.preset.name.clone(),
                     life,
                     outcome: None,
+                    tier: stepcraft_config::SpeedTier::Any,
                     unsaved: false,
                 }
             })
@@ -629,13 +634,27 @@ impl GameplayScreen {
                     style: style_name(style).into(),
                     difficulty: p.chart.difficulty.as_str().into(),
                     rate_mod,
+                    speed: stepcraft_config::SpeedTier::Any,
                 };
-                match ctx.store.record_score(&p.preset.name, key, score) {
-                    Ok(o) => {
-                        if o.new_best {
-                            log::info!("{}: new best", p.preset.name);
+                // Saved in every speed tier it counts in (1X, X, ANY); the
+                // results tag names the widest tier with a record, else the
+                // widest with a best.
+                match ctx.store.record_score_tiers(&p.preset.name, key, score) {
+                    Ok(tiers) => {
+                        let pick = tiers
+                            .iter()
+                            .rev()
+                            .find(|(_, o)| o.new_record)
+                            .or_else(|| tiers.iter().rev().find(|(_, o)| o.new_best))
+                            .or(tiers.last())
+                            .cloned();
+                        if let Some((t, o)) = pick {
+                            if o.new_best {
+                                log::info!("{}: new {} best", p.preset.name, t.label());
+                            }
+                            r.tier = t;
+                            r.outcome = Some(o);
                         }
-                        r.outcome = Some(o);
                     }
                     Err(e) => log::warn!("record score: {e}"),
                 }

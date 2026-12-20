@@ -12,6 +12,13 @@
 //! chart (`rate_mod = true` on the key, the rate on the score). Plays with
 //! mods that make the chart easier or harder (Remove, Insert, holds to
 //! rolls) aren't saved at all; that is decided by the game, not here.
+//!
+//! Scroll-speed tiers (Lee, Dec 20: "a 3X best is sometimes much harder than
+//! a C best"): every chart keeps three bests and records, `1X` (plays at
+//! exactly 1X), `X` (any plain multiplier) and `ANY` (C and M too). A play
+//! counts in every tier it qualifies for ([`SpeedTier::for_speed_mod`]), so
+//! a 1X play can set all three. Old files had only ANY; their 1X / X scores
+//! are copied into those tiers on load ([`Profile::fill_speed_tiers`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -55,6 +62,67 @@ pub struct ScoreKey {
     /// kept apart from normal-rate ones (the rate is on the [`Score`]).
     #[serde(default, skip_serializing_if = "is_false")]
     pub rate_mod: bool,
+    /// Scroll-speed tier (see the module docs). Absent = ANY.
+    #[serde(default, skip_serializing_if = "SpeedTier::is_any")]
+    pub speed: SpeedTier,
+}
+
+/// Which scroll speeds a best counts: see the module docs.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+)]
+pub enum SpeedTier {
+    /// Any speed mod, C and M included.
+    #[default]
+    #[serde(rename = "any")]
+    Any,
+    /// Any plain multiplier (no C or M).
+    #[serde(rename = "x")]
+    X,
+    /// Exactly 1X.
+    #[serde(rename = "1x")]
+    OneX,
+}
+
+impl SpeedTier {
+    /// Narrowest first, as the wheel lists them.
+    pub const ALL: [SpeedTier; 3] = [SpeedTier::OneX, SpeedTier::X, SpeedTier::Any];
+
+    pub fn is_any(&self) -> bool {
+        *self == SpeedTier::Any
+    }
+
+    /// Short label: "1X", "X", "ANY".
+    pub fn label(self) -> &'static str {
+        match self {
+            SpeedTier::OneX => "1X",
+            SpeedTier::X => "X",
+            SpeedTier::Any => "ANY",
+        }
+    }
+
+    /// The tiers a play at `speed_mod` (e.g. "1X", "2.5X", "C450") counts in,
+    /// narrowest first. An unreadable mod counts as ANY only.
+    pub fn for_speed_mod(speed_mod: &str) -> Vec<SpeedTier> {
+        match speed_mod.parse::<crate::SpeedMod>() {
+            Ok(crate::SpeedMod::X(x)) if (x - 1.0).abs() < 1e-6 => {
+                vec![SpeedTier::OneX, SpeedTier::X, SpeedTier::Any]
+            }
+            Ok(crate::SpeedMod::X(_)) => vec![SpeedTier::X, SpeedTier::Any],
+            _ => vec![SpeedTier::Any],
+        }
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -171,6 +239,58 @@ impl Profile {
             }
         }
         out
+    }
+
+    /// [`record_score`](Self::record_score) in every speed tier the score's
+    /// speed mod counts in (`key.speed` is ignored), narrowest first.
+    pub fn record_score_tiers(
+        &mut self,
+        profile: &str,
+        key: ScoreKey,
+        score: Score,
+    ) -> Vec<(SpeedTier, ScoreOutcome)> {
+        let tiers = SpeedTier::for_speed_mod(score.speed_mod.as_deref().unwrap_or(""));
+        tiers
+            .into_iter()
+            .map(|t| {
+                let k = ScoreKey {
+                    speed: t,
+                    ..key.clone()
+                };
+                (t, self.record_score(profile, k, score.clone()))
+            })
+            .collect()
+    }
+
+    /// Copy ANY-tier scores set at 1X or another plain multiplier into the
+    /// 1X / X tiers where they beat what's there (files from before tiers).
+    /// Returns whether anything changed.
+    pub fn fill_speed_tiers(&mut self) -> bool {
+        let mut add: Vec<ScoreEntry> = Vec::new();
+        for e in self.scores.iter().filter(|e| e.key.speed.is_any()) {
+            let tiers = SpeedTier::for_speed_mod(e.score.speed_mod.as_deref().unwrap_or(""));
+            for t in tiers.into_iter().filter(|t| !t.is_any()) {
+                let key = ScoreKey {
+                    speed: t,
+                    ..e.key.clone()
+                };
+                let have = self
+                    .scores
+                    .iter()
+                    .chain(add.iter())
+                    .find(|x| x.key == key && x.profile == e.profile);
+                if have.is_none() {
+                    add.push(ScoreEntry {
+                        profile: e.profile.clone(),
+                        key,
+                        score: e.score.clone(),
+                    });
+                }
+            }
+        }
+        let changed = !add.is_empty();
+        self.scores.extend(add);
+        changed
     }
 
     /// `profile`'s best score on a chart.
@@ -302,6 +422,7 @@ mod tests {
         let plain = key("a");
         let rated = ScoreKey {
             rate_mod: true,
+            speed: SpeedTier::Any,
             ..key("a")
         };
         let sc = |pct: f64| Score {
@@ -321,12 +442,71 @@ mod tests {
         assert_eq!(back, p);
     }
 
+    #[test]
+    fn speed_tiers() {
+        use SpeedTier::*;
+        assert_eq!(SpeedTier::for_speed_mod("1X"), [OneX, X, Any]);
+        assert_eq!(SpeedTier::for_speed_mod("2.5x"), [X, Any]);
+        assert_eq!(SpeedTier::for_speed_mod("C450"), [Any]);
+        assert_eq!(SpeedTier::for_speed_mod("M600"), [Any]);
+        assert_eq!(SpeedTier::for_speed_mod(""), [Any]);
+
+        let mut p = Profile::default();
+        let sc = |pct: f64, m: &str| Score {
+            percent: pct,
+            speed_mod: Some(m.into()),
+            ..Score::default()
+        };
+        let tier = |t: SpeedTier| ScoreKey {
+            speed: t,
+            ..key("a")
+        };
+        // A C450 run only counts in ANY.
+        let o = p.record_score_tiers("Lee", key("a"), sc(95.0, "C450"));
+        assert_eq!(o.len(), 1);
+        // A weaker 3X run: X best and record, but not ANY.
+        let o = p.record_score_tiers("Lee", key("a"), sc(90.0, "3X"));
+        assert_eq!(o.iter().map(|(t, _)| *t).collect::<Vec<_>>(), [X, Any]);
+        assert!(o[0].1.new_record && !o[1].1.new_best);
+        assert_eq!(p.best_for("Lee", &tier(X)).unwrap().percent, 90.0);
+        assert_eq!(p.best_for("Lee", &tier(Any)).unwrap().percent, 95.0);
+        assert!(p.best_for("Lee", &tier(OneX)).is_none());
+        // 1X sets all three it beats.
+        let o = p.record_score_tiers("Lee", key("a"), sc(92.0, "1X"));
+        assert!(o[0].1.new_best && o[1].1.new_best && !o[2].1.new_best);
+    }
+
+    #[test]
+    fn old_files_fill_speed_tiers() {
+        let mut p = Profile::default();
+        let s = |pct: f64, m: &str| Score {
+            percent: pct,
+            speed_mod: Some(m.into()),
+            ..Score::default()
+        };
+        p.record_score("Lee", key("a"), s(91.0, "1X"));
+        p.record_score("Lee", key("b"), s(80.0, "C450"));
+        assert!(p.fill_speed_tiers());
+        assert_eq!(p.scores.len(), 4);
+        // Idempotent.
+        assert!(!p.fill_speed_tiers());
+        let k = ScoreKey {
+            speed: SpeedTier::OneX,
+            ..key("a")
+        };
+        assert_eq!(p.best_for("Lee", &k).unwrap().percent, 91.0);
+        let t = toml::to_string(&p).unwrap();
+        assert!(t.contains("speed = \"1x\""));
+        assert_eq!(toml::from_str::<Profile>(&t).unwrap(), p);
+    }
+
     fn key(song: &str) -> ScoreKey {
         ScoreKey {
             song: song.into(),
             style: "dance-single".into(),
             difficulty: "Hard".into(),
             rate_mod: false,
+            speed: SpeedTier::Any,
         }
     }
 

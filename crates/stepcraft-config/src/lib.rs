@@ -52,7 +52,7 @@ pub use lights::{
     LedRange, LightsDriver, LightsSettings, WledProtocol, LIGHT_NAMES, PACTO_HOST, PACTO_PORT,
 };
 pub use mods::Modifiers;
-pub use profile::{Profile, Score, ScoreEntry, ScoreKey, ScoreOutcome, SongStats};
+pub use profile::{Profile, Score, ScoreEntry, ScoreKey, ScoreOutcome, SongStats, SpeedTier};
 pub use settings::{
     AccuracyPosition, HeavyPresets, InputSettings, LauncherSettings, MachineSettings,
     MachineVisualizerApp, MenuStyle, OptimizerSettings, OptimizerVideo, Quality, Resolution,

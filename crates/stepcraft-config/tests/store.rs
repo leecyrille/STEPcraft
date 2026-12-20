@@ -358,6 +358,7 @@ fn profile_ops() {
         style: "dance-single".into(),
         difficulty: "Hard".into(),
         rate_mod: false,
+        speed: stepcraft_config::SpeedTier::Any,
     };
     assert!(
         store

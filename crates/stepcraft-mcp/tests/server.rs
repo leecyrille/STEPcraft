@@ -444,6 +444,7 @@ fn profile_tools() {
                 style: "dance-single".into(),
                 difficulty: "Hard".into(),
                 rate_mod: false,
+                speed: stepcraft_config::SpeedTier::Any,
             },
             stepcraft_config::Score {
                 percent: 93.2,

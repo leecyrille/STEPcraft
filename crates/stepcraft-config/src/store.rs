@@ -292,7 +292,11 @@ impl ConfigStore {
                 }
                 self.bindings = b;
             }
-            ConfigFile::Profile => self.profile = parse_toml(&text).map_err(parse_err)?,
+            ConfigFile::Profile => {
+                let mut p: Profile = parse_toml(&text).map_err(parse_err)?;
+                dirty = p.fill_speed_tiers();
+                self.profile = p;
+            }
         }
         self.stamps[file.index()] = st;
         if dirty {
@@ -870,6 +874,26 @@ impl ConfigStore {
             ));
         }
         self.update_profile("profile.scores", |p| p.record_score(profile, key, score))
+    }
+
+    /// [`record_score`](Self::record_score) in every speed tier the score's
+    /// speed mod counts in (1X, X, ANY), narrowest first.
+    pub fn record_score_tiers(
+        &mut self,
+        profile: &str,
+        key: ScoreKey,
+        score: Score,
+    ) -> Result<Vec<(crate::SpeedTier, ScoreOutcome)>> {
+        check_song(&key.song)?;
+        if !(0.0..=100.0).contains(&score.percent) {
+            return Err(ConfigError::invalid(
+                "profile.scores.percent",
+                "percent must be 0-100",
+            ));
+        }
+        self.update_profile("profile.scores", |p| {
+            p.record_score_tiers(profile, key, score)
+        })
     }
 
     // ----- schema --------------------------------------------------------------

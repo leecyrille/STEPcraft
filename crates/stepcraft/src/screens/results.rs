@@ -53,6 +53,8 @@ pub struct PlayerResult {
     pub life: Vec<f32>,
     /// New best / new record, when the score was saved.
     pub outcome: Option<ScoreOutcome>,
+    /// The speed tier `outcome` is for (1X, X or ANY).
+    pub tier: stepcraft_config::SpeedTier,
     /// Not saved: the player's mods changed the chart (Remove, Insert...).
     pub unsaved: bool,
 }
@@ -466,8 +468,14 @@ impl ResultsScreen {
             // Plays off 1.0x have their own best and record ("RATE MOD").
             let rated = (self.data.music_rate - 1.0).abs() > 1e-6;
             let tail = if rated { " (RATE MOD)" } else { "" };
+            // "NEW 1X RECORD", "NEW X BEST"; ANY reads as plain "NEW RECORD".
+            let t = if p.tier.is_any() {
+                String::new()
+            } else {
+                format!("{} ", p.tier.label())
+            };
             if o.new_record {
-                tags.push((format!("NEW RECORD{tail}"), false));
+                tags.push((format!("NEW {t}RECORD{tail}"), false));
             } else if o.new_best {
                 let gain = o
                     .previous_best
@@ -475,8 +483,8 @@ impl ResultsScreen {
                     .map(|b| p.percent * 100.0 - b.percent);
                 tags.push((
                     match gain {
-                        Some(g) => format!("NEW BEST{tail} +{g:.2}%"),
-                        None => format!("NEW BEST{tail}"),
+                        Some(g) => format!("NEW {t}BEST{tail} +{g:.2}%"),
+                        None => format!("NEW {t}BEST{tail}"),
                     },
                     false,
                 ));

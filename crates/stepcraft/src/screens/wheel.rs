@@ -32,7 +32,7 @@ use std::path::PathBuf;
 
 use stepcraft_audio::{LoadHandle, PreviewConfig};
 use stepcraft_config::bindings::Action;
-use stepcraft_config::{Launcher, ScoreKey};
+use stepcraft_config::{Launcher, ScoreKey, SpeedTier};
 use stepcraft_gameplay::{
     charts_by_meter, nearest_chart, pick_chart, ChartStyle, DifficultyRange, FlowCommand,
     FlowConfig, FlowController, Screen as FlowScreen, Wheel, WheelConfig, WheelEntry,
@@ -1655,8 +1655,16 @@ impl WheelScreen {
             2 => (17.0, 28.0),
             _ => (15.0, 24.0),
         };
-        // 12 padding, label + value, 8 + 1 + 8 rule, BEST, RECORD, 12.
-        let ch = 12.0 + ls * 1.25 + vs * 1.2 + 17.0 + vs * 1.25 + ls * 1.4 + 12.0;
+        // 1P shows its three speed-tier bests side by side (label over
+        // value); 2-4P, with less room, only their own tier's on one line.
+        let tiers_row = n == 1;
+        let best_h = if tiers_row {
+            ls * 0.8 * 1.3 + vs * 1.15 + 6.0
+        } else {
+            vs * 1.25
+        };
+        // 12 padding, label + value, 8 + 1 + 8 rule, BEST(s), RECORD, 12.
+        let ch = 12.0 + ls * 1.25 + vs * 1.2 + 17.0 + best_h + ls * 1.5 + 12.0;
         let cw = (w - 14.0 * (cols as f32 - 1.0)) / cols as f32;
         let s = &self.wheel.library().songs[song];
         let profile = ctx.store.profile();
@@ -1705,78 +1713,113 @@ impl WheelScreen {
                 style: style_name(self.style).into(),
                 difficulty: k.difficulty.as_str().into(),
                 rate_mod: false,
+                speed: SpeedTier::Any,
             });
             let preset = &self.session.presets[p].name;
-            let best = key.as_ref().and_then(|k| profile.best_for(preset, k));
-            // The one rate-mod best (any rate but 1.0x), shown beside it.
-            let rate_best = key.as_ref().and_then(|k| {
-                let k = ScoreKey {
-                    rate_mod: true,
+            // The tier this player's speed counts in most narrowly is
+            // outlined; RECORD follows it.
+            let speed_mod = self.session.presets[p].speed_mod.to_string();
+            let mine = SpeedTier::for_speed_mod(&speed_mod)[0];
+            let at = |t: SpeedTier, rate_mod: bool| {
+                key.as_ref().map(|k| ScoreKey {
+                    speed: t,
+                    rate_mod,
                     ..k.clone()
-                };
-                profile.best_for(preset, &k).cloned()
-            });
-            let record = key.as_ref().and_then(|k| profile.record(k));
-            let by = 8.0 + rule_y + vs * 0.62;
-            let mut bx = cr.x + 18.0;
-            bx += ui::spaced(
-                frame,
-                f.bold,
-                "BEST",
-                bx,
-                by,
-                ls,
-                2.0,
-                pal().text,
-                Align::Left,
-            ) + 10.0;
-            match best {
-                Some(b) => {
-                    let grade = if b.failed { "F" } else { b.grade.as_str() };
-                    if !grade.is_empty() {
-                        bx += ui::gradient_label(
-                            frame,
-                            f.heavy,
-                            grade,
-                            bx,
-                            by,
-                            vs,
-                            0.0,
-                            &ui::ring_hot(),
-                        ) + 10.0;
+                })
+            };
+            // Three bests side by side (1X, X, ANY) in 1P, else this
+            // player's tier only, inline.
+            let top = rule_y + 8.0;
+            let colw = (cr.w - 36.0) / 3.0;
+            let lpx = ls * 0.8;
+            let shown: Vec<SpeedTier> = if tiers_row {
+                SpeedTier::ALL.to_vec()
+            } else {
+                vec![mine]
+            };
+            for (i, t) in shown.iter().enumerate() {
+                let bx = cr.x + 18.0 + i as f32 * colw;
+                let label = format!("{} BEST", t.label());
+                let best = at(*t, false).and_then(|k| profile.best_for(preset, &k).cloned());
+                let (mut x, vy, gpx, right) = if tiers_row {
+                    if *t == mine {
+                        let box_ = Rect::new(bx - 8.0, top - 2.0, colw - 6.0, best_h);
+                        ui::card(frame, box_, 8.0, pc.with_alpha(0.14), pc, 1.5);
                     }
-                    let v = pct(b.percent);
-                    ui::label(frame, f.bold, &v, bx, by, vs, pal().text, Align::Left);
-                    bx += frame.measure_text(f.bold, &v, vs)[0] + 16.0;
-                }
-                None => {
-                    ui::label(
+                    let ly = top + lpx * 0.7;
+                    ui::spaced(
                         frame,
                         f.bold,
-                        "\u{2014}",
+                        &label,
                         bx,
-                        by,
-                        vs,
-                        pal().muted,
+                        ly,
+                        lpx,
+                        2.0,
+                        if *t == mine { pal().text } else { pal().label },
                         Align::Left,
                     );
+                    (bx, ly + lpx * 0.6 + vs * 0.55, vs * 0.8, bx + colw - 14.0)
+                } else {
+                    let by = top + vs * 0.55;
+                    let w = ui::spaced(
+                        frame,
+                        f.bold,
+                        &label,
+                        bx,
+                        by,
+                        ls,
+                        2.0,
+                        pal().text,
+                        Align::Left,
+                    );
+                    (bx + w + 10.0, by, vs, cr.x + cr.w - 18.0)
+                };
+                match best {
+                    Some(b) => {
+                        let grade = if b.failed { "F" } else { b.grade.as_str() };
+                        if !grade.is_empty() {
+                            x += ui::gradient_label(
+                                frame,
+                                f.heavy,
+                                grade,
+                                x,
+                                vy,
+                                gpx,
+                                0.0,
+                                &ui::ring_hot(),
+                            ) + 8.0;
+                        }
+                        let v = pct(b.percent);
+                        let v = theme::fit_text(frame, f.bold, &v, gpx, right - x);
+                        ui::label(frame, f.bold, &v, x, vy, gpx, pal().text, Align::Left);
+                    }
+                    None => {
+                        ui::label(
+                            frame,
+                            f.bold,
+                            "\u{2014}",
+                            x,
+                            vy,
+                            gpx,
+                            pal().muted,
+                            Align::Left,
+                        );
+                    }
                 }
             }
-            if let Some(rb) = &rate_best {
-                let rate = rb
-                    .music_rate
-                    .map(|r| format!(" @{r:.1}\u{d7}"))
-                    .unwrap_or_default();
-                let t = format!("BEST (RATE MOD) {}{rate}", pct(rb.percent));
-                let t = theme::fit_text(frame, f.body, &t, ls, cr.x + cr.w - 18.0 - bx);
-                ui::label(frame, f.body, &t, bx, by, ls, pal().muted, Align::Left);
-            }
-            let ry = by + vs * 0.62 + ls * 0.75;
+            // RECORD for this player's tier, then the rate-mod best (one
+            // slot for any rate but 1.0x) at the right.
+            let ry = top + best_h + ls * 0.75;
             let mut rx = cr.x + 18.0;
+            let label = if mine.is_any() {
+                "RECORD".to_string()
+            } else {
+                format!("{} RECORD", mine.label())
+            };
             rx += ui::spaced(
                 frame,
                 f.bold,
-                "RECORD",
+                &label,
                 rx,
                 ry,
                 ls,
@@ -1784,6 +1827,8 @@ impl WheelScreen {
                 pal().text,
                 Align::Left,
             ) + 10.0;
+            let record = at(mine, false)
+                .and_then(|k| profile.record(&k).map(|(w, s)| (w.to_string(), s.clone())));
             match record {
                 Some((who, r)) => {
                     let v = pct(r.percent);
@@ -1791,13 +1836,12 @@ impl WheelScreen {
                     rx += frame.measure_text(f.bold, &v, ls)[0] + 10.0;
                     let who = if who == preset.as_str() {
                         "(you)".to_string()
-                    } else if who.is_empty() {
-                        String::new()
                     } else {
-                        who.to_string()
+                        who
                     };
                     let who = theme::fit_text(frame, f.body, &who, ls, cr.x + cr.w - 18.0 - rx);
                     ui::label(frame, f.body, &who, rx, ry, ls, pal().text, Align::Left);
+                    rx += frame.measure_text(f.body, &who, ls)[0] + 16.0;
                 }
                 None => {
                     ui::label(
@@ -1809,6 +1853,38 @@ impl WheelScreen {
                         ls,
                         pal().muted,
                         Align::Left,
+                    );
+                    rx += 30.0;
+                }
+            }
+            let rate_best = at(mine, true).and_then(|k| profile.best_for(preset, &k).cloned());
+            if let Some(rb) = rate_best {
+                let rate = rb
+                    .music_rate
+                    .map(|r| format!(" @{r:.1}\u{d7}"))
+                    .unwrap_or_default();
+                // Longest wording that fits; none fits: left out.
+                let px = ls * 0.85;
+                let room = cr.x + cr.w - 18.0 - rx;
+                let v = pct(rb.percent);
+                let options = [
+                    format!("BEST (RATE MOD) {v}{rate}"),
+                    format!("RATE MOD {v}{rate}"),
+                    format!("RATE {v}"),
+                ];
+                if let Some(t) = options
+                    .iter()
+                    .find(|t| frame.measure_text(f.body, t, px)[0] <= room)
+                {
+                    ui::label(
+                        frame,
+                        f.body,
+                        t,
+                        cr.x + cr.w - 18.0,
+                        ry,
+                        px,
+                        pal().muted,
+                        Align::Right,
                     );
                 }
             }
