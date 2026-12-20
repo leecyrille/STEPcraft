@@ -114,12 +114,12 @@ impl Launcher {
         }
     }
 
-    /// Speed as a comparable number: CN counts as N, xN as N x 150 (a
+    /// Speed as a comparable number: CN and MN count as N, xN as N x 150 (a
     /// multiplier read at 150 BPM, so 3X = 450 = C450).
     pub fn speed_value(&self) -> f32 {
         match self.speed_mod {
             SpeedMod::X(x) => x * 150.0,
-            SpeedMod::C(c) => c as f32,
+            SpeedMod::C(c) | SpeedMod::M(c) => c as f32,
         }
     }
 

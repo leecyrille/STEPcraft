@@ -274,7 +274,7 @@ impl GameplayScreen {
                 hold: None,
                 life_trace: Vec::new(),
                 best,
-                speed: speed_mod(&preset),
+                speed: speed_mod(&preset).for_song(&timing),
                 preset,
                 chart,
                 timing,
@@ -1091,6 +1091,8 @@ impl GameplayScreen {
             .map_or(0.0, |p| p.timing.beat_at_time(draw_time));
         let video = self.video.as_ref().and_then(|v| v.texture());
         match (video.or(self.bg), ctx.visualizer.texture(ctx.now)) {
+            // Clips with `--background none`: plain black.
+            _ if ctx.args.no_background => {}
             // Brightness is already baked in by the tone map.
             (Some(t), _) => frame.background(t, 1.0),
             (None, Some((tex, size))) => {

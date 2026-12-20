@@ -26,7 +26,7 @@ pub struct PlayArgs {
     pub profile: Vec<String>,
     /// Play mode with --profile: SOLO, DOUBLES, 2P, 3P, 4P or "2P DOUBLE"
     /// (default: settings.launcher.default_mode).
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub mode: Option<String>,
     /// Config directory (default: $STEPCRAFT_HOME or the OS config dir).
     #[arg(long, global = true, value_name = "PATH")]
@@ -91,6 +91,10 @@ pub struct PlayArgs {
     /// hand, so video backgrounds wait for each frame instead of dropping.
     #[arg(skip)]
     pub capture: bool,
+    /// Offline clips (`stepcraft clip --background none`): no song
+    /// background, plain black behind the fields.
+    #[arg(skip)]
+    pub no_background: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -151,6 +155,52 @@ pub enum Command {
         /// Write the logos only (no FFmpeg or GPU needed).
         #[arg(long)]
         logos_only: bool,
+        /// Extra song folder (repeatable), scanned after the configured ones.
+        #[arg(long = "songs", value_name = "PATH")]
+        song_dirs: Vec<PathBuf>,
+        /// Print the result as JSON (for the MCP tool).
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record a clip of one song from any point, offline on autoplay:
+    /// any play mode, per-player speed mods, one chart for everyone, with or
+    /// without the background and music. For agents (also MCP
+    /// `clip_record`): song previews for chart authors, promo and training
+    /// material such as speed mod comparisons. Frames are exact, so clips
+    /// of the same song and start line up.
+    Clip {
+        /// Output video (.mp4).
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+        /// Song id (`Pack/Song`) or part of an id or title.
+        #[arg(long, value_name = "SONG")]
+        song: String,
+        /// Song time to start at, seconds (default: the preview point).
+        #[arg(long, value_name = "SECS")]
+        at: Option<f64>,
+        /// Clip length, seconds.
+        #[arg(long, default_value_t = 8.0)]
+        seconds: f64,
+        /// Frames per second (30 or 60).
+        #[arg(long, default_value_t = 30)]
+        fps: u32,
+        /// Video size, 16:9 up to 1920x1080.
+        #[arg(long, default_value = "1920x1080", value_name = "WxH")]
+        size: String,
+        /// Speed mod per player, P1 first (`1X`, `C450`, `M500`); one
+        /// speed applies to everyone. Use --profile for presets.
+        #[arg(long = "speed", value_name = "MOD")]
+        speeds: Vec<String>,
+        /// Chart for every player: a meter (`9`) or a difficulty (`Hard`).
+        #[arg(long, value_name = "METER|NAME")]
+        chart: Option<String>,
+        /// Song background: `song` (video, image or visualizer stand-in)
+        /// or `none` (black).
+        #[arg(long, default_value = "song", value_name = "song|none")]
+        background: String,
+        /// Leave the music out.
+        #[arg(long)]
+        mute: bool,
         /// Extra song folder (repeatable), scanned after the configured ones.
         #[arg(long = "songs", value_name = "PATH")]
         song_dirs: Vec<PathBuf>,
@@ -331,6 +381,65 @@ pub fn run() -> Result<()> {
             })?;
             if json {
                 println!("{}", serde_json::json!({ "exported": done }));
+            }
+            Ok(())
+        }
+        Some(Command::Clip {
+            out,
+            song,
+            at,
+            seconds,
+            fps,
+            size,
+            speeds,
+            chart,
+            background,
+            mute,
+            song_dirs,
+            json,
+        }) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            let mode = match &cli.play.mode {
+                Some(m) => stepcraft_config::PlayMode::parse(m).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "unknown mode {m:?}; use SOLO, DOUBLES, 2P, 3P, 4P or \"2P DOUBLE\""
+                    )
+                })?,
+                None => stepcraft_config::PlayMode::Solo,
+            };
+            let speeds = speeds
+                .iter()
+                .map(|s| s.parse().map_err(|e: String| anyhow::anyhow!(e)))
+                .collect::<Result<Vec<stepcraft_config::SpeedMod>>>()?;
+            let background = match background.to_ascii_lowercase().as_str() {
+                "song" => true,
+                "none" | "off" | "black" => false,
+                b => bail!("background {b:?}: use song or none"),
+            };
+            let opts = crate::coinops::ClipOptions {
+                out,
+                song,
+                at,
+                seconds,
+                fps,
+                size: crate::coinops::parse_size(&size)?,
+                mode,
+                profiles: cli.play.profile.clone(),
+                speeds,
+                chart,
+                background,
+                audio: !mute,
+                song_dirs,
+            };
+            let report = crate::coinops::clip(store, &opts, |line| {
+                if json {
+                    eprintln!("{line}");
+                } else {
+                    println!("{line}");
+                }
+            })?;
+            if json {
+                println!("{}", serde_json::json!({ "clip": report }));
             }
             Ok(())
         }

@@ -74,11 +74,12 @@ fn speed_choices() -> Vec<SpeedMod> {
     .into_iter()
     .map(SpeedMod::X)
     .chain((2..=24).map(|k| SpeedMod::C(k * 50)))
+    .chain((2..=24).map(|k| SpeedMod::M(k * 50)))
     .collect();
     v.sort_by(|a, b| {
         speed_value(*a)
             .total_cmp(&speed_value(*b))
-            .then(is_x(*a).cmp(&is_x(*b)))
+            .then(kind_rank(*a).cmp(&kind_rank(*b)))
     });
     v
 }
@@ -86,12 +87,18 @@ fn speed_choices() -> Vec<SpeedMod> {
 fn speed_value(s: SpeedMod) -> f32 {
     match s {
         SpeedMod::X(x) => x * 150.0,
-        SpeedMod::C(c) => c as f32,
+        SpeedMod::C(c) | SpeedMod::M(c) => c as f32,
     }
 }
 
-fn is_x(s: SpeedMod) -> bool {
-    matches!(s, SpeedMod::X(_))
+/// Tie order at the same speed value: M, then C, then X (so 3X sits just
+/// above C450, as on the launcher).
+fn kind_rank(s: SpeedMod) -> u8 {
+    match s {
+        SpeedMod::M(_) => 0,
+        SpeedMod::C(_) => 1,
+        SpeedMod::X(_) => 2,
+    }
 }
 
 /// Keeps min <= nominal <= max after changing `which`.
@@ -239,7 +246,7 @@ impl PresetScreen {
                     v.sort_by(|a, b| {
                         speed_value(*a)
                             .total_cmp(&speed_value(*b))
-                            .then(is_x(*a).cmp(&is_x(*b)))
+                            .then(kind_rank(*a).cmp(&kind_rank(*b)))
                     });
                 }
                 let i = v.iter().position(|s| *s == l.speed_mod).unwrap_or(0) as i32;

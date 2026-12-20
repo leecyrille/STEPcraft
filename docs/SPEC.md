@@ -21,7 +21,8 @@ Must have (v1, Windows):
   (`stepcraft --profile <name>`) carries its own preset: C450, 1X (nominal 4, range 3-5), C150.
 - Difficulty-range wheel with min / nominal / max (below).
 - Stable input (below).
-- Speed mods only: xN (0.25 steps) and CN constant speed (ignores BPM changes).
+- Speed mods: xN (0.25 steps), CN constant speed (ignores BPM changes) and MN max
+  speed (an xN picked per song so its fastest BPM scrolls at N).
 - StepMania-style judging with Marvelous, life bar, fail on/off.
 - Play modes: SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE (see "Play modes").
 - Pause/exit rules (below). Background brightness setting.
@@ -674,7 +675,7 @@ like an arcade spinner. Other mice keep normal behaviour. In Locked mode the mou
 still pick presets and songs but can't reach settings.
 
 ## Launchers
-Preset: name, speed mod (xN/CN), min / nominal / max difficulty, fail on/off,
+Preset: name, speed mod (xN/CN/MN), min / nominal / max difficulty, fail on/off,
 background brightness.
 Play mode is picked on the preset tile itself: a left/right selector on the tile's
 right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default mode
@@ -710,6 +711,18 @@ and 30 s videos" (every preset into `<config>/CoinOps`, in the background, with
   fps, `+faststart`, AAC audio cut from the song file at the same song time with a
   0.5 s fade in and 1.5 s fade out. Ends early if the song does.
 File names are sanitized for Windows (`<>:"/\|?*` become `_`).
+
+### Clips (for agents)
+`stepcraft [--mode 4P] [--profile NAME ...] clip --out FILE.mp4 --song ID [--at SECS]
+[--seconds 8] [--fps 30|60] [--size WxH] [--speed MOD ...] [--chart METER|NAME]
+[--background song|none] [--mute] [--json]` and the MCP tool `clip_record`: the
+CoinOps recorder for one song from any song time, any play mode, a speed mod per
+player (one speed = everyone; a player with a speed and no preset is labelled with
+it), one chart for everyone, background off and music off on request. Frames are
+exact, so clips of one song and start line up frame for frame (a 4P clip with four
+speeds is a side-by-side speed comparison). Meant for agents making song previews
+for chart authors and promo or training material; not a player feature. The
+projectM visualizer isn't in offline clips (the stand-in or `none` is).
 
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between

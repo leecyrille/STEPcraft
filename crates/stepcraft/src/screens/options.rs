@@ -65,16 +65,18 @@ pub struct OptionsScreen {
 }
 
 /// Speeds Left/Right step through: 0.25X-8X in 0.25 steps, then C100-C1000
-/// in 50s. A speed between steps (typed in a file or by MCP) moves to the
+/// in 50s, then M100-M1000 in 50s. A speed between steps (typed in a file or by MCP) moves to the
 /// next one in the direction pressed.
 pub fn step_speed(cur: SpeedMod, dir: i32) -> SpeedMod {
     let list: Vec<SpeedMod> = (1..=32)
         .map(|i| SpeedMod::X(i as f32 * 0.25))
         .chain((2..=20).map(|i| SpeedMod::C(i * 50)))
+        .chain((2..=20).map(|i| SpeedMod::M(i * 50)))
         .collect();
     let key = |s: &SpeedMod| match *s {
         SpeedMod::X(x) => x as f64,
         SpeedMod::C(c) => 1000.0 + f64::from(c),
+        SpeedMod::M(m) => 3000.0 + f64::from(m),
     };
     let k = key(&cur);
     let i = if dir > 0 {
@@ -479,7 +481,8 @@ mod tests {
         assert_eq!(step_speed(SpeedMod::X(0.25), -1), SpeedMod::X(0.25));
         assert_eq!(step_speed(SpeedMod::X(8.0), 1), SpeedMod::C(100));
         assert_eq!(step_speed(SpeedMod::C(100), -1), SpeedMod::X(8.0));
-        assert_eq!(step_speed(SpeedMod::C(1000), 1), SpeedMod::C(1000));
+        assert_eq!(step_speed(SpeedMod::C(1000), 1), SpeedMod::M(100));
+        assert_eq!(step_speed(SpeedMod::M(1000), 1), SpeedMod::M(1000));
         assert_eq!(step_speed(SpeedMod::X(1.1), 1), SpeedMod::X(1.25));
         assert_eq!(step_speed(SpeedMod::C(470), -1), SpeedMod::C(450));
     }
