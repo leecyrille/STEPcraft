@@ -356,6 +356,11 @@ pub fn calibrate(
     // SAFETY: plain GL call on the current context.
     let query = unsafe { g.gl.create_query() }.map_err(|e| anyhow!(e))?;
     let mut t_audio = 0u64;
+    // Wake the GPU first: an idle card sits in a low-clock power state for a
+    // second or two, and the first presets measured cold came out about 3x
+    // slower than the reference table taken on the same card (Lee's RTX 2080
+    // Ti, Dec 2026). In a song the card is already busy, so calibrate warm.
+    warm_up(&pm, &picks, &mut t_audio, &g, WARM_UP_S);
     let sizes = [Res::P540, Res::P720, Res::P1080];
     let total = sizes.len() * picks.len();
     let mut done = 0;
@@ -387,6 +392,37 @@ pub fn calibrate(
         measured.factor
     );
     Ok(measured)
+}
+
+/// How long [`calibrate`] renders flat out before measuring.
+const WARM_UP_S: f64 = 3.0;
+
+/// Render the dearest calibration presets at 1080p, without timing, for
+/// `secs` so the GPU leaves its idle clocks.
+fn warm_up(
+    pm: &projectm::Instance<'_>,
+    picks: &[&presets::Preset],
+    t_audio: &mut u64,
+    g: &Gl,
+    secs: f64,
+) {
+    pm.set_size(g.fit(Res::P1080.size()));
+    let mut pcm = Vec::new();
+    let t = Instant::now();
+    for p in picks.iter().rev().cycle() {
+        pm.load_preset(&p.path, false);
+        for _ in 0..30 {
+            beat(*t_audio, 735, &mut pcm);
+            *t_audio += 735;
+            pm.add_pcm(&pcm);
+            pm.render();
+        }
+        // SAFETY: plain GL call on the current context.
+        unsafe { g.gl.finish() };
+        if t.elapsed().as_secs_f64() >= secs {
+            break;
+        }
+    }
 }
 
 /// Default output file name.
