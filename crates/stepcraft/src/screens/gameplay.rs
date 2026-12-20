@@ -886,12 +886,8 @@ impl GameplayScreen {
 
         // One explosion per frame however many mines went off.
         if std::mem::take(&mut self.mine_sound) {
-            ctx.ui_sounds.play(
-                &ctx.audio,
-                crate::uisound::UiSound::Mine,
-                100,
-                ctx.now,
-            );
+            ctx.ui_sounds
+                .play(&ctx.audio, crate::uisound::UiSound::Mine, 100, ctx.now);
         }
 
         // Life graph samples (from the first beat on).
