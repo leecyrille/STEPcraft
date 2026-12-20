@@ -786,6 +786,36 @@ Shortcuts: Windows `.lnk` files take the exe's embedded icon (`stepcraft.exe,0`)
 Linux `.desktop` files point `Icon=` at the app icon installed as a 256 px PNG next to
 the config (`stepcraft.png`).
 
+## Linux and Batocera packages
+Built by `.github/workflows/linux.yml` on Ubuntu 22.04 (glibc 2.35 floor) for
+x86_64 and aarch64 on every PR and push to main (workflow artifacts), and attached
+to a GitHub release when it is published (or by a manual run with a tag). SDL3 and
+libopus are built from source and linked statically; SDL loads X11 / Wayland /
+ALSA / PulseAudio / PipeWire / udev at run time, so the only hard runtime
+libraries are glibc, libasound and libgcc. projectM 4 (same tag as Windows) is
+built from source as one file, `libprojectM-4.so` (no soname links, so zips and
+SMB shares can't break it), with libstdc++ linked into it.
+`packaging/linux/package.sh` makes:
+- `STEPcraft-linux-<arch>.tar.gz`: `STEPcraft/` with `stepcraft`,
+  `stepcraft-pack-optimizer`, `stepcraft-visualizer`, `libprojectM-4.so`,
+  `assets/`, `fonts/`, `images/`, licences. Config in `~/.config/stepcraft`.
+- `STEPcraft-batocera-<arch>.zip`: the contents of `/userdata/roms/ports`:
+  `STEPcraft.sh` (kiosk), `STEPcraft (Unlocked).sh` (`--unlocked`), a `.keys`
+  file for each (evmapy: Hotkey + Start sends SIGTERM, which SDL turns into a
+  normal quit), and the game in `.data/STEPcraft` (hidden from EmulationStation).
+  The launcher sets `STEPCRAFT_HOME=/userdata/system/configs/stepcraft`, adds
+  `--songs /userdata/roms/stepcraft` (created if missing) and
+  `/userdata/roms/stepmania` when present, sets `DISPLAY=:0.0` only when neither
+  `DISPLAY` nor `WAYLAND_DISPLAY` is set (LabWC images run Wayland), and restores
+  the binaries' execute bits (lost when copied over the share).
+- `packaging/batocera/install.sh` (one command over SSH) picks the zip for
+  `uname -m`, swaps in the new game folder, keeps songs and settings, and by default adds the
+  starter songs (only into an empty songs folder)
+  and Cream of the Crop presets into `<config>/Visualizer/cream-of-the-crop`
+  (`--no-songs`, `--no-presets`, `--version TAG`). It unzips with Python so
+  Windows-made zips (backslash paths) extract correctly.
+User steps: docs/BATOCERA.md. aarch64 is untested on hardware.
+
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
 - **STEPcraft Locked** (kiosk): presets and the mode selector only. No new preset,

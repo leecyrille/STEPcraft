@@ -9,13 +9,15 @@
 <p align="center">
   <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows%20x64-ff2d95?style=for-the-badge&logo=windows&logoColor=white"></a>
   &nbsp;
+  <a href="docs/BATOCERA.md"><img alt="Batocera and Linux" src="https://img.shields.io/badge/Batocera%20%2F%20Linux-x86__64%20%C2%B7%20arm64-ff2d95?style=for-the-badge&logo=linux&logoColor=white"></a>
+  &nbsp;
   <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Free starter songs" src="https://img.shields.io/badge/Starter%20songs-16%20free%20songs-2ed18a?style=for-the-badge"></a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-3aa0ff"></a>
   <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/leecyrille/STEPcraft?color=ff2d95"></a>
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20(Linux%20builds%20from%20source)-555">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20Batocera-555">
 </p>
 
 <p align="center">
@@ -72,6 +74,22 @@ For the music visualizer, add MilkDrop presets (`.milk` files, for example proje
 [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) pack) to
 `%APPDATA%\STEPcraft\config\Visualizer`. The projectM library ships in the zip; the presets don't.
 For the song pack optimizer, put FFmpeg (`ffmpeg.exe` and `ffprobe.exe`) next to the game or on `PATH`.
+
+## Download and play (Batocera and Linux)
+
+**Batocera:** on the Batocera machine (over SSH: `ssh root@batocera.local`, password `linux`) run
+```
+curl -fsSL https://raw.githubusercontent.com/leecyrille/STEPcraft/main/packaging/batocera/install.sh | bash
+```
+then Start > Game settings > Update gamelists, and STEPcraft is in **Ports**. It installs the game,
+the starter songs and the visualizer presets; songs go in `/userdata/roms/stepcraft`. No SSH? Unzip
+**`STEPcraft-batocera-x86_64.zip`** into `roms\ports` on the `\\BATOCERA\share` network share.
+Full steps, Raspberry Pi notes and troubleshooting: [docs/BATOCERA.md](docs/BATOCERA.md).
+
+**Other Linux (x86_64 / aarch64):** download **`STEPcraft-linux-x86_64.tar.gz`** (or `-aarch64`) from the
+[latest release](https://github.com/leecyrille/STEPcraft/releases/latest), unpack it anywhere and run
+`./stepcraft --unlocked`. Settings and songs live in `~/.config/stepcraft`; `./stepcraft shortcuts`
+adds menu entries.
 
 ## Major objectives
 
