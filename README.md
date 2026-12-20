@@ -31,6 +31,19 @@
 
 <sub>Songs shown are from the free STEPcraft Starter pack (OutFox Serenity songs, see [Credits](#credits-and-thanks)). Backgrounds are projectM running MilkDrop presets.</sub>
 
+## A light show for every song
+
+STEPcraft runs [projectM](https://github.com/projectM-visualizer/projectm), the open-source
+successor to Winamp's MilkDrop, live behind the song wheel, the songs themselves and the
+results. It reacts to the music in real time, is toned down automatically so the arrows always
+stay readable, and shuffles through the thousands of free MilkDrop presets the community has
+made. Songs with their own video or background art can show those instead (Settings > Display >
+Song background), and slower machines get a lighter built-in visualizer.
+
+<p align="center">
+  <img src="docs/screenshots/home/visualizer.jpg" alt="projectM visualizer on the song wheel, in a 2-player song, on the results screen and in a 1-player song" width="100%">
+</p>
+
 ## Download and play (Windows)
 
 1. Download **`STEPcraft-windows-x64.zip`** from the [latest release](https://github.com/leecyrille/STEPcraft/releases/latest) and unzip it anywhere.
@@ -57,7 +70,7 @@ For the song pack optimizer, put FFmpeg (`ffmpeg.exe` and `ffprobe.exe`) next to
 - **Pads that stay put.** Dance pads are tied to their USB VID/PID, Xbox controllers keep their own slots, and the keyboard always works. Unplugging something never shuffles the players.
 - **1 to 4 players**, singles and doubles, each with their own speed, difficulty and colour.
 - **Reads what you already have:** StepMania 5, ITGmania and OutFox song folders (`.sm` and `.ssc`), note skins, judgment graphics, fonts and backgrounds.
-- **Looks good:** projectM (MilkDrop) visualizer backgrounds, song videos, whole-song previews and an idle jukebox, and a clean neon theme where every colour can be changed.
+- **Looks good:** a live projectM (MilkDrop) light show behind everything, song videos, whole-song previews and an idle jukebox, and a clean neon theme where every colour can be changed.
 - **Cabinet lights:** StepMania's SextetStream (file, pipe or serial), WLED and E1.31 / sACN.
 - **Scriptable:** a built-in MCP server lets a local AI agent change any setting, and `.stepcraft` files move all settings (and songs) between machines.
 - **Fast:** written in Rust on wgpu and SDL3, aimed at low-end PCs and a Raspberry Pi 4 later.
