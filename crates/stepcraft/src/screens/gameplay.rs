@@ -87,6 +87,15 @@ struct Player {
     life_trace: Vec<f32>,
     /// This preset's saved best on this chart, percent (0-100).
     best: Option<f64>,
+    /// Every hit step's offset in real milliseconds (negative = early), for
+    /// the results timing panel.
+    offsets_ms: Vec<f32>,
+    /// Arrows hit (each arrow of a jump counts), for STEPS TODAY.
+    steps: u32,
+    /// The life sample where the player failed, if they did.
+    fail_sample: Option<usize>,
+    /// Every judged step, hold and mine hit, for the play log.
+    events: Vec<crate::playlog::StepLog>,
 }
 
 /// Song seconds between life samples for the results graph.
@@ -311,11 +320,21 @@ impl GameplayScreen {
                 fx: std::cell::RefCell::new(ArrowEffects::new(&mods, usize::from(columns))),
                 mods,
                 session: PlayerSession::new(&chart.notes, &timing, columns, &config),
-                auto: autoplay
-                    .then(|| AutoPlayer::new(autoplay::script(&chart.notes, &timing, columns))),
+                auto: autoplay.then(|| {
+                    AutoPlayer::new(autoplay::script_sloppy(
+                        &chart.notes,
+                        &timing,
+                        columns,
+                        autoplay::slop_from_env(),
+                    ))
+                }),
                 lanes: hud.lanes(f),
                 judgment: None,
                 last_offset: 0.0,
+                offsets_ms: Vec::new(),
+                steps: 0,
+                fail_sample: None,
+                events: Vec::new(),
                 hold: None,
                 life_trace: Vec::new(),
                 best,
@@ -465,6 +484,7 @@ impl GameplayScreen {
     fn apply_events(&mut self, p: usize, events: Vec<JudgeEvent>) {
         let mut mine_hit = false;
         let mode = self.mode;
+        let rate = self.music_rate;
         let pl = &mut self.players[p];
         let player = p as u8 + 1;
         // Pad (1-4) and panel of a column, for Pacto Game Signals.
@@ -516,10 +536,23 @@ impl GameplayScreen {
                     column,
                     judgment,
                     offset,
+                    time,
                     ..
                 } => {
                     pl.last_offset = offset;
-                    if judgment != TapJudgment::Miss {
+                    // Chart seconds run `rate` times faster than real ones:
+                    // the player's real timing is offset / rate.
+                    let real_ms = (offset * 1000.0 / rate) as f32;
+                    let hit = judgment != TapJudgment::Miss;
+                    pl.events.push(crate::playlog::StepLog::tap(
+                        time,
+                        column,
+                        judgment,
+                        hit.then_some(real_ms),
+                    ));
+                    if hit {
+                        pl.offsets_ms.push(real_ms);
+                        pl.steps += 1;
                         let bright = pl.session.score.combo() >= 100;
                         if let Some(l) = pl.lanes.get_mut(usize::from(column)) {
                             l.flash = 1.0;
@@ -539,8 +572,11 @@ impl GameplayScreen {
                     result,
                     time,
                     column,
+                    roll,
                     ..
                 } => {
+                    pl.events
+                        .push(crate::playlog::StepLog::hold(time, column, roll, result));
                     let ok = result == HoldResult::Held;
                     if result != HoldResult::Missed {
                         pl.hold = Some((ok, time));
@@ -553,8 +589,12 @@ impl GameplayScreen {
                     }
                 }
                 JudgeEvent::Mine {
-                    column, hit: true, ..
+                    column,
+                    hit: true,
+                    time,
+                    ..
                 } => {
+                    pl.events.push(crate::playlog::StepLog::mine(time, column));
                     mine_hit = true;
                     if let Some(l) = pl.lanes.get_mut(usize::from(column)) {
                         l.flash = 1.0;
@@ -575,6 +615,16 @@ impl GameplayScreen {
             .map(|p| {
                 let mut life = p.life_trace.clone();
                 life.push(p.session.life.life() as f32);
+                // A fail that ended the song early: the graph still spans
+                // the whole song, empty after the fail.
+                let full = (self.meta.length / LIFE_SAMPLE).ceil() as usize + 1;
+                if p.session.life.is_failed() && life.len() < full && full < 20_000 {
+                    life.resize(full, 0.0);
+                }
+                let fail_at = p
+                    .fail_sample
+                    .or(p.session.life.is_failed().then_some(life.len() - 1))
+                    .map(|i| i as f32 / (life.len() - 1).max(1) as f32);
                 PlayerResult {
                     grade: p.session.grade(),
                     percent: p.session.score.percent(),
@@ -589,14 +639,37 @@ impl GameplayScreen {
                     outcome: None,
                     tier: stepcraft_config::SpeedTier::Any,
                     unsaved: false,
+                    timing: super::results::TimingStats::new(&p.offsets_ms),
+                    steps_song: p.steps,
+                    steps_today: 0,
+                    fail_at,
                 }
             })
             .collect();
         ctx.stage += 1;
+        // Up Next never suggests a song already played this session.
+        if !ctx.played.contains(&self.meta.summary.id) {
+            ctx.played.push(self.meta.summary.id.clone());
+        }
         if !self.autoplay {
             let id = &self.meta.summary.id;
             if let Err(e) = ctx.store.record_play(id) {
                 log::warn!("record play: {e}");
+            }
+            // STEPS TODAY per profile (scores or not: every arrow counts).
+            let day = crate::localtime::play_day();
+            let mut sessions = Vec::with_capacity(players.len());
+            for (r, p) in players.iter_mut().zip(&self.players) {
+                match ctx.store.record_player_play(&p.preset.name, &day, p.steps) {
+                    Ok(t) => {
+                        r.steps_today = t.steps_today;
+                        sessions.push(t.sessions_total);
+                    }
+                    Err(e) => {
+                        log::warn!("player totals: {e}");
+                        sessions.push(0);
+                    }
+                }
             }
             // Every player's score is saved under their preset's name (their
             // profile for now). Players go in order, so a record set by P1
@@ -659,6 +732,7 @@ impl GameplayScreen {
                     Err(e) => log::warn!("record score: {e}"),
                 }
             }
+            self.write_play_log(ctx, &players, &day, &sessions);
         }
         Next::Results(Box::new(ResultsData {
             meta: self.meta.clone(),
@@ -670,6 +744,76 @@ impl GameplayScreen {
             bg_brightness: self.bg_brightness,
             music_rate: self.music_rate,
         }))
+    }
+
+    /// One line per player in the play log (docs/SPEC.md "Play log").
+    fn write_play_log(&self, ctx: &Ctx, results: &[PlayerResult], day: &str, sessions: &[u32]) {
+        use crate::playlog::{ChartLog, PlayRecord, ResultLog, SetupLog};
+        let style = style_name(ChartStyle::for_mode(self.mode));
+        let audio = ctx.store.machine().audio;
+        let now = stepcraft_config::now_unix();
+        let n = self.players.len();
+        let records: Vec<PlayRecord> = self
+            .players
+            .iter()
+            .zip(results)
+            .enumerate()
+            .map(|(i, (p, r))| {
+                let chart = self.request.charts.get(i).copied().unwrap_or(0);
+                let c = &r.counts;
+                PlayRecord {
+                    v: crate::playlog::VERSION,
+                    time: now,
+                    day: day.to_string(),
+                    profile: p.preset.name.clone(),
+                    session: sessions.get(i).copied().unwrap_or(0),
+                    chart: ChartLog {
+                        song: self.meta.summary.id.clone(),
+                        title: self.meta.summary.title.clone(),
+                        artist: self.meta.summary.artist.clone(),
+                        pack: self.meta.summary.pack.clone(),
+                        hash: self.meta.hash.clone(),
+                        length: self.meta.length,
+                        style: style.into(),
+                        difficulty: p.chart.difficulty.as_str().into(),
+                        meter: p.chart.meter,
+                        chart,
+                        counts: self.meta.chart_stats(chart),
+                    },
+                    setup: SetupLog {
+                        mode: self.mode.label().into(),
+                        player: i as u8 + 1,
+                        players: n as u8,
+                        speed_mod: p.preset.speed_mod.to_string(),
+                        mods: serde_json::to_value(&p.mods).unwrap_or_default(),
+                        music_rate: self.music_rate,
+                        fail: p.preset.fail,
+                        global_offset_ms: audio.global_offset_ms,
+                        visual_offset_ms: audio.visual_offset_ms,
+                    },
+                    result: ResultLog {
+                        percent: (r.percent * 10000.0).round() / 100.0,
+                        grade: r.grade.label().into(),
+                        failed: r.failed,
+                        failed_at: p.fail_sample.map(|k| k as f64 * LIFE_SAMPLE),
+                        judgments: [c.marvelous, c.perfect, c.great, c.good, c.boo, c.miss],
+                        holds_ok: c.held,
+                        holds_ng: c.let_go + c.missed_hold,
+                        max_combo: r.max_combo,
+                        steps_hit: p.steps,
+                        mean_offset_ms: (r.timing.mean_ms * 10.0).round() / 10.0,
+                        median_abs_offset_ms: (r.timing.median_abs_ms * 10.0).round() / 10.0,
+                        unsaved: r.unsaved,
+                    },
+                    life: r.life.clone(),
+                    events: p.events.clone(),
+                }
+            })
+            .collect();
+        match crate::playlog::append(ctx.store.dir(), day, &records) {
+            Ok(path) => log::info!("play log: {}", path.display()),
+            Err(e) => log::warn!("play log: {e}"),
+        }
     }
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], r: &mut Renderer) -> Next {
@@ -1003,6 +1147,9 @@ impl GameplayScreen {
                 let due = (self.song_time / LIFE_SAMPLE) as usize + 1;
                 while pl.life_trace.len() < due {
                     pl.life_trace.push(pl.session.life.life() as f32);
+                }
+                if pl.fail_sample.is_none() && pl.session.life.is_failed() {
+                    pl.fail_sample = Some(pl.life_trace.len().saturating_sub(1));
                 }
             }
         }

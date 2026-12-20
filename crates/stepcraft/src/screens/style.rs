@@ -82,6 +82,7 @@ impl StyleScreen {
                 let session = ctx.traditional_session(mode);
                 if ctx.session.as_ref() != Some(&session) {
                     ctx.wheel_memory.range = None;
+                    ctx.played.clear();
                 }
                 ctx.session = Some(session);
                 Next::Wheel

@@ -296,10 +296,18 @@ impl Modifiers {
             || self.holds_to_rolls
     }
 
-    /// The chart gets easier or harder (remove, insert or holds to rolls;
-    /// a turn only rearranges it): such plays don't save scores.
+    /// The chart gets easier or harder: Remove, Insert, holds to rolls, and
+    /// the shuffles (Shuffle, Soft Shuffle, Super Shuffle rewrite the
+    /// patterns; Lee, Dec 20). Mirror, Left and Right only turn the chart
+    /// and still save. Such plays don't save scores.
     pub fn changes_difficulty(&self) -> bool {
-        !self.remove.is_empty() || !self.insert.is_empty() || self.holds_to_rolls
+        !self.remove.is_empty()
+            || !self.insert.is_empty()
+            || self.holds_to_rolls
+            || matches!(
+                self.turn,
+                Turn::Shuffle | Turn::SoftShuffle | Turn::SuperShuffle
+            )
     }
 
     /// Check the numbers; returns a message naming the bad field.
@@ -519,5 +527,19 @@ mod tests {
         assert!(m.validate().unwrap_err().contains("lane_dim"));
         m.lane_dim = 80;
         assert!(m.validate().is_ok());
+    }
+
+    #[test]
+    fn shuffles_save_no_score_turns_do() {
+        let mut m = Modifiers::default();
+        assert!(!m.changes_difficulty());
+        for t in [Turn::Mirror, Turn::Left, Turn::Right] {
+            m.turn = t;
+            assert!(!m.changes_difficulty(), "{t:?}");
+        }
+        for t in [Turn::Shuffle, Turn::SoftShuffle, Turn::SuperShuffle] {
+            m.turn = t;
+            assert!(m.changes_difficulty(), "{t:?}");
+        }
     }
 }

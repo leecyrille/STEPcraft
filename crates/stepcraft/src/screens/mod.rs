@@ -23,6 +23,7 @@ pub mod preset;
 pub mod results;
 pub mod settings;
 pub mod style;
+pub mod upnext;
 pub mod wheel;
 
 use stepcraft_config::bindings::{BindingLayer, PlayMode};

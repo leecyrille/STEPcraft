@@ -857,6 +857,32 @@ impl ConfigStore {
         self.update_profile("profile.songs", |p| p.record_play(&song, now))
     }
 
+    /// Counts a play by `player` (the preset's name) with `steps` arrows hit
+    /// on the local `day`, and returns their totals (plays, sessions, steps,
+    /// steps today).
+    pub fn record_player_play(
+        &mut self,
+        player: &str,
+        day: &str,
+        steps: u32,
+    ) -> Result<crate::profile::PlayerStats> {
+        let now = crate::now_unix();
+        self.update_profile("profile.players", |p| {
+            p.record_player_play(player, day, now, steps)
+        })
+    }
+
+    /// Remembers `player`'s Up Next pick (`comfy`, `solid`, `spicy`,
+    /// `wheel`, `retry`, `switch`).
+    pub fn set_up_next(&mut self, player: &str, pick: &str) -> Result<()> {
+        if self.profile.up_next(player) == pick {
+            return Ok(());
+        }
+        self.update_profile("profile.players", |p| {
+            p.players.entry(player.to_string()).or_default().up_next = pick.to_string();
+        })
+    }
+
     /// Store a score as `profile`'s (the launcher preset's name) if it's a
     /// new best for that profile; says whether it is a new best and a new
     /// machine record.

@@ -1,0 +1,430 @@
+//! Up Next on the results screen: four songs to play next, labelled by how
+//! they fit the most advanced player (Lee, Dec 20): Comfy, Solid, Solid,
+//! Spicy.
+//!
+//! Until profiles learn a skill rating, a player's rating is their preset's
+//! nominal level `m`. The fit bands are the agreed offsets from the rating
+//! (docs/SPEC.md "Results"): Comfy `[m-3.5, m-1.5)`, Solid `[m-1.5, m+0.5)`,
+//! Spicy `[m+0.5, m+2.5)`, so with whole-number meters Comfy is `m-3..m-2`,
+//! Solid `m-1..m` and Spicy `m+1..m+2`.
+//!
+//! Picks aim at the most advanced player. Everyone else gets the chart in
+//! their own range closest to their nominal, else the closest chart no
+//! harder than their max ("a looser band that may go easier"). A song that
+//! would be a Long Shot for any player (their chart 3+ levels over their
+//! rating) is never suggested; Spicy is fine (Lee, Dec 20). Songs where
+//! every player has a chart in range come first. A song already played
+//! this session (or just now) is never suggested. When no song has a chart
+//! in a band, the nearest chart outside it is used, so the top player plays
+//! down (or up) a little rather than the tile staying empty.
+
+use std::collections::HashSet;
+
+use stepcraft_gameplay::{
+    charts_by_meter, nearest_chart, pick_chart, ChartStyle, ChartSummary, DifficultyRange,
+    SongSummary,
+};
+
+/// How a song fits the most advanced player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    Comfy,
+    Solid,
+    Spicy,
+}
+
+impl Fit {
+    pub fn label(self) -> &'static str {
+        match self {
+            Fit::Comfy => "COMFY",
+            Fit::Solid => "SOLID",
+            Fit::Spicy => "SPICY",
+        }
+    }
+
+    /// The band as offsets from the rating, `[lo, hi)`.
+    fn band(self) -> (f32, f32) {
+        match self {
+            Fit::Comfy => (-3.5, -1.5),
+            Fit::Solid => (-1.5, 0.5),
+            Fit::Spicy => (0.5, 2.5),
+        }
+    }
+
+    /// Inside the band, the meter offset tried first (the band's middle,
+    /// the harder side of it on a tie: Comfy -2, Solid 0, Spicy +1).
+    fn preferred(self) -> i32 {
+        match self {
+            Fit::Comfy => -2,
+            Fit::Solid => 0,
+            Fit::Spicy => 1,
+        }
+    }
+}
+
+/// The four tiles, left to right.
+pub const SLOTS: [Fit; 4] = [Fit::Comfy, Fit::Solid, Fit::Solid, Fit::Spicy];
+
+/// One recommended song.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pick {
+    pub fit: Fit,
+    /// Index into the song list.
+    pub song: usize,
+    /// Simfile chart index per player (P1 first).
+    pub charts: Vec<usize>,
+}
+
+/// The player Up Next aims at: the highest nominal, then the highest max.
+pub fn most_advanced(ranges: &[DifficultyRange]) -> usize {
+    (0..ranges.len())
+        .max_by_key(|&p| (ranges[p].nominal(), ranges[p].max(), std::cmp::Reverse(p)))
+        .unwrap_or(0)
+}
+
+/// How far `meter` lies outside `[lo, hi)` around `m`, in levels (0 inside).
+fn band_distance(meter: i32, m: i32, (lo, hi): (f32, f32)) -> f32 {
+    let d = (meter - m) as f32;
+    if d < lo {
+        lo - d
+    } else if d >= hi {
+        d - hi + 0.5
+    } else {
+        0.0
+    }
+}
+
+/// The top player's chart for a fit on one song: how far outside the band
+/// it is, how far from the band's preferred meter, its index and meter.
+fn top_chart(
+    charts: &[ChartSummary],
+    style: ChartStyle,
+    m: i32,
+    fit: Fit,
+) -> Option<(f32, i32, usize, i32)> {
+    charts
+        .iter()
+        .filter(|c| c.style == style)
+        .map(|c| {
+            let dist = band_distance(c.meter, m, fit.band());
+            let pref = (c.meter - m - fit.preferred()).abs();
+            (dist, pref, c.meter, c.difficulty, c.index)
+        })
+        .min_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then(a.1.cmp(&b.1))
+                .then(a.2.cmp(&b.2))
+                .then(a.3.cmp(&b.3))
+        })
+        .map(|(dist, pref, meter, _, index)| (dist, pref, index, meter))
+}
+
+/// The fit a meter has for rating `m` (`None` below Comfy or above Spicy:
+/// Snooze and Long Shot aren't suggested).
+pub fn fit_of(meter: i32, m: i32) -> Option<Fit> {
+    let d = (meter - m) as f32;
+    [Fit::Comfy, Fit::Solid, Fit::Spicy].into_iter().find(|f| {
+        let (lo, hi) = f.band();
+        d >= lo && d < hi
+    })
+}
+
+/// A Long Shot: `[m+2.5, ...)`, harder than Spicy.
+pub fn is_long_shot(meter: i32, m: i32) -> bool {
+    (meter - m) as f32 >= Fit::Spicy.band().1
+}
+
+/// How far outside its band (in levels) a tile's song may be when songs run
+/// low. The tile is labelled with the fit its chart really has.
+const MAX_OUTSIDE: f32 = 1.0;
+
+/// Player chart for someone other than the top player: in their range
+/// closest to their nominal (true = in range), else the closest chart no
+/// harder than their max, else the closest at all.
+pub fn other_chart(
+    charts: &[ChartSummary],
+    style: ChartStyle,
+    range: DifficultyRange,
+) -> Option<(usize, bool)> {
+    if let Some(c) = pick_chart(charts, style, range) {
+        return Some((c.index, true));
+    }
+    let easier = charts
+        .iter()
+        .filter(|c| c.style == style && c.meter <= range.max())
+        .min_by_key(|c| ((c.meter - range.nominal()).abs(), c.meter, c.difficulty));
+    easier
+        .or_else(|| nearest_chart(charts, style, range.nominal()))
+        .map(|c| (c.index, false))
+}
+
+/// A cheap stable hash for shuffling candidates (same seed, same order).
+fn mix(seed: u64, song: usize) -> u64 {
+    let mut x = seed ^ (song as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+    x ^= x >> 33;
+    x
+}
+
+/// Picks the four Up Next songs (fewer when the library runs out).
+/// `skip` holds song ids not to suggest; `seed` shuffles songs that fit
+/// equally well.
+pub fn recommend<'a, I>(
+    songs: I,
+    style: ChartStyle,
+    ranges: &[DifficultyRange],
+    skip: &HashSet<&str>,
+    seed: u64,
+) -> Vec<Pick>
+where
+    I: IntoIterator<Item = &'a SongSummary> + Clone,
+{
+    if ranges.is_empty() {
+        return Vec::new();
+    }
+    let top = most_advanced(ranges);
+    let m = ranges[top].nominal();
+    type Key = (i64, bool, i32, u64);
+    type Cand = (Key, usize, Vec<usize>, i32);
+    // Every song that could fill each slot, best first.
+    let mut cands: Vec<Vec<Cand>> = SLOTS
+        .iter()
+        .map(|&fit| {
+            let mut v: Vec<_> = songs
+                .clone()
+                .into_iter()
+                .enumerate()
+                .filter(|(_, s)| !skip.contains(s.id.as_str()))
+                .filter_map(|(i, s)| {
+                    let (dist, pref, chart, meter) = top_chart(&s.charts, style, m, fit)?;
+                    if dist > MAX_OUTSIDE || fit_of(meter, m).is_none() {
+                        return None;
+                    }
+                    let mut charts = Vec::with_capacity(ranges.len());
+                    let mut fits_all = true;
+                    for (p, r) in ranges.iter().enumerate() {
+                        if p == top {
+                            charts.push(chart);
+                        } else {
+                            let (c, ok) = other_chart(&s.charts, style, *r)?;
+                            // Never a Long Shot for anyone (Lee, Dec 20);
+                            // Spicy is fine.
+                            let meter = s.charts.iter().find(|x| x.index == c)?.meter;
+                            if is_long_shot(meter, r.nominal()) {
+                                return None;
+                            }
+                            fits_all &= ok;
+                            charts.push(c);
+                        }
+                    }
+                    // In the band first, then songs that fit everyone, then
+                    // the band's preferred level, then the shuffle.
+                    let key = ((dist * 2.0).round() as i64, !fits_all, pref, mix(seed, i));
+                    Some((key, i, charts, meter))
+                })
+                .collect();
+            v.sort_by_key(|c| c.0);
+            v
+        })
+        .collect();
+    // Slots with songs in their band pick first, the scarcest first, so a
+    // song that is the only Spicy one isn't used up as a Comfy; slots that
+    // have to reach outside their band pick last.
+    let mut order: Vec<usize> = (0..SLOTS.len()).collect();
+    order.sort_by_key(|&k| {
+        let inside = cands[k].iter().filter(|c| c.0 .0 == 0).count();
+        (inside == 0, inside)
+    });
+    let mut used: HashSet<usize> = HashSet::new();
+    let mut out: Vec<(usize, i32, Pick)> = Vec::new();
+    for k in order {
+        let Some(pos) = cands[k].iter().position(|c| !used.contains(&c.1)) else {
+            continue;
+        };
+        let (_, song, charts, meter) = cands[k].swap_remove(pos);
+        used.insert(song);
+        let fit = fit_of(meter, m).unwrap_or(SLOTS[k]);
+        out.push((k, meter, Pick { fit, song, charts }));
+    }
+    // Left to right: Comfy to Spicy, easier first.
+    out.sort_by_key(|(k, meter, p)| (p.fit as u8, *meter, *k));
+    out.into_iter().map(|(_, _, p)| p).collect()
+}
+
+/// Steps player chart `current` up (`dir` 1) or down (-1) through the
+/// song's charts of `style`, easiest first. `None` at either end.
+pub fn step_chart(
+    charts: &[ChartSummary],
+    style: ChartStyle,
+    current: usize,
+    dir: isize,
+) -> Option<usize> {
+    let list = charts_by_meter(charts, style);
+    let i = list.iter().position(|c| c.index == current)?;
+    let j = i as isize + dir;
+    if j < 0 || j as usize >= list.len() {
+        return None;
+    }
+    Some(list[j as usize].index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stepcraft_chart::Difficulty;
+
+    fn song(id: &str, meters: &[i32]) -> SongSummary {
+        let slots = [
+            Difficulty::Beginner,
+            Difficulty::Easy,
+            Difficulty::Medium,
+            Difficulty::Hard,
+            Difficulty::Challenge,
+        ];
+        SongSummary {
+            id: id.into(),
+            title: id.into(),
+            artist: String::new(),
+            pack: String::new(),
+            charts: meters
+                .iter()
+                .enumerate()
+                .map(|(i, &m)| ChartSummary {
+                    index: i,
+                    style: ChartStyle::Single,
+                    difficulty: slots[i.min(4)],
+                    meter: m,
+                })
+                .collect(),
+        }
+    }
+
+    fn range(min: i32, nom: i32, max: i32) -> DifficultyRange {
+        DifficultyRange::new(min, nom, max).unwrap()
+    }
+
+    fn meter(s: &SongSummary, chart: usize) -> i32 {
+        s.charts[chart].meter
+    }
+
+    #[test]
+    fn solo_bands_follow_the_rating() {
+        // Rating 9: Comfy 6-7, Solid 8-9, Spicy 10-11.
+        let songs = vec![
+            song("a", &[3, 7]),
+            song("b", &[4, 9]),
+            song("c", &[5, 8]),
+            song("d", &[6, 10]),
+            song("e", &[2, 13]),
+        ];
+        let picks = recommend(
+            &songs,
+            ChartStyle::Single,
+            &[range(7, 9, 11)],
+            &HashSet::new(),
+            1,
+        );
+        assert_eq!(picks.len(), 4);
+        let fits: Vec<Fit> = picks.iter().map(|p| p.fit).collect();
+        assert_eq!(fits, SLOTS);
+        let m: Vec<i32> = picks
+            .iter()
+            .map(|p| meter(&songs[p.song], p.charts[0]))
+            .collect();
+        assert!((6..=7).contains(&m[0]), "{m:?}");
+        assert!((8..=9).contains(&m[1]) && (8..=9).contains(&m[2]), "{m:?}");
+        assert_eq!(m[3], 10, "{m:?}");
+        // Two different Solid songs.
+        assert_ne!(picks[1].song, picks[2].song);
+    }
+
+    #[test]
+    fn played_songs_are_skipped() {
+        let songs = vec![song("a", &[9]), song("b", &[9]), song("c", &[9])];
+        let skip: HashSet<&str> = ["a", "b"].into_iter().collect();
+        let picks = recommend(&songs, ChartStyle::Single, &[range(7, 9, 11)], &skip, 3);
+        assert_eq!(picks.len(), 1);
+        assert_eq!(picks[0].song, 2);
+    }
+
+    #[test]
+    fn aims_at_the_most_advanced_player() {
+        // P1 is the kid (nominal 3), P2 rates 9. Solid aims at P2's 8-9;
+        // P1 gets their own range's chart.
+        let songs = vec![song("x", &[2, 3, 9]), song("y", &[1, 12])];
+        let ranges = [range(2, 3, 4), range(7, 9, 11)];
+        assert_eq!(most_advanced(&ranges), 1);
+        let picks = recommend(&songs, ChartStyle::Single, &ranges, &HashSet::new(), 0);
+        let solid = picks.iter().find(|p| p.fit == Fit::Solid).unwrap();
+        assert_eq!(solid.song, 0);
+        assert_eq!(meter(&songs[0], solid.charts[0]), 3);
+        assert_eq!(meter(&songs[0], solid.charts[1]), 9);
+    }
+
+    #[test]
+    fn lower_players_may_go_easier() {
+        // Nothing in P1's range 5-7: they get the closest chart under 7.
+        let s = song("x", &[2, 9]);
+        let (c, ok) = other_chart(&s.charts, ChartStyle::Single, range(5, 6, 7)).unwrap();
+        assert!(!ok);
+        assert_eq!(meter(&s, c), 2);
+    }
+
+    #[test]
+    fn songs_that_fit_everyone_come_first() {
+        let songs = vec![song("only-top", &[1, 9]), song("both", &[3, 9])];
+        let ranges = [range(2, 3, 4), range(7, 9, 11)];
+        for seed in 0..8 {
+            let picks = recommend(&songs, ChartStyle::Single, &ranges, &HashSet::new(), seed);
+            assert_eq!(picks[0].fit, Fit::Solid, "no Comfy song here");
+            assert_eq!(picks[0].song, 1, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn runs_low_plays_down_a_little() {
+        // Rating 9 and only 8s and 7s left: the Solid tiles get the 8 and a 7
+        // (labelled Comfy, as it is), nothing is called Spicy.
+        let songs = vec![song("a", &[8]), song("b", &[7]), song("c", &[7])];
+        let picks = recommend(
+            &songs,
+            ChartStyle::Single,
+            &[range(7, 9, 11)],
+            &HashSet::new(),
+            0,
+        );
+        assert_eq!(picks.len(), 3);
+        assert!(picks.iter().all(|p| p.fit != Fit::Spicy));
+        assert_eq!(picks.iter().filter(|p| p.fit == Fit::Solid).count(), 1);
+        // A 12 is a Long Shot for a 9: never suggested.
+        let picks = recommend(
+            &[song("x", &[12])],
+            ChartStyle::Single,
+            &[range(7, 9, 11)],
+            &HashSet::new(),
+            0,
+        );
+        assert!(picks.is_empty());
+    }
+
+    #[test]
+    fn never_a_long_shot_for_the_weakest() {
+        // The kid rates 3. Song "hard" has only a 9 and a 7 (Long Shots for
+        // them); "ok" has a 5 for them (Spicy, allowed) and a 9.
+        let songs = vec![song("hard", &[7, 9]), song("ok", &[5, 9])];
+        let ranges = [range(2, 3, 4), range(7, 9, 11)];
+        let picks = recommend(&songs, ChartStyle::Single, &ranges, &HashSet::new(), 0);
+        assert_eq!(picks.len(), 1);
+        assert_eq!(picks[0].song, 1);
+        assert_eq!(meter(&songs[1], picks[0].charts[0]), 5);
+    }
+
+    #[test]
+    fn stepping_charts() {
+        let s = song("x", &[3, 5, 8]);
+        assert_eq!(step_chart(&s.charts, ChartStyle::Single, 1, 1), Some(2));
+        assert_eq!(step_chart(&s.charts, ChartStyle::Single, 1, -1), Some(0));
+        assert_eq!(step_chart(&s.charts, ChartStyle::Single, 2, 1), None);
+    }
+}

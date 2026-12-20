@@ -37,6 +37,39 @@ pub struct Profile {
     pub collections: BTreeMap<String, Vec<String>>,
     /// Best score per (player profile, song, chart style, difficulty).
     pub scores: Vec<ScoreEntry>,
+    /// Per player profile (the launcher preset's name): play totals, steps
+    /// today and the last Up Next choice on the results screen. Every play's
+    /// full detail is in `<config>/plays/` (see the game's play log).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub players: BTreeMap<String, PlayerStats>,
+}
+
+/// A play session ends after this long without a play (2 hours, as for the
+/// Guest profile's reset).
+pub const SESSION_GAP_SECS: u64 = 2 * 60 * 60;
+
+/// One player profile's totals.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlayerStats {
+    /// Songs played (finished or failed), ever.
+    pub plays_total: u32,
+    /// Play sessions, ever: a play more than 2 hours after the last one
+    /// starts a new session.
+    pub sessions_total: u32,
+    /// Arrows stepped (hit, not missed), ever.
+    pub steps_total: u64,
+    /// Unix seconds of the last play; 0 = never.
+    pub last_play: u64,
+    /// The local day `steps_today` counts, `YYYY-MM-DD` (the game rolls the
+    /// day over at 4 AM, so a late session stays one day).
+    pub day: String,
+    /// Arrows stepped on `day`, every mode.
+    pub steps_today: u32,
+    /// The last Up Next tile picked on the results screen: `comfy`,
+    /// `solid`, `spicy`, `wheel`, `retry` or `switch`. Empty = `solid`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub up_next: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -200,6 +233,43 @@ impl Score {
 }
 
 impl Profile {
+    /// Counts one play by `player` at `when` (Unix seconds) on the local
+    /// `day` with `steps` arrows hit, and returns their updated totals.
+    pub fn record_player_play(
+        &mut self,
+        player: &str,
+        day: &str,
+        when: u64,
+        steps: u32,
+    ) -> PlayerStats {
+        let d = self.players.entry(player.to_string()).or_default();
+        if d.day != day {
+            d.day = day.to_string();
+            d.steps_today = 0;
+        }
+        if d.last_play == 0 || when.saturating_sub(d.last_play) > SESSION_GAP_SECS {
+            d.sessions_total = d.sessions_total.saturating_add(1);
+        }
+        d.last_play = d.last_play.max(when);
+        d.plays_total = d.plays_total.saturating_add(1);
+        d.steps_today = d.steps_today.saturating_add(steps);
+        d.steps_total = d.steps_total.saturating_add(u64::from(steps));
+        d.clone()
+    }
+
+    /// `player`'s steps on `day` (0 when they haven't played that day).
+    pub fn steps_today(&self, player: &str, day: &str) -> u32 {
+        self.players
+            .get(player)
+            .filter(|d| d.day == day)
+            .map_or(0, |d| d.steps_today)
+    }
+
+    /// `player`'s last Up Next pick (empty when none).
+    pub fn up_next(&self, player: &str) -> &str {
+        self.players.get(player).map_or("", |d| d.up_next.as_str())
+    }
+
     /// Count a play of `song` at `when` (Unix seconds).
     pub fn record_play(&mut self, song: &str, when: u64) {
         let s = self.songs.entry(song.to_string()).or_default();
@@ -614,5 +684,38 @@ mod tests {
             }
         );
         assert_eq!(p.collections["Warmup"], ["Pack/Song", "X/Y"]);
+    }
+
+    #[test]
+    fn player_totals_and_steps_today() {
+        let mut p = Profile::default();
+        let t0 = 1_800_000_000;
+        let a = p.record_player_play("Lee", "2026-12-20", t0, 300);
+        assert_eq!(
+            (a.steps_today, a.plays_total, a.sessions_total),
+            (300, 1, 1)
+        );
+        let a = p.record_player_play("Lee", "2026-12-20", t0 + 600, 200);
+        assert_eq!(
+            (a.steps_today, a.plays_total, a.sessions_total),
+            (500, 2, 1)
+        );
+        assert_eq!(
+            p.record_player_play("Kids", "2026-12-20", t0, 50)
+                .steps_today,
+            50
+        );
+        assert_eq!(p.steps_today("Lee", "2026-12-20"), 500);
+        assert_eq!(p.steps_today("Lee", "2026-12-21"), 0);
+        // Next day, after a long break: a new session, today restarts.
+        let a = p.record_player_play("Lee", "2026-12-21", t0 + 86_400, 10);
+        assert_eq!((a.steps_today, a.steps_total), (10, 510));
+        assert_eq!((a.plays_total, a.sessions_total), (3, 2));
+        p.players.get_mut("Lee").unwrap().up_next = "spicy".into();
+        assert_eq!(p.up_next("Lee"), "spicy");
+        assert_eq!(p.up_next("Nobody"), "");
+        let text = toml::to_string(&p).unwrap();
+        let back: Profile = toml::from_str(&text).unwrap();
+        assert_eq!(back, p);
     }
 }

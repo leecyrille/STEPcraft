@@ -460,22 +460,85 @@ machine record and the preset that set it, "(you)" if it is yours). MCP `scores_
 filters by song / style / difficulty / profile and returns `scores` and `records`.
 
 ## Results
-Per-player panels side by side (P1 left), from the Results mockup: P tag and level
-corner blocks, preset name and speed in the player colour, difficulty; the grade in
-the pink to cyan gradient, the percent score and tags: TOP SCORE (best of the
-players in multiplayer), NEW RECORD, NEW BEST +x.xx%, FAILED. Then each judgment with
-its count and percent, HOLDS OK n/total, MAX COMBO, a judgment bar (Miss red on the
-left, then Boo, Good, Great, Perfect, Marvelous white on the right) and the life
-graph. Start goes to the song wheel, Back to the launcher (to the wheel without
-one); it returns to the wheel by itself after 20 s.
+Built from the final Results board (Lee approved it Dec 20). Code: `screens/results.rs`,
+`screens/upnext.rs`.
 
+- **Header** (as wide as the player boards): banner, `RESULTS · STAGE n` (plus
+  `@1.5× RATE MOD` off 1.0x), then `Artist – Title` at 46 px (smaller, then cut, when long).
+- **Boards**, P1 on the left: P tag, profile name, speed mod in the player colour, a
+  TOP SCORE pill (best of the players in multiplayer), difficulty and level; the grade
+  in the pink to cyan gradient, the percent score and tags (FAILED in red, NEW RECORD /
+  NEW BEST +x.xx% / speed-tier and rate-mod variants, NOT SAVED · MODS); each judgment
+  with count and share, HOLDS OK, MAX COMBO; the judgment mix bar (Miss left,
+  Marvelous right); LIFE over a full-width graph. After a fail the graph is grey from
+  the fail point with a red line there; a fail that ended the song still spans the
+  whole song.
+- **Profile panel** beside each board with 1-2 players (1P: right of the board; 2P:
+  outside each board): VS YOUR EXPECTED (the five verdicts WEAK / SUBPAR / TYPICAL /
+  STRONG / PEAK), PLAYER SKILL with OVERALL / TECHNICAL / FITNESS stacked (this song
+  and the profile), the OVERALL SKILL · LAST 15 SONGS graph, then STEPS TODAY and the
+  song's timing. Until profiles learn a skill rating the skill parts show "—" and say
+  so. With 3-4 players STEPS TODAY sits beside the LIFE label.
+- **Timing · this song**: every hit step's offset in real milliseconds (chart offset /
+  music rate; the player's own timing, separate from the song's sync). AVG is the
+  signed mean ("6 ms late"); AVG ERROR is the median distance from perfect over all
+  hits (Lee, Dec 20); the histogram has 21 bars of 5 ms from −50 to +50 ms, early on
+  the left, with a white line at 0.
+- **STEPS TODAY**: arrows hit (each arrow of a jump counts) on the local day, which
+  rolls over at 4 AM; "+n" is this song.
+- **UP NEXT** (see below), then the footer: START + what it does, ◀ ▶ Song, ▲ ▼
+  Difficulty, BACK Launcher (Song wheel without one), and the idle timer.
 
-On the results screen the song just played replays quietly behind the board:
-from 0:15 (`settings.audio.results_music_start_s`), at 50 %
-(`settings.audio.results_music_volume`, 0 = off), fading in, once through.
-It reuses the decoded song from gameplay, so there's no second decode.
-The visualizer (projectM where it runs, else the line backdrop) plays behind the
-boards, reacting to that replay, at the wheel's dimmer level.
+### Up Next
+Tiles left to right: up to four songs (Comfy, Solid, Solid, Spicy), Browse (the song
+wheel), Try again (the same song and charts) and Switch profile(s) (the launcher;
+left out without one). The highlighted tile is wider and raised with a pulsing pink
+border, and UP NEXT sits beside it with an arrow pointing at it. Each song tile has a
+fit strip (face + COMFY / SOLID / SPICY in cyan / green / orange), title over artist,
+the banner, and one level chip per player.
+
+- Picks aim at the most advanced player (highest nominal). Until profiles have a
+  skill rating, a player's rating `m` is their preset's nominal. Bands: Comfy
+  `[m−3.5, m−1.5)`, Solid `[m−1.5, m+0.5)`, Spicy `[m+0.5, m+2.5)`. Other players get
+  their chart in range closest to their nominal, else the closest no harder than
+  their max, else the closest. A song that would be a Long Shot (3+ over the rating)
+  for any player is never picked; Spicy is fine (Lee, Dec 20). Songs that fit
+  everyone come first; equally good songs are shuffled. No song played this session
+  (since the players were picked) or just now is suggested. When a band has no song,
+  the nearest chart within 1 level outside it is used and the tile shows the fit it
+  really has.
+- Left/Right (P1) move the highlight; Up/Down change that player's level on the
+  highlighted song (Up easier, as on the wheel). The highlighted song's preview plays
+  (from its sample start, looping); Browse / Try again / Switch replay the song just
+  played (`results_music_*` settings).
+- START: in 1P plays the highlighted tile. In multiplayer P1's START on a song picks
+  it and starts a 10 s countdown in which the others pick their level and press
+  START to ready up; it plays when all are ready or the countdown ends. Side tiles
+  act at once.
+- The highlight starts on the profile's last choice (`profile.toml`
+  `[players.<name>] up_next`), Solid at first. Idle 20 s (6 s on autoplay) goes to
+  the song wheel; Back goes to the launcher. Mouse: click a tile to highlight it,
+  click it again to play; right click = Back.
+
+### Player totals and the play log
+`profile.toml` `[players.<name>]` keeps each profile's `plays_total`,
+`sessions_total` (a play more than 2 h after the last starts a session),
+`steps_total`, `last_play`, `day` + `steps_today` and `up_next`.
+
+Every play by every player (not autoplay) is also appended, in full, to
+`<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
+1), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+later (Lee, Dec 20): time, local day, profile and session number; the chart (song
+id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
+index, step counts); the setup (mode, player, players, speed mod, modifiers, music
+rate, fail, global and visual offsets); the result (percent, grade, fail and when,
+judgments, holds, max combo, steps hit, mean and median offsets, unsaved); life
+every 0.5 s; and every judged event: `{t, c, k, o}` = note time, column, `W1`-`W5` /
+`Miss` / `OK` / `NG` / `HoldMiss` / `Roll*` / `Mine`, and the real offset in ms for
+hits. Lines are only ever appended.
+
+For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
+autoplay miss its timing on a repeatable bell curve.
 
 ## Song folder layout
 Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,
@@ -789,9 +852,10 @@ shows 1X BEST / X BEST / ANY BEST side by side with the player's own tier outlin
 2-4P show only their own tier's best. RECORD follows the player's tier ("1X RECORD"),
 and results name it ("NEW 1X RECORD"; ANY reads as plain "NEW RECORD"). Files from
 before tiers get their 1X / X scores copied into those tiers on load. Speed
-(X/C/M), turns and visual mods don't matter. Mods that make the chart easier or
-harder (Remove, Insert, holds to rolls: `Modifiers::changes_difficulty`) save
-nothing for that player; results tag "NOT SAVED · MODS". When you fail offers Immediately (Fail On) and At
+(X/C/M), Mirror / Left / Right turns and visual mods don't matter. Mods that make
+the chart easier or harder (Remove, Insert, holds to rolls, and Shuffle / Soft
+Shuffle / Super Shuffle, which rewrite the patterns; Lee, Dec 20:
+`Modifiers::changes_difficulty`) save nothing for that player; results tag "NOT SAVED · MODS". When you fail offers Immediately (Fail On) and At
 end of song (Fail Off); Drop level and Off come with profiles.
 
 ## Traditional menu

@@ -258,6 +258,7 @@ impl MenuScreen {
         let session = Session::new(mode, presets);
         if ctx.session.as_ref() != Some(&session) {
             ctx.wheel_memory.range = None;
+            ctx.played.clear();
         }
         ctx.session = Some(session);
         Next::Wheel

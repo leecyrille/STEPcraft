@@ -19,6 +19,42 @@ const ROLL_RETAP: f64 = 0.15;
 /// Builds the script: every step hit dead on, holds held to the end, rolls
 /// re-tapped, lifts released on time, mines avoided.
 pub fn script(notes: &[Note], timing: &TimingData, columns: u8) -> Vec<AutoInput> {
+    script_sloppy(notes, timing, columns, None)
+}
+
+/// Sloppy autoplay for screenshots and tests of the results screen:
+/// `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` moves every step by a
+/// repeatable bell-curve error (negative bias = early). `None` when unset.
+pub fn slop_from_env() -> Option<(f64, f64)> {
+    let v = std::env::var("STEPCRAFT_AUTOPLAY_SLOP").ok()?;
+    let mut it = v.split(',').map(|s| s.trim().parse::<f64>().ok());
+    let sigma = it.next().flatten()?;
+    let bias = it.next().flatten().unwrap_or(0.0);
+    Some((sigma.max(0.0) / 1000.0, bias / 1000.0))
+}
+
+/// [`script`], each step moved by `slop` (sigma, bias; seconds).
+pub fn script_sloppy(
+    notes: &[Note],
+    timing: &TimingData,
+    columns: u8,
+    slop: Option<(f64, f64)>,
+) -> Vec<AutoInput> {
+    // A repeatable standard normal per note (Box-Muller on a hash).
+    let jitter = |k: usize| -> f64 {
+        let Some((sigma, bias)) = slop else {
+            return 0.0;
+        };
+        let h = |x: u64| {
+            let mut z = x.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z ^= z >> 27;
+            ((z >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+        };
+        let (u1, u2) = (h(2 * k as u64 + 1), h(2 * k as u64 + 2));
+        let n = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+        bias + sigma * n
+    };
     let mut out = Vec::new();
     let mut push = |time: f64, column: u8, pressed: bool| {
         out.push(AutoInput {
@@ -27,11 +63,11 @@ pub fn script(notes: &[Note], timing: &TimingData, columns: u8) -> Vec<AutoInput
             pressed,
         })
     };
-    for n in notes.iter().filter(|n| n.column < columns) {
+    for (k, n) in notes.iter().enumerate().filter(|(_, n)| n.column < columns) {
         if !timing.is_judgable_row(n.row) {
             continue;
         }
-        let t = timing.time_at_row(n.row);
+        let t = timing.time_at_row(n.row) + jitter(k);
         let end = n.end_row.map_or(t, |r| timing.time_at_row(r));
         match n.kind {
             NoteKind::Tap => {

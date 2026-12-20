@@ -1,40 +1,126 @@
-//! Results, laid out like the designer's "Results" board: the song header
-//! (banner, RESULTS · STAGE n, title, artist, BPM and pack, the play mode),
-//! then one panel per player, P1 on the left: their tag, preset, speed mod,
-//! difficulty and level; the grade and percent score with NEW BEST +N% /
-//! NEW RECORD (and TOP SCORE in multiplayer); every judgment with its count
-//! and percentage; holds and max combo; a judgment bar running Miss (left)
-//! to Marvelous (right), so a better run fills more white from the right;
-//! and the life graph. Start goes on to the wheel, Back to the launcher,
-//! and the wheel comes back by itself after [`AUTO_RETURN`] seconds.
+//! Results, built from the designer's final "Results" board (Lee approved
+//! it on Dec 20).
+//!
+//! - Header: the banner, `RESULTS · STAGE n` (plus `@1.5× RATE MOD` off
+//!   1.0x) and `Artist – Title`, as wide as the player boards.
+//! - One board per player, P1 on the left: P tag, profile name, speed mod,
+//!   TOP SCORE (multiplayer), difficulty and level; the grade and score with
+//!   NEW BEST / NEW RECORD tags; every judgment with its count and share;
+//!   holds and max combo; the judgment mix bar (Miss left, Marvelous right);
+//!   and the life graph, greyed after a fail with a red line where it
+//!   happened.
+//! - With 1 or 2 players, a profile panel beside each board (1P: right; 2P:
+//!   outside each board): player skill (Overall / Technical / Fitness,
+//!   filled in once profiles learn a rating), STEPS TODAY and the song's
+//!   timing: the average offset (signed), AVG ERROR (the median distance
+//!   from perfect over every hit step) and an early/late histogram. With 3
+//!   or 4 players STEPS TODAY sits beside the LIFE label instead.
+//! - UP NEXT: Comfy, Solid, Solid and Spicy songs for the most advanced
+//!   player ([`super::upnext`]), then Browse (the song wheel), Try again and
+//!   Switch profile(s). The highlighted tile grows; its song's preview plays
+//!   (a side tile replays the song just played). Left/Right move it,
+//!   Up/Down change each player's level on it, and START plays it. In
+//!   multiplayer P1's START picks the song and starts a 10 s countdown in
+//!   which the others choose their level and ready up with START. The
+//!   highlight starts on the profile's last choice (Solid at first). Idle
+//!   for [`AUTO_RETURN`] seconds goes to the song wheel; Back goes to the
+//!   launcher.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use stepcraft_audio::{PreviewConfig, Sound};
+use stepcraft_audio::{LoadHandle, PreviewConfig, Sound};
 use stepcraft_chart::Difficulty;
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::ScoreOutcome;
-use stepcraft_gameplay::{Grade, JudgmentCounts, TapJudgment};
+use stepcraft_gameplay::{ChartStyle, Grade, JudgmentCounts, TapJudgment};
 use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
 
 use super::gameplay::PlayRequest;
-use super::wheel::pct;
+use super::upnext::{self, Fit, Pick};
+use super::wheel::{pct, preset_range};
 use super::Next;
 use crate::app::{Ctx, Input};
-use crate::images::{decode_file, Decode};
+use crate::images::{decode_file, Decode, ImageLoader, Job};
 use crate::library::SongMeta;
 use crate::theme::{self, judgment_color, pal, player_color, H, W};
-use crate::ui;
+use crate::ui::{self, Dir};
 use crate::visualizer;
 
 /// Autoplay returns to the wheel after this long.
 const AUTOPLAY_RETURN: f64 = 6.0;
-/// Otherwise the wheel comes back by itself after this long.
+/// Otherwise the wheel comes back by itself after this long idle.
 pub const AUTO_RETURN: f64 = 20.0;
-/// Panels: between the 64 px margins, at most this wide, 24 apart.
-const PANEL_MAX_W: f32 = 640.0;
-const PANEL_TOP: f32 = 184.0;
-const PANEL_BOTTOM: f32 = H - 104.0;
+/// After P1 picks a song in multiplayer, the others have this long to
+/// choose their level and ready up.
+const PICK_COUNTDOWN: f64 = 10.0;
+/// The preview decodes at most this much of a song (as on the wheel).
+const PREVIEW_MAX: f64 = 300.0;
+/// The highlight rests this long before its preview loads.
+const PREVIEW_REST: f64 = 0.5;
+
+/// Histogram bins: -50 ms to +50 ms in 5 ms steps.
+pub const TIMING_BINS: usize = 21;
+const BIN_MS: f32 = 5.0;
+
+/// One player's timing on the song, in real milliseconds (negative =
+/// early). The player's own offset, not the song's sync: a song that is off
+/// shows up as everyone being early or late.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TimingStats {
+    /// Steps hit (misses have no offset).
+    pub hits: usize,
+    /// Signed mean offset: "6 ms late".
+    pub mean_ms: f32,
+    /// AVG ERROR: the median distance from perfect over every hit step
+    /// (Lee, Dec 20; the median keeps a few sloppy steps from dominating
+    /// without leaving any out).
+    pub median_abs_ms: f32,
+    /// Steps per 5 ms bin from -50 to +50 ms (steps further out aren't
+    /// drawn; the judgment counts show them).
+    pub bins: [u32; TIMING_BINS],
+}
+
+impl TimingStats {
+    pub fn new(offsets_ms: &[f32]) -> Self {
+        let hits = offsets_ms.len();
+        if hits == 0 {
+            return TimingStats::default();
+        }
+        let mean_ms = offsets_ms.iter().sum::<f32>() / hits as f32;
+        let mut abs: Vec<f32> = offsets_ms.iter().map(|o| o.abs()).collect();
+        abs.sort_by(f32::total_cmp);
+        let median_abs_ms = if hits % 2 == 1 {
+            abs[hits / 2]
+        } else {
+            (abs[hits / 2 - 1] + abs[hits / 2]) * 0.5
+        };
+        let mut bins = [0; TIMING_BINS];
+        let mid = (TIMING_BINS / 2) as i32;
+        for o in offsets_ms {
+            let b = (o / BIN_MS).round() as i32 + mid;
+            if (0..TIMING_BINS as i32).contains(&b) {
+                bins[b as usize] += 1;
+            }
+        }
+        TimingStats {
+            hits,
+            mean_ms,
+            median_abs_ms,
+            bins,
+        }
+    }
+
+    /// "6 ms late", "3 ms early", "on time".
+    pub fn mean_label(&self) -> String {
+        let ms = self.mean_ms.round() as i32;
+        match ms {
+            0 => "on time".into(),
+            m if m > 0 => format!("{m} ms late"),
+            m => format!("{} ms early", -m),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct PlayerResult {
@@ -57,6 +143,14 @@ pub struct PlayerResult {
     pub tier: stepcraft_config::SpeedTier,
     /// Not saved: the player's mods changed the chart (Remove, Insert...).
     pub unsaved: bool,
+    /// Step timing on this song.
+    pub timing: TimingStats,
+    /// Arrows hit on this song.
+    pub steps_song: u32,
+    /// Arrows hit today, this song included (0 on autoplay).
+    pub steps_today: u32,
+    /// Where on the life graph (0-1) the player failed.
+    pub fail_at: Option<f32>,
 }
 
 #[derive(Debug, Clone)]
@@ -78,6 +172,71 @@ pub struct ResultsData {
 /// The projectM visualizer behind the results (before the preset's
 /// brightness): dimmer than in a song, as on the wheel, so the boards read.
 const VIZ_BRIGHTNESS: f32 = 0.75;
+
+/// Fit colours (the mockup's): Comfy cyan, Solid green, Spicy orange.
+fn fit_color(f: Fit) -> Color {
+    match f {
+        Fit::Comfy => Color::hex(0x3FD4E8),
+        Fit::Solid => Color::hex(0x5BE37A),
+        Fit::Spicy => Color::hex(0xFF8A3D),
+    }
+}
+
+/// The highlight pink of the Up Next tiles.
+const PINK: Color = Color::hex(0xFF3CB4);
+/// Side tiles' header text and wash.
+const SIDE_TEXT: Color = Color::hex(0xC9CCF0);
+const LAVENDER: Color = Color::hex(0x9EA3D8);
+const TILE_BORDER: Color = Color::hex(0x5C6390);
+const FAIL_RED: Color = Color::hex(0xFF4D6D);
+
+/// What an Up Next tile does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tile {
+    /// Index into `picks`.
+    Song(usize),
+    Wheel,
+    Retry,
+    Switch,
+}
+
+impl Tile {
+    /// The name saved as the profile's last pick.
+    fn key(self, picks: &[Pick]) -> &'static str {
+        match self {
+            Tile::Song(i) => match picks[i].fit {
+                Fit::Comfy => "comfy",
+                Fit::Solid => "solid",
+                Fit::Spicy => "spicy",
+            },
+            Tile::Wheel => "wheel",
+            Tile::Retry => "retry",
+            Tile::Switch => "switch",
+        }
+    }
+}
+
+/// A recommended song as shown: its pick, the players' charts (changed with
+/// Up/Down) and their levels.
+struct NextSong {
+    pick: Pick,
+    title: String,
+    artist: String,
+    music: Option<std::path::PathBuf>,
+    sample_start: f64,
+    /// Per player: (chart index, meter).
+    charts: Vec<(usize, i32)>,
+    banner: Option<(TextureId, [u32; 2])>,
+}
+
+/// The highlighted tile's audio.
+#[derive(Default)]
+struct PreviewState {
+    tile: Option<usize>,
+    since: f64,
+    handle: Option<LoadHandle>,
+    started: bool,
+}
 
 /// Replays the song just played from `results_music_start_s` (15 s) at
 /// `results_music_volume` (50 %), fading in, once through to the end. A song
@@ -110,14 +269,30 @@ fn play_results_music(ctx: &Ctx, song: Option<Arc<Sound>>) {
 pub struct ResultsScreen {
     data: ResultsData,
     entered: f64,
-    /// Start must be pressed on this screen (not still held from gameplay).
-    start_down: bool,
+    /// Last input (the idle timer runs from here).
+    last_input: f64,
     banner: Option<(TextureId, [u32; 2])>,
     stage: u32,
+    /// The song just played, for the Try again tile's replay.
+    replay: Option<Arc<Sound>>,
+    next: Vec<NextSong>,
+    tiles: Vec<Tile>,
+    sel: usize,
+    /// Per tile, 0 (resting) to 1 (highlighted), eased.
+    grow: Vec<f32>,
+    /// Multiplayer: when P1 picked the highlighted song.
+    picked_at: Option<f64>,
+    /// Multiplayer: players locked in on the highlighted song.
+    ready: Vec<bool>,
+    preview: PreviewState,
+    loader: ImageLoader<usize>,
+    /// P1's profile (preset) name: the last Up Next pick is saved under it.
+    p1_name: String,
+    style: ChartStyle,
 }
 
 impl ResultsScreen {
-    pub fn new(ctx: &mut Ctx, renderer: &mut Renderer, mut data: ResultsData) -> Self {
+    pub fn new(ctx: &mut Ctx, renderer: &mut Renderer, data: ResultsData) -> Self {
         let banner = data.meta.banner.as_deref().and_then(|p| {
             match decode_file(
                 p,
@@ -136,21 +311,106 @@ impl ResultsScreen {
                 }
             }
         });
-        play_results_music(ctx, data.song.take());
+        let style = ChartStyle::for_mode(data.mode);
+        let presets = ctx
+            .session
+            .as_ref()
+            .map(|s| s.presets.clone())
+            .unwrap_or_default();
+        let ranges: Vec<_> = presets.iter().map(preset_range).collect();
+        let n = data.players.len();
+        // Recommendations need every player's range.
+        let picks = if ranges.len() == n && n > 0 {
+            let seed = ctx.random();
+            let mut skip: HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
+            skip.insert(data.meta.summary.id.as_str());
+            let songs = ctx.library.songs.iter().map(|m| &m.summary);
+            upnext::recommend(songs, style, &ranges, &skip, seed)
+        } else {
+            Vec::new()
+        };
+        let next: Vec<NextSong> = picks
+            .into_iter()
+            .map(|pick| {
+                let m = &ctx.library.songs[pick.song];
+                let charts = pick.charts.iter().map(|&c| (c, meter_of(m, c))).collect();
+                NextSong {
+                    title: m.summary.title.clone(),
+                    artist: m.summary.artist.clone(),
+                    music: m.music.clone(),
+                    sample_start: m.sample_start,
+                    charts,
+                    banner: None,
+                    pick,
+                }
+            })
+            .collect();
+        let loader = ImageLoader::new(1);
+        loader.set_jobs(
+            next.iter()
+                .enumerate()
+                .rev()
+                .filter_map(|(i, s)| {
+                    let path = ctx.library.songs[s.pick.song].banner.clone()?;
+                    Some(Job {
+                        key: i,
+                        path,
+                        decode: Decode::Fit {
+                            max_w: 640,
+                            max_h: 240,
+                        },
+                    })
+                })
+                .collect(),
+        );
+        let mut tiles: Vec<Tile> = (0..next.len()).map(Tile::Song).collect();
+        tiles.push(Tile::Wheel);
+        tiles.push(Tile::Retry);
+        if ctx.has_launcher {
+            tiles.push(Tile::Switch);
+        }
+        let p1_name = presets.first().map(|p| p.name.clone()).unwrap_or_default();
+        let picks: Vec<Pick> = next.iter().map(|s| s.pick.clone()).collect();
+        let last = ctx.store.profile().up_next(&p1_name).to_string();
+        let sel = tiles
+            .iter()
+            .position(|t| t.key(&picks) == last)
+            .or_else(|| tiles.iter().position(|t| t.key(&picks) == "solid"))
+            .or_else(|| tiles.iter().position(|t| matches!(t, Tile::Song(_))))
+            .unwrap_or(0);
+        let mut grow = vec![0.0; tiles.len()];
+        grow[sel] = 1.0;
         ResultsScreen {
+            replay: data.song.clone(),
             data,
             entered: ctx.now,
-            start_down: false,
+            last_input: ctx.now,
             banner,
             stage: ctx.stage.max(1),
+            next,
+            tiles,
+            sel,
+            grow,
+            picked_at: None,
+            ready: vec![false; n],
+            preview: PreviewState::default(),
+            loader,
+            p1_name,
+            style,
         }
     }
 
-    /// Frees the banner texture.
+    /// Frees the banner textures and stops the music.
     pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
         ctx.audio.stop_preview(0.4);
+        self.loader.set_jobs(Vec::new());
         if let Some((t, _)) = self.banner.take() {
             renderer.free_texture(t);
+        }
+        for s in &mut self.next {
+            if let Some((t, _)) = s.banner.take() {
+                renderer.free_texture(t);
+            }
         }
     }
 
@@ -170,46 +430,435 @@ impl ResultsScreen {
         }
     }
 
+    fn players(&self) -> usize {
+        self.data.players.len().max(1)
+    }
+
+    fn multi(&self) -> bool {
+        self.players() > 1
+    }
+
+    fn show_next(&self) -> bool {
+        !self.tiles.is_empty()
+    }
+
+    /// The highlighted song, if the highlight is on one.
+    fn sel_song(&self) -> Option<usize> {
+        match self.tiles.get(self.sel) {
+            Some(Tile::Song(i)) => Some(*i),
+            _ => None,
+        }
+    }
+
+    fn move_sel(&mut self, d: isize) {
+        if self.picked_at.is_some() || self.tiles.is_empty() {
+            return;
+        }
+        let j = (self.sel as isize + d).clamp(0, self.tiles.len() as isize - 1) as usize;
+        if j != self.sel {
+            self.sel = j;
+            // Readiness was for the old song.
+            self.ready.iter_mut().for_each(|r| *r = false);
+        }
+    }
+
+    /// Player `p` (0-based) steps their level on the highlighted song.
+    fn change_level(&mut self, ctx: &Ctx, p: usize, dir: isize) {
+        let Some(i) = self.sel_song() else { return };
+        if self.ready.get(p).copied().unwrap_or(false) {
+            return;
+        }
+        let song = &mut self.next[i];
+        let Some(m) = ctx.library.songs.get(song.pick.song) else {
+            return;
+        };
+        let Some(cur) = song.charts.get(p).map(|c| c.0) else {
+            return;
+        };
+        if let Some(c) = upnext::step_chart(&m.summary.charts, self.style, cur, dir) {
+            song.charts[p] = (c, meter_of(m, c));
+        }
+    }
+
+    /// The highlighted song as a play request.
+    fn song_request(&self, i: usize) -> PlayRequest {
+        let s = &self.next[i];
+        PlayRequest {
+            song: s.pick.song,
+            charts: s.charts.iter().map(|c| c.0).collect(),
+        }
+    }
+
+    /// Plays the highlighted tile (P1's START, or a click on it).
+    fn activate(&mut self, ctx: &mut Ctx) -> Next {
+        let Some(&tile) = self.tiles.get(self.sel) else {
+            return Next::Wheel;
+        };
+        if !self.p1_name.is_empty() && !self.data.autoplay {
+            let picks: Vec<Pick> = self.next.iter().map(|s| s.pick.clone()).collect();
+            if let Err(e) = ctx.store.set_up_next(&self.p1_name, tile.key(&picks)) {
+                log::warn!("up next pick: {e}");
+            }
+        }
+        match tile {
+            Tile::Song(i) => {
+                if self.multi() && self.picked_at.is_none() {
+                    self.picked_at = Some(ctx.now);
+                    self.ready[0] = true;
+                    if self.ready.iter().all(|r| *r) {
+                        return self.play(ctx, i);
+                    }
+                    return Next::Stay;
+                }
+                self.play(ctx, i)
+            }
+            Tile::Wheel => Next::Wheel,
+            Tile::Retry => Next::Play(self.data.request.clone()),
+            Tile::Switch => Next::Menu,
+        }
+    }
+
+    fn play(&self, ctx: &mut Ctx, i: usize) -> Next {
+        let req = self.song_request(i);
+        // The wheel comes back on this song.
+        if let Some(m) = ctx.library.songs.get(req.song) {
+            ctx.wheel_memory.song_id = Some(m.summary.id.clone());
+        }
+        Next::Play(req)
+    }
+
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], renderer: &mut Renderer) -> Next {
-        // The visualizer plays to the song's replay.
+        // The visualizer plays to the music.
         ctx.update_visualizer(renderer);
+        for (i, res) in self.loader.finished() {
+            match res {
+                Ok(img) => {
+                    if let Some(s) = self.next.get_mut(i) {
+                        let size = [img.width, img.height];
+                        s.banner = Some((renderer.create_texture(&img), size));
+                    }
+                }
+                Err(e) => log::debug!("up next banner: {e:#}"),
+            }
+        }
         // Ignore input for a moment so a mashed panel doesn't skip results.
         let ready = ctx.now - self.entered > 0.6;
-        for i in inputs {
-            match (i.action, i.pressed) {
-                (Action::Start, true) => self.start_down = ready,
-                (Action::Start, false) if self.start_down => return Next::Wheel,
-                (Action::Back, true) if ready => return Self::back(ctx),
+        for i in inputs.iter().filter(|i| i.pressed) {
+            self.last_input = ctx.now;
+            if !ready {
+                continue;
+            }
+            let p = usize::from(i.player.max(1)) - 1;
+            let p1 = !self.multi() || p == 0;
+            match i.action {
+                Action::Back => return Self::back(ctx),
+                Action::Left if p1 => self.move_sel(-1),
+                Action::Right if p1 => self.move_sel(1),
+                // As on the wheel: Up = easier, Down = harder.
+                Action::Up => self.change_level(ctx, p, -1),
+                Action::Down => self.change_level(ctx, p, 1),
+                Action::Start if p1 && !self.show_next() => return Next::Wheel,
+                Action::Start if p1 => {
+                    if self.picked_at.is_none() || !self.multi() {
+                        let n = self.activate(ctx);
+                        if !matches!(n, Next::Stay) {
+                            return n;
+                        }
+                    }
+                }
+                // P2-4 lock in their level on the highlighted song.
+                Action::Start if self.sel_song().is_some() => {
+                    if let Some(r) = self.ready.get_mut(p) {
+                        *r = true;
+                    }
+                    if let (Some(_), Some(s)) = (self.picked_at, self.sel_song()) {
+                        if self.ready.iter().all(|r| *r) {
+                            return self.play(ctx, s);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
         if ready {
-            if let Some(c) = ctx.pointer.take_click() {
-                let (start, back) = self.footer_buttons();
-                if back.contains(c) {
-                    return Self::back(ctx);
-                }
-                let _ = start;
-                return Next::Wheel;
-            }
-            if ctx.pointer.take_right_click() {
-                return Self::back(ctx);
+            let n = self.update_mouse(ctx);
+            if !matches!(n, Next::Stay) {
+                return n;
             }
         }
-        if ctx.now - self.entered >= self.return_after() {
+        // Countdown after P1's pick: the song starts when it runs out.
+        if let (Some(at), Some(s)) = (self.picked_at, self.sel_song()) {
+            if ctx.now - at >= PICK_COUNTDOWN {
+                return self.play(ctx, s);
+            }
+        } else if ctx.now - self.last_input >= self.return_after() {
             return Next::Wheel;
+        }
+        // Ease the tiles towards the highlight (the mockup's 0.18 s).
+        let k = 1.0 - (-(ctx.dt as f32) / 0.06).exp();
+        for (t, g) in self.grow.iter_mut().enumerate() {
+            let target = if t == self.sel { 1.0 } else { 0.0 };
+            *g += (target - *g) * k;
+        }
+        self.update_audio(ctx);
+        Next::Stay
+    }
+
+    fn update_mouse(&mut self, ctx: &mut Ctx) -> Next {
+        if ctx.pointer.take_right_click() {
+            return Self::back(ctx);
+        }
+        let Some(c) = ctx.pointer.take_click() else {
+            return Next::Stay;
+        };
+        self.last_input = ctx.now;
+        let (start, back) = self.footer_buttons();
+        if back.contains(c) {
+            return Self::back(ctx);
+        }
+        if start.contains(c) {
+            if !self.show_next() {
+                return Next::Wheel;
+            }
+            return self.activate(ctx);
+        }
+        if let Some(t) = self.tile_rects().iter().position(|r| r.contains(c)) {
+            if t == self.sel {
+                return self.activate(ctx);
+            }
+            if self.picked_at.is_none() {
+                self.sel = t;
+                self.ready.iter_mut().for_each(|r| *r = false);
+            }
         }
         Next::Stay
     }
 
+    /// The highlighted song's preview; a side tile replays the song just
+    /// played.
+    fn update_audio(&mut self, ctx: &mut Ctx) {
+        let cur = Some(self.sel);
+        if cur != self.preview.tile {
+            if self.preview.started || self.preview.handle.is_some() {
+                ctx.audio.stop_preview(0.25);
+            }
+            self.preview = PreviewState {
+                tile: cur,
+                since: ctx.now,
+                ..PreviewState::default()
+            };
+        }
+        if self.preview.started {
+            return;
+        }
+        let song = self.sel_song();
+        if ctx.now - self.preview.since < PREVIEW_REST && self.preview.handle.is_none() {
+            return;
+        }
+        let Some(i) = song else {
+            // Side tiles: the song just played, as before Up Next existed.
+            self.preview.started = true;
+            play_results_music(ctx, self.replay.clone());
+            return;
+        };
+        let s = &self.next[i];
+        let sample = s.sample_start.max(0.0);
+        let window_start = if sample < PREVIEW_MAX - 30.0 {
+            0.0
+        } else {
+            sample
+        };
+        if self.preview.handle.is_none() {
+            match &s.music {
+                Some(m) => {
+                    self.preview.handle =
+                        Some(ctx.audio.load_preview(m, window_start, PREVIEW_MAX));
+                }
+                None => {
+                    self.preview.started = true;
+                    return;
+                }
+            }
+        }
+        if let Some(res) = self.preview.handle.as_mut().and_then(|h| h.try_take()) {
+            self.preview.handle = None;
+            self.preview.started = true;
+            match res {
+                Ok(sound) => ctx.audio.play_preview(
+                    sound,
+                    PreviewConfig {
+                        start: sample - window_start,
+                        fade_in: 0.3,
+                        fade_out: 1.0,
+                        looping: true,
+                        loop_start: Some(0.0),
+                        ..PreviewConfig::default()
+                    },
+                ),
+                Err(e) => log::warn!("up next preview: {e}"),
+            }
+        }
+    }
+
+    // ---- layout -------------------------------------------------------------
+
+    fn layout(&self) -> Layout {
+        let n = self.players();
+        let show_next = self.show_next();
+        let ana = n <= 2;
+        let ana_w = if n == 1 { 520.0 } else { 350.0 };
+        let gap = 24.0;
+        let board_w = if ana {
+            if n == 1 {
+                760.0
+            } else {
+                ((1856.0 - 2.0 * 350.0 - 72.0) / 2.0_f32).floor()
+            }
+        } else {
+            ((1856.0 - gap * (n as f32 - 1.0)) / n as f32)
+                .floor()
+                .min(640.0)
+        };
+        let top = 112.0;
+        let bottom = if show_next { H - 344.0 } else { H - 72.0 };
+        let boards_w = board_w * n as f32 + gap * (n as f32 - 1.0);
+        let total = if ana {
+            boards_w + (ana_w + gap) * n as f32
+        } else {
+            boards_w
+        };
+        let x0 = (W - total) * 0.5;
+        let mut boards = Vec::new();
+        let mut anas = Vec::new();
+        let ana_rect = |x: f32| Rect::new(x, top - 88.0, ana_w, bottom - top + 88.0);
+        match (ana, n) {
+            (true, 1) => {
+                boards.push(Rect::new(x0, top, board_w, bottom - top));
+                anas.push(Some(ana_rect(x0 + board_w + gap)));
+            }
+            (true, _) => {
+                // [ana1][board1][board2][ana2]
+                anas.push(Some(ana_rect(x0)));
+                let bx = x0 + ana_w + gap;
+                boards.push(Rect::new(bx, top, board_w, bottom - top));
+                boards.push(Rect::new(bx + board_w + gap, top, board_w, bottom - top));
+                anas.push(Some(ana_rect(bx + 2.0 * (board_w + gap))));
+            }
+            _ => {
+                for i in 0..n {
+                    boards.push(Rect::new(
+                        x0 + i as f32 * (board_w + gap),
+                        top,
+                        board_w,
+                        bottom - top,
+                    ));
+                    anas.push(None);
+                }
+            }
+        }
+        // The header spans exactly the boards (at least 1100 px wide with
+        // 3-4 players).
+        let bx = boards[0].x;
+        let head_w = if ana { boards_w } else { boards_w.max(1100.0) };
+        let head_x = if ana { bx } else { (W - head_w) * 0.5 };
+        let small = n >= 4;
+        Layout {
+            boards,
+            anas,
+            head: (head_x, head_w),
+            row_h: match (show_next, small) {
+                (true, true) => 26.0,
+                (true, false) => 28.0,
+                (false, true) => 44.0,
+                (false, false) => 48.0,
+            },
+            grade_h: if n >= 3 {
+                164.0
+            } else if show_next {
+                146.0
+            } else {
+                160.0
+            },
+            grade_pad: if show_next { 14.0 } else { 22.0 },
+            grade_px: if small || (ana && n == 2) {
+                80.0
+            } else if show_next {
+                100.0
+            } else {
+                112.0
+            },
+            score_px: if small { 34.0 } else { 44.0 },
+            judg_px: if small { 20.0 } else { 24.0 },
+            pct_px: if small { 18.0 } else { 22.0 },
+            pct_w: if small { 84.0 } else { 104.0 },
+        }
+    }
+
+    /// The Up Next tiles, left to right, as they are drawn now (the
+    /// highlighted one wider and raised).
+    fn tile_rects(&self) -> Vec<Rect> {
+        let total_w = 1856.0;
+        let gap = 14.0;
+        let x0 = (W - total_w) * 0.5;
+        let top = H - 56.0 - 280.0 + 34.0 + 8.0;
+        let bottom = H - 56.0;
+        let side: f32 = self
+            .tiles
+            .iter()
+            .zip(&self.grow)
+            .filter(|(t, _)| !matches!(t, Tile::Song(_)))
+            .map(|(_, g)| 134.0 + 42.0 * g)
+            .sum();
+        let fr_total: f32 = self
+            .tiles
+            .iter()
+            .zip(&self.grow)
+            .filter(|(t, _)| matches!(t, Tile::Song(_)))
+            .map(|(_, g)| 1.0 + 0.3 * g)
+            .sum();
+        let gaps = gap * (self.tiles.len().saturating_sub(1)) as f32;
+        let fr = if fr_total > 0.0 {
+            (total_w - side - gaps) / fr_total
+        } else {
+            0.0
+        };
+        let mut x = x0;
+        self.tiles
+            .iter()
+            .zip(&self.grow)
+            .map(|(t, g)| {
+                let w = match t {
+                    Tile::Song(_) => fr * (1.0 + 0.3 * g),
+                    _ => 134.0 + 42.0 * g,
+                };
+                let y = top - 42.0 * g;
+                let r = Rect::new(x, y, w, bottom - y);
+                x += w + gap;
+                r
+            })
+            .collect()
+    }
+
     /// START / BACK hints (clickable), measured for the canvas.
     fn footer_buttons(&self) -> (Rect, Rect) {
-        let cy = H - 48.0;
+        let cy = H - 28.0;
         (
-            Rect::new(64.0, cy - 16.0, 190.0, 32.0),
-            Rect::new(294.0, cy - 16.0, 180.0, 32.0),
+            Rect::new(32.0, cy - 16.0, 330.0, 32.0),
+            Rect::new(self.back_x(), cy - 16.0, 190.0, 32.0),
         )
     }
+
+    /// Where the BACK hint starts (after START and, with Up Next, the
+    /// Song and Difficulty hints).
+    fn back_x(&self) -> f32 {
+        if self.show_next() {
+            32.0 + 330.0 + 40.0 + 130.0 + 40.0 + 190.0 + 40.0
+        } else {
+            32.0 + 330.0 + 40.0
+        }
+    }
+
+    // ---- drawing ------------------------------------------------------------
 
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         theme::backdrop(frame);
@@ -223,16 +872,9 @@ impl ResultsScreen {
         } else {
             ui::visualizer_lines(frame, [960.0, 560.0], 1.46, [900.0, 210.0]);
         }
-        let n = self.data.players.len().max(1);
-        let gap = 24.0;
-        let pw = ((1792.0 - gap * (n as f32 - 1.0)) / n as f32)
-            .floor()
-            .min(PANEL_MAX_W);
-        let total = pw * n as f32 + gap * (n as f32 - 1.0);
-        let x0 = (W - total) * 0.5;
-        // The header spans exactly the player boards (at least 1100 px).
-        let head_w = total.max(1100.0);
-        self.draw_header(ctx, frame, (W - head_w) * 0.5, head_w);
+        let l = self.layout();
+        self.draw_header(ctx, frame, l.head.0, l.head.1);
+        let n = self.players();
         let top_pct = self
             .data
             .players
@@ -240,14 +882,14 @@ impl ResultsScreen {
             .map(|p| p.percent)
             .fold(f64::NEG_INFINITY, f64::max);
         for (i, p) in self.data.players.iter().enumerate() {
-            let r = Rect::new(
-                x0 + i as f32 * (pw + gap),
-                PANEL_TOP,
-                pw,
-                PANEL_BOTTOM - PANEL_TOP,
-            );
             let top = n > 1 && p.percent >= top_pct && !p.failed;
-            self.draw_panel(ctx, frame, r, i, p, top, n >= 4);
+            self.draw_board(ctx, frame, &l, l.boards[i], i, p, top);
+            if let Some(Some(a)) = l.anas.get(i) {
+                self.draw_analysis(ctx, frame, *a, i, p);
+            }
+        }
+        if self.show_next() {
+            self.draw_next(ctx, frame);
         }
         self.draw_footer(ctx, frame);
     }
@@ -255,8 +897,8 @@ impl ResultsScreen {
     fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>, hx: f32, hw: f32) {
         let f = &ctx.fonts;
         let d = &self.data;
-        let br = Rect::new(hx, 36.0, 384.0, 120.0);
-        frame.round_rect(br, 12.0, d.meta.row_color.map_or(pal().card, theme::rgb8));
+        let br = Rect::new(hx, 24.0, 230.0, 72.0);
+        frame.round_rect(br, 10.0, d.meta.row_color.map_or(pal().card, theme::rgb8));
         match self.banner {
             Some((t, size)) => {
                 let mut s = Sprite::new(t, [br.x + br.w * 0.5, br.y + br.h * 0.5], [br.w, br.h]);
@@ -264,27 +906,26 @@ impl ResultsScreen {
                 frame.sprite(&s);
             }
             None => {
-                let t = theme::fit_text(frame, f.heavy, &d.meta.summary.title, 30.0, br.w - 24.0);
+                let t = theme::fit_text(frame, f.heavy, &d.meta.summary.title, 22.0, br.w - 20.0);
                 let fg = d.meta.text_color.map_or(pal().text, theme::rgb8);
                 ui::label(
                     frame,
                     f.heavy,
                     &t,
                     br.x + br.w * 0.5,
-                    br.y + 60.0,
-                    30.0,
+                    br.y + br.h * 0.5,
+                    22.0,
                     fg,
                     Align::Center,
                 );
             }
         }
-        ui::gradient_border(frame, br, 12.0, 1.5, &ui::ring_quiet());
-        let x = br.x + br.w + 28.0;
+        ui::gradient_border(frame, br, 10.0, 1.5, &ui::ring_quiet());
+        let x = br.x + br.w + 20.0;
         let rate = if (d.music_rate - 1.0).abs() > 1e-6 {
-            format!(
-                " \u{b7} {:.1}\u{d7} RATE \u{b7} SCORES NOT SAVED",
-                d.music_rate
-            )
+            format!(" \u{b7} @{:.2}\u{d7} RATE MOD", d.music_rate)
+                .replace(".00\u{d7}", "\u{d7}")
+                .replace("0\u{d7}", "\u{d7}")
         } else {
             String::new()
         };
@@ -293,98 +934,56 @@ impl ResultsScreen {
             f.bold,
             &format!("RESULTS \u{b7} STAGE {}{rate}", self.stage),
             x,
-            51.0,
-            16.0,
+            34.0,
+            17.0,
             4.0,
             pal().text,
             Align::Left,
         );
-        // The small logo at the right end, the mode pill left of it.
-        let lw = ui::brand_logo(
-            frame,
-            ctx.logo,
-            hx + hw,
-            96.0,
-            ui::BRAND_LOGO_H + 10.0,
-            Align::Right,
-            1.0,
-        );
-        let right = if lw > 0.0 {
-            hx + hw - lw - 20.0
-        } else {
-            hx + hw
+        // Artist – Title at 46 px, smaller (down to 30) when long, then cut.
+        let max_w = hx + hw - x;
+        let artist = &d.meta.summary.artist;
+        let title = &d.meta.summary.title;
+        let sep = "  \u{2013}  ";
+        let mut px = 46.0;
+        let width = |frame: &Frame<'_>, px: f32| {
+            frame.measure_text(f.medium, artist, px)[0]
+                + frame.measure_text(f.body, sep, px)[0]
+                + frame.measure_text(f.xbold, title, px)[0]
         };
-        let mode = d.mode.label();
-        let mw = ui::spaced_width(frame, f.semi, mode, 20.0, 2.0) + 36.0;
-        let mr = Rect::new(right - mw, 96.0 - 23.0, mw, 46.0);
-        frame.round_rect(mr, 12.0, pal().row.with_alpha(0.8));
-        frame.round_border(mr, 12.0, 1.5, pal().outline);
-        ui::spaced(
-            frame,
-            f.semi,
-            mode,
-            mr.x + 18.0,
-            96.0,
-            20.0,
-            2.0,
-            pal().text,
-            Align::Left,
-        );
-        let max_w = mr.x - 40.0 - x;
-        let title = theme::fit_text(frame, f.semi, &d.meta.summary.title, 48.0, max_w);
-        ui::label(
-            frame,
-            f.semi,
-            &title,
-            x,
-            92.0,
-            48.0,
-            pal().text,
-            Align::Left,
-        );
-        let artist = theme::fit_text(frame, f.semi, &d.meta.summary.artist, 24.0, max_w * 0.6);
-        ui::label(
-            frame,
-            f.semi,
-            &artist,
-            x,
-            138.0,
-            24.0,
-            pal().text,
-            Align::Left,
-        );
-        let ax = x + frame.measure_text(f.semi, &artist, 24.0)[0] + 24.0;
-        let facts = format!("{} BPM \u{b7} {}", d.meta.bpm_label(), d.meta.summary.pack);
-        let facts = theme::fit_text(frame, f.medium, &facts, 20.0, (x + max_w - ax).max(60.0));
-        ui::label(
-            frame,
-            f.medium,
-            &facts,
-            ax,
-            138.0,
-            20.0,
-            pal().text,
-            Align::Left,
-        );
+        while px > 30.0 && width(frame, px) > max_w {
+            px -= 2.0;
+        }
+        let cy = 70.0;
+        let mut tx = x;
+        if !artist.is_empty() {
+            let a = theme::fit_text(frame, f.medium, artist, px, max_w * 0.45);
+            ui::label(frame, f.medium, &a, tx, cy, px, pal().text, Align::Left);
+            tx += frame.measure_text(f.medium, &a, px)[0];
+            ui::label(frame, f.body, sep, tx, cy, px, pal().text, Align::Left);
+            tx += frame.measure_text(f.body, sep, px)[0];
+        }
+        let t = theme::fit_text(frame, f.xbold, title, px, (hx + hw - tx).max(40.0));
+        ui::label(frame, f.xbold, &t, tx, cy, px, pal().text, Align::Left);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_panel(
+    fn draw_board(
         &self,
         ctx: &Ctx,
         frame: &mut Frame<'_>,
+        l: &Layout,
         r: Rect,
         i: usize,
         p: &PlayerResult,
         top: bool,
-        small: bool,
     ) {
         let f = &ctx.fonts;
         let pc = player_color(i + 1);
         let on_pc = ui::text_on(pc, 0.5);
         let radius = 16.0;
         if top {
-            ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, pal().accent, 0.4);
+            ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, pal().accent, 0.45);
             ui::glow(
                 frame,
                 r,
@@ -392,14 +991,14 @@ impl ResultsScreen {
                 [6.0, -6.0],
                 18.0,
                 pal().highlight_end,
-                0.3,
+                0.35,
             );
         } else {
-            ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, 0.25);
+            ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, 0.3);
         }
-        frame.round_rect(r, radius, pal().row.with_alpha(0.8));
+        frame.round_rect(r, radius, Color::BLACK.with_alpha(0.8));
 
-        // Top bar: [P1] name SPEED ...... DIFFICULTY [level]
+        // Header bar: [P1] name SPEED [TOP SCORE] ...... DIFFICULTY [level]
         let bar_h = 64.0;
         let cy = r.y + bar_h * 0.5;
         let tag = Rect::new(r.x, r.y, 84.0, bar_h);
@@ -440,74 +1039,62 @@ impl ResultsScreen {
             Align::Right,
         );
         let mut x = tag.x + tag.w + 18.0;
-        let room = lv.x - 14.0 - dw - 14.0 - x;
+        let right = lv.x - 14.0 - dw - 14.0;
         let speed_w = frame.measure_text(f.heading, &p.speed_mod, 28.0)[0];
+        let top_w = if top {
+            ui::spaced_width(frame, f.xbold, "TOP SCORE", 14.0, 2.0) + 20.0 + 14.0
+        } else {
+            0.0
+        };
         let name = theme::fit_text(
             frame,
             f.semi,
             &p.preset,
             24.0,
-            (room - speed_w - 14.0).max(40.0),
+            (right - x - speed_w - 14.0 - top_w).max(40.0),
         );
         ui::label(frame, f.semi, &name, x, cy, 24.0, pal().text, Align::Left);
         x += frame.measure_text(f.semi, &name, 24.0)[0] + 14.0;
         ui::label(frame, f.heading, &p.speed_mod, x, cy, 28.0, pc, Align::Left);
-
-        // Grade, SCORE, tags. The grade shrinks when the score column would
-        // not fit beside it (long grades with two tags in narrow panels).
-        let mut tags: Vec<(String, bool)> = Vec::new();
+        x += speed_w + 14.0;
         if top {
-            tags.push(("TOP SCORE".into(), true));
+            let tw = top_w - 14.0;
+            gradient_pill(frame, Rect::new(x, cy - 12.0, tw, 24.0));
+            ui::spaced(
+                frame,
+                f.xbold,
+                "TOP SCORE",
+                x + 10.0,
+                cy,
+                14.0,
+                2.0,
+                pal().text,
+                Align::Left,
+            );
+        }
+
+        // Grade, SCORE and tags.
+        let mut tags: Vec<(String, Color)> = Vec::new();
+        if p.failed {
+            tags.push(("FAILED".into(), FAIL_RED));
         }
         if p.unsaved {
-            tags.push(("NOT SAVED \u{b7} MODS".into(), false));
+            tags.push(("NOT SAVED \u{b7} MODS".into(), pal().highlight_end));
         }
-        if p.failed {
-            tags.push(("FAILED".into(), false));
-        } else if let Some(o) = &p.outcome {
-            // Plays off 1.0x have their own best and record ("RATE MOD").
-            let rated = (self.data.music_rate - 1.0).abs() > 1e-6;
-            let tail = if rated { " (RATE MOD)" } else { "" };
-            // "NEW 1X RECORD", "NEW X BEST"; ANY reads as plain "NEW RECORD".
-            let t = if p.tier.is_any() {
-                String::new()
-            } else {
-                format!("{} ", p.tier.label())
-            };
-            if o.new_record {
-                tags.push((format!("NEW {t}RECORD{tail}"), false));
-            } else if o.new_best {
-                let gain = o
-                    .previous_best
-                    .as_ref()
-                    .map(|b| p.percent * 100.0 - b.percent);
-                tags.push((
-                    match gain {
-                        Some(g) => format!("NEW {t}BEST{tail} +{g:.2}%"),
-                        None => format!("NEW {t}BEST{tail}"),
-                    },
-                    false,
-                ));
-            }
+        if let Some(t) = new_tag(p, self.data.music_rate) {
+            tags.push((t, pal().highlight_end));
         }
-        let tag_ws: Vec<f32> = tags
-            .iter()
-            .map(|(t, _)| ui::spaced_width(frame, f.xbold, t, 14.0, 2.0) + 20.0)
-            .collect();
-        let tags_w = tag_ws.iter().sum::<f32>() + 8.0 * tag_ws.len().saturating_sub(1) as f32;
-        let mut grade_px: f32 = if small { 84.0 } else { 112.0 };
-        let score_px = if small { 34.0 } else { 44.0 };
+        let gy = r.y + bar_h + l.grade_pad;
+        let gcy = gy + (l.grade_h - l.grade_pad) * 0.5 - 2.0;
         let score = pct(p.percent * 100.0);
         let grade = p.grade.label();
-        let col_w = tags_w.max(frame.measure_text(f.xbold, &score, score_px)[0]);
+        let col_w = frame.measure_text(f.xbold, &score, l.score_px)[0].max(140.0);
         let room = r.w - 56.0 - 22.0 - col_w;
+        let mut grade_px = l.grade_px;
         let gw0 = ui::spaced_width(frame, f.heavy, grade, grade_px, -2.0);
         if gw0 > room {
-            grade_px = (grade_px * room / gw0).max(48.0);
+            grade_px = (grade_px * room / gw0).max(44.0);
         }
-        let full_px = if small { 84.0 } else { 112.0 };
-        let gy = r.y + bar_h + 22.0;
-        let gcy = gy + full_px * 0.5;
         let gw = ui::gradient_label(
             frame,
             f.heavy,
@@ -519,14 +1106,16 @@ impl ResultsScreen {
             &ui::ring_hot(),
         );
         let sx = r.x + 28.0 + gw + 22.0;
-        let block = 18.0 + 2.0 + score_px * 1.05 + 6.0 + 24.0;
+        let tag_h = 24.0;
+        let has_tags = !tags.is_empty();
+        let block = 15.0 + 2.0 + l.score_px * 1.05 + if has_tags { 6.0 + tag_h } else { 0.0 };
         let by = gcy - block * 0.5;
         ui::spaced(
             frame,
             f.bold,
             "SCORE",
             sx,
-            by + 9.0,
+            by + 7.5,
             15.0,
             3.0,
             pal().text,
@@ -537,45 +1126,40 @@ impl ResultsScreen {
             f.xbold,
             &score,
             sx,
-            by + 20.0 + score_px * 0.52,
-            score_px,
+            by + 17.0 + l.score_px * 0.52,
+            l.score_px,
             pal().text,
             Align::Left,
         );
-        let ty = by + 20.0 + score_px * 1.05 + 6.0 + 12.0;
         let mut tx = sx;
-        for ((t, filled), w) in tags.into_iter().zip(tag_ws) {
-            let tr = Rect::new(tx, ty - 12.0, w, 24.0);
-            if filled {
-                // Pink to cyan fill.
-                let n = 8;
-                for k in 0..n {
-                    let a = k as f32 / n as f32;
-                    let c = pal().accent.lerp(pal().highlight_end, a + 0.5 / n as f32);
-                    let sr = Rect::new(tr.x + tr.w * a, tr.y, tr.w / n as f32 + 0.5, tr.h);
-                    frame.rect(sr, c);
-                }
-                // Round the ends with the panel colour behind.
-                frame.round_border(tr, 6.0, 0.0, pal().text);
+        let mut ty = by + 17.0 + l.score_px * 1.05 + 6.0;
+        for (t, c) in tags {
+            let (px, sp) = if c == FAIL_RED {
+                (13.0, 1.0)
             } else {
-                let c = if t == "FAILED" {
-                    pal().judgment_miss
-                } else {
-                    pal().highlight_end
-                };
-                ui::glow(frame, tr, 6.0, [0.0, 0.0], 6.0, c, 0.35);
-                frame.round_rect(tr, 6.0, pal().row);
-                frame.round_border(tr, 6.0, 1.5, c);
+                (14.0, 2.0)
+            };
+            let w = ui::spaced_width(frame, f.xbold, &t, px, sp) + 20.0;
+            if tx > sx && tx + w > r.x + r.w - 20.0 {
+                tx = sx;
+                ty += tag_h + 6.0;
             }
+            let tr = Rect::new(tx, ty, w, tag_h);
+            if c != FAIL_RED {
+                ui::glow(frame, tr, 6.0, [0.0, 0.0], 8.0, c, 0.4);
+            }
+            frame.round_rect(tr, 6.0, Color::BLACK.with_alpha(0.6));
+            frame.round_border(tr, 6.0, 1.5, c);
+            let fg = if c == FAIL_RED { c } else { pal().text };
             ui::spaced(
                 frame,
                 f.xbold,
                 &t,
                 tr.x + 10.0,
-                tr.y + 12.0,
-                14.0,
-                2.0,
-                pal().text,
+                tr.y + tag_h * 0.5,
+                px,
+                sp,
+                fg,
                 Align::Left,
             );
             tx += w + 8.0;
@@ -585,10 +1169,6 @@ impl ResultsScreen {
         let c = &p.counts;
         let taps = c.marvelous + c.perfect + c.great + c.good + c.boo + c.miss;
         let holds_total = c.held + c.let_go + c.missed_hold;
-        let row_h = if small { 44.0 } else { 48.0 };
-        let jpx = if small { 20.0 } else { 24.0 };
-        let ppx = if small { 18.0 } else { 22.0 };
-        let pct_w = if small { 84.0 } else { 104.0 };
         let pc_of = |n: u32, d: u32| -> String {
             if d == 0 {
                 "-".into()
@@ -596,16 +1176,9 @@ impl ResultsScreen {
                 format!("{:.1}%", 100.0 * f64::from(n) / f64::from(d))
             }
         };
-        let mut ry = gy + full_px + 10.0 + 6.0;
         let (lx, rx) = (r.x + 28.0, r.x + r.w - 28.0);
-        let judg = [
-            ("MARVELOUS", c.marvelous, TapJudgment::Marvelous),
-            ("PERFECT", c.perfect, TapJudgment::Perfect),
-            ("GREAT", c.great, TapJudgment::Great),
-            ("GOOD", c.good, TapJudgment::Good),
-            ("BOO", c.boo, TapJudgment::Boo),
-            ("MISS", c.miss, TapJudgment::Miss),
-        ];
+        let mut ry = r.y + bar_h + l.grade_h + 6.0;
+        let row_h = l.row_h;
         let mut row = |frame: &mut Frame<'_>,
                        name: &str,
                        bar: Option<Color>,
@@ -622,7 +1195,7 @@ impl ResultsScreen {
                 name,
                 lx + 18.0,
                 cy,
-                jpx,
+                l.judg_px,
                 2.0,
                 pal().text,
                 Align::Left,
@@ -631,23 +1204,40 @@ impl ResultsScreen {
                 frame,
                 f.xbold,
                 &n,
-                rx - pct_w - 12.0,
+                rx - l.pct_w - 12.0,
                 cy,
-                jpx,
+                l.judg_px,
                 pal().text,
                 Align::Right,
             );
             if !pcs.is_empty() {
-                ui::label(frame, f.semi, &pcs, rx, cy, ppx, pal().text, Align::Right);
+                ui::label(
+                    frame,
+                    f.semi,
+                    &pcs,
+                    rx,
+                    cy,
+                    l.pct_px,
+                    pal().text,
+                    Align::Right,
+                );
             }
             if rule {
                 frame.rect(
                     Rect::new(lx, ry + row_h - 1.0, rx - lx, 1.0),
-                    pal().outline.with_alpha(0.22),
+                    LAVENDER.with_alpha(0.22),
                 );
             }
             ry += row_h;
         };
+        let judg = [
+            ("MARVELOUS", c.marvelous, TapJudgment::Marvelous),
+            ("PERFECT", c.perfect, TapJudgment::Perfect),
+            ("GREAT", c.great, TapJudgment::Great),
+            ("GOOD", c.good, TapJudgment::Good),
+            ("BOO", c.boo, TapJudgment::Boo),
+            ("MISS", c.miss, TapJudgment::Miss),
+        ];
         for (name, n, j) in judg {
             row(
                 frame,
@@ -675,27 +1265,69 @@ impl ResultsScreen {
             false,
         );
 
-        // Judgment bar: Miss on the left ... Marvelous (white) on the right.
+        // Judgment mix: Miss on the left ... Marvelous (white) on the right.
         let bar = Rect::new(lx, ry + 14.0, rx - lx, 20.0);
         frame.round_rect(bar, 6.0, pal().text.with_alpha(0.06));
         ui::judgment_bar(frame, bar, 6.0, c);
 
-        // Life graph at the bottom.
-        let gh = 80.0;
-        let gr = Rect::new(lx, r.y + r.h - 22.0 - gh, rx - lx, gh);
+        // LIFE (and, with 3-4 players, STEPS TODAY) over a full-width graph.
+        let ly = bar.y + bar.h + 14.0 + 7.0;
         ui::spaced(
             frame,
             f.bold,
             "LIFE",
             lx,
-            gr.y - 6.0 - 8.0,
+            ly,
             14.0,
             3.0,
             pal().text,
             Align::Left,
         );
-        frame.round_rect(gr, 8.0, pal().text.with_alpha(0.04));
-        ui::life_graph(frame, gr, &p.life, pc);
+        if l.anas.get(i).is_none_or(|a| a.is_none()) {
+            let plus = format!("+{}", group(p.steps_song));
+            let mut sx = rx;
+            ui::label(frame, f.semi, &plus, sx, ly, 14.0, pc, Align::Right);
+            sx -= frame.measure_text(f.semi, &plus, 14.0)[0] + 10.0;
+            if !self.data.autoplay {
+                let today = group(p.steps_today);
+                ui::label(
+                    frame,
+                    f.xbold,
+                    &today,
+                    sx,
+                    ly,
+                    22.0,
+                    pal().text,
+                    Align::Right,
+                );
+                sx -= frame.measure_text(f.xbold, &today, 22.0)[0] + 10.0;
+            }
+            ui::spaced(
+                frame,
+                f.bold,
+                "STEPS TODAY",
+                sx,
+                ly,
+                14.0,
+                3.0,
+                pal().text,
+                Align::Right,
+            );
+        }
+        let gy = ly + 7.0 + 6.0;
+        let gr = Rect::new(r.x, gy, r.w, (r.y + r.h - 10.0 - gy).max(22.0));
+        frame.rect(gr, pal().text.with_alpha(0.04));
+        if let Some(fa) = p.fail_at {
+            let fx = gr.x + gr.w * fa.clamp(0.0, 1.0);
+            frame.rect(
+                Rect::new(fx, gr.y, gr.x + gr.w - fx, gr.h),
+                Color::hex(0x8C8C99).with_alpha(0.28),
+            );
+            ui::life_graph(frame, gr, &p.life, pc);
+            frame.rect(Rect::new(fx - 1.5, gr.y, 3.0, gr.h), Color::hex(0xFF3B3B));
+        } else {
+            ui::life_graph(frame, gr, &p.life, pc);
+        }
 
         // Ring last (gradient on the top score).
         if top {
@@ -705,12 +1337,659 @@ impl ResultsScreen {
         }
     }
 
+    /// The profile panel beside a board (1-2 players).
+    fn draw_analysis(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, i: usize, p: &PlayerResult) {
+        let f = &ctx.fonts;
+        let pc = player_color(i + 1);
+        let on_pc = ui::text_on(pc, 0.5);
+        let radius = 16.0;
+        frame.round_rect(r, radius, Color::BLACK.with_alpha(0.8));
+        let head = Rect::new(r.x, r.y, r.w, 52.0);
+        top_band(frame, head, radius, pc);
+        ui::spaced(
+            frame,
+            f.heavy,
+            &format!("P{} PROFILE", i + 1),
+            head.x + head.w * 0.5,
+            head.y + 26.0,
+            22.0,
+            4.0,
+            on_pc,
+            Align::Center,
+        );
+        let (lx, rx) = (r.x + 18.0, r.x + r.w - 18.0);
+        // Bottom up first: timing, STEPS TODAY above it; the skill
+        // sections fill what is left at the top.
+        let axis_y = r.y + r.h - 12.0 - 8.0;
+        let ticks_y = axis_y - 6.0 - 14.0 + 7.0;
+        let hist = Rect::new(lx, ticks_y - 7.0 - 4.0 - 44.0, rx - lx, 44.0);
+        let avg_y = hist.y - 4.0 - 10.0;
+        let tlabel_y = avg_y - 4.0 - 16.0;
+        let rule_y = tlabel_y - 6.0 - 10.0;
+        let sy = rule_y - 14.0 - 12.0;
+        let spark_bottom = sy - 20.0 - 12.0;
+
+        // The skill sections of the board: VS YOUR EXPECTED, PLAYER SKILL
+        // (Overall, Technical, Fitness stacked, Lee's wording) and the
+        // Overall graph. The ratings, the expected score and fatigue come
+        // with profiles; until then they read "—" and say so, rather than
+        // show numbers that mean nothing.
+        let dim = pal().text.with_alpha(0.35);
+        let mut y = head.y + head.h + 12.0;
+        ui::spaced(
+            frame,
+            f.xbold,
+            "VS YOUR EXPECTED",
+            (lx + rx) * 0.5,
+            y + 7.0,
+            13.0,
+            2.0,
+            pal().text,
+            Align::Center,
+        );
+        y += 18.0;
+        let got = pct(p.percent * 100.0);
+        let arrow = "\u{2014}  \u{2192}  ";
+        let aw = frame.measure_text(f.semi, arrow, 22.0)[0];
+        let gw = frame.measure_text(f.heavy, &got, 22.0)[0];
+        let gx = (lx + rx) * 0.5 - (aw + gw) * 0.5;
+        ui::label(frame, f.semi, arrow, gx, y + 12.0, 22.0, dim, Align::Left);
+        ui::label(
+            frame,
+            f.heavy,
+            &got,
+            gx + aw,
+            y + 12.0,
+            22.0,
+            pal().text,
+            Align::Left,
+        );
+        y += 30.0;
+        let names = ["WEAK", "SUBPAR", "TYPICAL", "STRONG", "PEAK"];
+        let colors = [0xFF6B6B, 0xFF8A3D, 0xFFFFFF, 0x5BE37A, 0x3FD4E8];
+        let sw = (rx - lx - 4.0 * 4.0) / 5.0;
+        for (k, (name, c)) in names.iter().zip(colors).enumerate() {
+            let sx = lx + k as f32 * (sw + 4.0);
+            frame.round_rect(
+                Rect::new(sx, y, sw, 10.0),
+                5.0,
+                Color::hex(c).with_alpha(0.3),
+            );
+            ui::spaced(
+                frame,
+                f.bold,
+                name,
+                sx + sw * 0.5,
+                y + 22.0,
+                10.0,
+                1.0,
+                dim,
+                Align::Center,
+            );
+        }
+        y += 40.0;
+
+        // PLAYER SKILL | THIS SONG | YOUR PROFILE, then the three rows.
+        let (c2, c3) = ((lx + rx) * 0.5 + 20.0, rx);
+        let head_y = y + 6.0;
+        ui::spaced(
+            frame,
+            f.xbold,
+            "PLAYER SKILL",
+            lx,
+            head_y,
+            12.0,
+            2.0,
+            pal().text,
+            Align::Left,
+        );
+        ui::spaced(
+            frame,
+            f.bold,
+            "THIS SONG",
+            c2,
+            head_y,
+            11.0,
+            1.5,
+            pal().text,
+            Align::Center,
+        );
+        ui::spaced(
+            frame,
+            f.bold,
+            "YOUR PROFILE",
+            c3,
+            head_y,
+            11.0,
+            1.5,
+            pal().text,
+            Align::Right,
+        );
+        y += 16.0;
+        for (name, px, vpx, h) in [
+            ("OVERALL", 16.0, 30.0, 38.0),
+            ("TECHNICAL", 14.0, 22.0, 28.0),
+            ("FITNESS", 14.0, 22.0, 28.0),
+        ] {
+            let cy = y + h * 0.5;
+            ui::spaced(
+                frame,
+                f.xbold,
+                name,
+                lx,
+                cy,
+                px,
+                2.0,
+                pal().text,
+                Align::Left,
+            );
+            ui::label(frame, f.heavy, "\u{2014}", c2, cy, vpx, dim, Align::Center);
+            ui::label(frame, f.heavy, "\u{2014}", c3, cy, vpx, dim, Align::Right);
+            y += h;
+        }
+        y += 12.0;
+
+        // OVERALL SKILL · LAST 15 SONGS: the graph's box, empty for now.
+        ui::spaced(
+            frame,
+            f.bold,
+            "OVERALL SKILL \u{b7} LAST 15 SONGS",
+            lx,
+            y + 6.0,
+            12.0,
+            2.0,
+            pal().text,
+            Align::Left,
+        );
+        y += 16.0;
+        if spark_bottom - y > 40.0 {
+            let bx = Rect::new(lx, y, rx - lx, spark_bottom - y);
+            frame.round_rect(bx, 8.0, Color::WHITE.with_alpha(0.04));
+            let note = "Skill ratings, your expected score and fatigue show here once profiles learn from your plays.";
+            let lines = ui::wrap(frame, f.medium, note, 15.0, bx.w - 32.0);
+            let mut ly = bx.y + bx.h * 0.5 - (lines.len() as f32 - 1.0) * 10.0;
+            for line in lines {
+                ui::label(
+                    frame,
+                    f.medium,
+                    &line,
+                    bx.x + bx.w * 0.5,
+                    ly,
+                    15.0,
+                    pal().text.with_alpha(0.7),
+                    Align::Center,
+                );
+                ly += 20.0;
+            }
+        }
+
+        // Timing.
+        let t = &p.timing;
+        frame.rect(
+            Rect::new(r.x, rule_y, r.w, 2.0),
+            Color::WHITE.with_alpha(0.3),
+        );
+        ui::spaced(
+            frame,
+            f.bold,
+            "TIMING \u{b7} THIS SONG",
+            lx,
+            tlabel_y,
+            12.0,
+            2.0,
+            pal().text,
+            Align::Left,
+        );
+        let mut ax = lx;
+        ax += ui::spaced(
+            frame,
+            f.bold,
+            "AVG:",
+            ax,
+            avg_y,
+            12.0,
+            1.0,
+            pal().text,
+            Align::Left,
+        ) + 6.0;
+        let (avg, err) = if t.hits == 0 {
+            ("\u{2014}".to_string(), "\u{2014}".to_string())
+        } else {
+            (
+                t.mean_label(),
+                format!("{} ms", t.median_abs_ms.round() as i32),
+            )
+        };
+        ui::label(
+            frame,
+            f.xbold,
+            &avg,
+            ax,
+            avg_y,
+            15.0,
+            pal().text,
+            Align::Left,
+        );
+        let ew = frame.measure_text(f.xbold, &err, 15.0)[0];
+        ui::label(
+            frame,
+            f.xbold,
+            &err,
+            rx,
+            avg_y,
+            15.0,
+            pal().text,
+            Align::Right,
+        );
+        ui::spaced(
+            frame,
+            f.bold,
+            "AVG ERROR:",
+            rx - ew - 6.0,
+            avg_y,
+            12.0,
+            1.0,
+            pal().text,
+            Align::Right,
+        );
+        // Histogram: one bar per 5 ms, early left, late right.
+        let peak = t.bins.iter().copied().max().unwrap_or(0).max(1) as f32;
+        let bw = (hist.w - (TIMING_BINS as f32 - 1.0)) / TIMING_BINS as f32;
+        for (k, &b) in t.bins.iter().enumerate() {
+            if b == 0 {
+                continue;
+            }
+            let h = (b as f32 / peak * 42.0).max(2.0);
+            let bx = hist.x + k as f32 * (bw + 1.0);
+            frame.rect(Rect::new(bx, hist.y + hist.h - h, bw, h), pc);
+        }
+        frame.rect(
+            Rect::new(hist.x, hist.y + hist.h - 1.0, hist.w, 1.0),
+            Color::WHITE.with_alpha(0.25),
+        );
+        frame.rect(
+            Rect::new(hist.x + hist.w * 0.5 - 1.0, hist.y - 2.0, 2.0, hist.h + 6.0),
+            Color::WHITE,
+        );
+        ui::spaced(
+            frame,
+            f.bold,
+            "STEPS",
+            hist.x + 2.0,
+            hist.y + 5.0,
+            10.0,
+            1.0,
+            pal().text.with_alpha(0.7),
+            Align::Left,
+        );
+        for (k, s) in [
+            (0usize, "\u{2212}50"),
+            (5, "\u{2212}25"),
+            (10, "0"),
+            (15, "+25"),
+            (20, "+50"),
+        ] {
+            let cx = hist.x + (k as f32 + 0.5) * (hist.w / TIMING_BINS as f32);
+            ui::label(
+                frame,
+                f.bold,
+                s,
+                cx,
+                ticks_y,
+                11.0,
+                pal().text.with_alpha(0.85),
+                Align::Center,
+            );
+        }
+        let mut ex = lx;
+        ui::tri(frame, [ex + 4.0, axis_y], 8.0, Dir::Left, pal().text);
+        ex += 12.0;
+        ui::spaced(
+            frame,
+            f.bold,
+            "EARLY",
+            ex,
+            axis_y,
+            11.0,
+            1.0,
+            pal().text,
+            Align::Left,
+        );
+        ui::spaced(
+            frame,
+            f.bold,
+            "LATE",
+            rx - 12.0,
+            axis_y,
+            11.0,
+            1.0,
+            pal().text,
+            Align::Right,
+        );
+        ui::tri(frame, [rx - 4.0, axis_y], 8.0, Dir::Right, pal().text);
+        ui::label(
+            frame,
+            f.bold,
+            "ms off the beat",
+            (lx + rx) * 0.5,
+            axis_y,
+            12.0,
+            pal().text.with_alpha(0.75),
+            Align::Center,
+        );
+
+        // STEPS TODAY, just above the timing.
+        frame.rect(
+            Rect::new(lx, sy - 20.0, rx - lx, 1.0),
+            Color::WHITE.with_alpha(0.1),
+        );
+        ui::spaced(
+            frame,
+            f.xbold,
+            "STEPS TODAY",
+            lx,
+            sy,
+            14.0,
+            3.0,
+            pal().text,
+            Align::Left,
+        );
+        let plus = format!("+{}", group(p.steps_song));
+        ui::label(frame, f.bold, &plus, rx, sy, 15.0, pc, Align::Right);
+        if !self.data.autoplay {
+            let pw = frame.measure_text(f.bold, &plus, 15.0)[0];
+            ui::label(
+                frame,
+                f.heavy,
+                &group(p.steps_today),
+                rx - pw - 10.0,
+                sy,
+                24.0,
+                pal().text,
+                Align::Right,
+            );
+        }
+        frame.round_border(r, radius, 1.5, pc.with_alpha(0.4));
+    }
+
+    fn draw_next(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let f = &ctx.fonts;
+        let rects = self.tile_rects();
+        let pulse = 0.5 + 0.5 * ((ctx.now * std::f64::consts::TAU / 1.1).sin() as f32);
+        for (t, (&tile, r)) in self.tiles.iter().zip(&rects).enumerate() {
+            let on = t == self.sel;
+            let g = self.grow[t];
+            if on {
+                ui::glow(
+                    frame,
+                    *r,
+                    14.0,
+                    [0.0, 0.0],
+                    10.0 + 20.0 * pulse,
+                    pal().accent,
+                    0.55 + 0.4 * pulse,
+                );
+            }
+            let bg = Color::BLACK.with_alpha(0.8).lerp(Color::hex(0x1F1E28), g);
+            frame.round_rect(*r, 14.0, bg);
+            match tile {
+                Tile::Song(i) => self.draw_song_tile(ctx, frame, *r, &self.next[i], on),
+                Tile::Wheel => {
+                    side_head(frame, f, *r, "BROWSE");
+                    wheel_icon(frame, [r.x + r.w * 0.5, r.y + 40.0 + (r.h - 40.0) * 0.5]);
+                }
+                Tile::Retry => {
+                    side_head(frame, f, *r, "TRY AGAIN");
+                    self.retry_icon(frame, [r.x + r.w * 0.5, r.y + 40.0 + (r.h - 40.0) * 0.5]);
+                }
+                Tile::Switch => {
+                    let word = if self.multi() {
+                        "SWITCH PROFILES"
+                    } else {
+                        "SWITCH PROFILE"
+                    };
+                    side_head(frame, f, *r, word);
+                    people_icon(frame, [r.x + r.w * 0.5, r.y + 40.0 + (r.h - 40.0) * 0.5]);
+                }
+            }
+            if on {
+                frame.round_border(*r, 14.0, 5.0, PINK);
+            } else {
+                frame.round_border(*r, 14.0, 1.5, TILE_BORDER);
+            }
+        }
+        // UP NEXT beside the highlighted tile, the arrow pointing at it.
+        let Some(s) = rects.get(self.sel) else { return };
+        let label_w = 300.0;
+        let y = H - 56.0 - 280.0 + 17.0;
+        let right_room = (W - 32.0) - (s.x + s.w) >= label_w + 16.0;
+        let lw = ui::spaced_width(frame, f.heavy, "UP NEXT", 30.0, 7.0);
+        if right_room {
+            let x = s.x + s.w + 16.0;
+            ui::tri(frame, [x + 9.0, y], 18.0, Dir::Left, PINK);
+            ui::spaced(
+                frame,
+                f.heavy,
+                "UP NEXT",
+                x + 30.0,
+                y,
+                30.0,
+                7.0,
+                pal().text,
+                Align::Left,
+            );
+        } else {
+            let x = s.x - 16.0;
+            ui::tri(frame, [x - 9.0, y], 18.0, Dir::Right, PINK);
+            ui::spaced(
+                frame,
+                f.heavy,
+                "UP NEXT",
+                x - 30.0 - lw,
+                y,
+                30.0,
+                7.0,
+                pal().text,
+                Align::Left,
+            );
+        }
+    }
+
+    fn draw_song_tile(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, s: &NextSong, on: bool) {
+        let f = &ctx.fonts;
+        let fc = fit_color(s.pick.fit);
+        // Fit strip: face + COMFY / SOLID / SPICY.
+        let strip = Rect::new(r.x, r.y, r.w, 40.0);
+        top_band(frame, strip, 14.0, fc.with_alpha(0.12));
+        frame.rect(
+            Rect::new(r.x, r.y + 39.0, r.w, 1.0),
+            Color::WHITE.with_alpha(0.08),
+        );
+        fit_face(frame, [r.x + 14.0 + 13.0, r.y + 20.0], 12.0, s.pick.fit);
+        ui::spaced(
+            frame,
+            f.heavy,
+            s.pick.fit.label(),
+            r.x + 14.0 + 26.0 + 10.0,
+            r.y + 20.0,
+            22.0,
+            3.0,
+            fc,
+            Align::Left,
+        );
+        // Title over artist.
+        let inner = r.w - 24.0;
+        let title = theme::fit_text(frame, f.semi, &s.title, 21.0, inner);
+        ui::label(
+            frame,
+            f.semi,
+            &title,
+            r.x + 12.0,
+            r.y + 40.0 + 8.0 + 12.0,
+            21.0,
+            pal().text,
+            Align::Left,
+        );
+        let artist = theme::fit_text(frame, f.medium, &s.artist, 15.0, inner);
+        ui::label(
+            frame,
+            f.medium,
+            &artist,
+            r.x + 12.0,
+            r.y + 40.0 + 8.0 + 24.0 + 9.0,
+            15.0,
+            pal().text,
+            Align::Left,
+        );
+        // Level chips at the bottom, the banner between.
+        let chip_h = 28.0;
+        let chips_y = r.y + r.h - 12.0 - chip_h;
+        let banner = Rect::new(
+            r.x + 1.5,
+            r.y + 40.0 + 8.0 + 44.0 + 8.0,
+            r.w - 3.0,
+            (chips_y - 8.0 - (r.y + 40.0 + 8.0 + 44.0 + 8.0)).max(10.0),
+        );
+        frame.rect(banner, Color::BLACK);
+        if let Some((tex, size)) = s.banner {
+            let mut sp = Sprite::new(
+                tex,
+                [banner.x + banner.w * 0.5, banner.y + banner.h * 0.5],
+                [banner.w, banner.h],
+            );
+            sp.uv = UvRect::cover(size, [banner.w, banner.h]);
+            frame.sprite(&sp);
+        }
+        let picked = on && self.multi() && self.picked_at.is_some();
+        if picked {
+            let left = 1.0
+                - ((ctx.now - self.picked_at.unwrap_or(ctx.now)) / PICK_COUNTDOWN).clamp(0.0, 1.0);
+            let bar = Rect::new(
+                banner.x,
+                banner.y + banner.h - 5.0,
+                banner.w * left as f32,
+                5.0,
+            );
+            ui::glow(frame, bar, 2.0, [0.0, 0.0], 6.0, pal().accent, 0.6);
+            frame.rect(bar, pal().accent);
+        }
+        let n = s.charts.len().max(1);
+        let cw = (inner - 6.0 * (n as f32 - 1.0)) / n as f32;
+        for (p, &(_, meter)) in s.charts.iter().enumerate() {
+            let pc = player_color(p + 1);
+            let cr = Rect::new(r.x + 12.0 + p as f32 * (cw + 6.0), chips_y, cw, chip_h);
+            let ready = on && self.ready.get(p).copied().unwrap_or(false);
+            let adj = on && !ready;
+            let strong = adj && picked;
+            if strong {
+                ui::glow(frame, cr, 7.0, [0.0, 0.0], 8.0, pc, 0.6);
+            }
+            frame.round_rect(cr, 7.0, pc.with_alpha(if on { 0.25 } else { 0.15 }));
+            frame.round_border(cr, 7.0, if strong { 2.5 } else { 1.5 }, pc);
+            let cy = cr.y + chip_h * 0.5;
+            ui::spaced(
+                frame,
+                f.heavy,
+                &format!("P{}", p + 1),
+                cr.x + 10.0,
+                cy,
+                13.0,
+                1.0,
+                pc,
+                Align::Left,
+            );
+            let lvl = meter.to_string();
+            ui::label(
+                frame,
+                f.heavy,
+                &lvl,
+                cr.x + cr.w - 10.0,
+                cy,
+                18.0,
+                pal().text,
+                Align::Right,
+            );
+            let lw = frame.measure_text(f.heavy, &lvl, 18.0)[0];
+            if adj {
+                let ax = cr.x + cr.w - 10.0 - lw - 9.0;
+                ui::tri(frame, [ax, cy - 5.0], 7.0, Dir::Up, pal().text);
+                ui::tri(frame, [ax, cy + 5.0], 7.0, Dir::Down, pal().text);
+            }
+            if ready && cw > 110.0 {
+                let mx = cr.x + cr.w * 0.5 - 4.0;
+                let green = Color::hex(0x5BE37A);
+                ui::polyline(
+                    frame,
+                    &[
+                        [mx - 30.0, cy],
+                        [mx - 26.0, cy + 4.0],
+                        [mx - 19.0, cy - 5.0],
+                    ],
+                    2.5,
+                    green,
+                );
+                ui::spaced(
+                    frame,
+                    f.heavy,
+                    "READY",
+                    mx - 14.0,
+                    cy,
+                    12.0,
+                    1.0,
+                    green,
+                    Align::Left,
+                );
+            }
+        }
+    }
+
+    /// Try again: the song's banner over a pink retry button.
+    fn retry_icon(&self, frame: &mut Frame<'_>, c: [f32; 2]) {
+        let thumb = Rect::new(c[0] - 60.0, c[1] - 66.0, 120.0, 38.0);
+        frame.round_rect(thumb, 6.0, Color::BLACK);
+        if let Some((t, size)) = self.banner {
+            let mut s = Sprite::new(
+                t,
+                [thumb.x + thumb.w * 0.5, thumb.y + thumb.h * 0.5],
+                [thumb.w, thumb.h],
+            );
+            s.uv = UvRect::cover(size, [thumb.w, thumb.h]);
+            frame.sprite(&s);
+        }
+        frame.round_border(thumb, 6.0, 1.5, LAVENDER);
+        let bc = [c[0], c[1] + 28.0];
+        let b = Rect::new(bc[0] - 42.0, bc[1] - 42.0, 84.0, 84.0);
+        ui::glow(frame, b, 42.0, [0.0, 0.0], 14.0, pal().accent, 0.7);
+        frame.round_rect(b, 42.0, pal().accent);
+        // A circular arrow: most of a circle, the head at its top right.
+        let rr = 15.6;
+        let pts: Vec<[f32; 2]> = (0..=40)
+            .map(|k| {
+                let a = (-50.0 + k as f32 * 7.6_f32).to_radians();
+                [bc[0] + a.cos() * rr, bc[1] + a.sin() * rr]
+            })
+            .collect();
+        ui::polyline(frame, &pts, 5.4, Color::WHITE);
+        let tip = [bc[0] + 15.6, bc[1] - 19.2];
+        ui::polyline(
+            frame,
+            &[
+                [tip[0], tip[1] - 2.4],
+                [tip[0], tip[1] + 9.6],
+                [tip[0] - 12.0, tip[1] + 9.6],
+            ],
+            5.4,
+            Color::WHITE,
+        );
+    }
+
     fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         let f = &ctx.fonts;
-        let cy = H - 48.0;
-        let mut x = 64.0;
-        // START (filled) Next song, BACK (outlined) Launcher / Wheel.
-        let sw = frame.measure_text(f.xbold, "START", 19.0)[0] + 24.0;
+        let cy = H - 28.0;
+        let px = 19.0;
+        let mut x = 32.0;
+        // START (filled) + what it does.
+        let sw = frame.measure_text(f.xbold, "START", px)[0] + 24.0;
         let sr = Rect::new(x, cy - 15.0, sw, 30.0);
         frame.round_rect(sr, 9.0, pal().accent);
         ui::label(
@@ -719,7 +1998,7 @@ impl ResultsScreen {
             "START",
             sr.x + sw * 0.5,
             cy,
-            19.0,
+            px,
             pal().text,
             Align::Center,
         );
@@ -727,53 +2006,411 @@ impl ResultsScreen {
         ui::label(
             frame,
             f.body,
-            "Next song",
+            &self.start_label(),
             x,
             cy,
-            19.0,
+            px,
             pal().text,
             Align::Left,
         );
-        x += frame.measure_text(f.body, "Next song", 19.0)[0] + 40.0;
-        let bw = frame.measure_text(f.xbold, "BACK", 19.0)[0] + 20.0;
-        let br = Rect::new(x, cy - 15.0, bw, 30.0);
-        frame.round_border(br, 9.0, 2.0, pal().outline);
+        if self.show_next() {
+            let mut hx = 32.0 + 330.0 + 40.0;
+            for (dirs, word) in [
+                ([Dir::Left, Dir::Right], "Song"),
+                ([Dir::Up, Dir::Down], "Difficulty"),
+            ] {
+                let kr = Rect::new(hx, cy - 15.0, 58.0, 30.0);
+                frame.round_border(kr, 9.0, 2.0, Color::hex(0x3A3A44));
+                ui::tri(frame, [kr.x + 18.0, cy], 12.0, dirs[0], pal().text);
+                ui::tri(frame, [kr.x + 40.0, cy], 12.0, dirs[1], pal().text);
+                ui::label(
+                    frame,
+                    f.body,
+                    word,
+                    kr.x + 68.0,
+                    cy,
+                    px,
+                    pal().text,
+                    Align::Left,
+                );
+                hx += if word == "Song" {
+                    130.0 + 40.0
+                } else {
+                    190.0 + 40.0
+                };
+            }
+        }
+        let bx = self.back_x();
+        let bw = frame.measure_text(f.xbold, "BACK", px)[0] + 20.0;
+        let br = Rect::new(bx, cy - 15.0, bw, 30.0);
+        frame.round_border(br, 9.0, 2.0, LAVENDER);
         ui::label(
             frame,
             f.xbold,
             "BACK",
             br.x + bw * 0.5,
             cy,
-            19.0,
+            px,
             pal().text,
             Align::Center,
         );
-        x += bw + 10.0;
         let back = if ctx.has_launcher {
             "Launcher"
         } else {
             "Song wheel"
         };
-        ui::label(frame, f.body, back, x, cy, 19.0, pal().text, Align::Left);
-        let left = (self.return_after() - (ctx.now - self.entered))
-            .max(0.0)
-            .ceil() as u32;
-        let right = if self.data.autoplay {
-            format!("Autoplay: scores not saved \u{b7} back to the song wheel in {left} s")
-        } else {
-            format!("Back to the song wheel in {left} s")
-        };
         ui::label(
             frame,
             f.body,
-            &right,
-            W - 64.0,
+            back,
+            bx + bw + 10.0,
             cy,
-            19.0,
+            px,
+            pal().text,
+            Align::Left,
+        );
+        ui::label(
+            frame,
+            f.body,
+            &self.timer_label(ctx),
+            W - 32.0,
+            cy,
+            px,
             pal().text,
             Align::Right,
         );
     }
+
+    fn start_label(&self) -> String {
+        if !self.show_next() {
+            return "Next song".into();
+        }
+        let multi = self.multi();
+        match self.tiles.get(self.sel) {
+            Some(Tile::Song(_)) if !multi => "Play highlighted song",
+            Some(Tile::Song(_)) if self.picked_at.is_some() => "Lock in your difficulty",
+            Some(Tile::Song(_)) => "P1: pick this song",
+            Some(Tile::Switch) if multi => "Switch profiles",
+            Some(Tile::Switch) => "Switch profile",
+            Some(Tile::Retry) => "Play this song again",
+            _ => "Song wheel",
+        }
+        .into()
+    }
+
+    fn timer_label(&self, ctx: &Ctx) -> String {
+        if let Some(at) = self.picked_at {
+            let left = (PICK_COUNTDOWN - (ctx.now - at)).max(0.0).ceil() as u32;
+            return format!("Choose your difficulty \u{b7} starts in {left} s");
+        }
+        let left = (self.return_after() - (ctx.now - self.last_input))
+            .max(0.0)
+            .ceil() as u32;
+        let wait = if self.data.autoplay {
+            "Autoplay: scores not saved \u{b7} "
+        } else if self.multi() && self.show_next() {
+            "Waiting for P1 \u{b7} "
+        } else {
+            ""
+        };
+        if self.show_next() {
+            format!("{wait}song wheel in {left} s if idle")
+        } else {
+            format!("{wait}back to the song wheel in {left} s")
+        }
+    }
+}
+
+/// Measured layout of the boards area.
+struct Layout {
+    boards: Vec<Rect>,
+    /// Per player: their profile panel (1-2 players only).
+    anas: Vec<Option<Rect>>,
+    /// Header x and width.
+    head: (f32, f32),
+    row_h: f32,
+    grade_h: f32,
+    grade_pad: f32,
+    grade_px: f32,
+    score_px: f32,
+    judg_px: f32,
+    pct_px: f32,
+    pct_w: f32,
+}
+
+/// A chart's meter (0 if it's gone).
+fn meter_of(m: &SongMeta, chart: usize) -> i32 {
+    m.summary
+        .charts
+        .iter()
+        .find(|c| c.index == chart)
+        .map_or(0, |c| c.meter)
+}
+
+/// `12,345`.
+fn group(n: u32) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// "NEW 1X RECORD", "NEW BEST +1.24%", with " (RATE MOD)" off 1.0x.
+fn new_tag(p: &PlayerResult, music_rate: f64) -> Option<String> {
+    if p.failed {
+        return None;
+    }
+    let o = p.outcome.as_ref()?;
+    let rated = (music_rate - 1.0).abs() > 1e-6;
+    let tail = if rated { " (RATE MOD)" } else { "" };
+    let t = if p.tier.is_any() {
+        String::new()
+    } else {
+        format!("{} ", p.tier.label())
+    };
+    if o.new_record {
+        Some(format!("NEW {t}RECORD{tail}"))
+    } else if o.new_best {
+        let gain = o
+            .previous_best
+            .as_ref()
+            .map(|b| p.percent * 100.0 - b.percent);
+        Some(match gain {
+            Some(g) => format!("NEW {t}BEST{tail} +{g:.2}%"),
+            None => format!("NEW {t}BEST{tail}"),
+        })
+    } else {
+        None
+    }
+}
+
+/// The pink-to-cyan TOP SCORE pill.
+fn gradient_pill(frame: &mut Frame<'_>, r: Rect) {
+    frame.round_rect(r, 6.0, pal().accent);
+    let n = 10;
+    for k in 1..n {
+        let a = k as f32 / n as f32;
+        let c = pal().accent.lerp(pal().highlight_end, a);
+        let x = r.x + r.w * a;
+        let w = if k + 1 == n {
+            r.x + r.w - x - 6.0
+        } else {
+            r.w / n as f32 + 0.5
+        };
+        frame.rect(Rect::new(x, r.y, w.max(0.0), r.h), c);
+    }
+    frame.round_rect(
+        Rect::new(r.x + r.w - 12.0, r.y, 12.0, r.h),
+        6.0,
+        pal().highlight_end,
+    );
+}
+
+/// A side tile's header strip, its words wrapped to fit.
+fn side_head(frame: &mut Frame<'_>, f: &crate::theme::Fonts, r: Rect, text: &str) {
+    let strip = Rect::new(r.x, r.y, r.w, 40.0);
+    top_band(frame, strip, 14.0, LAVENDER.with_alpha(0.18));
+    frame.rect(
+        Rect::new(r.x, r.y + 39.0, r.w, 1.0),
+        Color::WHITE.with_alpha(0.08),
+    );
+    let fits = ui::spaced_width(frame, f.heavy, text, 18.0, 1.5) <= r.w - 16.0;
+    if fits {
+        ui::spaced(
+            frame,
+            f.heavy,
+            text,
+            r.x + r.w * 0.5,
+            r.y + 20.0,
+            18.0,
+            1.5,
+            SIDE_TEXT,
+            Align::Center,
+        );
+    } else {
+        // Two lines ("SWITCH" over "PROFILES"), a little smaller.
+        let (a, b) = text.split_once(' ').unwrap_or((text, ""));
+        for (k, line) in [a, b].iter().enumerate() {
+            ui::spaced(
+                frame,
+                f.heavy,
+                line,
+                r.x + r.w * 0.5,
+                r.y + 11.0 + k as f32 * 18.0,
+                15.0,
+                1.5,
+                SIDE_TEXT,
+                Align::Center,
+            );
+        }
+    }
+}
+
+/// The song wheel glyph: rows above and below a highlighted one.
+fn wheel_icon(frame: &mut Frame<'_>, c: [f32; 2]) {
+    let s = 120.0 / 84.0;
+    let o = [c[0] - 42.0 * s, c[1] - 35.0 * s];
+    let rr = |x: f32, y: f32, w: f32, h: f32| Rect::new(o[0] + x * s, o[1] + y * s, w * s, h * s);
+    for (y, bar) in [(2.0, 22.0), (14.0, 28.0), (47.0, 18.0), (59.0, 25.0)] {
+        let r = rr(22.0, y, 58.0, 9.0);
+        frame.round_rect(r, 2.0 * s, Color::BLACK.with_alpha(0.8));
+        frame.round_border(r, 2.0 * s, 1.5, LAVENDER);
+        frame.rect(rr(26.0, y + 3.5, bar, 2.0), Color::WHITE.with_alpha(0.55));
+    }
+    let sel = rr(5.0, 27.0, 77.0, 16.0);
+    ui::glow(frame, sel, 3.0 * s, [0.0, 0.0], 5.0, PINK, 0.6);
+    frame.round_rect(sel, 3.0 * s, Color::hex(0x1F1E28));
+    ui::gradient_border(frame, sel, 3.0 * s, 2.5, &ui::ring_hot());
+    frame.round_rect(rr(11.0, 33.0, 34.0, 4.0), s, Color::WHITE);
+    frame.round_rect(rr(58.0, 31.0, 18.0, 8.0), 1.5 * s, pal().accent);
+}
+
+/// Switch profile(s): two people and a pink arrow under them.
+fn people_icon(frame: &mut Frame<'_>, c: [f32; 2]) {
+    let s = 112.0 / 44.0;
+    let o = [c[0] - 22.0 * s, c[1] - 20.0 * s];
+    let p = |x: f32, y: f32| [o[0] + x * s, o[1] + y * s];
+    let t = 2.6 * s * 0.8;
+    for (hx, hy) in [(14.0, 12.0), (31.0, 12.0)] {
+        ui::ellipse(frame, p(hx, hy), 5.0 * s, 5.0 * s, 0.0, t, Color::WHITE);
+    }
+    ui::bezier(
+        frame,
+        [p(5.0, 30.0), p(6.0, 24.0), p(10.0, 21.0), p(14.0, 21.0)],
+        t,
+        Color::WHITE,
+    );
+    ui::bezier(
+        frame,
+        [p(14.0, 21.0), p(18.0, 21.0), p(22.0, 24.0), p(23.0, 30.0)],
+        t,
+        Color::WHITE,
+    );
+    ui::bezier(
+        frame,
+        [p(26.0, 22.0), p(27.5, 21.3), p(29.0, 21.0), p(31.0, 21.0)],
+        t,
+        Color::WHITE,
+    );
+    ui::bezier(
+        frame,
+        [p(31.0, 21.0), p(35.0, 21.0), p(39.0, 24.0), p(40.0, 30.0)],
+        t,
+        Color::WHITE,
+    );
+    ui::polyline(
+        frame,
+        &[p(10.0, 36.0), p(32.0, 36.0), p(28.0, 33.0)],
+        t,
+        pal().accent,
+    );
+}
+
+/// The fit's face (the emoji set Lee picked: 😌 Comfy, 😀 Solid, 🥵 Spicy),
+/// drawn so it needs no emoji font.
+fn fit_face(frame: &mut Frame<'_>, c: [f32; 2], r: f32, fit: Fit) {
+    let (face, edge) = match fit {
+        Fit::Spicy => (Color::hex(0xFF6B3D), Color::hex(0xC9401A)),
+        _ => (Color::hex(0xFFCC4D), Color::hex(0xE39A12)),
+    };
+    let disc = Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r);
+    frame.round_rect(disc, r, face);
+    frame.round_border(disc, r, 1.0, edge);
+    let ink = Color::hex(0x664500);
+    let p = |x: f32, y: f32| [c[0] + x * r, c[1] + y * r];
+    let t = (r * 0.14).max(1.4);
+    match fit {
+        Fit::Comfy => {
+            // Closed, relaxed eyes and a small smile, rosy cheeks.
+            for sx in [-1.0, 1.0] {
+                ui::bezier(
+                    frame,
+                    [
+                        p(sx * 0.55 - 0.25, -0.12),
+                        p(sx * 0.55 - 0.1, 0.05),
+                        p(sx * 0.55 + 0.1, 0.05),
+                        p(sx * 0.55 + 0.25, -0.12),
+                    ],
+                    t,
+                    ink,
+                );
+                let ch = Rect::new(
+                    c[0] + sx * 0.62 * r - 0.18 * r,
+                    c[1] + 0.18 * r,
+                    0.36 * r,
+                    0.2 * r,
+                );
+                frame.round_rect(ch, 0.1 * r, Color::hex(0xFF7A8A).with_alpha(0.55));
+            }
+            ui::bezier(
+                frame,
+                [p(-0.3, 0.42), p(-0.12, 0.58), p(0.12, 0.58), p(0.3, 0.42)],
+                t,
+                ink,
+            );
+        }
+        Fit::Solid => {
+            // Open eyes and a wide grin with teeth.
+            for sx in [-1.0, 1.0] {
+                frame.round_rect(
+                    Rect::new(
+                        c[0] + sx * 0.36 * r - 0.11 * r,
+                        c[1] - 0.48 * r,
+                        0.22 * r,
+                        0.36 * r,
+                    ),
+                    0.11 * r,
+                    ink,
+                );
+            }
+            let m = Rect::new(c[0] - 0.58 * r, c[1] + 0.08 * r, 1.16 * r, 0.52 * r);
+            frame.round_rect(m, 0.26 * r, ink);
+            frame.round_rect(
+                Rect::new(m.x + 0.1 * r, m.y + 0.04 * r, m.w - 0.2 * r, 0.16 * r),
+                0.06 * r,
+                Color::WHITE,
+            );
+        }
+        Fit::Spicy => {
+            // Squeezed eyes, open mouth with the tongue out, a sweat drop.
+            for sx in [-1.0, 1.0] {
+                ui::polyline(
+                    frame,
+                    &[p(sx * 0.62, -0.42), p(sx * 0.3, -0.25), p(sx * 0.62, -0.1)],
+                    t,
+                    ink,
+                );
+            }
+            let m = Rect::new(c[0] - 0.36 * r, c[1] + 0.1 * r, 0.72 * r, 0.5 * r);
+            frame.round_rect(m, 0.22 * r, ink);
+            frame.round_rect(
+                Rect::new(c[0] - 0.22 * r, c[1] + 0.36 * r, 0.44 * r, 0.42 * r),
+                0.2 * r,
+                Color::hex(0xFF5C7C),
+            );
+            frame.round_rect(
+                Rect::new(c[0] + 0.62 * r, c[1] - 0.95 * r, 0.3 * r, 0.42 * r),
+                0.15 * r,
+                Color::hex(0x5DADEC),
+            );
+        }
+    }
+}
+
+/// A band across the top of a rounded panel (its header): rounded at the
+/// two top corners only. Drawn without overlaps, so a translucent colour
+/// stays even.
+fn top_band(frame: &mut Frame<'_>, r: Rect, radius: f32, color: Color) {
+    let rad = radius.min(r.h);
+    frame.set_clip(Some(Rect::new(r.x, r.y, r.w, rad)));
+    frame.round_rect(Rect::new(r.x, r.y, r.w, rad * 2.0), rad, color);
+    frame.set_clip(None);
+    frame.rect(Rect::new(r.x, r.y + rad, r.w, r.h - rad), color);
 }
 
 /// A block filling a top corner of a rounded panel (the P tag and level
@@ -785,4 +2422,37 @@ fn top_corner_block(frame: &mut Frame<'_>, r: Rect, radius: f32, color: Color, l
     let sq_x = if left { r.x + radius } else { r.x };
     frame.rect(Rect::new(sq_x, r.y, half_w, r.h), color);
     frame.rect(Rect::new(r.x, r.y + radius, r.w, r.h - radius), color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timing_stats() {
+        let t = TimingStats::new(&[-10.0, 0.0, 4.0, 12.0, 30.0, -80.0]);
+        assert_eq!(t.hits, 6);
+        // |x| sorted: 0, 4, 10, 12, 30, 80 -> median (10 + 12) / 2.
+        assert!((t.median_abs_ms - 11.0).abs() < 1e-4);
+        assert!((t.mean_ms - (-44.0 / 6.0)).abs() < 1e-4);
+        assert_eq!(t.mean_label(), "7 ms early");
+        // -80 is off the chart; the rest land in their 5 ms bins.
+        assert_eq!(t.bins.iter().sum::<u32>(), 5);
+        assert_eq!(t.bins[10], 1); // 0
+        assert_eq!(t.bins[8], 1); // -10
+        assert_eq!(t.bins[11], 1); // 4 -> +5
+        assert_eq!(t.bins[12], 1); // 12 -> +10
+        assert_eq!(t.bins[16], 1); // 30
+        assert_eq!(TimingStats::new(&[]).hits, 0);
+        assert_eq!(TimingStats::new(&[0.4, -0.3]).mean_label(), "on time");
+        assert_eq!(TimingStats::new(&[6.0]).mean_label(), "6 ms late");
+    }
+
+    #[test]
+    fn grouping() {
+        assert_eq!(group(0), "0");
+        assert_eq!(group(999), "999");
+        assert_eq!(group(1215), "1,215");
+        assert_eq!(group(1_234_567), "1,234,567");
+    }
 }

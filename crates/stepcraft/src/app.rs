@@ -292,6 +292,8 @@ pub struct Ctx {
     /// Mode and presets in use (None before the main menu picked one).
     pub session: Option<Session>,
     pub wheel_memory: WheelMemory,
+    /// Song ids played since the players were picked (Up Next skips them).
+    pub played: Vec<String>,
     /// Songs finished since the game started (the results screen's stage).
     pub stage: u32,
     /// Footer quit hint built from live bindings.
@@ -386,6 +388,7 @@ impl Ctx {
                 show_all,
                 ..WheelMemory::default()
             },
+            played: Vec::new(),
             footer: String::new(),
             now: 0.0,
             dt: 0.0,
