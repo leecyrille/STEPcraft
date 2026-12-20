@@ -274,14 +274,12 @@ impl ArrowEffects {
         }
     }
 
-    /// Advance the clock by `dt` seconds to song beat `song_beat` (the
-    /// visible beat). `frozen` (a stop or delay) pauses Expand.
-    pub fn update(&mut self, dt: f32, song_beat: f32, frozen: bool) {
-        self.time += dt;
+    /// Set the effects clock: `time` in seconds (the song time, so a
+    /// recording and a live run look the same) and the visible song beat.
+    pub fn set_clock(&mut self, time: f32, song_beat: f32) {
+        self.time = time;
         self.song_beat = song_beat;
-        if !frozen {
-            self.expand_seconds = (self.expand_seconds + dt) % TAU;
-        }
+        self.expand_seconds = time.rem_euclid(TAU);
         if self.tipsy != 0.0 {
             let t = self.time * TIPSY_TIMER_FREQ;
             for (c, v) in self.tipsy_now.iter_mut().enumerate() {
@@ -338,6 +336,19 @@ impl ArrowEffects {
         self.drunk + self.tornado + self.tipsy + self.bumpy + self.beat != 0.0
             || self.accel == Accel::Boomerang
             || self.has_perspective()
+    }
+
+    /// Anything at all differs from plain play on screen (the game then
+    /// places arrows through these effects instead of straight down the
+    /// lanes).
+    pub fn active(&self) -> bool {
+        self.bends()
+            || self.accel != Accel::Normal
+            || self.dizzy + self.confusion + self.tiny + self.flip + self.invert != 0.0
+            || self.mini != 0.0
+            || self.hidden + self.sudden + self.stealth + self.blink + self.random_vanish != 0.0
+            || self.centered != 0.0
+            || self.reverse.iter().any(|&r| r != 0.0)
     }
 
     /// Column `col` scrolls downward (reverse).
@@ -682,7 +693,7 @@ mod tests {
     #[test]
     fn plain_play_is_straight_columns() {
         let mut e = fx(|_| {});
-        e.update(1.0, 3.3, false);
+        e.set_clock(1.0, 3.3);
         for c in 0..4 {
             let r = e.receptor(c);
             assert_eq!(r.x, (c as f32 - 1.5) * 64.0);
@@ -692,7 +703,7 @@ mod tests {
             assert_eq!(n.y, -135.0 + 200.0);
             assert_eq!((n.alpha, n.glow, n.zoom, n.rotation), (1.0, 0.0, 1.0, 0.0));
         }
-        assert!(!e.bends());
+        assert!(!e.bends() && !e.active());
         let cam = Camera::new(&e, 2.0, [960.0, 540.0], [1920.0, 1080.0]);
         let (p, s) = cam.project(&e.receptor(0));
         assert!((p[0] - (960.0 - 192.0)).abs() < 1e-3 && (p[1] - 270.0).abs() < 1e-3);
@@ -736,7 +747,7 @@ mod tests {
     #[test]
     fn effects_move_arrows() {
         let mut d = fx(|m| _ = m.effects.insert(Effect::Drunk));
-        d.update(0.5, 0.0, false);
+        d.set_clock(0.5, 0.0);
         assert_ne!(d.x(0, 100.0), d.x(0, 300.0));
         let f = fx(|m| _ = m.effects.insert(Effect::Flip));
         assert_eq!(f.receptor(0).x, 96.0);
@@ -749,16 +760,16 @@ mod tests {
         assert_eq!(t.receptor(3).x, 48.0);
         assert_eq!(t.zoom(), 0.5);
         let mut z = fx(|m| _ = m.effects.insert(Effect::Dizzy));
-        z.update(0.0, 1.0, false);
+        z.set_clock(0.0, 1.0);
         assert!(z.rotation(2.0, false) > 50.0);
         assert_eq!(z.rotation(2.0, true), 0.0);
         let mut c = fx(|m| _ = m.effects.insert(Effect::Confusion));
-        c.update(0.0, 1.0, false);
+        c.set_clock(0.0, 1.0);
         assert!(c.receptor(0).rotation < -50.0);
         let b = fx(|m| _ = m.effects.insert(Effect::Bumpy));
         assert!(b.z(0, 16.0 * PI / 2.0) > 39.0);
         let mut tp = fx(|m| _ = m.effects.insert(Effect::Tipsy));
-        tp.update(0.3, 0.0, false);
+        tp.set_clock(0.3, 0.0);
         assert_ne!(tp.receptor(0).y, tp.receptor(1).y);
         let tor = fx(|m| _ = m.effects.insert(Effect::Tornado));
         // At y 0 the arrows sit in their columns; further up they swing.

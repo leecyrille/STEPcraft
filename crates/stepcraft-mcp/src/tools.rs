@@ -450,7 +450,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "clip_record",
         "Record a song clip",
-        "Record a video of one song from any point, offline on autoplay: any play mode, a speed mod per player, one chart for everyone, with or without the song background and music. Frames are exact (the song clock is stepped by hand), so clips of the same song and start time line up frame for frame. Intended for agents to rapidly make song previews for chart authors and promo or training material, e.g. a speed mod comparison: mode 4P with speeds [\"1X\", \"3X\", \"C450\", \"M500\"], one chart, background none, mute, then crop the four fields. Needs FFmpeg (next to STEPcraft, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer. Runs `stepcraft clip` and waits (about as long as the clip plays, or less). Replaces an existing file.",
+        "Record a video of one song from any point, offline on autoplay: any play mode, a speed mod and modifiers per player, one chart for everyone, with or without the song background and music. Frames are exact (the song clock is stepped by hand), so clips of the same song and start time line up frame for frame. Intended for agents to rapidly make song previews for chart authors and promo or training material, e.g. a speed mod comparison: mode 4P with speeds [\"1X\", \"3X\", \"C450\", \"M500\"], one chart, background none, mute, then crop the four fields. Needs FFmpeg (next to STEPcraft, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer. Runs `stepcraft clip` and waits (about as long as the clip plays, or less). Replaces an existing file.",
         WRITE_IDEM,
         || {
             obj(
@@ -464,6 +464,7 @@ pub const TOOLS: &[ToolDef] = &[
                     "mode": { "type": "string", "enum": ["SOLO", "DOUBLES", "2P", "3P", "4P", "2P DOUBLE"], "description": "Play mode (default SOLO)." },
                     "profiles": { "type": "array", "items": { "type": "string" }, "description": "Launcher preset per player, P1 first (missing players use P1's)." },
                     "speeds": { "type": "array", "items": { "type": "string" }, "description": "Speed mod per player, P1 first: \"1.5X\", \"C450\" or \"M500\" (one speed: every player). Replaces the presets' speeds." },
+                    "mods": { "type": "array", "items": { "type": "string" }, "description": "Modifiers per player, P1 first, as comma lists like \"boost,drunk,reverse,mini=35\" (one list: every player). Replaces the presets' modifiers; a 4P clip with four lists compares them side by side." },
                     "chart": { "type": "string", "description": "Chart for every player: a meter (\"9\") or a difficulty (\"Hard\"). Default: each preset's own pick." },
                     "background": { "type": "string", "enum": ["song", "none"], "description": "Song background (video, image or visualizer stand-in) or none (black). Default song." },
                     "mute": { "type": "boolean", "description": "Leave the music out (default false)." }
@@ -1169,6 +1170,10 @@ pub fn clip_args(config_dir: &Path, out: &Path, args: &Value) -> Result<Vec<Stri
     for sp in list("speeds")? {
         sp.parse::<stepcraft_config::SpeedMod>().map_err(err)?;
         a.extend(["--speed".into(), sp]);
+    }
+    for m in list("mods")? {
+        stepcraft_config::Modifiers::parse_list(&m)?;
+        a.extend(["--mods".into(), m]);
     }
     if let Some(v) = opt_s(args, "chart") {
         a.extend(["--chart".into(), v.to_string()]);

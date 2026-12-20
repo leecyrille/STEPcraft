@@ -51,6 +51,7 @@ fn render(r: &mut Renderer, skin: NoteSkin, bg: Color) -> Image {
         alpha: 1.0,
         skin,
         accent: Color::hex(0xEC008C),
+        hold_path: &[],
     });
     frame.end().unwrap();
     r.take_screenshot().expect("screenshot")

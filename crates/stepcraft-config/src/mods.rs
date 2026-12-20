@@ -16,7 +16,7 @@
 //! holds_to_rolls = true
 //! scroll = "reverse"
 //! perspective = "hallway"
-//! lane_dim = 40             # percent
+//! lane_dim = 40             # percent (55 unless set)
 //! music_rate = 1.0
 //! ```
 
@@ -29,6 +29,8 @@ use serde::{Deserialize, Serialize};
 pub const MINI_RANGE: std::ops::RangeInclusive<i32> = -100..=100;
 /// Highest lane dim, in percent.
 pub const MAX_LANE_DIM: u8 = 80;
+/// Lane dim of plain play, percent.
+pub const DEFAULT_LANE_DIM: u8 = 55;
 /// Slowest and fastest music rate.
 pub const MUSIC_RATE_RANGE: std::ops::RangeInclusive<f32> = 0.5..=2.0;
 
@@ -245,7 +247,8 @@ pub struct Modifiers {
     pub scroll: Scroll,
     /// Camera angle.
     pub perspective: Perspective,
-    /// Darkens the song background behind the notefield, in percent (0-80).
+    /// Darkens the song background behind the notefield, in percent (0-80;
+    /// [`DEFAULT_LANE_DIM`] unless changed).
     pub lane_dim: u8,
     /// Music rate, 0.5-2.0 (pitch kept). For one song only: the menu resets
     /// it, it is never saved on a preset.
@@ -267,7 +270,7 @@ impl Default for Modifiers {
             holds_to_rolls: false,
             scroll: Scroll::Standard,
             perspective: Perspective::Overhead,
-            lane_dim: 0,
+            lane_dim: DEFAULT_LANE_DIM,
             music_rate: 1.0,
         }
     }
@@ -318,6 +321,62 @@ impl Modifiers {
         Ok(())
     }
 
+    /// Parse a comma-separated list such as `"boost, drunk, reverse,
+    /// mirror, mini=35, lane_dim=20, holds_to_rolls"` (any order; names as
+    /// in files or menus, case-insensitive). Starts from plain play.
+    pub fn parse_list(list: &str) -> Result<Modifiers, String> {
+        let mut m = Modifiers::default();
+        for raw in list.split(',') {
+            let tok = raw.trim();
+            if tok.is_empty() {
+                continue;
+            }
+            let lower = tok.to_ascii_lowercase();
+            let number = |prefix: &str| -> Option<Result<i32, String>> {
+                let rest = lower.strip_prefix(prefix)?;
+                let rest = rest
+                    .trim_start_matches(['=', ' ', ':'])
+                    .trim_end_matches('%');
+                Some(
+                    rest.parse::<i32>()
+                        .map_err(|_| format!("{tok:?}: expected a number")),
+                )
+            };
+            if let Some(n) = number("mini") {
+                m.mini = n?;
+            } else if let Some(n) = number("lane_dim").or_else(|| number("lanedim")) {
+                m.lane_dim = u8::try_from(n?).map_err(|_| format!("{tok:?}: 0-80"))?;
+            } else if let Some(r) = lower.strip_prefix("rate") {
+                let r = r.trim_start_matches(['=', ' ', ':']).trim_end_matches('x');
+                m.music_rate = r.parse().map_err(|_| format!("{tok:?}: expected a rate"))?;
+            } else if squash(tok) == "holdstorolls" {
+                m.holds_to_rolls = true;
+            } else if let Some(v) = Accel::parse(tok) {
+                m.accel = v;
+            } else if let Some(v) = Effect::parse(tok) {
+                m.effects.insert(v);
+            } else if let Some(v) = Appearance::parse(tok) {
+                m.appearance.insert(v);
+            } else if let Some(v) = Hide::parse(tok) {
+                m.hide.insert(v);
+            } else if let Some(v) = Turn::parse(tok) {
+                m.turn = v;
+            } else if let Some(v) = Remove::parse(tok) {
+                m.remove.insert(v);
+            } else if let Some(v) = Insert::parse(tok) {
+                m.insert.insert(v);
+            } else if let Some(v) = Scroll::parse(tok) {
+                m.scroll = v;
+            } else if let Some(v) = Perspective::parse(tok) {
+                m.perspective = v;
+            } else {
+                return Err(format!("unknown modifier {tok:?}"));
+            }
+        }
+        m.validate()?;
+        Ok(m)
+    }
+
     /// Short list for score sheets and logs, e.g. "Boost, Drunk, Mirror,
     /// Mini 35%" (empty for plain play).
     pub fn summary(&self) -> String {
@@ -345,7 +404,7 @@ impl Modifiers {
         if self.perspective != Perspective::Overhead {
             out.push(self.perspective.label().into());
         }
-        if self.lane_dim > 0 {
+        if self.lane_dim != DEFAULT_LANE_DIM {
             out.push(format!("Lane dim {}%", self.lane_dim));
         }
         out.join(", ")
@@ -404,6 +463,21 @@ mod tests {
         );
         assert_eq!(Remove::parse("nojumps"), Some(Remove::NoJumps));
         assert_eq!(Effect::parse("wobble"), None);
+    }
+
+    #[test]
+    fn parse_lists() {
+        let m = Modifiers::parse_list("Boost, drunk, reverse, Mirror, mini=35, lane_dim 20, holds to rolls, no-jumps, rate 1.5x").unwrap();
+        assert_eq!(m.accel, Accel::Boost);
+        assert!(m.has(Effect::Drunk));
+        assert_eq!(m.scroll, Scroll::Reverse);
+        assert_eq!(m.turn, Turn::Mirror);
+        assert_eq!((m.mini, m.lane_dim), (35, 20));
+        assert!(m.holds_to_rolls && m.remove.contains(&Remove::NoJumps));
+        assert_eq!(m.music_rate, 1.5);
+        assert!(Modifiers::parse_list("wobble").is_err());
+        assert!(Modifiers::parse_list("mini=500").is_err());
+        assert!(Modifiers::parse_list("").unwrap().is_default());
     }
 
     #[test]

@@ -54,6 +54,10 @@ pub struct PlayArgs {
     /// results screen returns to the wheel (attract mode, captures, tests).
     #[arg(long)]
     pub autoplay: bool,
+    /// Modifiers for every player this run, replacing their presets'
+    /// (e.g. "boost,drunk,reverse,mini=35"; names as in launchers.toml).
+    #[arg(long, value_parser = parse_mods)]
+    pub mods: Option<stepcraft_config::Modifiers>,
     /// Save a screenshot this many seconds after start (repeatable; pairs
     /// with --screenshot-path in order).
     #[arg(long, value_name = "SECS")]
@@ -191,6 +195,10 @@ pub enum Command {
         /// speed applies to everyone. Use --profile for presets.
         #[arg(long = "speed", value_name = "MOD")]
         speeds: Vec<String>,
+        /// Modifiers per player, P1 first (e.g. `"boost,drunk"`); one list
+        /// applies to everyone. Replaces the presets' modifiers.
+        #[arg(long = "mods", value_name = "LIST")]
+        mods: Vec<String>,
         /// Chart for every player: a meter (`9`) or a difficulty (`Hard`).
         #[arg(long, value_name = "METER|NAME")]
         chart: Option<String>,
@@ -392,6 +400,7 @@ pub fn run() -> Result<()> {
             fps,
             size,
             speeds,
+            mods,
             chart,
             background,
             mute,
@@ -411,6 +420,10 @@ pub fn run() -> Result<()> {
                 .iter()
                 .map(|s| s.parse().map_err(|e: String| anyhow::anyhow!(e)))
                 .collect::<Result<Vec<stepcraft_config::SpeedMod>>>()?;
+            let mods = mods
+                .iter()
+                .map(|m| stepcraft_config::Modifiers::parse_list(m).map_err(|e| anyhow::anyhow!(e)))
+                .collect::<Result<Vec<_>>>()?;
             let background = match background.to_ascii_lowercase().as_str() {
                 "song" => true,
                 "none" | "off" | "black" => false,
@@ -426,6 +439,7 @@ pub fn run() -> Result<()> {
                 mode,
                 profiles: cli.play.profile.clone(),
                 speeds,
+                mods,
                 chart,
                 background,
                 audio: !mute,
@@ -523,4 +537,8 @@ pub fn run() -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn parse_mods(s: &str) -> Result<stepcraft_config::Modifiers, String> {
+    stepcraft_config::Modifiers::parse_list(s)
 }

@@ -226,6 +226,11 @@ impl State {
                     hold_length: len,
                     hold_state: state,
                     alpha: 1.0,
+                    dx: 0.0,
+                    zoom: 1.0,
+                    spin: 0.0,
+                    glow: 0.0,
+                    path: Default::default(),
                 });
             }
             let pulse = (1.0 - beat_now.fract() as f32).powi(3);
@@ -239,6 +244,7 @@ impl State {
                 alpha: 1.0,
                 skin: NoteSkin::Flat,
                 accent: Color::WHITE,
+                hold_path: &[],
             });
         }
 

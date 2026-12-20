@@ -19,8 +19,9 @@ This product bundles third-party assets:
 4. Yellowtail (brand/fonts/Yellowtail-Regular.ttf)
    Apache License 2.0 (brand/fonts/LICENSE-Yellowtail.txt).
 
-4b. Menu sounds (assets/sounds/)
-   From "Interface Sounds" and "Sci-Fi Sounds" by Kenney (www.kenney.nl),
+4b. Sounds (assets/sounds/)
+   Menu sounds from "Interface Sounds" by Kenney (www.kenney.nl) and the mine
+   explosion, qubodup's "Synthesized Explosion" (opengameart.org), both
    CC0 1.0 (public domain). Details: assets/sounds/CREDITS.md
 
 This product includes code ported from StepMania 5:
@@ -49,6 +50,33 @@ This product includes code ported from StepMania 5:
    DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
    USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+5b. Modifiers (crates/stepcraft-gameplay/src/mods/)
+   Ported from StepMania 5 (https://github.com/stepmania/stepmania),
+   src/NoteDataUtil.cpp, src/ArrowEffects.cpp and src/Player.cpp:
+
+   (c) 2001-2004 Chris Danford, Glenn Maynard
+   All rights reserved.
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the
+   "Software"), to deal in the Software without restriction, including
+   without limitation the rights to use, copy, modify, merge, publish,
+   distribute, and/or sell copies of the Software, and to permit persons to
+   whom the Software is furnished to do so, provided that the above
+   copyright notice(s) and this permission notice appear in all copies of
+   the Software and that both the above copyright notice(s) and this
+   permission notice appear in supporting documentation.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+   THIRD PARTY RIGHTS. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS
+   INCLUDED IN THIS NOTICE BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT
+   OR CONSEQUENTIAL DAMAGES, OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+   OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+   OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+   PERFORMANCE OF THIS SOFTWARE.
 
 Optional libraries shipped as separate files (not part of the MIT-licensed
 program, never linked into it; loaded at run time if present):

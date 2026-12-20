@@ -177,5 +177,6 @@ fn draw(
         alpha: 1.0,
         skin,
         accent,
+        hold_path: &[],
     });
 }

@@ -52,6 +52,7 @@ fn headless_notefield_and_text_screenshot() {
         alpha: 1.0,
         skin: NoteSkin::Classic,
         accent: Color::WHITE,
+        hold_path: &[],
     };
 
     r.request_screenshot();

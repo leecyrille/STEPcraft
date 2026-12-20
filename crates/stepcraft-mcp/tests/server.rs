@@ -921,5 +921,14 @@ fn clip_arguments() {
     );
     assert!(clip_args(dir, out, &json!({ "song": "x", "speeds": ["fast"] })).is_err());
     assert!(clip_args(dir, out, &json!({ "song": "x", "background": "video" })).is_err());
+    let m = clip_args(
+        dir,
+        out,
+        &json!({ "song": "x", "mods": ["boost,drunk", "reverse"] }),
+    )
+    .unwrap()
+    .join(" ");
+    assert!(m.contains("--mods boost,drunk --mods reverse"), "{m}");
+    assert!(clip_args(dir, out, &json!({ "song": "x", "mods": ["wobble"] })).is_err());
     assert!(clip_args(dir, out, &json!({ "out": "x" })).is_err());
 }

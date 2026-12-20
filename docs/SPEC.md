@@ -26,7 +26,8 @@ Must have (v1, Windows):
 - StepMania-style judging with Marvelous, life bar, fail on/off.
 - Play modes: SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE (see "Play modes").
 - Pause/exit rules (below). Background brightness setting.
-Not doing: other modifiers (turn/hidden/sudden...), online, song editor, Roku.
+- Modifiers (StepMania 5's set, see "Modifiers"), saved per preset.
+Not doing: online, song editor, Roku.
 
 ## Stack
 Rust workspace. wgpu (DX12/Vulkan/GL ES) rendering, SDL3 window + input
@@ -714,15 +715,39 @@ File names are sanitized for Windows (`<>:"/\|?*` become `_`).
 
 ### Clips (for agents)
 `stepcraft [--mode 4P] [--profile NAME ...] clip --out FILE.mp4 --song ID [--at SECS]
-[--seconds 8] [--fps 30|60] [--size WxH] [--speed MOD ...] [--chart METER|NAME]
+[--seconds 8] [--fps 30|60] [--size WxH] [--speed MOD ...] [--mods LIST ...] [--chart METER|NAME]
 [--background song|none] [--mute] [--json]` and the MCP tool `clip_record`: the
 CoinOps recorder for one song from any song time, any play mode, a speed mod per
 player (one speed = everyone; a player with a speed and no preset is labelled with
 it), one chart for everyone, background off and music off on request. Frames are
 exact, so clips of one song and start line up frame for frame (a 4P clip with four
-speeds is a side-by-side speed comparison). Meant for agents making song previews
+speeds is a side-by-side speed comparison; `--mods` per player does the same for
+modifiers). Meant for agents making song previews
 for chart authors and promo or training material; not a player feature. The
 projectM visualizer isn't in offline clips (the stand-in or `none` is).
+
+## Modifiers
+Kept on each preset as `[launcher.mods]` (stepcraft-config `mods.rs` has every name);
+`--mods "boost,drunk,reverse,mini=35"` overrides them for one run. Ported from
+StepMania 5 (`NoteDataUtil.cpp`, `ArrowEffects.cpp`, the notefield camera in
+`Player.cpp`; MIT-style, notices kept in `stepcraft-gameplay/src/mods/`):
+- Chart transforms, applied before play in StepMania's order: Remove (Little, No
+  Jumps / Hands / Quads / Holds / Rolls / Mines, No Stretch in doubles), Insert (Big,
+  Quick, BMRize, Skippy, Mines, Echo, Wide, Stomp, Planted, Floored, Twister), Holds to
+  rolls, then Turn (Mirror, Left, Right, Shuffle, Soft Shuffle, Super Shuffle; a fresh
+  seed each song, one per player). Soft Shuffle always changes something.
+- Arrow effects each frame: Accel (Boost, Brake, Wave, Expand, Boomerang), Effects
+  (Drunk, Dizzy, Confusion, Tiny, Flip, Invert, Tornado, Tipsy, Bumpy, Beat), Mini,
+  Appearance (Hidden, Sudden, Stealth, Blink, R.Vanish, with StepMania's glow while
+  fading), Scroll (Reverse, Split, Alternate, Cross, Centered) and Perspective
+  (Hallway, Distant, Incoming, Space: a 45-degree camera tilted 30 degrees).
+  Accel works on the distance on screen, so it looks the same at every speed. The
+  effects clock is the song time, so recordings match live play. Hold bodies bend
+  along the arrows' path.
+- Hide: Dark (no receptors), Blind (no judgment, combo or OK/NG), Cover (black
+  behind the field). Lane dim 0-80 % (55 % unless set). Music rate is per song.
+- Plain play draws exactly as before (the effects path only runs when a modifier
+  moves arrows).
 
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between

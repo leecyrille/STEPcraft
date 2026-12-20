@@ -2812,6 +2812,11 @@ impl SettingsScreen {
                         hold_length: (at + len - beat) * ppb,
                         hold_state: HoldState::Held,
                         alpha: 1.0,
+                        dx: 0.0,
+                        zoom: 1.0,
+                        spin: 0.0,
+                        glow: 0.0,
+                        path: Default::default(),
                     });
                     continue;
                 }
@@ -2832,6 +2837,11 @@ impl SettingsScreen {
                     hold_length: (len * ppb).min(bottom - y),
                     hold_state: HoldState::Pending,
                     alpha: ((field.y + field.h - y) / (size * 0.8)).clamp(0.0, 1.0),
+                    dx: 0.0,
+                    zoom: 1.0,
+                    spin: 0.0,
+                    glow: 0.0,
+                    path: Default::default(),
                 });
             }
             k += 4.0;
@@ -2847,6 +2857,7 @@ impl SettingsScreen {
             alpha: 1.0,
             skin: ctx.skins.resolve(&name),
             accent: theme::player_color(1),
+            hold_path: &[],
         });
         // Notes slide under the info card at the bottom.
         let card = Rect::new(b.x + 1.0, b.y + b.h - 150.0, b.w - 2.0, 149.0);

@@ -502,6 +502,9 @@ pub struct ClipOptions {
     /// every player). A player with a speed and no preset of their own is
     /// labelled with the speed.
     pub speeds: Vec<stepcraft_config::SpeedMod>,
+    /// Modifiers per player, P1 first (one list: every player), replacing
+    /// the presets'.
+    pub mods: Vec<stepcraft_config::Modifiers>,
     /// Chart for every player: a meter (`9`) or a difficulty name
     /// (`Hard`); `None`: each preset's own pick.
     pub chart: Option<String>,
@@ -604,7 +607,17 @@ pub fn clip(
     if opts.at.is_some_and(|t| !(0.0..=3600.0).contains(&t)) {
         bail!("at: use a song time from 0 s");
     }
-    let presets = clip_presets(&store, opts.mode, &opts.profiles, &opts.speeds)?;
+    let mut presets = clip_presets(&store, opts.mode, &opts.profiles, &opts.speeds)?;
+    for (i, p) in presets.iter_mut().enumerate() {
+        let m = opts.mods.get(i).or(if opts.mods.len() == 1 {
+            opts.mods.first()
+        } else {
+            None
+        });
+        if let Some(m) = m {
+            p.mods = m.clone();
+        }
+    }
     let ffmpeg = stepcraft_pack_optimizer::ffmpeg::find_ffmpeg(None)?;
     let encoders = stepcraft_pack_optimizer::ffmpeg::list_encoders(&ffmpeg)?;
     let encoder = H264_ENCODERS
