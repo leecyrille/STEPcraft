@@ -72,7 +72,8 @@ const VIZ_BRIGHTNESS: f32 = 0.75;
 /// Hold-to-scroll: first repeat after, then every.
 const REPEAT_DELAY: f64 = 0.40;
 const REPEAT_EVERY: f64 = 0.07;
-/// Autoplay starts the selected song after this long on the wheel.
+/// Autoplay starts the selected song after this long on the wheel with no
+/// input (scripted scrolling in a capture finishes first).
 const AUTOPLAY_START: f64 = 3.0;
 /// A chord (Up+Down, Left+Right) undoes the first press's step when the
 /// second press follows within this long.
@@ -770,7 +771,7 @@ impl WheelScreen {
         self.update_preview(ctx);
         self.update_images(ctx, renderer);
         ctx.update_visualizer(renderer);
-        if ctx.args.autoplay && ctx.now - self.entered >= AUTOPLAY_START {
+        if ctx.args.autoplay && ctx.now - self.entered.max(self.last_input) >= AUTOPLAY_START {
             // Don't keep retrying a song whose audio failed.
             let broken = |w: &Self| {
                 w.selected_song()

@@ -1732,7 +1732,11 @@ pub fn run(args: PlayArgs) -> Result<()> {
                     &mut frame,
                 );
             }
-            if matches!(screen, Screen::Gameplay(_)) && ctx.store.settings().video.fps_warning {
+            // Never in a showcase recording (capturing costs frames itself).
+            if matches!(screen, Screen::Gameplay(_))
+                && ctx.store.settings().video.fps_warning
+                && ctx.args.record.is_none()
+            {
                 crate::fps::draw_warning(&ctx.fps, ctx.target_fps(), &ctx.fonts, &mut frame);
             }
             if let Err(e) = frame.end() {
