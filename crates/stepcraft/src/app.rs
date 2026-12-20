@@ -947,6 +947,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
 
     crate::theme::apply(&store.settings().theme);
     let mut ctx = Ctx::new(store, audio, library, fonts, args, session);
+    ctx.ui_sounds.preload(&ctx.audio);
     ctx.footer = footer;
     ctx.visualizer = crate::visualizer::Visualizer::new(Some(video.clone()));
 

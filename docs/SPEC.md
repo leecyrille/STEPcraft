@@ -576,7 +576,9 @@ A family of clean stock sounds (Kenney's Interface Sounds, CC0, in
 `assets/sounds`): a light click when moving (cursor, song, difficulty, group,
 scroll wheel and spinner, at most one click per 35 ms so ripping through the
 wheel doesn't buzz), a thunk on select / Start / a click, and a softer sound
-on Back / right click. One sound per frame at most. They never play in a song,
+on Back / right click. One sound per frame at most. Every menu plays them,
+the launcher included; the move click plays at full gain because it is so
+short. They never play in a song,
 on the pause screen or in the offset tester. Volume:
 `settings.audio.menu_sound_volume` (percent, default 80, 0 = off; Settings >
 Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
