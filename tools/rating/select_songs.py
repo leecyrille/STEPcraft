@@ -1,15 +1,22 @@
-"""Pick ~1000 contest songs: pad, full audio, mixed difficulty, ranked by downloads within each contest."""
-import json, glob, collections, sys, math
+"""Pick ~1000 contest songs: pad, full audio, mixed difficulty, ranked by downloads within each contest.
 
-cat = json.load(open('/home/user/data/ziv-catalog.json', encoding='utf-8-sig'))
+Usage: select_songs.py DATA_DIR [TARGET]
+DATA_DIR holds ziv-catalog.json and ziv-details*.tsv (id, downloads, views, rating, votes, chart file).
+Writes DATA_DIR/picked.json.
+"""
+import json, glob, collections, sys, math, os
+
+DATA = sys.argv[1]
+
+cat = json.load(open(os.path.join(DATA, 'ziv-catalog.json'), encoding='utf-8-sig'))
 det = {}
-for f in glob.glob('/home/user/data/ziv-details*.tsv'):
+for f in glob.glob(os.path.join(DATA, 'ziv-details*.tsv')):
     for line in open(f, encoding='utf-8-sig'):
         p = line.rstrip('\n').split('\t')
         if len(p) >= 6:
             det[p[0]] = dict(dl=int(p[1] or 0), views=int(p[2] or 0), rating=float(p[3] or 0), nrat=int(p[4] or 0), file=p[5])
 SKIP_CONTESTS = ('Cafe Cursed', 'BMSSCFZIV', "DDRdave's Pissing", 'DustMAX')
-TARGET = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
+TARGET = int(sys.argv[2]) if len(sys.argv) > 2 else 1000
 
 def ok(r):
     s = list(r['single'].values()) if isinstance(r['single'], dict) else []
@@ -35,6 +42,6 @@ for c, rs in by.items():
     k = max(1, round(len(rs) * frac))
     picked += rs[:k]
 print(len(cands), 'candidates,', len(picked), 'picked', file=sys.stderr)
-json.dump([dict(id=r['id'], contest=r['contest'], title=r['title'], single=r['single']) for r in picked], open('/home/user/data/picked.json', 'w'), indent=0)
+json.dump([dict(id=r['id'], contest=r['contest'], title=r['title'], single=r['single']) for r in picked], open(os.path.join(DATA, 'picked.json'), 'w'), indent=0)
 for c in sorted(by, key=lambda c: -len(by[c])):
     print(f"{len([r for r in picked if r['contest']==c]):4} / {len(by[c]):4}  {c}", file=sys.stderr)
