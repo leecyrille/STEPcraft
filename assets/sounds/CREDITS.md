@@ -1,4 +1,4 @@
-# Menu sounds
+# Menu and mine sounds
 
 From **Interface Sounds (1.0)** by Kenney (www.kenney.nl), released under
 Creative Commons Zero (CC0 1.0, public domain):
@@ -11,5 +11,12 @@ anyway. The pack's licence file is `LICENSE-Kenney.txt`.
 | `select.ogg` | `drop_004.ogg`      | Select / Start (thunk)            |
 | `back.ogg`   | `bong_001.ogg`      | Back / exit                       |
 
-To use your own sounds, put `move`, `select` or `back` (OGG, Opus, MP3,
+The mine explosion is from **Sci-Fi Sounds (1.0)** by Kenney, also CC0 1.0:
+https://kenney.nl/assets/sci-fi-sounds.
+
+| File here    | Original file             | Used for                    |
+|--------------|---------------------------|-----------------------------|
+| `mine.ogg`   | `explosionCrunch_000.ogg` | A mine hit in a song        |
+
+To use your own sounds, put `move`, `select`, `back` or `mine` (OGG, Opus, MP3,
 FLAC or WAV) in `<config>/Sounds`; they replace these.

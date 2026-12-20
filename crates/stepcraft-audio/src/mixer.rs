@@ -40,6 +40,10 @@ pub struct PreviewConfig {
     pub fade_out: f64,
     /// Loop the region.
     pub looping: bool,
+    /// Where later passes of a loop start, seconds into the sound (`None` =
+    /// `start`). Lets the song wheel start mid-song, play to the end, then
+    /// loop the whole song.
+    pub loop_start: Option<f64>,
     /// Linear volume 0..1.
     pub volume: f32,
 }
@@ -52,6 +56,7 @@ impl Default for PreviewConfig {
             fade_in: 0.5,
             fade_out: 1.5,
             looping: true,
+            loop_start: None,
             volume: 1.0,
         }
     }
@@ -170,7 +175,10 @@ struct SfxVoice {
 
 struct PreviewVoice {
     sound: Arc<Sound>,
+    /// Where the current pass started (fades count from here).
     start: usize,
+    /// Where each later pass starts.
+    loop_start: usize,
     end: usize,
     pos: usize,
     fade_in: usize,
@@ -189,7 +197,8 @@ impl PreviewVoice {
             if !self.looping {
                 return None;
             }
-            self.pos = self.start;
+            self.pos = self.loop_start;
+            self.start = self.loop_start;
         }
         let into = self.pos - self.start;
         let left = self.end - self.pos;
@@ -293,14 +302,18 @@ impl Mixer {
                     Some(l) => (start + (l.max(0.0) * rate) as usize).min(frames),
                     None => frames,
                 };
+                let loop_start = config
+                    .loop_start
+                    .map_or(start, |s| ((s.max(0.0) * rate) as usize).min(end));
                 self.preview = Some(PreviewVoice {
                     sound,
                     start,
+                    loop_start,
                     end,
                     pos: start,
                     fade_in: (config.fade_in.max(0.0) * rate) as usize,
                     fade_out: (config.fade_out.max(0.0) * rate) as usize,
-                    looping: config.looping && end > start,
+                    looping: config.looping && end > loop_start,
                     volume: config.volume,
                     stopping: None,
                 });
@@ -504,6 +517,7 @@ mod tests {
             fade_in: 0.01,
             fade_out: 0.01,
             looping: true,
+            loop_start: None,
             volume: 1.0,
         };
         tx.send(Command::Preview {
@@ -521,5 +535,31 @@ mod tests {
         mixer.render(&mut buf, timing());
         assert!(buf[2 * 10..].iter().all(|&s| s == 0.0));
         assert!(!shared.preview_playing.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn preview_starts_mid_song_then_loops_from_loop_start() {
+        let (tx, mut mixer, _shared) = setup();
+        let config = PreviewConfig {
+            start: 0.05,
+            length: None,
+            fade_in: 0.01,
+            fade_out: 0.01,
+            looping: true,
+            loop_start: Some(0.0),
+            volume: 1.0,
+        };
+        // 100 frames at 1 kHz: the first pass is frames 50..100, then 0..100.
+        tx.send(Command::Preview {
+            sound: dc(1.0, 100),
+            config,
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 2 * 160];
+        mixer.render(&mut buf, timing());
+        assert_eq!(buf[0], 0.0); // fade-in at the mid-song start
+        assert_eq!(buf[2 * 25], 1.0);
+        assert_eq!(buf[2 * 50], 0.0); // the loop restarts at frame 0, faded in
+        assert_eq!(buf[2 * 100], 1.0); // frame 50 of the full pass
     }
 }

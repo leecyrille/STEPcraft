@@ -631,9 +631,10 @@ fn noteskin_setting() {
 }
 
 #[test]
-fn old_cel_noteskin_name_loads_as_flat() {
+fn old_cel_noteskin_name_loads_as_cyber() {
+    // "cel" was the default before Cyber replaced it.
     let s: stepcraft_config::Settings = toml::from_str("[gameplay]\nnoteskin = \"cel\"\n").unwrap();
-    assert_eq!(s.gameplay.noteskin, "flat");
+    assert_eq!(s.gameplay.noteskin, "cyber");
 }
 
 #[test]

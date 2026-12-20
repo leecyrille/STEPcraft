@@ -5,7 +5,9 @@
 //! same stem) replaces the shipped one. A missing file is simply silent.
 //!
 //! Menus only: the song and the pause screen never make these sounds (the
-//! app routes no menu input there, see [`menu_sound_for`]).
+//! app routes no menu input there, see [`menu_sound_for`]). The one sound
+//! a song makes is [`UiSound::Mine`], the explosion when a mine is hit
+//! (`mine.ogg`, Kenney's Sci-Fi Sounds).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,16 +24,19 @@ pub enum UiSound {
     Select,
     /// Back / exit.
     Back,
+    /// A mine was hit (in a song).
+    Mine,
 }
 
 impl UiSound {
-    const ALL: [UiSound; 3] = [UiSound::Move, UiSound::Select, UiSound::Back];
+    const ALL: [UiSound; 4] = [UiSound::Move, UiSound::Select, UiSound::Back, UiSound::Mine];
 
     fn file(self) -> &'static str {
         match self {
             UiSound::Move => "move.ogg",
             UiSound::Select => "select.ogg",
             UiSound::Back => "back.ogg",
+            UiSound::Mine => "mine.ogg",
         }
     }
 
@@ -41,6 +46,7 @@ impl UiSound {
             UiSound::Move => 0.55,
             UiSound::Select => 0.7,
             UiSound::Back => 0.8,
+            UiSound::Mine => 1.0,
         }
     }
 }
@@ -54,7 +60,7 @@ pub struct UiSounds {
     /// `<config>/Sounds`: the player's own replacements.
     user_dir: Option<PathBuf>,
     rate: u32,
-    sounds: [Option<Arc<Sound>>; 3],
+    sounds: [Option<Arc<Sound>>; 4],
     last_move: f64,
 }
 
@@ -65,7 +71,7 @@ impl UiSounds {
         UiSounds {
             user_dir,
             rate: 0,
-            sounds: [None, None, None],
+            sounds: [None, None, None, None],
             last_move: f64::NEG_INFINITY,
         }
     }
@@ -172,7 +178,7 @@ mod tests {
         };
         for s in UiSound::ALL {
             let sound = Sound::decode_file(dir.join(s.file()), 48_000).expect("decodes");
-            assert!(sound.duration() < 1.0, "{:?} is a short click", s);
+            assert!(sound.duration() < 1.0, "{:?} is short", s);
         }
     }
 }

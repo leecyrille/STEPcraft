@@ -621,7 +621,7 @@ fn menu_sounds(ctx: &mut Ctx, inputs: &[Input]) {
         let rank = |s: UiSound| match s {
             UiSound::Move => 0,
             UiSound::Select => 1,
-            UiSound::Back => 2,
+            UiSound::Back | UiSound::Mine => 2,
         };
         if best.is_none_or(|b| rank(s) > rank(b)) {
             best = Some(s);

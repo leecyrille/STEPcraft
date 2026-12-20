@@ -76,6 +76,11 @@ const AUTOPLAY_START: f64 = 3.0;
 /// A chord (Up+Down, Left+Right) undoes the first press's step when the
 /// second press follows within this long.
 const CHORD_UNDO: f64 = 0.6;
+/// Most of a song the wheel decodes for its preview (and the longest a
+/// jukebox song plays): longer songs loop their first five minutes.
+const PREVIEW_MAX: f64 = 300.0;
+/// With no input for this long the wheel turns into a jukebox.
+const JUKEBOX_IDLE: f64 = 300.0;
 /// Banner textures kept around (rows scrolled past recently).
 const BANNER_CACHE: usize = 48;
 /// Textures uploaded per frame at most (keeps frames even while scrolling).
@@ -99,6 +104,8 @@ struct Preview {
     since: f64,
     handle: Option<LoadHandle>,
     started: bool,
+    /// When playback was asked for (the jukebox waits for its end).
+    played_at: Option<f64>,
 }
 
 /// The last single-arrow step, undone when it turns out to start a chord.
@@ -142,6 +149,10 @@ pub struct WheelScreen {
     repeat: Option<Repeat>,
     preview: Preview,
     entered: f64,
+    /// Last input of any kind (pad, keyboard, mouse, spinner).
+    last_input: f64,
+    /// Jukebox: idle for [`JUKEBOX_IDLE`], playing random whole songs.
+    jukebox: bool,
     /// Visual scroll offset in rows, eases to 0.
     anim: f32,
     loader: ImageLoader<ImgKey>,
@@ -207,6 +218,8 @@ impl WheelScreen {
             repeat: None,
             preview: Preview::default(),
             entered: ctx.now,
+            last_input: ctx.now,
+            jukebox: false,
             anim: 0.0,
             loader: ImageLoader::new(2),
             textures: TextureCache::new(BANNER_CACHE),
@@ -482,6 +495,23 @@ impl WheelScreen {
                 }
             }
         }
+        // Any input ends the jukebox and restarts the idle clock.
+        let p = &ctx.pointer;
+        let touched = inputs.iter().any(|i| i.pressed)
+            || p.moved
+            || p.down
+            || p.click.is_some()
+            || p.right_click
+            || p.wheel_rows != 0
+            || p.wheel_x != 0
+            || p.spin_rows != 0;
+        if touched {
+            self.last_input = ctx.now;
+            if self.jukebox {
+                self.jukebox = false;
+                log::info!("wheel: jukebox off");
+            }
+        }
         let multi = self.multi();
         let traditional = self.session.traditional;
         for i in inputs {
@@ -601,6 +631,7 @@ impl WheelScreen {
         if self.anim.abs() < 0.001 {
             self.anim = 0.0;
         }
+        self.update_jukebox(ctx);
         self.update_preview(ctx);
         self.update_images(ctx, renderer);
         ctx.update_visualizer(renderer);
@@ -723,6 +754,41 @@ impl WheelScreen {
         }
     }
 
+    /// Jukebox (docs/SPEC.md "Song wheel"): after [`JUKEBOX_IDLE`] with no
+    /// input, jump to a random song and play it whole (at most
+    /// [`PREVIEW_MAX`]), then the next, until any input.
+    fn update_jukebox(&mut self, ctx: &mut Ctx) {
+        if ctx.args.autoplay || self.pending.is_some() {
+            return;
+        }
+        let next = if self.jukebox {
+            // This song is over (or had nothing to play).
+            self.preview.started
+                && self.preview.handle.is_none()
+                && self
+                    .preview
+                    .played_at
+                    .is_none_or(|t| ctx.now - t > 1.0 && !ctx.audio.preview_playing())
+                && ctx.now - self.preview.since > 1.0
+        } else if ctx.now - self.last_input >= JUKEBOX_IDLE {
+            self.jukebox = true;
+            log::info!("wheel: idle, jukebox on");
+            true
+        } else {
+            false
+        };
+        if next {
+            self.select_random(ctx);
+            self.anim = 0.0;
+            // Restart the preview even if the roll picked the same song.
+            self.preview.song = None;
+        }
+    }
+
+    /// The selected song's preview: decoded on a worker (up to
+    /// [`PREVIEW_MAX`]), it starts at the song's sample start, plays to the
+    /// end and then loops the whole song. In the jukebox it plays from the
+    /// top, once.
     fn update_preview(&mut self, ctx: &mut Ctx) {
         let cur = self.selected_song();
         if cur != self.preview.song {
@@ -732,24 +798,26 @@ impl WheelScreen {
             self.preview = Preview {
                 song: cur,
                 since: ctx.now,
-                handle: None,
-                started: false,
+                ..Preview::default()
             };
         }
         let Some(song) = cur else { return };
+        let m = &ctx.library.songs[song];
+        // The decoded window: the song's first five minutes, or five
+        // minutes from a sample start that lies later than that.
+        let sample = m.sample_start.max(0.0);
+        let window_start = if self.jukebox || sample < PREVIEW_MAX - 30.0 {
+            0.0
+        } else {
+            sample
+        };
         if !self.preview.started
             && self.preview.handle.is_none()
             && ctx.now - self.preview.since > 0.35
         {
-            let m = &ctx.library.songs[song];
             if let Some(music) = &m.music {
-                let len = if m.sample_length > 0.5 {
-                    m.sample_length
-                } else {
-                    12.0
-                };
                 self.preview.handle =
-                    Some(ctx.audio.load_preview(music, m.sample_start.max(0.0), len));
+                    Some(ctx.audio.load_preview(music, window_start, PREVIEW_MAX));
             } else {
                 self.preview.started = true; // nothing to play
             }
@@ -758,15 +826,29 @@ impl WheelScreen {
             if let Some(res) = h.try_take() {
                 self.preview.handle = None;
                 self.preview.started = true;
+                let config = if self.jukebox {
+                    PreviewConfig {
+                        start: 0.0,
+                        fade_in: 0.5,
+                        fade_out: 2.0,
+                        looping: false,
+                        ..PreviewConfig::default()
+                    }
+                } else {
+                    PreviewConfig {
+                        start: sample - window_start,
+                        fade_in: 0.3,
+                        fade_out: 1.0,
+                        looping: true,
+                        loop_start: Some(0.0),
+                        ..PreviewConfig::default()
+                    }
+                };
                 match res {
-                    Ok(sound) => ctx.audio.play_preview(
-                        sound,
-                        PreviewConfig {
-                            fade_in: 0.3,
-                            fade_out: 1.0,
-                            ..PreviewConfig::default()
-                        },
-                    ),
+                    Ok(sound) => {
+                        ctx.audio.play_preview(sound, config);
+                        self.preview.played_at = Some(ctx.now);
+                    }
                     Err(e) => log::warn!("preview: {e}"),
                 }
             }

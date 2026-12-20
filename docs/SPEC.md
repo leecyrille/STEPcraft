@@ -188,6 +188,13 @@ The row's background colour is the average colour of the left part of the logo, 
 the title text uses a complementary colour picked for contrast (WCAG AA). Rows with
 no logo use a neutral theme colour. Behind the wheel a dark projectM visualizer reacts
 to the preview audio as you scroll (static image on Low tier).
+Previews play whole songs: after a 0.35 s pause on a song, the first five minutes of
+it are decoded on a worker; it starts at the simfile's `#SAMPLESTART`, plays to the end
+and then loops the whole song from the top (songs longer than five minutes loop their
+first five; a sample start past that decodes five minutes from there).
+Jukebox: with no input at all (pad, keyboard, mouse, spinner) for 5 minutes the wheel
+jumps to a random song (as R3 Random does) and plays it once from the top, then the
+next random song when it ends, each capped at 5 minutes. Any input stops the jukebox.
 A "show all songs" toggle turns the range filter off and on (keyboard Tab, XInput L3,
 Left+Right together on any device). Songs outside the range are dimmed.
 
@@ -232,8 +239,8 @@ with a description, and hot-reloaded by a running game. Unlocked Settings has a
 with hex entry, plus reset to defaults.
 
 ## Note skin
-`settings.gameplay.noteskin`: a skin name: `"cyber"` (default), `"flat"` (formerly
-`"cel"`, which still loads), `"classic"`, or any StepMania 5 / ITGmania / OutFox dance
+`settings.gameplay.noteskin`: a skin name: `"cyber"` (default; an old
+`"cel"` setting, the default before Cyber replaced it, loads as Cyber), `"flat"`, `"classic"`, or any StepMania 5 / ITGmania / OutFox dance
 skin found in the skin folders (below). `noteskin_p2` .. `noteskin_p4` give players
 2-4 their own skin (unset = player 1's). Names are checked when set (case-insensitive,
 stored as the folder's spelling). All colour arrows by rhythm quantization.
@@ -572,6 +579,13 @@ on the pause screen or in the offset tester. Volume:
 `settings.audio.menu_sound_volume` (percent, default 80, 0 = off; Settings >
 Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
 the shipped ones.
+
+Mines: a hit mine plays an explosion (`mine.ogg`, Kenney's Sci-Fi Sounds
+`explosionCrunch_000`, CC0; at most one per frame, full volume, not tied to the
+menu sound volume) and flashes its lane in the Miss colour. A `mine` file in
+`<config>/Sounds` replaces it. Mines are parsed, drawn (the skin's mine),
+judged (hit when the panel is held as the mine passes) and scored (life -0.16,
+dance points -8 ITG / -2 DDR, EX -2), with "mines hit / avoided" counted.
 
 ## Branding
 Brand art lives in `brand/out` (DesignCraft exports; the sources stay on the
