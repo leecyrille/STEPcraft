@@ -61,6 +61,11 @@ const HEADER_H: f32 = 26.0;
 /// Name and speed columns (the difficulty strip takes the rest).
 const COL_NAME: f32 = 220.0;
 const COL_SPEED: f32 = 160.0;
+/// LEARNED SKILL: label, then the value 120 px in (about 70 px wide).
+const COL_SKILL: f32 = 200.0;
+/// Room for the difficulty strip: from the skill column's end (plus a
+/// gap) to its right edge, 22 px inside the row.
+const STRIP_ROOM: f32 = (LIST_R - 22.0) - (LIST_X + 32.0 + COL_NAME + COL_SPEED + COL_SKILL + 24.0);
 const ROW_NEW: f32 = 84.0;
 const GAP: f32 = 10.0;
 const TILE_W: f32 = 150.0;
@@ -798,9 +803,12 @@ impl MenuScreen {
 
     /// Chip width on the shared difficulty track (the mockup's
     /// `min(54, 800 / meters)`).
+    /// The track fits between the LEARNED SKILL column and the row's right
+    /// edge (Lee, Dec 20: low bands on a long track ran over the Fitness /
+    /// Technical numbers).
     fn chip_w(&self) -> f32 {
         let n = f32::from(self.track.1 - self.track.0 + 1);
-        (800.0 / n).floor().min(54.0)
+        (STRIP_ROOM / n).floor().min(54.0)
     }
 
     // ---- drawing --------------------------------------------------------------------
