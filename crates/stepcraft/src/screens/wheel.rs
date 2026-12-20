@@ -39,7 +39,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use stepcraft_gameplay::skill::Fit;
 
-use stepcraft_audio::{LoadHandle, PreviewConfig};
+use stepcraft_audio::{PreviewConfig, PreviewLoad, PreviewStatus};
 use stepcraft_config::bindings::Action;
 use stepcraft_config::{Launcher, ScoreKey, SpeedTier};
 use stepcraft_gameplay::{
@@ -95,6 +95,9 @@ const CHORD_UNDO: f64 = 0.6;
 /// Most of a song the wheel decodes for its preview (and the longest a
 /// jukebox song plays): longer songs loop their first five minutes.
 const PREVIEW_MAX: f64 = 300.0;
+/// The selection rests this long before its preview loads (scrolling past
+/// a song doesn't start it).
+const PREVIEW_REST: f64 = 0.2;
 /// With no input for this long the wheel turns into a jukebox.
 const JUKEBOX_IDLE: f64 = 300.0;
 /// Banner textures kept around (rows scrolled past recently).
@@ -233,7 +236,9 @@ const NONSTOP_BARS: [&[f32]; 3] = [
 struct Preview {
     song: Option<usize>,
     since: f64,
-    handle: Option<LoadHandle>,
+    /// Loading (and handing over to the engine) until the whole window plays.
+    load: Option<PreviewLoad>,
+    /// Loading has been asked for (or there is nothing to play).
     started: bool,
     /// When playback was asked for (the jukebox waits for its end).
     played_at: Option<f64>,
@@ -1435,7 +1440,7 @@ impl WheelScreen {
         let next = if self.jukebox {
             // This song is over (or had nothing to play).
             self.preview.started
-                && self.preview.handle.is_none()
+                && self.preview.load.is_none()
                 && self
                     .preview
                     .played_at
@@ -1459,11 +1464,12 @@ impl WheelScreen {
     /// The selected song's preview: decoded on a worker (up to
     /// [`PREVIEW_MAX`]), it starts at the song's sample start, plays to the
     /// end and then loops the whole song. In the jukebox it plays from the
-    /// top, once.
+    /// top, once. A short clip from the start point plays first so the music
+    /// comes in within a tenth of a second ([`PreviewLoad`]).
     fn update_preview(&mut self, ctx: &mut Ctx) {
         let cur = self.selected_song();
         if cur != self.preview.song {
-            if self.preview.started || self.preview.handle.is_some() {
+            if self.preview.started {
                 ctx.audio.stop_preview(0.25);
             }
             self.preview = Preview {
@@ -1473,55 +1479,50 @@ impl WheelScreen {
             };
         }
         let Some(song) = cur else { return };
-        let m = &ctx.library.songs[song];
-        // The decoded window: the song's first five minutes, or five
-        // minutes from a sample start that lies later than that.
-        let sample = m.sample_start.max(0.0);
-        let window_start = if self.jukebox || sample < PREVIEW_MAX - 30.0 {
-            0.0
-        } else {
-            sample
-        };
-        if !self.preview.started
-            && self.preview.handle.is_none()
-            && ctx.now - self.preview.since > 0.35
-        {
-            if let Some(music) = &m.music {
-                self.preview.handle =
-                    Some(ctx.audio.load_preview(music, window_start, PREVIEW_MAX));
+        if !self.preview.started && ctx.now - self.preview.since > PREVIEW_REST {
+            self.preview.started = true;
+            let m = &ctx.library.songs[song];
+            // The decoded window: the song's first five minutes, or five
+            // minutes from a sample start that lies later than that.
+            let sample = m.sample_start.max(0.0);
+            let window_start = if self.jukebox || sample < PREVIEW_MAX - 30.0 {
+                0.0
             } else {
-                self.preview.started = true; // nothing to play
+                sample
+            };
+            let config = if self.jukebox {
+                PreviewConfig {
+                    start: 0.0,
+                    fade_in: 0.5,
+                    fade_out: 2.0,
+                    looping: false,
+                    ..PreviewConfig::default()
+                }
+            } else {
+                PreviewConfig {
+                    start: sample - window_start,
+                    fade_in: 0.3,
+                    fade_out: 1.0,
+                    looping: true,
+                    loop_start: Some(0.0),
+                    ..PreviewConfig::default()
+                }
+            };
+            if let Some(music) = &m.music {
+                self.preview.load =
+                    Some(
+                        ctx.audio
+                            .start_preview(music, window_start, PREVIEW_MAX, config),
+                    );
             }
         }
-        if let Some(h) = self.preview.handle.as_mut() {
-            if let Some(res) = h.try_take() {
-                self.preview.handle = None;
-                self.preview.started = true;
-                let config = if self.jukebox {
-                    PreviewConfig {
-                        start: 0.0,
-                        fade_in: 0.5,
-                        fade_out: 2.0,
-                        looping: false,
-                        ..PreviewConfig::default()
-                    }
-                } else {
-                    PreviewConfig {
-                        start: sample - window_start,
-                        fade_in: 0.3,
-                        fade_out: 1.0,
-                        looping: true,
-                        loop_start: Some(0.0),
-                        ..PreviewConfig::default()
-                    }
-                };
-                match res {
-                    Ok(sound) => {
-                        ctx.audio.play_preview(sound, config);
-                        self.preview.played_at = Some(ctx.now);
-                    }
-                    Err(e) => log::warn!("preview: {e}"),
-                }
+        if let Some(load) = self.preview.load.as_mut() {
+            let status = load.poll(&ctx.audio);
+            if status != PreviewStatus::Loading && self.preview.played_at.is_none() {
+                self.preview.played_at = Some(ctx.now);
+            }
+            if status == PreviewStatus::Done {
+                self.preview.load = None;
             }
         }
     }

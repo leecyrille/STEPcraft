@@ -291,10 +291,16 @@ The row's background colour is the average colour of the left part of the logo, 
 the title text uses a complementary colour picked for contrast (WCAG AA). Rows with
 no logo use a neutral theme colour. Behind the wheel a dark projectM visualizer reacts
 to the preview audio as you scroll (static image on Low tier).
-Previews play whole songs: after a 0.35 s pause on a song, the first five minutes of
+Previews play whole songs: after a 0.2 s pause on a song, the first five minutes of
 it are decoded on a worker; it starts at the simfile's `#SAMPLESTART`, plays to the end
 and then loops the whole song from the top (songs longer than five minutes loop their
-first five; a sample start past that decodes five minutes from there).
+first five; a sample start past that decodes five minutes from there). So the music
+comes in at once, the worker first decodes a 20 s clip from the start point (about a
+tenth of a second) and plays it, then decodes the whole window (about a second, most of
+it resampling) and splices it in at the same moment with a 10 ms crossfade, lining the
+two up by matching the audio (seeking and decoding from the top can disagree by an
+encoder delay, about 25 ms for MP3). Moving off the song stops the second decode.
+Results' Up Next previews load the same way (after a 0.3 s rest).
 Jukebox: with no input at all (pad, keyboard, mouse, spinner) for 5 minutes the wheel
 jumps to a random song (as R3 Random does) and plays it once from the top, then the
 next random song when it ends, each capped at 5 minutes. Any input stops the jukebox.

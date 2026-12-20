@@ -125,7 +125,11 @@ fn to_stereo(samples: &[f32], channels: usize) -> Vec<f32> {
 }
 
 /// Decode to interleaved `f32` at the file's own rate. Returns (samples, channels, rate).
-fn decode_raw(path: &Path, start: f64, length: Option<f64>) -> Result<(Vec<f32>, usize, u32)> {
+pub(crate) fn decode_raw(
+    path: &Path,
+    start: f64,
+    length: Option<f64>,
+) -> Result<(Vec<f32>, usize, u32)> {
     let err = |message: String| AudioError::Decode {
         path: path.to_path_buf(),
         message,

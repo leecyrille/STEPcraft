@@ -29,7 +29,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use stepcraft_audio::{LoadHandle, PreviewConfig, Sound};
+use stepcraft_audio::{PreviewConfig, PreviewLoad, PreviewStatus, Sound};
 use stepcraft_chart::Difficulty;
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::ScoreOutcome;
@@ -57,7 +57,7 @@ const PICK_COUNTDOWN: f64 = 10.0;
 /// The preview decodes at most this much of a song (as on the wheel).
 const PREVIEW_MAX: f64 = 300.0;
 /// The highlight rests this long before its preview loads.
-const PREVIEW_REST: f64 = 0.5;
+const PREVIEW_REST: f64 = 0.3;
 
 /// Histogram bins: -50 ms to +50 ms in 5 ms steps.
 pub const TIMING_BINS: usize = 21;
@@ -277,7 +277,8 @@ struct NextSong {
 struct PreviewState {
     tile: Option<usize>,
     since: f64,
-    handle: Option<LoadHandle>,
+    /// Loading (quick clip, then the whole window); see [`PreviewLoad`].
+    load: Option<PreviewLoad>,
     started: bool,
 }
 
@@ -827,7 +828,7 @@ impl ResultsScreen {
     fn update_audio(&mut self, ctx: &mut Ctx) {
         let cur = Some(self.sel);
         if cur != self.preview.tile {
-            if self.preview.started || self.preview.handle.is_some() {
+            if self.preview.started {
                 ctx.audio.stop_preview(0.25);
             }
             self.preview = PreviewState {
@@ -836,16 +837,17 @@ impl ResultsScreen {
                 ..PreviewState::default()
             };
         }
-        if self.preview.started {
+        if let Some(load) = self.preview.load.as_mut() {
+            if load.poll(&ctx.audio) == PreviewStatus::Done {
+                self.preview.load = None;
+            }
+        }
+        if self.preview.started || ctx.now - self.preview.since < PREVIEW_REST {
             return;
         }
-        let song = self.sel_song();
-        if ctx.now - self.preview.since < PREVIEW_REST && self.preview.handle.is_none() {
-            return;
-        }
-        let Some(i) = song else {
+        self.preview.started = true;
+        let Some(i) = self.sel_song() else {
             // Side tiles: the song just played, as before Up Next existed.
-            self.preview.started = true;
             play_results_music(ctx, self.replay.clone());
             return;
         };
@@ -856,35 +858,20 @@ impl ResultsScreen {
         } else {
             sample
         };
-        if self.preview.handle.is_none() {
-            match &s.music {
-                Some(m) => {
-                    self.preview.handle =
-                        Some(ctx.audio.load_preview(m, window_start, PREVIEW_MAX));
-                }
-                None => {
-                    self.preview.started = true;
-                    return;
-                }
-            }
-        }
-        if let Some(res) = self.preview.handle.as_mut().and_then(|h| h.try_take()) {
-            self.preview.handle = None;
-            self.preview.started = true;
-            match res {
-                Ok(sound) => ctx.audio.play_preview(
-                    sound,
-                    PreviewConfig {
-                        start: sample - window_start,
-                        fade_in: 0.3,
-                        fade_out: 1.0,
-                        looping: true,
-                        loop_start: Some(0.0),
-                        ..PreviewConfig::default()
-                    },
-                ),
-                Err(e) => log::warn!("up next preview: {e}"),
-            }
+        if let Some(m) = &s.music {
+            self.preview.load = Some(ctx.audio.start_preview(
+                m,
+                window_start,
+                PREVIEW_MAX,
+                PreviewConfig {
+                    start: sample - window_start,
+                    fade_in: 0.3,
+                    fade_out: 1.0,
+                    looping: true,
+                    loop_start: Some(0.0),
+                    ..PreviewConfig::default()
+                },
+            ));
         }
     }
 
