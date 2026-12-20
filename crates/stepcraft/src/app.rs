@@ -280,6 +280,8 @@ pub struct Ctx {
     pub vis_offer: Option<VisOffer>,
     /// The GPU and size the offer was last checked for.
     vis_offer_checked: Option<(String, crate::visualizer::quality::Res)>,
+    /// The GPU and size the running benchmark is for.
+    vis_bench_for: Option<(String, crate::visualizer::quality::Res)>,
     /// A short line in the corner after the benchmark: text, is an error,
     /// shown until.
     pub vis_tag: Option<(String, bool, f64)>,
@@ -371,6 +373,7 @@ impl Ctx {
             vis_bench: None,
             vis_offer: None,
             vis_offer_checked: None,
+            vis_bench_for: None,
             vis_tag: None,
             fps: Default::default(),
             fonts,
@@ -436,6 +439,10 @@ impl Ctx {
         let presets = self.store.settings().video.visualizer_presets;
         match crate::visualizer::offer::Job::spawn(self.store.dir(), presets) {
             Ok(job) => {
+                self.vis_bench_for = self
+                    .visualizer
+                    .gpu()
+                    .map(|g| (g, self.visualizer.largest_res()));
                 self.visualizer.suspend(renderer);
                 self.vis_bench = Some(job);
                 self.vis_tag = None;
@@ -455,7 +462,18 @@ impl Ctx {
                 self.vis_bench = None;
                 self.visualizer.resume();
                 let (text, err) = match done {
-                    Ok(()) => ("Visualizer tuned for this PC".to_string(), false),
+                    Ok(()) => {
+                        // Answered for this GPU and size: no offer next time.
+                        if let Some((gpu, largest)) = &self.vis_bench_for {
+                            crate::visualizer::offer::answer(
+                                self.store.dir(),
+                                gpu,
+                                *largest,
+                                false,
+                            );
+                        }
+                        ("Visualizer tuned for this PC".to_string(), false)
+                    }
                     Err(e) => (e, true),
                 };
                 log::info!("visualizer benchmark: {text}");
