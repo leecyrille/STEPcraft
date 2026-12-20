@@ -25,6 +25,7 @@ use crate::images::{decode_file, Decode};
 use crate::library::SongMeta;
 use crate::theme::{self, judgment_color, pal, player_color, H, W};
 use crate::ui;
+use crate::visualizer;
 
 /// Autoplay returns to the wheel after this long.
 const AUTOPLAY_RETURN: f64 = 6.0;
@@ -63,7 +64,13 @@ pub struct ResultsData {
     pub request: PlayRequest,
     /// The song just played (replayed quietly behind the results).
     pub song: Option<Arc<Sound>>,
+    /// P1's preset background brightness (darkens the visualizer).
+    pub bg_brightness: f32,
 }
+
+/// The projectM visualizer behind the results (before the preset's
+/// brightness): dimmer than in a song, as on the wheel, so the boards read.
+const VIZ_BRIGHTNESS: f32 = 0.75;
 
 /// Replays the song just played from `results_music_start_s` (15 s) at
 /// `results_music_volume` (50 %), fading in, once through to the end. A song
@@ -155,7 +162,9 @@ impl ResultsScreen {
         }
     }
 
-    pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input]) -> Next {
+    pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], renderer: &mut Renderer) -> Next {
+        // The visualizer plays to the song's replay.
+        ctx.update_visualizer(renderer);
         // Ignore input for a moment so a mashed panel doesn't skip results.
         let ready = ctx.now - self.entered > 0.6;
         for i in inputs {
@@ -196,7 +205,16 @@ impl ResultsScreen {
 
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         theme::backdrop(frame);
-        ui::visualizer_lines(frame, [960.0, 560.0], 1.46, [900.0, 210.0]);
+        // projectM where it runs (High tier, installed), else the lines.
+        if let Some((tex, size)) = ctx.visualizer.texture(ctx.now) {
+            frame.begin_tone_layer(visualizer::projectm_tone(
+                VIZ_BRIGHTNESS * self.data.bg_brightness,
+            ));
+            visualizer::draw_frame(frame, tex, size, 1.0);
+            frame.end_tone_layer();
+        } else {
+            ui::visualizer_lines(frame, [960.0, 560.0], 1.46, [900.0, 210.0]);
+        }
         let n = self.data.players.len().max(1);
         let gap = 24.0;
         let pw = ((1792.0 - gap * (n as f32 - 1.0)) / n as f32)

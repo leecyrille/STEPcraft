@@ -460,6 +460,8 @@ On the results screen the song just played replays quietly behind the board:
 from 0:15 (`settings.audio.results_music_start_s`), at 50 %
 (`settings.audio.results_music_volume`, 0 = off), fading in, once through.
 It reuses the decoded song from gameplay, so there's no second decode.
+The visualizer (projectM where it runs, else the line backdrop) plays behind the
+boards, reacting to that replay, at the wheel's dimmer level.
 
 ## Song folder layout
 Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,
