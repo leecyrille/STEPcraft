@@ -62,7 +62,9 @@ jobs:
         with:
           ref: ${{ env.TAG }}
       - run: scripts/ci-deps.sh ${{ matrix.deps }}
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned: new clippy lints in a newer stable would fail -D warnings
+      # without any code change. Bump on purpose.
+      - uses: dtolnay/rust-toolchain@1.97.0
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
