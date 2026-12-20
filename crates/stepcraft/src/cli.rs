@@ -42,6 +42,11 @@ pub struct PlayArgs {
     /// (controls, audio / video, offset tester, library, spinner mice).
     #[arg(long)]
     pub unlocked: bool,
+    /// Windows: open a console window showing the log (the log is always
+    /// written to <config>/logs/stepcraft.log; started from a terminal, the
+    /// game prints there anyway).
+    #[arg(long, global = true)]
+    pub console: bool,
     /// Run in a window even if the config says fullscreen.
     #[arg(long)]
     pub windowed: bool,
@@ -71,6 +76,14 @@ pub struct PlayArgs {
     /// Open the wheel with the range filter off (all songs shown).
     #[arg(long, hide = true)]
     pub show_all: bool,
+    /// Showcase captures: songs start at their preview point (#SAMPLESTART)
+    /// instead of the top.
+    #[arg(long, hide = true)]
+    pub from_sample: bool,
+    /// Showcase captures: record the window to this video file at 30 fps
+    /// (H.264 by FFmpeg, found like the pack optimizer finds it).
+    #[arg(long, hide = true, value_name = "PATH")]
+    pub record: Option<PathBuf>,
     /// Quit this many seconds after start.
     #[arg(long, value_name = "SECS")]
     pub quit_after: Option<f64>,
@@ -162,17 +175,28 @@ pub fn open_store(dir: Option<&PathBuf>) -> Result<ConfigStore> {
 
 /// Entry point for the binary.
 pub fn run() -> Result<()> {
-    env_logger::Builder::from_env(
-        env_logger::Env::default().default_filter_or("info,wgpu=warn,naga=warn"),
-    )
-    .init();
+    crate::console::attach(std::env::args_os().any(|a| a == "--console"));
     let cli = Cli::parse();
+    if cli.command.is_some() {
+        crate::console::init_logging(None);
+    }
     match cli.command {
         None => {
+            // The game logs to <config>/logs/stepcraft.log too.
+            let log_dir = cli
+                .play
+                .config_dir
+                .clone()
+                .or_else(|| stepcraft_config::default_config_dir().ok())
+                .map(|d| d.join("logs"));
+            let log = crate::console::init_logging(log_dir.as_deref());
             if cli.play.screenshot_path.len() < cli.play.screenshot_after.len() {
                 bail!("give one --screenshot-path per --screenshot-after");
             }
-            crate::app::run(cli.play)
+            crate::app::run(cli.play).inspect_err(|e| {
+                log::error!("{e:#}");
+                crate::console::fatal_dialog(e, log.as_deref());
+            })
         }
         Some(Command::Export { file, songs }) => {
             let store = open_store(cli.play.config_dir.as_ref())?;

@@ -136,6 +136,17 @@ impl Screen {
         !matches!(self, Screen::Gameplay(_) | Screen::Offset(_))
     }
 
+    /// True on screens that can take a new song list from the background
+    /// scan (they hold no song index, or rebuild from
+    /// [`crate::app::Ctx::library_gen`]). Gameplay, results and player
+    /// options keep the list they started with until the player is back.
+    pub fn takes_library(&self) -> bool {
+        !matches!(
+            self,
+            Screen::Gameplay(_) | Screen::Results(_) | Screen::Options(_)
+        )
+    }
+
     /// Menu bindings on menus, game bindings while playing.
     pub fn layer(&self) -> BindingLayer {
         match self {

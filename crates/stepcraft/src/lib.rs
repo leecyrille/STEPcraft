@@ -19,6 +19,8 @@
 //! - [`lights`]: cabinet / pad lights from gameplay, menus and presses.
 //! - [`coinops`] / [`launcher_logo`]: `stepcraft coinops` (front-end logo
 //!   PNG and autoplay MP4 per preset).
+//! - [`console`]: the log file and, on Windows, the console window.
+//! - [`scan`]: song scanning in the background at start-up.
 //! - [`shortcuts`]: `stepcraft shortcuts` (Locked / Unlocked launchers).
 //! - [`ui`]: shared drawing helpers (cards, buttons, keycaps, difficulty strips).
 
@@ -28,12 +30,15 @@ pub mod autoplay;
 pub mod background;
 pub mod cli;
 pub mod coinops;
+pub mod console;
 pub mod images;
 pub mod launcher_logo;
 pub mod library;
 pub mod lights;
 pub mod logo;
 pub mod notes;
+pub mod record;
+pub mod scan;
 pub mod screens;
 pub mod shortcuts;
 pub mod skins;

@@ -397,6 +397,49 @@ impl Wheel {
         &self.lib
     }
 
+    /// Swaps in a new library (songs found by a background scan, or a song
+    /// removed because its folder is gone), keeping the style, range, filter
+    /// and group. The selected song stays selected; if it is gone the cursor
+    /// lands on its neighbour (the next visible song in the old order, else the one before). An
+    /// empty wheel that gains songs selects the first one.
+    pub fn set_library(&mut self, lib: Library) {
+        let keep = self
+            .selected_song_index()
+            .map(|i| self.lib.songs[i].id.clone());
+        let old_order: Vec<String> = self
+            .base_order(self.group)
+            .into_iter()
+            .map(|i| self.lib.songs[i].id.clone())
+            .collect();
+        let was_empty = self.entries.len() <= 1;
+        let group = self.groups[self.group].clone();
+        let show_all = self.show_all;
+        *self = Wheel::new(lib, self.style, self.range, self.config);
+        self.show_all = show_all;
+        self.group = self.groups.iter().position(|g| *g == group).unwrap_or(0);
+        self.entries = self.build(self.group);
+        if self.group != 0 && self.entries.len() <= 1 {
+            // The group emptied (its songs were removed): back to ALL.
+            self.group = 0;
+            self.entries = self.build(0);
+        }
+        let first = if self.entries.len() > 1 { 1 } else { 0 };
+        let pos_of_id = |w: &Self, id: &str| w.id_index.get(id).and_then(|&i| w.position_of(i));
+        self.selected = match keep {
+            Some(id) => pos_of_id(self, &id)
+                .or_else(|| {
+                    let pos = old_order.iter().position(|s| *s == id)?;
+                    old_order[pos + 1..]
+                        .iter()
+                        .chain(old_order[..pos].iter().rev())
+                        .find_map(|s| pos_of_id(self, s))
+                })
+                .unwrap_or(first),
+            None if was_empty => first,
+            None => 0,
+        };
+    }
+
     pub fn style(&self) -> ChartStyle {
         self.style
     }
@@ -975,6 +1018,42 @@ mod tests {
             WheelConfig::default(),
         );
         assert_eq!(titles(&d), vec!["?", "d"]);
+    }
+
+    #[test]
+    fn set_library_keeps_selection_and_steps_past_removed_songs() {
+        let mut w = Wheel::new(
+            library(),
+            ChartStyle::Single,
+            sym(8),
+            WheelConfig::default(),
+        );
+        assert!(w.select_song("b"));
+        // A song pops in ahead of the selection: still on "b".
+        let mut more = library();
+        more.songs.insert(0, song("aa", "Aardvark", &[8]));
+        w.set_library(more.clone());
+        assert_eq!(titles(&w), vec!["?", "aa", "a", "b", "e"]);
+        assert_eq!(w.selected_song().unwrap().0.id, "b");
+        // "b" is deleted: the cursor moves on to the next song, "e".
+        more.songs.retain(|s| s.id != "b");
+        w.set_library(more);
+        assert_eq!(w.selected_song().unwrap().0.id, "e");
+        // An empty wheel that gains songs selects the first one.
+        let mut empty = Wheel::new(
+            Library::default(),
+            ChartStyle::Single,
+            sym(8),
+            WheelConfig::default(),
+        );
+        assert_eq!(empty.selected_index(), 0);
+        empty.set_library(library());
+        assert_eq!(empty.selected_song().unwrap().0.id, "a");
+        // The group survives a swap.
+        w.set_library(library());
+        assert!(w.set_group(1));
+        w.set_library(library());
+        assert_eq!(w.group(), &GroupKind::Favorites);
     }
 
     #[test]

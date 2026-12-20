@@ -104,6 +104,8 @@ pub struct GameplayScreen {
     /// Judgment graphic from `<config>/Judgments` (`settings.theme.judgment`).
     judge_sheet: Option<JudgeSheet>,
     meta: SongMeta,
+    /// `--from-sample`: where to jump once the song has started.
+    pending_seek: Option<f64>,
     request: PlayRequest,
     mode: PlayMode,
     columns: u8,
@@ -374,6 +376,7 @@ impl GameplayScreen {
             judge_sheet,
             visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0,
             meta,
+            pending_seek: None,
             request,
             mode,
             columns,
@@ -782,6 +785,16 @@ impl GameplayScreen {
     }
 
     fn step(&mut self, ctx: &mut Ctx, inputs: &[Input], r: &mut Renderer) -> Next {
+        let next = self.step_body(ctx, inputs, r);
+        if let Some(t) = self.pending_seek.take() {
+            // Autoplay catches up on the skipped notes with their own
+            // times, so they judge as if played.
+            self.capture_from(ctx, t, r);
+        }
+        next
+    }
+
+    fn step_body(&mut self, ctx: &mut Ctx, inputs: &[Input], r: &mut Renderer) -> Next {
         // Loading → play with lead-in.
         if let State::Loading(h) = &mut self.state {
             if let Some(res) = h.try_take() {
@@ -791,6 +804,9 @@ impl GameplayScreen {
                         let sound = sound as Arc<Sound>;
                         self.song = Some(Arc::clone(&sound));
                         ctx.audio.play(Some(sound), start);
+                        if ctx.args.from_sample {
+                            self.pending_seek = Some(showcase_start(&self.meta));
+                        }
                     }
                     Err(e) => {
                         // Never play a song silently: back to the wheel.
@@ -2236,6 +2252,15 @@ fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32) {
         [900.0, 210.0],
     );
     frame.end_tone_layer();
+}
+
+/// `--from-sample`: the song's preview point, else 40% of the way in.
+fn showcase_start(meta: &SongMeta) -> f64 {
+    if meta.sample_start > 1.0 && meta.sample_start < meta.length - 12.0 {
+        meta.sample_start
+    } else {
+        meta.length * 0.4
+    }
 }
 
 #[cfg(test)]

@@ -252,6 +252,13 @@ pub struct Ctx {
     pub scanned_roots: Vec<PathBuf>,
     /// The options `library` was scanned with (a settings change rescans).
     pub scanned_options: ScanOptions,
+    /// The song scan running in the background (None once it finished).
+    /// Its results replace `library` only on screens that can take a new
+    /// song list (see [`Screen::takes_library`]).
+    pub scan: Option<crate::scan::BackgroundScan>,
+    /// Bumped whenever `library` is replaced or a song is removed: screens
+    /// holding song indices rebuild when it changes.
+    pub library_gen: u64,
     pub fonts: Fonts,
     pub args: PlayArgs,
     /// Mode and presets in use (None before the main menu picked one).
@@ -334,6 +341,8 @@ impl Ctx {
             library,
             scanned_roots,
             scanned_options,
+            scan: None,
+            library_gen: 0,
             fonts,
             args,
             session,
@@ -386,6 +395,44 @@ impl Ctx {
         let want = crate::visualizer::Want::from_store(&self.store);
         self.visualizer
             .update(&want, renderer, &self.audio, self.now);
+    }
+
+    /// Replaces the song library (screens rebuild from it next frame).
+    pub fn set_library(&mut self, library: SongLibrary) {
+        self.library = library;
+        self.library_gen += 1;
+    }
+
+    /// Takes the background scan's newest song list, if it sent one.
+    pub fn poll_scan(&mut self) {
+        let Some(scan) = self.scan.as_mut() else {
+            return;
+        };
+        let (lib, done) = scan.poll();
+        if let Some(lib) = lib {
+            self.set_library(lib);
+        }
+        if done {
+            self.scan = None;
+        }
+    }
+
+    /// Song `index` is gone from disk (deleted or moved since the last
+    /// scan): drops it from the library and says so over the wheel.
+    pub fn remove_missing_song(&mut self, index: usize) {
+        let Some(meta) = self.library.remove_song(index) else {
+            return;
+        };
+        self.library_gen += 1;
+        log::warn!(
+            "song removed from the wheel, its simfile is gone: {}",
+            meta.file.display()
+        );
+        self.notice = Some(Notice {
+            title: "Song removed".into(),
+            detail: format!("{}: its folder was deleted or moved", meta.summary.title),
+            until: self.now + Notice::SECONDS,
+        });
     }
 
     /// A pseudo-random number (wheel Random entry).
@@ -822,20 +869,19 @@ fn to_canvas(window: &sdl3::video::Window, renderer: &Renderer, x: f32, y: f32) 
         .window_to_canvas([x * scale, y * scale])
 }
 
-/// Library rescan with the configured roots plus `--songs`.
+/// Library rescan with the configured roots plus `--songs`, in the
+/// background (a scan already running is cancelled).
 fn rescan(ctx: &mut Ctx) {
     let roots = song_roots(&ctx.store, &ctx.args.songs);
     let opts = scan_options(&ctx.store);
-    let t = Instant::now();
-    ctx.library = SongLibrary::scan_with(&roots, Some(&ctx.store.dir().join(CACHE_FILE)), opts);
+    log::info!("rescan started");
+    ctx.scan = Some(crate::scan::BackgroundScan::start(
+        roots.clone(),
+        ctx.store.dir().join(CACHE_FILE),
+        opts,
+    ));
     ctx.scanned_roots = roots;
     ctx.scanned_options = opts;
-    ctx.wheel_memory.song_id = None;
-    log::info!(
-        "rescan: {} songs in {:.0} ms",
-        ctx.library.songs.len(),
-        t.elapsed().as_secs_f64() * 1000.0
-    );
 }
 
 /// Scans the configured song folders plus `extra` (with the song cache).
@@ -859,6 +905,14 @@ fn song_roots(store: &ConfigStore, extra: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots = store.song_roots();
     roots.extend(extra.iter().cloned());
     roots
+}
+
+/// Start-up timing in the log (debug level: `RUST_LOG=stepcraft::app=debug`).
+fn startup_mark(step: &str) {
+    log::debug!(
+        "startup: {step} done at {:.0} ms",
+        crate::console::uptime() * 1000.0
+    );
 }
 
 /// Runs the game until quit.
@@ -887,24 +941,45 @@ pub fn run(args: PlayArgs) -> Result<()> {
     };
     let session = (!presets.is_empty()).then(|| Session::new(mode, presets));
 
+    // Songs: the cached list now, the folders scanned in the background
+    // while the window, GPU and audio start up. Scripted runs (autoplay,
+    // recordings, injected input) scan first so they see every song.
     let t_scan = Instant::now();
     let roots = song_roots(&store, &args.songs);
     let scanned_options = scan_options(&store);
-    let library =
-        SongLibrary::scan_with(&roots, Some(&store.dir().join(CACHE_FILE)), scanned_options);
-    log::info!(
-        "{} songs ({} cached, {} parsed, {} failed, {} without audio) in {:.0} ms",
-        library.songs.len(),
-        library.stats.cached,
-        library.stats.parsed,
-        library.stats.failed,
-        library.stats.missing_audio,
-        t_scan.elapsed().as_secs_f64() * 1000.0
-    );
+    let cache = store.dir().join(CACHE_FILE);
+    let scripted = args.autoplay
+        || args.record.is_some()
+        || !args.inject.is_empty()
+        || !args.pointer.is_empty();
+    let (library, scan) = if scripted {
+        let library = SongLibrary::scan_with(&roots, Some(&cache), scanned_options);
+        log::info!(
+            "{} songs ({} cached, {} parsed, {} failed, {} without audio) in {:.0} ms",
+            library.songs.len(),
+            library.stats.cached,
+            library.stats.parsed,
+            library.stats.failed,
+            library.stats.missing_audio,
+            t_scan.elapsed().as_secs_f64() * 1000.0
+        );
+        (library, None)
+    } else {
+        let library =
+            SongLibrary::from_cache(&roots, Some(&cache), scanned_options).unwrap_or_default();
+        log::info!(
+            "{} songs from the song cache in {:.0} ms; scanning the song folders in the background",
+            library.songs.len(),
+            t_scan.elapsed().as_secs_f64() * 1000.0
+        );
+        let scan = crate::scan::BackgroundScan::start(roots.clone(), cache, scanned_options);
+        (library, Some(scan))
+    };
 
     let sdl = sdl3::init().map_err(|e| anyhow!("SDL init: {e}"))?;
     let video = sdl.video().map_err(|e| anyhow!("SDL video: {e}"))?;
     let mut input = SdlBackend::new(&sdl).map_err(|e| anyhow!("SDL input: {e}"))?;
+    startup_mark("SDL and input");
     let machine = store.machine();
     let res = machine.video.resolution;
     let fullscreen = store.settings().video.fullscreen && !args.windowed;
@@ -915,6 +990,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         .high_pixel_density()
         .build()
         .context("creating window")?;
+    startup_mark("window");
     set_window_icon(&mut window);
     let logo_image = crate::logo::find();
     if fullscreen {
@@ -933,10 +1009,13 @@ pub fn run(args: PlayArgs) -> Result<()> {
     // dropped explicitly before the window below.
     let mut renderer =
         unsafe { Renderer::new_from_raw(&window, [pw, ph], rcfg) }.context("creating renderer")?;
+    startup_mark("renderer");
     let fonts = load_fonts(&mut renderer, store.dir(), &store.settings().theme.fonts)?;
+    startup_mark("fonts");
     let mut loaded_fonts = store.settings().theme.fonts.clone();
     let audio = open_audio(&store);
     apply_audio_settings(&store, &audio);
+    startup_mark("audio");
 
     let mode = session.as_ref().map_or(PlayMode::Solo, |s| s.mode);
     let mut pipeline = InputPipeline::new(store.bindings().clone(), mode);
@@ -947,9 +1026,11 @@ pub fn run(args: PlayArgs) -> Result<()> {
 
     crate::theme::apply(&store.settings().theme);
     let mut ctx = Ctx::new(store, audio, library, fonts, args, session);
+    ctx.scan = scan;
     ctx.ui_sounds.preload(&ctx.audio);
     ctx.footer = footer;
     ctx.visualizer = crate::visualizer::Visualizer::new(Some(video.clone()));
+    startup_mark("menu sounds and visualizer");
 
     ctx.unlocked = ctx.args.unlocked;
     ctx.has_launcher = ctx.session.is_none();
@@ -978,6 +1059,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         None => Screen::menu(&mut ctx),
     };
     pipeline.resolver.set_layer(screen.layer());
+    startup_mark("first screen");
 
     let mut events = sdl.event_pump().map_err(|e| anyhow!("SDL events: {e}"))?;
     let t0 = sdl_seconds();
@@ -990,6 +1072,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
         .collect();
     shots.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut shot_pending: Option<PathBuf> = None;
+    let mut recorder = ctx.args.record.clone().map(crate::record::Recorder::new);
+    let mut first_frame_logged = false;
     // Synthetic presses and releases: (time after start, player, action, pressed).
     let mut injected: Vec<(f64, u8, stepcraft_config::bindings::Action, bool)> = Vec::new();
     for spec in &ctx.args.inject {
@@ -1298,6 +1382,14 @@ pub fn run(args: PlayArgs) -> Result<()> {
         if screen.menu_sounds() && !ctx.text_active {
             menu_sounds(&mut ctx, &inputs);
         }
+        // The background song scan: held while a song plays, its results
+        // taken on screens that can show a new song list.
+        if let Some(scan) = &ctx.scan {
+            scan.set_paused(playing);
+        }
+        if screen.takes_library() {
+            ctx.poll_scan();
+        }
         let next = screen.update(&mut ctx, &inputs, &mut renderer);
         ctx.visualizer.after_frame();
         match next {
@@ -1413,14 +1505,31 @@ pub fn run(args: PlayArgs) -> Result<()> {
             shot_pending = Some(shots.remove(0).1);
             renderer.request_screenshot();
         }
+        if recorder.as_ref().is_some_and(|r| r.wants(frame_start)) {
+            renderer.request_screenshot();
+        }
         {
             let mut frame = renderer.begin_frame();
             screen.draw(&ctx, &mut frame);
+            if let Some(scan) = ctx.scan.as_ref().filter(|_| screen.takes_library()) {
+                crate::scan::draw_indicator(scan, &ctx.fonts, ctx.now, &mut frame);
+            }
             if let Err(e) = frame.end() {
                 log::warn!("frame: {e}");
             }
         }
+        if !first_frame_logged {
+            first_frame_logged = true;
+            log::info!(
+                "first frame {:.0} ms after start ({} songs on the wheel so far)",
+                crate::console::uptime() * 1000.0,
+                ctx.library.songs.len()
+            );
+        }
         if let Some(img) = renderer.take_screenshot() {
+            if let Some(rec) = recorder.as_mut() {
+                rec.push(&img, frame_start);
+            }
             if let Some(path) = shot_pending.take() {
                 if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
                     let _ = std::fs::create_dir_all(dir);
@@ -1444,6 +1553,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
         if ctx.args.quit_after.is_some_and(|q| elapsed >= q) && shot_pending.is_none() {
             break;
         }
+    }
+    if let Some(rec) = recorder {
+        rec.finish();
     }
     screen.leave(&mut ctx, &mut renderer);
     ctx.audio.stop();

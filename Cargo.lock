@@ -2546,6 +2546,7 @@ dependencies = [
  "stepcraft-pack-optimizer",
  "stepcraft-render",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -26,6 +26,7 @@
 //! closest to their own nominal).
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 
 use stepcraft_audio::{LoadHandle, PreviewConfig};
 use stepcraft_config::bindings::Action;
@@ -92,10 +93,38 @@ pub fn preset_range(l: &Launcher) -> DifficultyRange {
         .unwrap_or_default()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Wheel images by file (not by song index, so a new song list from the
+/// background scan keeps the textures already loaded).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ImgKey {
-    Banner(usize),
-    Background(usize),
+    Banner(PathBuf),
+    Background(PathBuf),
+}
+
+impl ImgKey {
+    fn banner(ctx: &Ctx, song: usize) -> Option<Self> {
+        ctx.library
+            .songs
+            .get(song)?
+            .banner
+            .clone()
+            .map(ImgKey::Banner)
+    }
+
+    fn background(ctx: &Ctx, song: usize) -> Option<Self> {
+        ctx.library
+            .songs
+            .get(song)?
+            .background
+            .clone()
+            .map(ImgKey::Background)
+    }
+
+    fn path(&self) -> &PathBuf {
+        match self {
+            ImgKey::Banner(p) | ImgKey::Background(p) => p,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -127,10 +156,11 @@ struct Repeat {
 /// The dark song background behind the wheel, cross-faded on song change.
 #[derive(Default)]
 struct Backdrop {
-    /// Song whose background is wanted / shown, and when it appeared.
-    shown: Option<(usize, f64)>,
+    /// Background wanted / shown (None: the song has none), and when it
+    /// appeared.
+    shown: Option<(Option<ImgKey>, f64)>,
     /// The previous one, fading out.
-    prev: Option<usize>,
+    prev: Option<ImgKey>,
 }
 
 pub struct WheelScreen {
@@ -174,6 +204,13 @@ pub struct WheelScreen {
     /// Traditional menu: a player's difficulty changed (copy the meters
     /// back to the session and the player options).
     nominal_changed: bool,
+    /// [`Ctx::library_gen`] the wheel was built from.
+    lib_gen: u64,
+    /// The song whose simfile was last checked to still exist.
+    checked: Option<usize>,
+    /// A check running on a worker thread: the song's id and the answer
+    /// (true: the simfile is still there).
+    checking: Option<(String, std::sync::mpsc::Receiver<bool>)>,
 }
 
 impl WheelScreen {
@@ -232,6 +269,9 @@ impl WheelScreen {
             pending: None,
             double_tap,
             nominal_changed: false,
+            lib_gen: ctx.library_gen,
+            checked: None,
+            checking: None,
         }
     }
 
@@ -382,8 +422,93 @@ impl WheelScreen {
         }
     }
 
+    /// Songs found by the background scan (or one removed): rebuild the
+    /// wheel from the new list, keeping the selection, preview and chart
+    /// choices where the songs are still there.
+    fn reload_library(&mut self, ctx: &Ctx) {
+        let id_of = |w: &Wheel, i: Option<usize>| -> Option<String> {
+            Some(w.library().songs.get(i?)?.id.clone())
+        };
+        let preview = id_of(&self.wheel, self.preview.song);
+        let overrides = id_of(&self.wheel, self.overrides_song);
+        self.wheel
+            .set_library(ctx.library.wheel_library(ctx.store.profile()));
+        let index_of = |w: &Wheel, id: Option<String>| -> Option<usize> {
+            let id = id?;
+            w.library().songs.iter().position(|s| s.id == id)
+        };
+        self.preview.song = index_of(&self.wheel, preview);
+        self.overrides_song = index_of(&self.wheel, overrides);
+        *self.counts.borrow_mut() = None;
+        self.totals.borrow_mut().clear();
+        self.checked = None;
+        self.lib_gen = ctx.library_gen;
+    }
+
+    /// Checks that the selected song's simfile is still on disk (the list
+    /// may come from the cache while the background scan runs). While
+    /// browsing the check runs on a worker thread once the wheel has
+    /// settled on a song, so scrolling never waits for the disk; at launch
+    /// (`now`) it runs right away. A deleted song drops off the wheel with
+    /// a "Song removed" note and the cursor moves on to the next song.
+    /// Returns false if it was removed.
+    fn check_selected(&mut self, ctx: &mut Ctx, settled: bool, now: bool) -> bool {
+        // An answer from the worker.
+        if let Some((id, rx)) = &self.checking {
+            match rx.try_recv() {
+                Ok(exists) => {
+                    let id = id.clone();
+                    self.checking = None;
+                    if !exists {
+                        let gone = ctx.library.songs.iter().position(|m| m.summary.id == id);
+                        if let Some(i) = gone {
+                            ctx.remove_missing_song(i);
+                            self.reload_library(ctx);
+                            return false;
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.checking = None,
+            }
+        }
+        let cur = self.selected_song();
+        if now {
+            self.checked = cur;
+            if let Some(song) = cur {
+                if !ctx.library.songs[song].file.is_file() {
+                    ctx.remove_missing_song(song);
+                    self.reload_library(ctx);
+                    return false;
+                }
+            }
+            return true;
+        }
+        if cur == self.checked || !settled || self.checking.is_some() {
+            return true;
+        }
+        self.checked = cur;
+        if let Some(song) = cur {
+            let m = &ctx.library.songs[song];
+            let (file, id) = (m.file.clone(), m.summary.id.clone());
+            let (tx, rx) = std::sync::mpsc::channel();
+            let spawned = std::thread::Builder::new()
+                .name("song-check".into())
+                .spawn(move || {
+                    let _ = tx.send(file.is_file());
+                });
+            if spawned.is_ok() {
+                self.checking = Some((id, rx));
+            }
+        }
+        true
+    }
+
     fn play(&mut self, ctx: &mut Ctx) -> Next {
         self.pending = None;
+        if !self.check_selected(ctx, true, true) {
+            return Next::Stay;
+        }
         self.save_nominals(ctx);
         match self.request(ctx) {
             Some(req) => {
@@ -397,6 +522,9 @@ impl WheelScreen {
     /// Traditional menu: the second Start press of a double tap.
     fn options(&mut self, ctx: &mut Ctx) -> Next {
         self.pending = None;
+        if !self.check_selected(ctx, true, true) {
+            return Next::Stay;
+        }
         self.save_nominals(ctx);
         match self.request(ctx) {
             Some(req) => {
@@ -487,6 +615,9 @@ impl WheelScreen {
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], renderer: &mut Renderer) -> Next {
         self.now = ctx.now;
+        if self.lib_gen != ctx.library_gen {
+            self.reload_library(ctx);
+        }
         if ctx.launchers_changed {
             if let Some(s) = &ctx.session {
                 if *s != self.session {
@@ -632,6 +763,10 @@ impl WheelScreen {
             self.anim = 0.0;
         }
         self.update_jukebox(ctx);
+        // Settled: the same song for 150 ms (fast scrolling never checks).
+        let settled =
+            self.selected_song() == self.preview.song && ctx.now - self.preview.since > 0.15;
+        self.check_selected(ctx, settled, false);
         self.update_preview(ctx);
         self.update_images(ctx, renderer);
         ctx.update_visualizer(renderer);
@@ -689,12 +824,12 @@ impl WheelScreen {
         rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
         for (_, idx) in rows {
             if let WheelEntry::Song { song, .. } = self.wheel.entries()[idx] {
-                want.push(ImgKey::Banner(song));
-                if let Some(p) = &ctx.library.songs[song].banner {
-                    if !self.textures.settled(&ImgKey::Banner(song)) {
+                if let Some(key) = ImgKey::banner(ctx, song) {
+                    want.push(key.clone());
+                    if !self.textures.settled(&key) {
                         jobs.push(Job {
-                            key: ImgKey::Banner(song),
-                            path: p.clone(),
+                            path: key.path().clone(),
+                            key,
                             decode: Decode::Fit {
                                 max_w: 1024,
                                 max_h: 300,
@@ -706,20 +841,20 @@ impl WheelScreen {
         }
         // Background of the selected song, once the selection settles a bit.
         if let Some(song) = self.selected_song() {
-            if self.backdrop.shown.map(|s| s.0) != Some(song) {
-                if let Some((old, _)) = self.backdrop.shown {
-                    self.backdrop.prev = Some(old);
+            let key = ImgKey::background(ctx, song);
+            if self.backdrop.shown.as_ref().map(|s| &s.0) != Some(&key) {
+                if let Some((old, _)) = self.backdrop.shown.take() {
+                    self.backdrop.prev = old;
                 }
-                self.backdrop.shown = Some((song, f64::INFINITY));
+                self.backdrop.shown = Some((key.clone(), f64::INFINITY));
             }
-            let key = ImgKey::Background(song);
-            want.push(key);
-            if let Some(p) = &ctx.library.songs[song].background {
+            if let Some(key) = key {
+                want.push(key.clone());
                 if !self.textures.settled(&key) && self.preview.since + 0.15 < ctx.now {
                     let b = self.session.p1().background_brightness;
                     jobs.push(Job {
+                        path: key.path().clone(),
                         key,
-                        path: p.clone(),
                         decode: Decode::Background {
                             max_side: 960,
                             brightness: (BG_BRIGHTNESS * b.max(0.15)).min(1.0),
@@ -728,8 +863,8 @@ impl WheelScreen {
                 }
             }
         }
-        if let Some(prev) = self.backdrop.prev {
-            want.push(ImgKey::Background(prev));
+        if let Some(prev) = &self.backdrop.prev {
+            want.push(prev.clone());
         }
         for k in &want {
             self.textures.get(k);
@@ -745,11 +880,10 @@ impl WheelScreen {
             }
         }
         // Start the fade once the wanted background is there (or missing).
-        if let Some((song, since)) = self.backdrop.shown {
-            let ready = self.textures.settled(&ImgKey::Background(song))
-                || ctx.library.songs[song].background.is_none();
+        if let Some((key, since)) = &mut self.backdrop.shown {
+            let ready = key.as_ref().is_none_or(|k| self.textures.settled(k));
             if since.is_infinite() && ready {
-                self.backdrop.shown = Some((song, ctx.now));
+                *since = ctx.now;
             }
         }
     }
@@ -1018,28 +1152,29 @@ impl WheelScreen {
             return;
         }
         let fade = |since: f64| ((self.now - since) / 0.35).clamp(0.0, 1.0) as f32;
-        let alpha_now = self
-            .backdrop
-            .shown
-            .map_or(0.0, |(_, t)| if t.is_finite() { fade(t) } else { 0.0 });
+        let alpha_now =
+            self.backdrop
+                .shown
+                .as_ref()
+                .map_or(0.0, |(_, t)| if t.is_finite() { fade(*t) } else { 0.0 });
         if alpha_now < 1.0 {
-            if let Some(prev) = self.backdrop.prev {
-                self.draw_cover(frame, ImgKey::Background(prev), 1.0);
+            if let Some(prev) = &self.backdrop.prev {
+                self.draw_cover(frame, prev, 1.0);
             }
         }
-        if let Some((song, _)) = self.backdrop.shown {
-            self.draw_cover(frame, ImgKey::Background(song), alpha_now);
+        if let Some((Some(key), _)) = &self.backdrop.shown {
+            self.draw_cover(frame, key, alpha_now);
         }
         frame.begin_tone_layer(visualizer::stand_in_tone(b));
         ui::visualizer_lines(frame, [560.0, 560.0], 1.0, [820.0, 870.0]);
         frame.end_tone_layer();
     }
 
-    fn draw_cover(&self, frame: &mut Frame<'_>, key: ImgKey, alpha: f32) {
+    fn draw_cover(&self, frame: &mut Frame<'_>, key: &ImgKey, alpha: f32) {
         if alpha <= 0.0 {
             return;
         }
-        if let Some((tex, size)) = self.textures.peek(&key) {
+        if let Some((tex, size)) = self.textures.peek(key) {
             let mut s = Sprite::new(tex, [W * 0.5, H * 0.5], [W, H]);
             s.uv = UvRect::cover(size, [W, H]);
             s.color = Color::WHITE.with_alpha(alpha);
@@ -1307,7 +1442,7 @@ impl WheelScreen {
         // Banner (cover-fitted) on the row colour.
         let br = Rect::new(x, y, w, bh);
         frame.round_rect(br, 20.0, m.row_color.map_or(pal().card, rgb8));
-        match self.textures.peek(&ImgKey::Banner(song)) {
+        match ImgKey::banner(ctx, song).and_then(|k| self.textures.peek(&k)) {
             Some((tex, size)) => {
                 let mut s = Sprite::new(tex, [x + w * 0.5, y + bh * 0.5], [w, bh]);
                 s.uv = UvRect::cover(size, [w, bh]);
@@ -1775,7 +1910,7 @@ impl WheelScreen {
         let bw = 1.5 + 1.5 * s;
         let inner = r.h - 2.0 * bw;
         let right = r.x + r.w - bw;
-        let banner_w = match self.textures.peek(&ImgKey::Banner(song)) {
+        let banner_w = match ImgKey::banner(ctx, song).and_then(|k| self.textures.peek(&k)) {
             Some(tex) => Self::draw_banner(frame, tex, right, r.y + bw, inner, BANNER_ASPECT, al),
             None => 0.0,
         };
