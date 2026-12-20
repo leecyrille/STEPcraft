@@ -149,6 +149,11 @@ pub struct Pointer {
     pub release: Option<[f32; 2]>,
     /// Left button is down.
     pub down: bool,
+    /// The left button has been held long enough to repeat its click, at
+    /// this position (see [`ClickRepeat`]). Only steppers, arrows and
+    /// list rows that move the selection take it, never buttons that open
+    /// or confirm something.
+    pub repeat: Option<[f32; 2]>,
     /// Right button pressed this frame (acts as Back).
     pub right_click: bool,
     /// Vertical scroll in rows, accelerated (positive = down the list).
@@ -165,6 +170,18 @@ impl Pointer {
         self.click.take()
     }
 
+    /// Takes this frame's click, or else a held button's repeat: the
+    /// position and whether it is a repeat.
+    pub fn take_press(&mut self) -> Option<([f32; 2], bool)> {
+        match self.click.take() {
+            Some(c) => {
+                self.repeat = None;
+                Some((c, false))
+            }
+            None => self.repeat.take().map(|c| (c, true)),
+        }
+    }
+
     /// Takes this frame's right click.
     pub fn take_right_click(&mut self) -> bool {
         std::mem::take(&mut self.right_click)
@@ -173,6 +190,44 @@ impl Pointer {
     /// Scroll rows from the wheel and a spinner together.
     pub fn take_scroll(&mut self) -> i32 {
         std::mem::take(&mut self.wheel_rows) + std::mem::take(&mut self.spin_rows)
+    }
+}
+
+/// Click-and-hold repeat: after [`ClickRepeat::DELAY`] the held click
+/// repeats, starting every [`ClickRepeat::FIRST_GAP`] and speeding up to
+/// every [`ClickRepeat::MIN_GAP`], like a held key on a stepper.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClickRepeat {
+    next: Option<f64>,
+    gap: f64,
+}
+
+impl ClickRepeat {
+    pub const DELAY: f64 = 0.4;
+    pub const FIRST_GAP: f64 = 0.15;
+    pub const SPEEDUP: f64 = 0.85;
+    pub const MIN_GAP: f64 = 0.03;
+
+    pub fn press(&mut self, now: f64) {
+        self.next = Some(now + Self::DELAY);
+        self.gap = Self::FIRST_GAP;
+    }
+
+    pub fn release(&mut self) {
+        self.next = None;
+    }
+
+    /// Whether the held click repeats this frame (at most once a frame).
+    pub fn tick(&mut self, now: f64) -> bool {
+        match self.next {
+            Some(n) if now >= n => {
+                // Fallen far behind (a slow frame): don't burst to catch up.
+                self.next = Some(if now - n > self.gap { now } else { n } + self.gap);
+                self.gap = (self.gap * Self::SPEEDUP).max(Self::MIN_GAP);
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -991,6 +1046,7 @@ struct MouseTracker {
     canvas_pos: Option<[f32; 2]>,
     last_motion: f64,
     left_down: bool,
+    repeat: ClickRepeat,
     wheel: WheelAccel,
     spinner: Spinner,
     last_spin: f64,
@@ -1005,6 +1061,7 @@ impl MouseTracker {
             canvas_pos: None,
             last_motion: f64::NEG_INFINITY,
             left_down: false,
+            repeat: ClickRepeat::default(),
             wheel: WheelAccel::default(),
             spinner: Spinner::default(),
             last_spin: f64::NEG_INFINITY,
@@ -1358,6 +1415,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                             ptr.click = Some(p);
                             ptr.double = *clicks >= 2;
                             mouse.left_down = true;
+                            mouse.repeat.press(now_s);
                         }
                         MouseButton::Right => ptr.right_click = true,
                         _ => {}
@@ -1371,6 +1429,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 } => {
                     ptr.release = Some(to_canvas(&window, &renderer, *x, *y));
                     mouse.left_down = false;
+                    mouse.repeat.release();
                 }
                 Event::MouseWheel {
                     x, y, direction, ..
@@ -1430,6 +1489,10 @@ pub fn run(args: PlayArgs) -> Result<()> {
         ptr.wheel_x = wheel_x.round() as i32;
         ptr.spin_rows = mouse.spinner.update(frame_start, ctx.dt);
         ptr.down = mouse.left_down;
+        ptr.repeat = None;
+        if mouse.left_down && ptr.click.is_none() && mouse.repeat.tick(frame_start) {
+            ptr.repeat = mouse.canvas_pos;
+        }
         while pointer_script.first().is_some_and(|(t, _)| elapsed >= *t) {
             let (_, op) = pointer_script.remove(0);
             op.apply(&mut ptr, &mut ctx.text, &mut mouse.canvas_pos);
@@ -1450,6 +1513,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         ptr.pos = if show { mouse.canvas_pos } else { None };
         if playing {
             ptr.click = None;
+            ptr.repeat = None;
             ptr.right_click = false;
         }
         ctx.pointer = ptr;

@@ -191,9 +191,24 @@ impl<'a> FontChain<'a> {
     }
 }
 
-/// Size key: text is rasterized at whole-pixel sizes.
+/// Size key: text is rasterized at whole-pixel sizes. A fractional size
+/// uses the next whole size up, drawn scaled down (see [`raster`]).
 pub(crate) fn size_key(px: f32) -> u16 {
-    px.round().clamp(1.0, 1024.0) as u16
+    (px - 1e-3).ceil().clamp(1.0, 1024.0) as u16
+}
+
+/// The whole-pixel size text at `px` is rasterized at, and the scale it is
+/// drawn at. Whole sizes draw 1:1 snapped to pixels (crisp); fractional
+/// ones scale smoothly, so text that grows (the song wheel's selected
+/// row) changes size without stepping a pixel at a time.
+pub(crate) fn raster(px: f32) -> (f32, f32) {
+    let r = size_key(px) as f32;
+    let k = px.clamp(1.0, 1024.0) / r;
+    if (k - 1.0).abs() < 1e-4 {
+        (r, 1.0)
+    } else {
+        (r, k)
+    }
 }
 
 impl TextSystem {
@@ -418,14 +433,14 @@ pub fn measure(font: &Font, text: &str, px: f32) -> [f32; 2] {
 
 /// [`measure`] with fallback fonts for missing characters.
 pub fn measure_chain(chain: FontChain<'_>, text: &str, px: f32) -> [f32; 2] {
-    let px = size_key(px) as f32;
+    let (px, k) = raster(px);
     let mut w: f32 = 0.0;
     let mut lines = 0;
     for line in text.split('\n') {
         w = w.max(chain_line_width(chain, line, px));
         lines += 1;
     }
-    [w, lines as f32 * line_height(chain.primary(), px)]
+    [w * k, lines as f32 * line_height(chain.primary(), px) * k]
 }
 
 /// Walk a line, calling `emit(font_index, glyph_index, pen_x)` per
@@ -455,31 +470,35 @@ pub fn layout_line(
 }
 
 /// Lay out text with its top-left/centre/right anchor at `pos`; calls
-/// `emit(font_index, glyph_index, pen_x, baseline_y)` for every character.
+/// `emit(font_index, glyph_index, pen_x, baseline_y, scale)` for every
+/// character. Glyphs are rasterized at [`raster`]'s whole size and drawn
+/// at `scale` (1 for whole sizes, which also snap to pixels).
 pub fn layout(
     chain: FontChain<'_>,
     text: &str,
     pos: [f32; 2],
     px: f32,
     align: Align,
-    mut emit: impl FnMut(u16, u16, f32, f32),
+    mut emit: impl FnMut(u16, u16, f32, f32, f32),
 ) {
-    let px = size_key(px) as f32;
+    let (px, k) = raster(px);
+    let snap = |v: f32| if k == 1.0 { v.round() } else { v };
     let font = chain.primary();
     let lh = line_height(font, px);
-    let mut baseline = pos[1] + ascent(font, px);
+    let mut baseline = ascent(font, px);
     for line in text.split('\n') {
         let x0 = match align {
-            Align::Left => pos[0],
-            Align::Center => pos[0] - chain_line_width(chain, line, px) * 0.5,
-            Align::Right => pos[0] - chain_line_width(chain, line, px),
+            Align::Left => 0.0,
+            Align::Center => -chain_line_width(chain, line, px) * 0.5,
+            Align::Right => -chain_line_width(chain, line, px),
         };
+        let y = snap(pos[1] + baseline * k);
         let mut w = 0.0;
         layout_line(
             chain,
             line,
             px,
-            |f, g, x| emit(f, g, (x0 + x).round(), baseline.round()),
+            |f, g, x| emit(f, g, snap(pos[0] + (x0 + x) * k), y, k),
             &mut w,
         );
         baseline += lh;
@@ -511,6 +530,19 @@ mod tests {
     }
 
     #[test]
+    fn fractional_sizes_scale_between_whole_ones() {
+        let f = titan();
+        let a = measure(&f, "MARVELOUS", 27.0)[0];
+        let b = measure(&f, "MARVELOUS", 27.5)[0];
+        let c = measure(&f, "MARVELOUS", 28.0)[0];
+        assert!(a < b && b < c, "{a} {b} {c}");
+        assert_eq!(raster(27.0), (27.0, 1.0));
+        let (r, k) = raster(27.5);
+        assert_eq!(r, 28.0);
+        assert!((k - 27.5 / 28.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn alignment_positions_lines() {
         let f = titan();
         let w = chain_line_width(FontChain::single(&f), "MARVELOUS", 64.0);
@@ -521,7 +553,7 @@ mod tests {
             [960.0, 0.0],
             64.0,
             Align::Center,
-            |_, _, x, _| xs.push(x),
+            |_, _, x, _, _| xs.push(x),
         );
         assert!((xs[0] - (960.0 - w * 0.5)).abs() <= 1.0);
         let mut xs = Vec::new();
@@ -531,7 +563,7 @@ mod tests {
             [960.0, 0.0],
             64.0,
             Align::Right,
-            |_, _, x, _| xs.push(x),
+            |_, _, x, _, _| xs.push(x),
         );
         assert!(xs.iter().all(|&x| x < 960.0));
         let mut ys = Vec::new();
@@ -541,7 +573,7 @@ mod tests {
             [0.0, 100.0],
             40.0,
             Align::Left,
-            |_, _, _, y| ys.push(y),
+            |_, _, _, y, _| ys.push(y),
         );
         assert!(ys[0] > 100.0 && ys[1] > ys[0]);
     }
@@ -561,7 +593,8 @@ mod tests {
         let TextSystem { fonts, glyphs, .. } = &mut ts;
         let font = &fonts[0];
         let g1 = glyphs.get(&mut packer, id, font, idx, 48.0).unwrap();
-        let g2 = glyphs.get(&mut packer, id, font, idx, 48.2).unwrap();
+        // 47.8 px draws the 48 px glyph scaled down.
+        let g2 = glyphs.get(&mut packer, id, font, idx, 47.8).unwrap();
         assert_eq!(g1, g2);
         assert_eq!(glyphs.pending.len(), 1);
         let space = font.lookup_glyph_index(' ');
