@@ -931,7 +931,7 @@ impl GameplayScreen {
                 } else {
                     0.0
                 };
-                lane.glow = (lane.glow - decay * 2.0).max(floor);
+                lane.glow = (lane.glow - decay * 1.5).max(floor);
             }
         }
 
