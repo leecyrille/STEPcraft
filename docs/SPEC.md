@@ -516,7 +516,8 @@ How it works (`crates/stepcraft/src/visualizer/`):
   `glewInit` on the render thread.
 - projectM draws with OpenGL; the renderer is wgpu. A hidden SDL OpenGL 3.3 core
   window and context are made on the main thread and handed to a `projectM` thread
-  that renders at 960x540 into the window's back buffer, reads it back
+  that renders at the quality plan's size (see "Visualizer quality" below, at most
+  1920x1080) into the window's back buffer, reads it back
   asynchronously (a ring of pixel buffer objects with fences, so no thread waits on
   the GPU) and publishes the newest frame; the main thread uploads it into a wgpu
   texture (`Renderer::update_texture`) and draws it covering the canvas. Preset
@@ -558,6 +559,47 @@ render). The projectM "Cream of the Crop" pack drops straight in. Settings (Sett
 - `settings.video.visualizer_shuffle`: random order without repeats (default) or
   name order.
 - `settings.video.visualizer_preset_seconds`: 5-600, default 30 (2.5 s blends).
+
+### Visualizer quality
+Decided with Lee (Dec 2026); the reasons are kept in
+`crates/stepcraft/src/visualizer/quality.rs`.
+- Gameplay is never degraded: only the visualizer gives way.
+- Frame budget: one projectM frame may take a third of the frame period at the
+  target frame rate. `settings.video.target_fps`: `display` (default, the
+  display's refresh rate), `60`, `90`, `120`, `144`.
+- Render size at most 1080p (it's drawn dimmed). `settings.video.visualizer_resolution`:
+  `auto` (default), `1080p`, `720p`, `540p`. Auto picks the largest size, not above
+  the window, where at most 30% of the presets are over budget (more than that
+  means the machine is slow for that size).
+- Heavy presets (`settings.video.visualizer_heavy`): `auto` (default) shows a lite
+  version (every other frame, one size smaller) and leaves a preset out only if even
+  that misses the budget; `skip` leaves every heavy preset out; `keep` shows all.
+  Preset files are never edited.
+- Costs: measured live with GPU timer queries per preset and size (kept in
+  `<config>/visualizer-costs.json`, per GPU), else the shipped reference table
+  `assets/visualizer/preset-costs.csv` (every Cream of the Crop preset at 540p on an
+  RTX 2080 Ti) scaled by this machine's factor per size. A preset that runs over
+  1.5x the budget while showing is re-planned at once.
+- Benchmark: offered on the first run on a GPU ("Tune the visualizer for this
+  PC?", Run it now / Later) and again when the largest useful size changes; Settings
+  > Display "Benchmark visualizer" any time. It runs `stepcraft visualizer-bench
+  --calibrate` as a child process (24 presets from cheap to heavy at 540p, 720p and
+  1080p, about 30 s) while the game's visualizer pauses.
+- Measured on the RTX 2080 Ti: median preset 0.49 ms a frame at 540p, 9.7% over a
+  60 fps budget, 1.1% over twice that; 540p to 1080p costs the median preset 1.27x.
+- `settings.video.fps_warning` (default on): during songs a small "NN FPS · target
+  NN" tag shows top-left after two slow seconds and goes after three good ones.
+
+### Standalone visualizer
+`stepcraft visualizer` (started by the small `stepcraft-visualizer` program next to
+the game, so the release barely grows) shows projectM full screen listening to the
+computer: before it starts it asks for the sound (Everything, what the speakers play
+via WASAPI loopback on Windows, microphones and line in, or any mix of devices) with
+a Remember box (`visualizer_app.remember` / `visualizer_app.sources` in the machine
+settings; `--pick` asks again). Esc closes it. Moving the mouse more than 10% of the
+screen width within 5 s shows a bar with the SOUND menu, the VISUAL menu (Random, or
+hold any one preset) and a close button; it hides 10 s after the mouse stops. Here
+projectM may use 80% of the frame.
 
 Shipping (Windows): `projectM-4.dll` (projectM 4.1.8, LGPL-2.1, built with
 mingw-w64, libgcc / libstdc++ / winpthread linked statically, so it needs only

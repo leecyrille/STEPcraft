@@ -72,6 +72,17 @@ pub struct VideoSettings {
     pub visualizer_shuffle: bool,
     /// Seconds each preset shows before the next.
     pub visualizer_preset_seconds: u32,
+    /// The frame rate the game aims to hold; the visualizer's automatic
+    /// quality keeps its cost well inside this frame budget.
+    pub target_fps: TargetFps,
+    /// projectM's render size ("auto": the highest that fits the budget,
+    /// at most 1080p).
+    pub visualizer_resolution: VisualizerResolution,
+    /// What happens to presets too heavy for this machine.
+    pub visualizer_heavy: HeavyPresets,
+    /// A small warning in the corner during a song when the frame rate
+    /// drops below the target.
+    pub fps_warning: bool,
 }
 
 impl Default for VideoSettings {
@@ -85,6 +96,10 @@ impl Default for VideoSettings {
             visualizer_presets: VisualizerPresets::Curated,
             visualizer_shuffle: true,
             visualizer_preset_seconds: 30,
+            target_fps: TargetFps::Display,
+            visualizer_resolution: VisualizerResolution::Auto,
+            visualizer_heavy: HeavyPresets::Auto,
+            fps_warning: true,
         }
     }
 }
@@ -138,6 +153,67 @@ pub enum VisualizerPresets {
     Curated,
     /// Every preset found.
     All,
+}
+
+/// Settings > Display "Target frame rate".
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum TargetFps {
+    /// The display's refresh rate (default).
+    #[default]
+    #[serde(rename = "display")]
+    Display,
+    #[serde(rename = "60")]
+    Fps60,
+    #[serde(rename = "90")]
+    Fps90,
+    #[serde(rename = "120")]
+    Fps120,
+    #[serde(rename = "144")]
+    Fps144,
+}
+
+impl TargetFps {
+    /// Frames per second, given the display's refresh rate (used for
+    /// `Display`; 60 when unknown).
+    pub fn fps(self, display_hz: Option<f32>) -> f32 {
+        match self {
+            TargetFps::Display => display_hz.filter(|h| *h >= 30.0).unwrap_or(60.0),
+            TargetFps::Fps60 => 60.0,
+            TargetFps::Fps90 => 90.0,
+            TargetFps::Fps120 => 120.0,
+            TargetFps::Fps144 => 144.0,
+        }
+    }
+}
+
+/// Settings > Display "Visualizer resolution": projectM's render size.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum VisualizerResolution {
+    /// The highest size that fits the frame budget, never above 1080p
+    /// (default).
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "1080p")]
+    P1080,
+    #[serde(rename = "720p")]
+    P720,
+    #[serde(rename = "540p")]
+    P540,
+}
+
+/// Settings > Display "Heavy presets": presets too costly for this machine.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HeavyPresets {
+    /// Show a lighter version (every other frame, smaller where that
+    /// helps); skip it only if even that misses the budget (default).
+    #[default]
+    Auto,
+    /// Leave every heavy preset out.
+    Skip,
+    /// Show every preset as it is (the low frame rate warning still works).
+    Keep,
 }
 
 /// Gameplay tuning shared by every machine.
@@ -524,6 +600,19 @@ pub struct MachineSettings {
     pub library: MachineLibrary,
     /// Cabinet / pad lights.
     pub lights: crate::lights::LightsSettings,
+    /// The standalone visualizer (stepcraft-visualizer).
+    pub visualizer_app: MachineVisualizerApp,
+}
+
+/// The standalone visualizer's sound sources (devices differ per machine).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MachineVisualizerApp {
+    /// Start with `sources` without asking.
+    pub remember: bool,
+    /// "everything", "outputs", "inputs", or devices as "output:<id>" /
+    /// "input:<id>".
+    pub sources: Vec<String>,
 }
 
 impl Default for MachineSettings {
@@ -551,6 +640,7 @@ impl MachineSettings {
             audio: MachineAudio::default(),
             library: MachineLibrary::default(),
             lights: crate::lights::LightsSettings::default(),
+            visualizer_app: MachineVisualizerApp::default(),
         }
     }
 }

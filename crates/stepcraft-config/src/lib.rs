@@ -52,9 +52,10 @@ pub use lights::{
 };
 pub use profile::{Profile, Score, ScoreEntry, ScoreKey, ScoreOutcome, SongStats};
 pub use settings::{
-    AccuracyPosition, InputSettings, LauncherSettings, MachineSettings, MenuStyle,
-    OptimizerSettings, OptimizerVideo, Quality, Resolution, Settings, SongBackground, SpinAxis,
-    SpinDevice, VisualizerKind, VisualizerPresets,
+    AccuracyPosition, HeavyPresets, InputSettings, LauncherSettings, MachineSettings,
+    MachineVisualizerApp, MenuStyle, OptimizerSettings, OptimizerVideo, Quality, Resolution,
+    Settings, SongBackground, SpinAxis, SpinDevice, TargetFps, VisualizerKind, VisualizerPresets,
+    VisualizerResolution,
 };
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};

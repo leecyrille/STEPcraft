@@ -255,6 +255,38 @@ pub(crate) const SHARED: &[Desc] = &[
         "projectM: seconds each preset shows before the next (default 30).",
     ),
     d(
+        "video.target_fps",
+        || ValueKind::Choice {
+            values: vec![
+                "display".into(),
+                "60".into(),
+                "90".into(),
+                "120".into(),
+                "144".into(),
+            ],
+        },
+        "Target frame rate: \"display\" (the display's refresh rate; default) or 60, 90, 120 or 144. The visualizer's automatic quality keeps its cost well inside this frame budget, and the low frame rate warning uses it.",
+    ),
+    d(
+        "video.visualizer_resolution",
+        || ValueKind::Choice {
+            values: vec!["auto".into(), "1080p".into(), "720p".into(), "540p".into()],
+        },
+        "projectM render size: \"auto\" (the highest that fits the frame budget, at most 1080p; default), \"1080p\", \"720p\" or \"540p\". It is shown dimmed behind everything, so 1080p looks the same as 4K.",
+    ),
+    d(
+        "video.visualizer_heavy",
+        || ValueKind::Choice {
+            values: vec!["auto".into(), "skip".into(), "keep".into()],
+        },
+        "Presets too heavy for this machine: \"auto\" (show a lighter version, smaller and at half rate, and skip it only if even that is too heavy; default), \"skip\" or \"keep\" (show them as they are).",
+    ),
+    d(
+        "video.fps_warning",
+        bool_k,
+        "Show a small warning in the corner during a song when the frame rate drops below the target (default true).",
+    ),
+    d(
         "gameplay.judge_windows.marvelous_ms",
         judge_k,
         "Marvelous window in ms (null = default 22.5).",
@@ -528,6 +560,16 @@ pub(crate) const MACHINE: &[Desc] = &[
         "library.hide_songs_without_audio",
         bool_k,
         "Leave songs with no playable audio off the song wheel (their #MUSIC file is missing and the folder has no other audio file; a warning is logged for each). Default true.",
+    ),
+    d(
+        "visualizer_app.remember",
+        bool_k,
+        "Standalone visualizer: start with visualizer_app.sources without showing the source picker.",
+    ),
+    d(
+        "visualizer_app.sources",
+        || ValueKind::TextList,
+        "Standalone visualizer sound sources: \"everything\", \"outputs\" (what the speakers play; Windows), \"inputs\" (microphones, line in), or devices as \"output:<id>\" / \"input:<id>\".",
     ),
     d("lights.enabled", bool_k, "Send cabinet and pad lights to the outputs in lights.drivers."),
     d(

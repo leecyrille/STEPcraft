@@ -143,7 +143,7 @@ pub(crate) struct Shared {
     /// Band levels of the mix, written each callback.
     pub levels: LevelSlot,
     /// The mix's latest samples, for the visualizer.
-    pub pcm: PcmRing,
+    pub pcm: std::sync::Arc<PcmRing>,
 }
 
 impl Shared {
@@ -162,7 +162,7 @@ impl Shared {
             song_ended: AtomicBool::new(false),
             preview_playing: AtomicBool::new(false),
             levels: LevelSlot::new(),
-            pcm: PcmRing::new(),
+            pcm: std::sync::Arc::new(PcmRing::new()),
         }
     }
 }

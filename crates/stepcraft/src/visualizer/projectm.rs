@@ -257,6 +257,12 @@ impl<'a> Instance<'a> {
         unsafe { (self.api.pcm_add_float)(self.handle, tail.as_ptr(), take as u32, STEREO) };
     }
 
+    /// Changes the render size (projectM rebuilds its buffers).
+    pub fn set_size(&self, size: [u32; 2]) {
+        // SAFETY: plain C call.
+        unsafe { (self.api.set_window_size)(self.handle, size[0] as usize, size[1] as usize) };
+    }
+
     /// Renders one frame into the current context's default framebuffer.
     pub fn render(&self) {
         // SAFETY: plain C call; the caller made the context current.

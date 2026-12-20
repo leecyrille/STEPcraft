@@ -48,7 +48,7 @@ pub struct PlayArgs {
     #[arg(long, global = true)]
     pub console: bool,
     /// Run in a window even if the config says fullscreen.
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub windowed: bool,
     /// Play every note perfectly; the wheel starts a song by itself and the
     /// results screen returns to the wheel (attract mode, captures, tests).
@@ -85,7 +85,7 @@ pub struct PlayArgs {
     #[arg(long, hide = true, value_name = "PATH")]
     pub record: Option<PathBuf>,
     /// Quit this many seconds after start.
-    #[arg(long, value_name = "SECS")]
+    #[arg(long, global = true, value_name = "SECS")]
     pub quit_after: Option<f64>,
     /// Offline capture (`stepcraft coinops`): the song clock is stepped by
     /// hand, so video backgrounds wait for each frame instead of dropping.
@@ -161,6 +161,45 @@ pub enum Command {
     /// Write the generated test songs (self-authored audio, charts and banners) into DIR/<Pack>/.
     #[command(hide = true)]
     GenTestSong { dir: PathBuf },
+    /// The visualizer on its own, full screen, listening to the computer's
+    /// sound (outputs, inputs or both). Esc closes it; move the mouse to
+    /// change the sound or the visual.
+    Visualizer {
+        /// Ask for the sound source even when a choice is remembered.
+        #[arg(long)]
+        pick: bool,
+        /// Open with the bar up: bar, sound or visual (screenshots).
+        #[arg(long, hide = true)]
+        demo: Option<String>,
+    },
+    /// Measure every MilkDrop preset's cost with projectM (CSV: load time,
+    /// CPU and GPU milliseconds per frame).
+    #[command(hide = true)]
+    VisualizerBench {
+        /// Render size, e.g. 960x540 or 1920x1080.
+        #[arg(long, default_value = "960x540")]
+        size: String,
+        /// Frames rendered before measuring each preset.
+        #[arg(long, default_value_t = 10)]
+        warmup: u32,
+        /// Frames measured per preset.
+        #[arg(long, default_value_t = 30)]
+        frames: u32,
+        /// Measure only this many presets, spread over the list (0: all).
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+        /// Which presets: all or curated.
+        #[arg(long, default_value = "all")]
+        presets: String,
+        /// CSV file (default: <config>/visualizer-bench.csv).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Run the quick calibration instead (a spread of presets at 540p,
+        /// 720p and 1080p) and save this machine's costs in
+        /// <config>/visualizer-costs.json, as Settings > Display does.
+        #[arg(long)]
+        calibrate: bool,
+    },
 }
 
 /// Opens the config store from `--config-dir` or the default location.
@@ -293,6 +332,79 @@ pub fn run() -> Result<()> {
             if json {
                 println!("{}", serde_json::json!({ "exported": done }));
             }
+            Ok(())
+        }
+        Some(Command::Visualizer { pick, demo }) => {
+            crate::standalone::run(crate::standalone::Options {
+                config_dir: cli.play.config_dir.clone(),
+                pick,
+                windowed: cli.play.windowed,
+                quit_after: cli.play.quit_after,
+                shots: cli
+                    .play
+                    .screenshot_after
+                    .iter()
+                    .copied()
+                    .zip(cli.play.screenshot_path.iter().cloned())
+                    .collect(),
+                demo,
+            })
+        }
+        Some(Command::VisualizerBench {
+            size,
+            warmup,
+            frames,
+            limit,
+            presets,
+            out,
+            calibrate,
+        }) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            let mode: stepcraft_config::VisualizerPresets =
+                serde_json::from_value(serde_json::json!(presets))
+                    .context("--presets: all or curated")?;
+            if calibrate {
+                let sdl = sdl3::init().map_err(|e| anyhow::anyhow!("SDL init: {e}"))?;
+                let video = sdl.video().map_err(|e| anyhow::anyhow!("SDL video: {e}"))?;
+                let dirs = crate::visualizer::presets::preset_dirs(store.dir());
+                let m = crate::visualizer::bench::calibrate(
+                    &video,
+                    &dirs,
+                    mode,
+                    store.dir(),
+                    |n, total| println!("progress {n}/{total}"),
+                )?;
+                println!("calibrated {}: {:?}", m.gpu, m.factor);
+                return Ok(());
+            }
+            let opts = crate::visualizer::bench::Options {
+                dirs: crate::visualizer::presets::preset_dirs(store.dir()),
+                mode,
+                size: crate::coinops::parse_size(&size)?,
+                warmup,
+                frames,
+                limit,
+                out: out.unwrap_or_else(|| crate::visualizer::bench::default_out(store.dir())),
+            };
+            let sdl = sdl3::init().map_err(|e| anyhow::anyhow!("SDL init: {e}"))?;
+            let video = sdl.video().map_err(|e| anyhow::anyhow!("SDL video: {e}"))?;
+            let t = std::time::Instant::now();
+            let rows = crate::visualizer::bench::run(&video, &opts, |n, total, row| {
+                if n % 100 == 0 || n == total {
+                    log::info!(
+                        "{n}/{total} ({:.0} s): {} gpu {:.2} ms cpu {:.2} ms",
+                        t.elapsed().as_secs_f64(),
+                        row.rel,
+                        row.gpu_mean,
+                        row.cpu_mean
+                    );
+                }
+            })?;
+            println!(
+                "measured {} presets into {}",
+                rows.len(),
+                opts.out.display()
+            );
             Ok(())
         }
         Some(Command::GenTestSong { dir }) => {

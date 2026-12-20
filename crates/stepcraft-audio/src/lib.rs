@@ -10,6 +10,7 @@
 
 mod analyzer;
 mod backend;
+pub mod capture;
 mod clock;
 mod cpal_backend;
 mod engine;
@@ -24,9 +25,10 @@ pub use analyzer::{Levels, MusicMeter, BANDS};
 pub use backend::{AudioBackend, NullBackend, RenderFn};
 pub use clock::{RawPosition, SongClock, CORRECTION_TAU, SNAP_THRESHOLD};
 pub use cpal_backend::{list_output_devices, AudioConfig, CpalBackend, OutputDevice};
-pub use engine::{AudioEngine, PcmTap};
+pub use engine::AudioEngine;
 pub use error::{AudioError, Result};
 pub use mixer::{CallbackTiming, PreviewConfig, Volumes, MAX_SFX_VOICES};
+pub use pcm::PcmTap;
 pub use pcm::PCM_RING;
 pub use sound::{load_async, LoadHandle, Sound};
 pub use synth::{click_sample, tick, Metronome, CLICK_SECONDS};

@@ -13,8 +13,11 @@
 //! ([`stepcraft_render::Frame::begin_tone_layer`]): computed darkening
 //! driven by the preset's background brightness.
 
+pub mod bench;
+pub mod offer;
 pub mod presets;
 mod projectm;
+pub mod quality;
 mod worker;
 
 use std::path::{Path, PathBuf};
@@ -23,7 +26,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use sdl3::sys::video as sv;
-use stepcraft_audio::{AudioEngine, PcmTap};
+use stepcraft_audio::PcmTap;
 use stepcraft_config::{ConfigStore, Quality, VisualizerKind};
 use stepcraft_render::{Color, Frame, Image, Renderer, Sprite, TextureId, ToneMap, UvRect};
 
@@ -59,6 +62,18 @@ pub struct Want {
 }
 
 impl Want {
+    /// For the standalone visualizer: projectM on, with most of the frame.
+    pub fn standalone(store: &ConfigStore) -> Self {
+        let mut w = Want::from_store(store);
+        w.quality = Quality::High;
+        w.kind = VisualizerKind::Projectm;
+        w.config.shuffle = true;
+        w.config.budget_share = quality::STANDALONE_SHARE;
+        w
+    }
+}
+
+impl Want {
     pub fn from_store(store: &ConfigStore) -> Self {
         let v = &store.settings().video;
         Want {
@@ -69,6 +84,14 @@ impl Want {
                 mode: v.visualizer_presets,
                 shuffle: v.visualizer_shuffle,
                 preset_seconds: v.visualizer_preset_seconds,
+                target: v.target_fps,
+                resolution: v.visualizer_resolution,
+                heavy: v.visualizer_heavy,
+                display_hz: None,
+                max_height: 1080,
+                data_dir: store.dir().to_path_buf(),
+                lock: None,
+                budget_share: quality::BUDGET_SHARE,
             },
         }
     }
@@ -118,6 +141,11 @@ enum State {
 /// The visualizer (one per game, in [`crate::app::Ctx`]).
 pub struct Visualizer {
     video: Option<sdl3::VideoSubsystem>,
+    /// The game window's display refresh rate and height in pixels (for
+    /// the target frame rate and the largest useful render size).
+    display: (Option<f32>, u32),
+    /// A preset to hold (see [`Visualizer::lock_preset`]).
+    lock: Option<String>,
     state: State,
     texture: Option<(TextureId, [u32; 2])>,
     seq: u64,
@@ -132,6 +160,8 @@ impl Visualizer {
     pub fn new(video: Option<sdl3::VideoSubsystem>) -> Self {
         Visualizer {
             video,
+            display: (None, 1080),
+            lock: None,
             state: State::Idle { retry_at: 0.0 },
             texture: None,
             seq: 0,
@@ -149,10 +179,69 @@ impl Visualizer {
         }
     }
 
+    /// The game window's display refresh rate (None: unknown) and height
+    /// in pixels.
+    pub fn set_display(&mut self, refresh_hz: Option<f32>, height: u32) {
+        self.display = (refresh_hz, height);
+    }
+
+    /// The GPU projectM runs on (its OpenGL renderer string), once started.
+    pub fn gpu(&self) -> Option<String> {
+        let State::Live(live) = &self.state else {
+            return None;
+        };
+        let g = live.shared.gpu.lock().ok()?.clone();
+        (!g.is_empty()).then_some(g)
+    }
+
+    /// Shows only `rel` (a path below the preset folder, as
+    /// [`presets::scan`] lists it), or rotates again with None.
+    pub fn lock_preset(&mut self, rel: Option<String>) {
+        self.lock = rel;
+    }
+
+    /// The preset showing now, if projectM runs.
+    pub fn current_preset(&self) -> Option<String> {
+        let State::Live(live) = &self.state else {
+            return None;
+        };
+        let c = live.shared.current.lock().ok()?.clone();
+        (!c.is_empty()).then_some(c)
+    }
+
+    /// The largest render size the game window allows (1080p at most).
+    pub fn largest_res(&self) -> quality::Res {
+        quality::Res::largest_for(self.display.1)
+    }
+
+    /// Stops projectM and frees its GPU memory until [`Visualizer::resume`]
+    /// (the benchmark runs in another process and needs the GPU to itself).
+    pub fn suspend(&mut self, renderer: &mut Renderer) {
+        self.state = State::Idle {
+            retry_at: f64::INFINITY,
+        };
+        if let Some((t, _)) = self.texture.take() {
+            renderer.free_texture(t);
+        }
+    }
+
+    /// Starts projectM again after [`Visualizer::suspend`] (it reloads the
+    /// measured costs).
+    pub fn resume(&mut self) {
+        if matches!(self.state, State::Idle { .. }) {
+            self.state = State::Idle { retry_at: 0.0 };
+        }
+    }
+
     /// Call every frame a screen shows the visualizer: starts projectM when
     /// it can and uploads its newest frame.
-    pub fn update(&mut self, want: &Want, renderer: &mut Renderer, audio: &AudioEngine, now: f64) {
+    pub fn update(&mut self, want: &Want, renderer: &mut Renderer, audio: &PcmTap, now: f64) {
         self.wanted = true;
+        let mut want = want.clone();
+        want.config.display_hz = self.display.0;
+        want.config.max_height = self.display.1;
+        want.config.lock.clone_from(&self.lock);
+        let want = &want;
         if !want.projectm() {
             self.set_active(false);
             return;
@@ -223,8 +312,8 @@ impl Visualizer {
             live.config = want.config.clone();
             let _ = live.tx.send(Msg::Config(want.config.clone()));
         }
-        let tap = audio.pcm_tap();
-        if !tap.same_engine(&live.tap) {
+        if !audio.same_engine(&live.tap) {
+            let tap = audio.clone();
             live.tap = tap.clone();
             let _ = live.tx.send(Msg::Audio(tap));
         }
@@ -249,7 +338,13 @@ impl Visualizer {
             Some((t, _)) if renderer.update_texture(t, &self.image) => {
                 self.texture = Some((t, size));
             }
-            _ => self.texture = Some((renderer.create_texture(&self.image), size)),
+            old => {
+                // New size (the render size changed): a new texture.
+                if let Some((t, _)) = old {
+                    renderer.free_texture(t);
+                }
+                self.texture = Some((renderer.create_texture(&self.image), size));
+            }
         }
         self.last_frame = now;
     }
@@ -286,7 +381,7 @@ impl Visualizer {
         &mut self,
         want: &Want,
         renderer: &Renderer,
-        audio: &AudioEngine,
+        audio: &PcmTap,
     ) -> Result<Live, Option<String>> {
         let backend = renderer.adapter_info().backend;
         if backend == stepcraft_render::wgpu::Backend::Gl {
@@ -320,7 +415,9 @@ impl Visualizer {
         let Some(video) = &self.video else {
             return Err(Some("no video subsystem".into()));
         };
-        let size = worker::RENDER_SIZE;
+        // Big enough for the largest render size; projectM draws into the
+        // bottom-left corner at the size the quality plan picks.
+        let size = quality::Res::P1080.size();
         // SAFETY: plain SDL calls on the main thread. The attributes are
         // reset once the context exists, so nothing else is affected.
         let window = unsafe {
@@ -363,7 +460,7 @@ impl Visualizer {
             window: window.raw(),
             context,
         };
-        let tap = audio.pcm_tap();
+        let tap = audio.clone();
         let (s2, c2, t2) = (shared.clone(), want.config.clone(), tap.clone());
         let thread = std::thread::Builder::new()
             .name("projectM".into())

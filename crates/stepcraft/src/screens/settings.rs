@@ -20,8 +20,9 @@ use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
 use stepcraft_config::{
-    assets, AccuracyPosition, LightsDriver, MenuStyle, OptimizerVideo, Quality, Resolution,
-    SongBackground, SpinAxis, SpinDevice, ThemeColors, VisualizerKind, VisualizerPresets,
+    assets, AccuracyPosition, HeavyPresets, LightsDriver, MenuStyle, OptimizerVideo, Quality,
+    Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps, ThemeColors, VisualizerKind,
+    VisualizerPresets, VisualizerResolution,
 };
 use stepcraft_input::{control_name, known_device};
 use stepcraft_pack_optimizer::job::{self, Phase};
@@ -135,6 +136,16 @@ enum RowId {
     VisualizerPresets,
     VisualizerShuffle,
     VisualizerSeconds,
+    /// `video.target_fps`.
+    TargetFps,
+    /// `video.visualizer_resolution`.
+    VisResolution,
+    /// `video.visualizer_heavy`.
+    HeavyPresets,
+    /// `video.fps_warning`.
+    FpsWarning,
+    /// Run the visualizer benchmark.
+    VisBench,
     AccuracyPosition,
     /// CoinOps export (logos and attract videos for every preset).
     CoinOps,
@@ -496,6 +507,57 @@ impl SettingsScreen {
                     RowId::VisualizerSeconds,
                     "Preset length",
                     v(format!("{} s", s.video.visualizer_preset_seconds)),
+                ),
+                row(
+                    RowId::TargetFps,
+                    "Target frame rate",
+                    v(match s.video.target_fps {
+                        TargetFps::Display => match ctx.display_hz {
+                            Some(hz) => format!("Display ({hz:.0} Hz)"),
+                            None => "Display".into(),
+                        },
+                        TargetFps::Fps60 => "60 fps".into(),
+                        TargetFps::Fps90 => "90 fps".into(),
+                        TargetFps::Fps120 => "120 fps".into(),
+                        TargetFps::Fps144 => "144 fps".into(),
+                    }),
+                ),
+                row(
+                    RowId::VisResolution,
+                    "Visualizer resolution",
+                    v(match s.video.visualizer_resolution {
+                        VisualizerResolution::Auto => "Auto (up to 1080p)".into(),
+                        VisualizerResolution::P1080 => "1080p".into(),
+                        VisualizerResolution::P720 => "720p".into(),
+                        VisualizerResolution::P540 => "540p".into(),
+                    }),
+                ),
+                row(
+                    RowId::HeavyPresets,
+                    "Heavy presets",
+                    v(match s.video.visualizer_heavy {
+                        HeavyPresets::Auto => "Auto: lighter version, else skip".into(),
+                        HeavyPresets::Skip => "Skip them".into(),
+                        HeavyPresets::Keep => "Keep them all".into(),
+                    }),
+                ),
+                row(
+                    RowId::FpsWarning,
+                    "Low frame rate warning",
+                    v(on_off(s.video.fps_warning)),
+                ),
+                row(
+                    RowId::VisBench,
+                    "Benchmark visualizer",
+                    Kind::Button {
+                        label: match &ctx.vis_bench {
+                            Some(job) if job.total > 0 => {
+                                format!("Running {} / {}", job.done, job.total)
+                            }
+                            Some(_) => "Running...".into(),
+                            None => "Run (about 30 s)".into(),
+                        },
+                    },
                 ),
                 row(
                     RowId::AccuracyPosition,
@@ -1490,6 +1552,43 @@ impl SettingsScreen {
                 let on = !s.video.visualizer_shuffle;
                 self.set(ctx, "settings.video.visualizer_shuffle", json!(on));
             }
+            RowId::TargetFps => {
+                const ALL: [&str; 5] = ["display", "60", "90", "120", "144"];
+                let i = match s.video.target_fps {
+                    TargetFps::Display => 0,
+                    TargetFps::Fps60 => 1,
+                    TargetFps::Fps90 => 2,
+                    TargetFps::Fps120 => 3,
+                    TargetFps::Fps144 => 4,
+                };
+                let next = ALL[(i + dir).rem_euclid(5) as usize];
+                self.set(ctx, "settings.video.target_fps", json!(next));
+            }
+            RowId::VisResolution => {
+                const ALL: [&str; 4] = ["auto", "1080p", "720p", "540p"];
+                let i = match s.video.visualizer_resolution {
+                    VisualizerResolution::Auto => 0,
+                    VisualizerResolution::P1080 => 1,
+                    VisualizerResolution::P720 => 2,
+                    VisualizerResolution::P540 => 3,
+                };
+                let next = ALL[(i + dir).rem_euclid(4) as usize];
+                self.set(ctx, "settings.video.visualizer_resolution", json!(next));
+            }
+            RowId::HeavyPresets => {
+                const ALL: [&str; 3] = ["auto", "skip", "keep"];
+                let i = match s.video.visualizer_heavy {
+                    HeavyPresets::Auto => 0,
+                    HeavyPresets::Skip => 1,
+                    HeavyPresets::Keep => 2,
+                };
+                let next = ALL[(i + dir).rem_euclid(3) as usize];
+                self.set(ctx, "settings.video.visualizer_heavy", json!(next));
+            }
+            RowId::FpsWarning => {
+                let on = !s.video.fps_warning;
+                self.set(ctx, "settings.video.fps_warning", json!(on));
+            }
             RowId::VisualizerSeconds => {
                 let secs = (s.video.visualizer_preset_seconds as i32 + 5 * dir).clamp(5, 600);
                 self.set(ctx, "settings.video.visualizer_preset_seconds", json!(secs));
@@ -1748,6 +1847,15 @@ impl SettingsScreen {
                 self.say("Rescanning song folders", false);
             }
             (RowId::CoinOps, _) => self.start_coinops(ctx),
+            (RowId::VisBench, _) => {
+                if ctx.vis_bench.is_none() {
+                    ctx.requests.push(Request::VisualizerBench);
+                    self.say(
+                        "Benchmarking the visualizer: about 30 seconds, the background pauses",
+                        false,
+                    );
+                }
+            }
             (RowId::CtlAction(a), Kind::Bindings { chips, .. }) => {
                 if self.sub < chips.len() {
                     let list = self.bindings(ctx, a);

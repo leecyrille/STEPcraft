@@ -213,6 +213,8 @@ pub enum Request {
     Rescan,
     /// Bindings changed through the config store.
     Bindings,
+    /// Run the visualizer benchmark (Settings > Display).
+    VisualizerBench,
     /// Start / stop SDL text input (keyboard goes to [`Ctx::text`] only).
     TextInput(bool),
 }
@@ -224,6 +226,15 @@ pub struct MouseActivity {
     /// Counts moved in the last event.
     pub amount: f32,
     pub at: f64,
+}
+
+/// The "Tune the visualizer for this PC?" offer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VisOffer {
+    pub gpu: String,
+    pub largest: crate::visualizer::quality::Res,
+    /// 0: run it now, 1: later.
+    pub focus: usize,
 }
 
 /// A message shown over the song wheel for a few seconds.
@@ -259,6 +270,19 @@ pub struct Ctx {
     /// Bumped whenever `library` is replaced or a song is removed: screens
     /// holding song indices rebuild when it changes.
     pub library_gen: u64,
+    /// The display's refresh rate (None: unknown).
+    pub display_hz: Option<f32>,
+    /// Frame rate and the low frame rate warning.
+    pub fps: crate::fps::FpsMeter,
+    /// The visualizer benchmark running in a child process.
+    pub vis_bench: Option<crate::visualizer::offer::Job>,
+    /// The benchmark offer on screen (first run on a GPU / new size).
+    pub vis_offer: Option<VisOffer>,
+    /// The GPU and size the offer was last checked for.
+    vis_offer_checked: Option<(String, crate::visualizer::quality::Res)>,
+    /// A short line in the corner after the benchmark: text, is an error,
+    /// shown until.
+    pub vis_tag: Option<(String, bool, f64)>,
     pub fonts: Fonts,
     pub args: PlayArgs,
     /// Mode and presets in use (None before the main menu picked one).
@@ -343,6 +367,12 @@ impl Ctx {
             scanned_options,
             scan: None,
             library_gen: 0,
+            display_hz: None,
+            vis_bench: None,
+            vis_offer: None,
+            vis_offer_checked: None,
+            vis_tag: None,
+            fps: Default::default(),
             fonts,
             args,
             session,
@@ -394,7 +424,105 @@ impl Ctx {
     pub fn update_visualizer(&mut self, renderer: &mut Renderer) {
         let want = crate::visualizer::Want::from_store(&self.store);
         self.visualizer
-            .update(&want, renderer, &self.audio, self.now);
+            .update(&want, renderer, &self.audio.pcm_tap(), self.now);
+    }
+
+    /// Starts the visualizer benchmark (projectM in the game pauses until
+    /// it's done, so the two don't share the GPU).
+    pub fn start_vis_bench(&mut self, renderer: &mut Renderer) {
+        if self.vis_bench.is_some() {
+            return;
+        }
+        let presets = self.store.settings().video.visualizer_presets;
+        match crate::visualizer::offer::Job::spawn(self.store.dir(), presets) {
+            Ok(job) => {
+                self.visualizer.suspend(renderer);
+                self.vis_bench = Some(job);
+                self.vis_tag = None;
+            }
+            Err(e) => {
+                log::warn!("visualizer benchmark: {e:#}");
+                self.vis_tag = Some((format!("{e:#}"), true, self.now + 6.0));
+            }
+        }
+    }
+
+    /// Follows the benchmark and decides when to offer it (call once a
+    /// frame; `menu` is true on screens that can show the offer).
+    fn update_vis_bench(&mut self, menu: bool, scripted: bool) {
+        if let Some(job) = self.vis_bench.as_mut() {
+            if let Some(done) = job.poll() {
+                self.vis_bench = None;
+                self.visualizer.resume();
+                let (text, err) = match done {
+                    Ok(()) => ("Visualizer tuned for this PC".to_string(), false),
+                    Err(e) => (e, true),
+                };
+                log::info!("visualizer benchmark: {text}");
+                self.vis_tag = Some((text, err, self.now + 5.0));
+            }
+            return;
+        }
+        if !menu || scripted || self.vis_offer.is_some() {
+            return;
+        }
+        let Some(gpu) = self.visualizer.gpu() else {
+            return;
+        };
+        let key = (gpu, self.visualizer.largest_res());
+        if self.vis_offer_checked.as_ref() == Some(&key) {
+            return;
+        }
+        let due = crate::visualizer::offer::due(self.store.dir(), &key.0, key.1);
+        if due {
+            self.vis_offer = Some(VisOffer {
+                gpu: key.0.clone(),
+                largest: key.1,
+                focus: 0,
+            });
+        }
+        self.vis_offer_checked = Some(key);
+    }
+
+    /// Handles input for the benchmark offer; true when it took the input
+    /// (the screen underneath gets none).
+    fn vis_offer_input(&mut self, inputs: &[Input], renderer: &mut Renderer) -> bool {
+        let Some(offer) = self.vis_offer.as_mut() else {
+            return false;
+        };
+        let mut answer = None;
+        for i in inputs.iter().filter(|i| i.pressed) {
+            match i.action {
+                stepcraft_config::bindings::Action::Left
+                | stepcraft_config::bindings::Action::Up => offer.focus = 0,
+                stepcraft_config::bindings::Action::Right
+                | stepcraft_config::bindings::Action::Down => offer.focus = 1,
+                stepcraft_config::bindings::Action::Start => answer = Some(offer.focus == 0),
+                stepcraft_config::bindings::Action::Back => answer = Some(false),
+                _ => {}
+            }
+        }
+        if let Some(p) = self.pointer.take_click() {
+            let (run, later) = crate::visualizer::offer::buttons(crate::theme::W, crate::theme::H);
+            if crate::ui::hit(Some(p), run) {
+                answer = Some(true);
+            } else if crate::ui::hit(Some(p), later) {
+                answer = Some(false);
+            }
+        }
+        if let Some(run) = answer {
+            let offer = self.vis_offer.take().expect("offer");
+            crate::visualizer::offer::answer(self.store.dir(), &offer.gpu, offer.largest, !run);
+            if run {
+                self.start_vis_bench(renderer);
+            }
+        }
+        true
+    }
+
+    /// The frame rate the game aims for (Settings > Display).
+    pub fn target_fps(&self) -> f32 {
+        self.store.settings().video.target_fps.fps(self.display_hz)
     }
 
     /// Replaces the song library (screens rebuild from it next frame).
@@ -631,7 +759,7 @@ fn parse_inject(spec: &str) -> Result<Injected> {
 }
 
 /// Seconds on the SDL tick clock (the clock input timestamps use).
-fn sdl_seconds() -> f64 {
+pub(crate) fn sdl_seconds() -> f64 {
     SdlBackend::now().as_micros() as f64 / 1e6
 }
 
@@ -780,7 +908,7 @@ pub(crate) fn load_fonts(
 /// SDL registers its window class with the exe's first icon group and
 /// Windows picks the hand-made 16-48 px sizes for the title bar and taskbar,
 /// sharper than a scaled PNG.
-fn set_window_icon(window: &mut sdl3::video::Window) {
+pub(crate) fn set_window_icon(window: &mut sdl3::video::Window) {
     if cfg!(stepcraft_exe_icon) {
         return;
     }
@@ -860,7 +988,12 @@ impl MouseTracker {
 }
 
 /// Window coordinates (points) to canvas pixels.
-fn to_canvas(window: &sdl3::video::Window, renderer: &Renderer, x: f32, y: f32) -> [f32; 2] {
+pub(crate) fn to_canvas(
+    window: &sdl3::video::Window,
+    renderer: &Renderer,
+    x: f32,
+    y: f32,
+) -> [f32; 2] {
     let (w, _) = window.size();
     let (pw, _) = window.size_in_pixels();
     let scale = if w > 0 { pw as f32 / w as f32 } else { 1.0 };
@@ -905,6 +1038,20 @@ fn song_roots(store: &ConfigStore, extra: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots = store.song_roots();
     roots.extend(extra.iter().cloned());
     roots
+}
+
+/// The display's refresh rate and the window's height, for the target
+/// frame rate and the visualizer's largest useful render size.
+fn update_display(window: &sdl3::video::Window, ctx: &mut Ctx) {
+    let hz = window
+        .get_display()
+        .ok()
+        .and_then(|d| d.get_mode().ok())
+        .map(|m| m.refresh_rate)
+        .filter(|r| *r > 0.0);
+    let (_, ph) = window.size_in_pixels();
+    ctx.display_hz = hz;
+    ctx.visualizer.set_display(hz, ph);
 }
 
 /// Start-up timing in the log (debug level: `RUST_LOG=stepcraft::app=debug`).
@@ -952,6 +1099,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
         || args.record.is_some()
         || !args.inject.is_empty()
         || !args.pointer.is_empty();
+    // Runs that drive themselves never stop for the benchmark offer.
+    let no_offer = scripted || !args.screenshot_after.is_empty() || args.quit_after.is_some();
     let (library, scan) = if scripted {
         let library = SongLibrary::scan_with(&roots, Some(&cache), scanned_options);
         log::info!(
@@ -1030,6 +1179,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     ctx.ui_sounds.preload(&ctx.audio);
     ctx.footer = footer;
     ctx.visualizer = crate::visualizer::Visualizer::new(Some(video.clone()));
+    update_display(&window, &mut ctx);
     startup_mark("menu sounds and visualizer");
 
     ctx.unlocked = ctx.args.unlocked;
@@ -1259,6 +1409,12 @@ pub fn run(args: PlayArgs) -> Result<()> {
             mouse.last_motion = frame_start;
         }
         let playing = matches!(screen, Screen::Gameplay(_));
+        if playing {
+            let target = ctx.target_fps();
+            ctx.fps.frame(frame_start, target);
+        } else {
+            ctx.fps.reset();
+        }
         let show = !playing && frame_start - mouse.last_motion < CURSOR_IDLE_HIDE;
         if show != mouse.cursor_shown {
             mouse_util.show_cursor(show);
@@ -1336,6 +1492,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         ctx.launchers_changed = false;
         if frame_start - last_reload >= 1.0 {
             last_reload = frame_start;
+            update_display(&window, &mut ctx);
             match ctx.store.reload_if_changed() {
                 Ok(changed) if !changed.is_empty() => {
                     log::info!("config reloaded: {changed:?}");
@@ -1390,7 +1547,17 @@ pub fn run(args: PlayArgs) -> Result<()> {
         if screen.takes_library() {
             ctx.poll_scan();
         }
-        let next = screen.update(&mut ctx, &inputs, &mut renderer);
+        // The visualizer benchmark: offered on menus (never mid-song), and
+        // the offer takes the input while it's up.
+        let offer_screen = screen.takes_library() && !matches!(screen, Screen::Settings(_));
+        ctx.update_vis_bench(offer_screen && !ctx.text_active, no_offer);
+        let none: Vec<Input> = Vec::new();
+        let shown = if offer_screen && ctx.vis_offer_input(&inputs, &mut renderer) {
+            &none
+        } else {
+            &inputs
+        };
+        let next = screen.update(&mut ctx, shown, &mut renderer);
         ctx.visualizer.after_frame();
         match next {
             Next::Stay => {}
@@ -1428,6 +1595,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 }
                 Request::ApplyAudio => apply_audio_settings(&ctx.store, &ctx.audio),
                 Request::Rescan => rescan(&mut ctx),
+                Request::VisualizerBench => ctx.start_vis_bench(&mut renderer),
                 Request::Bindings => {
                     pipeline.resolver.set_table(ctx.store.bindings().clone());
                     ctx.footer = footer_hint(
@@ -1513,6 +1681,41 @@ pub fn run(args: PlayArgs) -> Result<()> {
             screen.draw(&ctx, &mut frame);
             if let Some(scan) = ctx.scan.as_ref().filter(|_| screen.takes_library()) {
                 crate::scan::draw_indicator(scan, &ctx.fonts, ctx.now, &mut frame);
+            }
+            let in_song = matches!(screen, Screen::Gameplay(_));
+            if let Some(job) = ctx.vis_bench.as_ref().filter(|_| !in_song) {
+                crate::visualizer::offer::draw_tag(
+                    &job.status(),
+                    crate::theme::pal().accent,
+                    &ctx.fonts,
+                    &mut frame,
+                );
+            } else if let Some((text, err, _)) =
+                ctx.vis_tag.as_ref().filter(|t| t.2 > ctx.now && !in_song)
+            {
+                let color = if *err {
+                    crate::theme::pal().judgment_miss
+                } else {
+                    crate::theme::pal().judgment_great
+                };
+                crate::visualizer::offer::draw_tag(text, color, &ctx.fonts, &mut frame);
+            }
+            if let Some(offer) = ctx
+                .vis_offer
+                .as_ref()
+                .filter(|_| screen.takes_library() && !matches!(screen, Screen::Settings(_)))
+            {
+                crate::visualizer::offer::draw_offer(
+                    &ctx.fonts,
+                    ctx.pointer.pos,
+                    offer.focus,
+                    crate::theme::W,
+                    crate::theme::H,
+                    &mut frame,
+                );
+            }
+            if matches!(screen, Screen::Gameplay(_)) && ctx.store.settings().video.fps_warning {
+                crate::fps::draw_warning(&ctx.fps, ctx.target_fps(), &ctx.fonts, &mut frame);
             }
             if let Err(e) = frame.end() {
                 log::warn!("frame: {e}");

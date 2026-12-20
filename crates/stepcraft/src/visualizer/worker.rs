@@ -23,10 +23,7 @@ use stepcraft_config::VisualizerPresets;
 
 use super::presets::{self, Rotation};
 use super::projectm::{self, Api};
-
-/// Size projectM renders at (upscaled and darkened as a backdrop, so a
-/// modest size looks the same and keeps the readback cheap).
-pub const RENDER_SIZE: [u32; 2] = [960, 540];
+use super::quality::{self, CostModel, Measured, Plan, Res, Treatment};
 /// projectM frames per second.
 const FPS: u32 = 60;
 /// Pixel buffers in flight.
@@ -76,7 +73,134 @@ pub struct Config {
     pub mode: VisualizerPresets,
     pub shuffle: bool,
     pub preset_seconds: u32,
+    pub target: stepcraft_config::TargetFps,
+    pub resolution: stepcraft_config::VisualizerResolution,
+    pub heavy: stepcraft_config::HeavyPresets,
+    /// The game display's refresh rate (for a "display" target).
+    pub display_hz: Option<f32>,
+    /// The game window's height in pixels.
+    pub max_height: u32,
+    /// The config folder (visualizer-costs.json).
+    pub data_dir: PathBuf,
+    /// Show only this preset (path below the preset folder), no rotation
+    /// (the standalone visualizer's preset menu).
+    pub lock: Option<String>,
+    /// Share of the frame period projectM may use (see `quality`).
+    pub budget_share: f32,
 }
+
+impl Config {
+    fn target_fps(&self) -> f32 {
+        self.target.fps(self.display_hz)
+    }
+
+    fn budget_ms(&self) -> f32 {
+        1000.0 / self.target_fps().max(1.0) * self.budget_share
+    }
+
+    /// Changes that need a new quality plan.
+    fn plan_inputs(
+        &self,
+    ) -> (
+        u32,
+        stepcraft_config::VisualizerResolution,
+        stepcraft_config::HeavyPresets,
+        u32,
+    ) {
+        (
+            (self.budget_ms() * 100.0).round() as u32,
+            self.resolution,
+            self.heavy,
+            self.max_height,
+        )
+    }
+}
+
+/// Reference preset costs shipped with the game
+/// (`assets/visualizer/preset-costs.csv`).
+pub(super) fn reference_costs() -> std::collections::HashMap<String, f32> {
+    crate::assets::asset_dirs()
+        .into_iter()
+        .map(|d| d.join("visualizer").join("preset-costs.csv"))
+        .find(|p| p.is_file())
+        .map(|p| quality::read_reference(&p))
+        .unwrap_or_default()
+}
+
+/// Timer queries in flight (GPU time per projectM frame, read a few frames
+/// later so the thread never waits on the GPU).
+struct GpuTimer {
+    queries: Vec<(glow::Query, Option<usize>)>,
+    head: usize,
+}
+
+impl GpuTimer {
+    fn new(gl: &glow::Context) -> Option<Self> {
+        let mut queries = Vec::new();
+        for _ in 0..4 {
+            // SAFETY: plain GL call on the current context.
+            queries.push((unsafe { gl.create_query() }.ok()?, None));
+        }
+        Some(GpuTimer { queries, head: 0 })
+    }
+
+    /// Times the GL work until [`GpuTimer::end`] for preset `preset`, if a
+    /// query is free.
+    fn begin(&mut self, gl: &glow::Context, preset: usize) -> bool {
+        let (q, busy) = &mut self.queries[self.head];
+        if busy.is_some() {
+            return false;
+        }
+        // SAFETY: plain GL calls on the current context.
+        unsafe { gl.begin_query(glow::TIME_ELAPSED, *q) };
+        *busy = Some(preset);
+        true
+    }
+
+    fn end(&mut self, gl: &glow::Context) {
+        // SAFETY: as above.
+        unsafe { gl.end_query(glow::TIME_ELAPSED) };
+        self.head = (self.head + 1) % self.queries.len();
+    }
+
+    /// Finished measurements: (preset, ms).
+    fn collect(&mut self, gl: &glow::Context, out: &mut Vec<(usize, f32)>) {
+        for (q, busy) in &mut self.queries {
+            let Some(preset) = *busy else { continue };
+            // SAFETY: plain GL queries; the result is read only once ready.
+            unsafe {
+                if gl.get_query_parameter_u32(*q, glow::QUERY_RESULT_AVAILABLE) != 0 {
+                    let ns = gl.get_query_parameter_u32(*q, glow::QUERY_RESULT);
+                    out.push((preset, ns as f32 / 1.0e6));
+                    *busy = None;
+                }
+            }
+        }
+    }
+
+    fn free(&mut self, gl: &glow::Context) {
+        for (q, _) in self.queries.drain(..) {
+            // SAFETY: plain GL call.
+            unsafe { gl.delete_query(q) };
+        }
+    }
+}
+
+/// The current preset's live GPU cost.
+#[derive(Default)]
+struct Sampling {
+    preset: Option<usize>,
+    res: Option<Res>,
+    sum: f32,
+    n: u32,
+}
+
+/// Frames measured before a preset's live cost counts.
+const MIN_SAMPLES: u32 = 30;
+/// A preset this far over budget while showing is replanned at once.
+const OVERRUN: f32 = 1.5;
+/// How often live costs are saved.
+const SAVE_EVERY: Duration = Duration::from_secs(30);
 
 pub enum Msg {
     Config(Config),
@@ -92,6 +216,10 @@ pub struct Shared {
     pub active: AtomicBool,
     pub stop: AtomicBool,
     pub frame: Mutex<FrameSlot>,
+    /// The OpenGL renderer string (the GPU), once known.
+    pub gpu: Mutex<String>,
+    /// The preset showing (path below the preset folder).
+    pub current: Mutex<String>,
 }
 
 impl Shared {
@@ -102,6 +230,8 @@ impl Shared {
             active: AtomicBool::new(true),
             stop: AtomicBool::new(false),
             frame: Mutex::new(FrameSlot::default()),
+            gpu: Mutex::new(String::new()),
+            current: Mutex::new(String::new()),
         }
     }
 
@@ -229,23 +359,46 @@ fn run_inner(
         )
     };
     log::info!("visualizer: OpenGL {gl_version} on {renderer}");
+    if let Ok(mut g) = shared.gpu.lock() {
+        g.clone_from(&renderer);
+    }
     let v = gl.version();
     if (v.major, v.minor) < (3, 3) || v.is_embedded {
         return Err(format!("projectM needs OpenGL 3.3 core; got {gl_version}"));
     }
     let _glew = projectm::init_glew(lib)?;
 
-    // Render at RENDER_SIZE, or the drawable if the driver made it smaller.
+    // The largest size the hidden window's drawable allows (render sizes
+    // above it are capped).
     let (mut pw, mut ph) = (0, 0);
     // SAFETY: valid window.
     unsafe { sdl3::sys::video::SDL_GetWindowSizeInPixels(target.window, &mut pw, &mut ph) };
-    let size = [
-        (pw.max(16) as u32).min(RENDER_SIZE[0]),
-        (ph.max(16) as u32).min(RENDER_SIZE[1]),
-    ];
+    let drawable = [pw.max(16) as u32, ph.max(16) as u32];
+    let fit = |res: Res| {
+        let [w, h] = res.size();
+        [w.min(drawable[0]), h.min(drawable[1])]
+    };
+    let mut size = fit(Res::P540);
 
     let pm = projectm::Instance::new(&api, size, FPS as i32)
         .ok_or_else(|| "projectm_create failed".to_string())?;
+
+    // Quality: costs measured here before, the shipped reference table and
+    // this machine's factors (see `quality` for the rules).
+    let costs_path = config.data_dir.join("visualizer-costs.json");
+    let mut measured = Measured::load(&costs_path, &renderer);
+    let mut model = CostModel {
+        reference: reference_costs(),
+        ..CostModel::default()
+    };
+    let mut plan: Option<Plan> = None;
+    let mut plan_inputs = None;
+    let mut timer = GpuTimer::new(&gl);
+    let mut samples: Vec<(usize, f32)> = Vec::new();
+    let mut sampling = Sampling::default();
+    let mut last_save = Instant::now();
+    let mut dirty = false;
+    let mut frame_no: u64 = 0;
     let failures = Box::new(Failures::default());
     pm.set_failed_callback(
         on_preset_failed,
@@ -272,7 +425,12 @@ fn run_inner(
         while let Ok(m) = rx.try_recv() {
             match m {
                 Msg::Config(c) => {
-                    if c.dirs != config.dirs || c.mode != config.mode || c.shuffle != config.shuffle
+                    // A new list, or a new quality plan (presets skipped
+                    // under the old one may be back).
+                    if c.dirs != config.dirs
+                        || c.mode != config.mode
+                        || c.shuffle != config.shuffle
+                        || c.plan_inputs() != config.plan_inputs()
                     {
                         rescan = true;
                     } else if c.preset_seconds != config.preset_seconds {
@@ -306,6 +464,7 @@ fn run_inner(
             rotation = Rotation::new(list.len(), config.shuffle, seed);
             pm.set_texture_paths(&presets::texture_dirs(&config.dirs));
             current = None;
+            plan_inputs = None; // plan again for the new list
             log::info!(
                 "visualizer: {} presets ({:?}) in {}",
                 list.len(),
@@ -330,6 +489,56 @@ fn run_inner(
             continue;
         }
 
+        // The quality plan: render size and heavy presets (again when the
+        // settings, the list or the measured costs change).
+        if plan_inputs != Some(config.plan_inputs()) {
+            plan_inputs = Some(config.plan_inputs());
+            model.live = measured.live();
+            model.factor = measured.factor.clone();
+            for res in Res::ALL {
+                if !model.factor.contains_key(&res) {
+                    if let Some(f) = quality::live_factor(&measured, &model.reference, res) {
+                        model.factor.insert(res, f);
+                    }
+                }
+            }
+            let rels: Vec<&str> = list.iter().map(|p| p.rel.as_str()).collect();
+            let p = quality::plan(
+                &rels,
+                &model,
+                config.budget_ms(),
+                config.resolution,
+                config.heavy,
+                config.max_height,
+            );
+            log::info!(
+                "visualizer: {} at {:.0} fps target: budget {:.1} ms per frame, {:.0}% of {} presets heavy; {} full, {} lite, {} skipped",
+                p.res.label(),
+                config.target_fps(),
+                p.budget_ms,
+                p.heavy_share * 100.0,
+                list.len(),
+                p.count(Treatment::Full),
+                p.count(Treatment::Lite),
+                p.count(Treatment::Skip)
+            );
+            for (i, t) in p.treatment.iter().enumerate() {
+                if *t == Treatment::Skip {
+                    rotation.mark_bad(i);
+                }
+            }
+            if current.is_some_and(|i| p.treatment.get(i) == Some(&Treatment::Skip)) {
+                next_switch = started;
+            }
+            plan = Some(p);
+        }
+        let treatment_of = |plan: &Option<Plan>, i: usize| {
+            plan.as_ref()
+                .and_then(|p| p.treatment.get(i).copied())
+                .unwrap_or(Treatment::Full)
+        };
+        let plan_res = plan.as_ref().map_or(Res::P540, |p| p.res);
+
         // Presets: switch on time; skip ones projectM rejects.
         let failed: Vec<String> = failures
             .failed
@@ -345,12 +554,38 @@ fn run_inner(
             }
             next_switch = started;
         }
+        // A locked preset (the standalone visualizer's menu) stays up.
+        if let Some(want) = config.lock.as_deref() {
+            if current.map(|i| list[i].rel.as_str()) != Some(want) {
+                if let Some(i) = list.iter().position(|p| p.rel == want) {
+                    sampling = Sampling::default();
+                    pm.load_preset(&list[i].path, current.is_some() && was_active);
+                    current = Some(i);
+                    if let Ok(mut c) = shared.current.lock() {
+                        c.clone_from(&list[i].rel);
+                    }
+                    shared.set_status(Status::Running);
+                }
+            }
+            next_switch = started + Duration::from_secs(3600);
+        }
         if !list.is_empty() && (current.is_none() || started >= next_switch) {
             match rotation.next_preset() {
                 Some(i) => {
                     log::debug!("visualizer: preset {}", list[i].rel);
+                    // What the last one cost here, for next time.
+                    if let (Some(p), Some(res)) = (sampling.preset.take(), sampling.res) {
+                        if sampling.n >= MIN_SAMPLES {
+                            measured.record(&list[p].rel, res, sampling.sum / sampling.n as f32);
+                            dirty = true;
+                        }
+                    }
+                    sampling = Sampling::default();
                     pm.load_preset(&list[i].path, current.is_some() && was_active);
                     current = Some(i);
+                    if let Ok(mut c) = shared.current.lock() {
+                        c.clone_from(&list[i].rel);
+                    }
                     next_switch =
                         started + Duration::from_secs(u64::from(config.preset_seconds.max(1)));
                     shared.set_status(Status::Running);
@@ -368,7 +603,100 @@ fn run_inner(
         pcm.clear();
         tap.read(&mut pcm);
         pm.add_pcm(&pcm);
+        frame_no += 1;
+        let treatment = current.map_or(Treatment::Full, |i| treatment_of(&plan, i));
+        let res = if treatment == Treatment::Lite {
+            plan_res.smaller()
+        } else {
+            plan_res
+        };
+        let want_size = fit(res);
+        if want_size != size {
+            size = want_size;
+            pm.set_size(size);
+            readback.free(&gl);
+            readback = Readback::new(&gl, size)?;
+        }
+        // Lite presets draw every other frame (30 fps).
+        if treatment == Treatment::Lite && frame_no % 2 == 1 {
+            let spent = started.elapsed();
+            if spent < frame_time {
+                std::thread::sleep(frame_time - spent);
+            }
+            continue;
+        }
+        let timed = match (timer.as_mut(), current) {
+            (Some(t), Some(i)) => t.begin(&gl, i),
+            _ => false,
+        };
         pm.render();
+        if timed {
+            if let Some(t) = timer.as_mut() {
+                t.end(&gl);
+            }
+        }
+        // Live cost of the preset on screen; one far over budget is
+        // replanned at once (lite, or skipped) unless heavy presets are kept.
+        if let Some(t) = timer.as_mut() {
+            samples.clear();
+            t.collect(&gl, &mut samples);
+            for &(p, ms) in &samples {
+                if Some(p) == current {
+                    if sampling.preset != Some(p) || sampling.res != Some(res) {
+                        sampling = Sampling {
+                            preset: Some(p),
+                            res: Some(res),
+                            ..Sampling::default()
+                        };
+                    }
+                    sampling.sum += ms;
+                    sampling.n += 1;
+                }
+            }
+            if let (Some(p), Some(plan)) = (sampling.preset, plan.as_mut()) {
+                let avg = sampling.sum / sampling.n.max(1) as f32;
+                let t = plan.treatment.get(p).copied().unwrap_or(Treatment::Full);
+                if sampling.n >= MIN_SAMPLES
+                    && avg > plan.budget_ms * OVERRUN
+                    && config.heavy != stepcraft_config::HeavyPresets::Keep
+                    && t != Treatment::Skip
+                {
+                    let next = if t == Treatment::Full
+                        && config.heavy == stepcraft_config::HeavyPresets::Auto
+                    {
+                        Treatment::Lite
+                    } else {
+                        Treatment::Skip
+                    };
+                    log::info!(
+                        "visualizer: {} takes {avg:.1} ms per frame at {} (budget {:.1}): {}",
+                        list[p].rel,
+                        res.label(),
+                        plan.budget_ms,
+                        if next == Treatment::Lite {
+                            "lightened"
+                        } else {
+                            "skipped"
+                        }
+                    );
+                    measured.record(&list[p].rel, res, avg);
+                    dirty = true;
+                    if let Some(x) = plan.treatment.get_mut(p) {
+                        *x = next;
+                    }
+                    sampling = Sampling::default();
+                    if next == Treatment::Skip {
+                        rotation.mark_bad(p);
+                        next_switch = started;
+                    }
+                }
+            }
+        }
+        if dirty && last_save.elapsed() >= SAVE_EVERY {
+            measured.save_live(&costs_path);
+            dirty = false;
+            last_save = Instant::now();
+        }
         readback.capture(&gl);
         if let Some(px) = readback.collect(&gl) {
             if !lit {
@@ -397,6 +725,12 @@ fn run_inner(
         }
     }
     readback.free(&gl);
+    if let Some(t) = timer.as_mut() {
+        t.free(&gl);
+    }
+    if dirty {
+        measured.save_live(&costs_path);
+    }
     drop(pm);
     drop(failures);
     Ok(())

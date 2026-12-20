@@ -1,0 +1,10 @@
+[package]
+name = "stepcraft-visualizer"
+description = "Starts the STEPcraft visualizer on its own (runs `stepcraft visualizer`)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+

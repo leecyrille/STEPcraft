@@ -49,6 +49,11 @@ stay readable, and shuffles through the thousands of free MilkDrop presets the c
 made. Songs with their own video or background art can show those instead (Settings > Display >
 Song background), and slower machines get a lighter built-in visualizer.
 
+It never costs you frames: the game measures how heavy each preset is on your graphics card
+(a 30-second test it offers on first run) and quietly lightens or skips the few heavy ones,
+aiming at your display's refresh rate. And the release includes **STEPcraft Visualizer**, the
+same light show on its own, full screen, reacting to whatever your PC is playing or hearing.
+
 <p align="center">
   <img src="docs/screenshots/home/visualizer.jpg" alt="projectM visualizer on the song wheel, in a 2-player song, on the results screen and in a 1-player song" width="100%">
 </p>
