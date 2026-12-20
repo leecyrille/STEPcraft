@@ -296,6 +296,12 @@ impl Modifiers {
             || self.holds_to_rolls
     }
 
+    /// The chart gets easier or harder (remove, insert or holds to rolls;
+    /// a turn only rearranges it): such plays don't save scores.
+    pub fn changes_difficulty(&self) -> bool {
+        !self.remove.is_empty() || !self.insert.is_empty() || self.holds_to_rolls
+    }
+
     /// Check the numbers; returns a message naming the bad field.
     pub fn validate(&self) -> Result<(), String> {
         if !MINI_RANGE.contains(&self.mini) {

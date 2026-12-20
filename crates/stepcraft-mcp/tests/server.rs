@@ -443,6 +443,7 @@ fn profile_tools() {
                 song: "Pack/Song".into(),
                 style: "dance-single".into(),
                 difficulty: "Hard".into(),
+                rate_mod: false,
             },
             stepcraft_config::Score {
                 percent: 93.2,

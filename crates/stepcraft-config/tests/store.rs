@@ -357,6 +357,7 @@ fn profile_ops() {
         song: "Pack/Song".into(),
         style: "dance-single".into(),
         difficulty: "Hard".into(),
+        rate_mod: false,
     };
     assert!(
         store

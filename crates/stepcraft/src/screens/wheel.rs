@@ -1704,9 +1704,18 @@ impl WheelScreen {
                 song: s.id.clone(),
                 style: style_name(self.style).into(),
                 difficulty: k.difficulty.as_str().into(),
+                rate_mod: false,
             });
             let preset = &self.session.presets[p].name;
             let best = key.as_ref().and_then(|k| profile.best_for(preset, k));
+            // The one rate-mod best (any rate but 1.0x), shown beside it.
+            let rate_best = key.as_ref().and_then(|k| {
+                let k = ScoreKey {
+                    rate_mod: true,
+                    ..k.clone()
+                };
+                profile.best_for(preset, &k).cloned()
+            });
             let record = key.as_ref().and_then(|k| profile.record(k));
             let by = 8.0 + rule_y + vs * 0.62;
             let mut bx = cr.x + 18.0;
@@ -1736,16 +1745,9 @@ impl WheelScreen {
                             &ui::ring_hot(),
                         ) + 10.0;
                     }
-                    ui::label(
-                        frame,
-                        f.bold,
-                        &pct(b.percent),
-                        bx,
-                        by,
-                        vs,
-                        pal().text,
-                        Align::Left,
-                    );
+                    let v = pct(b.percent);
+                    ui::label(frame, f.bold, &v, bx, by, vs, pal().text, Align::Left);
+                    bx += frame.measure_text(f.bold, &v, vs)[0] + 16.0;
                 }
                 None => {
                     ui::label(
@@ -1759,6 +1761,15 @@ impl WheelScreen {
                         Align::Left,
                     );
                 }
+            }
+            if let Some(rb) = &rate_best {
+                let rate = rb
+                    .music_rate
+                    .map(|r| format!(" @{r:.1}\u{d7}"))
+                    .unwrap_or_default();
+                let t = format!("BEST (RATE MOD) {}{rate}", pct(rb.percent));
+                let t = theme::fit_text(frame, f.body, &t, ls, cr.x + cr.w - 18.0 - bx);
+                ui::label(frame, f.body, &t, bx, by, ls, pal().muted, Align::Left);
             }
             let ry = by + vs * 0.62 + ls * 0.75;
             let mut rx = cr.x + 18.0;

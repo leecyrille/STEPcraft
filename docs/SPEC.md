@@ -776,8 +776,14 @@ chart's seconds and runs `rate` times as fast as the wall clock
 (`AudioEngine::play_at_rate`); timing windows widen by the rate in song seconds so
 they keep their real-time width; C and M mods keep their real-time scroll speed (C450
 at 1.5x is C300 in song seconds), X mods follow the faster music (as in StepMania).
-The HUD clock shows real time left. A play off 1.0x doesn't save scores, bests or
-records; results say "1.5× RATE · SCORES NOT SAVED". When you fail offers Immediately (Fail On) and At
+The HUD clock shows real time left. Scores (Lee, Dec 20): each chart keeps a 1.0x
+best and record and, apart from them, a rate-mod best and record (`rate_mod = true`
+on the key, the rate on the score). One slot for every rate: the wheel shows
+"BEST (RATE MOD) 97.10% @1.5×" beside BEST, results say "@1.5× RATE MOD" and tag
+"NEW BEST (RATE MOD)". Speed
+(X/C/M), turns and visual mods don't matter. Mods that make the chart easier or
+harder (Remove, Insert, holds to rolls: `Modifiers::changes_difficulty`) save
+nothing for that player; results tag "NOT SAVED · MODS". When you fail offers Immediately (Fail On) and At
 end of song (Fail Off); Drop level and Off come with profiles.
 
 ## Traditional menu

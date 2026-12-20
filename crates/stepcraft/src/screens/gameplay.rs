@@ -299,6 +299,7 @@ impl GameplayScreen {
                         song: meta.summary.id.clone(),
                         style: style_name(style).into(),
                         difficulty: chart.difficulty.as_str().into(),
+                        rate_mod: (music_rate - 1.0).abs() > 1e-6,
                     },
                 )
                 .map(|b| b.percent);
@@ -582,6 +583,7 @@ impl GameplayScreen {
                     preset: p.preset.name.clone(),
                     life,
                     outcome: None,
+                    unsaved: false,
                 }
             })
             .collect();
@@ -594,14 +596,14 @@ impl GameplayScreen {
             // Every player's score is saved under their preset's name (their
             // profile for now). Players go in order, so a record set by P1
             // counts as "the record" for P2.
-            // A play at another music rate isn't the same chart: it doesn't
-            // set bests or records (the play itself still counts).
-            let rate_play = (self.music_rate - 1.0).abs() > 1e-6;
-            if rate_play {
-                log::info!("music rate {:.1}x: scores not saved", self.music_rate);
-            }
+            // Plays at another music rate keep their own bests and records
+            // (Lee, Dec 20); a player whose mods make the chart easier or
+            // harder (Remove, Insert, holds to rolls) saves nothing.
+            let rate_mod = (self.music_rate - 1.0).abs() > 1e-6;
             for (r, p) in players.iter_mut().zip(&self.players) {
-                if rate_play {
+                if p.mods.changes_difficulty() {
+                    log::info!("{}: chart-changing mods, score not saved", p.preset.name);
+                    r.unsaved = true;
                     continue;
                 }
                 let c = &r.counts;
@@ -619,12 +621,14 @@ impl GameplayScreen {
                     failed: r.failed,
                     grade: r.grade.label().to_string(),
                     speed_mod: Some(p.preset.speed_mod.to_string()),
+                    music_rate: rate_mod.then_some(self.music_rate as f32),
                     achieved: stepcraft_config::now_unix(),
                 };
                 let key = ScoreKey {
                     song: id.clone(),
                     style: style_name(style).into(),
                     difficulty: p.chart.difficulty.as_str().into(),
+                    rate_mod,
                 };
                 match ctx.store.record_score(&p.preset.name, key, score) {
                     Ok(o) => {

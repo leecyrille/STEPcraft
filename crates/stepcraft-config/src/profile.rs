@@ -7,6 +7,11 @@
 //! e.g. `"C450"`): each profile has its own best per chart, and the machine
 //! record for a chart is the best of those, together with the profile that
 //! set it.
+//!
+//! Plays at a music rate other than 1.0x keep their own best and record per
+//! chart (`rate_mod = true` on the key, the rate on the score). Plays with
+//! mods that make the chart easier or harder (Remove, Insert, holds to
+//! rolls) aren't saved at all; that is decided by the game, not here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,6 +51,14 @@ pub struct ScoreKey {
     pub style: String,
     /// Difficulty slot, e.g. "Beginner", "Easy", "Medium", "Hard", "Challenge", "Edit".
     pub difficulty: String,
+    /// Played at a music rate other than 1.0x: these bests and records are
+    /// kept apart from normal-rate ones (the rate is on the [`Score`]).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rate_mod: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// A best score.
@@ -71,6 +84,9 @@ pub struct Score {
     /// Speed mod used, e.g. "C450".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed_mod: Option<String>,
+    /// Music rate, on rate-mod scores ([`ScoreKey::rate_mod`]), e.g. 1.2.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub music_rate: Option<f32>,
     /// Unix seconds when achieved.
     pub achieved: u64,
 }
@@ -280,11 +296,37 @@ impl Profile {
 mod tests {
     use super::*;
 
+    #[test]
+    fn rate_mod_scores_are_kept_apart() {
+        let mut p = Profile::default();
+        let plain = key("a");
+        let rated = ScoreKey {
+            rate_mod: true,
+            ..key("a")
+        };
+        let sc = |pct: f64| Score {
+            percent: pct,
+            ..Score::default()
+        };
+        assert!(p.record_score("Lee", plain.clone(), sc(90.0)).new_record);
+        // A better rate play doesn't touch the 1.0x best, and is its own first.
+        let o = p.record_score("Lee", rated.clone(), sc(95.0));
+        assert!(o.new_best && o.new_record && o.previous_best.is_none());
+        assert_eq!(p.best_for("Lee", &plain).unwrap().percent, 90.0);
+        assert_eq!(p.best_for("Lee", &rated).unwrap().percent, 95.0);
+        // Old files (no rate_mod) read as 1.0x.
+        let t = toml::to_string(&p).unwrap();
+        assert_eq!(t.matches("rate_mod").count(), 1);
+        let back: Profile = toml::from_str(&t).unwrap();
+        assert_eq!(back, p);
+    }
+
     fn key(song: &str) -> ScoreKey {
         ScoreKey {
             song: song.into(),
             style: "dance-single".into(),
             difficulty: "Hard".into(),
+            rate_mod: false,
         }
     }
 

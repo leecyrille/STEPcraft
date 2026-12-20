@@ -53,6 +53,8 @@ pub struct PlayerResult {
     pub life: Vec<f32>,
     /// New best / new record, when the score was saved.
     pub outcome: Option<ScoreOutcome>,
+    /// Not saved: the player's mods changed the chart (Remove, Insert...).
+    pub unsaved: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -66,7 +68,8 @@ pub struct ResultsData {
     pub song: Option<Arc<Sound>>,
     /// P1's preset background brightness (darkens the visualizer).
     pub bg_brightness: f32,
-    /// Music rate the song was played at (scores aren't saved off 1.0).
+    /// Music rate the song was played at (off 1.0, bests and records are
+    /// the rate-mod ones).
     pub music_rate: f64,
 }
 
@@ -454,11 +457,17 @@ impl ResultsScreen {
         if top {
             tags.push(("TOP SCORE".into(), true));
         }
+        if p.unsaved {
+            tags.push(("NOT SAVED \u{b7} MODS".into(), false));
+        }
         if p.failed {
             tags.push(("FAILED".into(), false));
         } else if let Some(o) = &p.outcome {
+            // Plays off 1.0x have their own best and record ("RATE MOD").
+            let rated = (self.data.music_rate - 1.0).abs() > 1e-6;
+            let tail = if rated { " (RATE MOD)" } else { "" };
             if o.new_record {
-                tags.push(("NEW RECORD".into(), false));
+                tags.push((format!("NEW RECORD{tail}"), false));
             } else if o.new_best {
                 let gain = o
                     .previous_best
@@ -466,8 +475,8 @@ impl ResultsScreen {
                     .map(|b| p.percent * 100.0 - b.percent);
                 tags.push((
                     match gain {
-                        Some(g) => format!("NEW BEST +{g:.2}%"),
-                        None => "NEW BEST".into(),
+                        Some(g) => format!("NEW BEST{tail} +{g:.2}%"),
+                        None => format!("NEW BEST{tail}"),
                     },
                     false,
                 ));
