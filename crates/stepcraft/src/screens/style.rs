@@ -139,6 +139,10 @@ impl StyleScreen {
                 _ => {}
             }
         }
+        // Hold Back (Esc) quits; a tap does nothing here.
+        if let Some(FlowCommand::QuitGame) = self.flow.update(FlowScreen::Wheel, ctx.now) {
+            return Next::Quit;
+        }
         self.update_mouse(ctx)
     }
 
@@ -244,7 +248,7 @@ impl StyleScreen {
         let mut items: Vec<(Cap<'_>, bool, &str)> = vec![
             (Cap::LeftRight, false, "Style"),
             (Cap::Text("START"), true, "Go to the songs"),
-            (Cap::Text("BACK"), false, "Quit"),
+            (Cap::Text("HOLD BACK"), false, "Quit"),
         ];
         if ctx.unlocked {
             items.push((Cap::UpDown, false, "Settings"));
@@ -264,6 +268,7 @@ impl StyleScreen {
             pal().faint,
             Align::Right,
         );
+        ui::quit_hold(frame, f, self.flow.quit_progress(ctx.now));
     }
 }
 

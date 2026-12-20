@@ -380,6 +380,7 @@ impl GameplayScreen {
         ctx.audio.stop_preview(0.1);
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(s.gameplay.hold_start_exit_ms) / 1000.0,
+            ..FlowConfig::default()
         });
         for (i, p) in players.iter().enumerate() {
             log::info!(
@@ -1024,7 +1025,7 @@ impl GameplayScreen {
                 }
                 Next::Stay
             }
-            FlowCommand::PlaySong => Next::Stay,
+            FlowCommand::PlaySong | FlowCommand::Back => Next::Stay,
         }
     }
 

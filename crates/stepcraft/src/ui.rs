@@ -1007,3 +1007,33 @@ pub fn outlined(
     );
     w
 }
+
+/// The "Keep holding to quit" pill shown while Back is held on a menu,
+/// filling over the hold (`progress` `0..=1`). Nothing below a short delay,
+/// so a tap of Back doesn't flash it.
+pub fn quit_hold(frame: &mut Frame<'_>, fonts: &Fonts, progress: f32) {
+    if progress < 0.12 {
+        return;
+    }
+    let (w, h) = (420.0, 64.0);
+    let r = Rect::new((theme::W - w) * 0.5, theme::H * 0.5 - h * 0.5, w, h);
+    glow(frame, r, 14.0, [0.0, 0.0], 16.0, pal().accent, 0.5);
+    frame.round_rect(r, 14.0, Color::rgba(0.0, 0.0, 0.0, 0.88));
+    label(
+        frame,
+        fonts.xbold,
+        "KEEP HOLDING TO QUIT",
+        r.x + w * 0.5,
+        r.y + 26.0,
+        20.0,
+        Color::WHITE,
+        Align::Center,
+    );
+    let bar = Rect::new(r.x + 24.0, r.y + h - 18.0, w - 48.0, 6.0);
+    frame.round_rect(bar, 3.0, Color::rgba(1.0, 1.0, 1.0, 0.15));
+    frame.round_rect(
+        Rect::new(bar.x, bar.y, bar.w * progress.clamp(0.0, 1.0), bar.h),
+        3.0,
+        pal().accent,
+    );
+}

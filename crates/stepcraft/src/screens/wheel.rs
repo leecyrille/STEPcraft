@@ -9,7 +9,7 @@
 //! MIN / NOMINAL / MAX range by one; PrevGroup/NextGroup (LB/RB) change
 //! group; Random (R3) jumps to a random song; ToggleFilter (Tab / L3) shows
 //! every song (out-of-range ones dimmed); Start plays; Back returns to the
-//! launcher (quits when started with `--profile`); Back + Start quits. Mouse: scroll / spinner moves the wheel,
+//! launcher (holding it 1 s quits when started with `--profile`); Back + Start quits. Mouse: scroll / spinner moves the wheel,
 //! horizontal scroll changes group, click a row to select it and again to
 //! play, click the group tabs, chart rows and the filter button; right
 //! click goes back.
@@ -192,8 +192,6 @@ pub struct WheelScreen {
     textures: TextureCache<ImgKey>,
     backdrop: Backdrop,
     now: f64,
-    /// Player 1's Start is down (Back then means quit, not "to the launcher").
-    start_held: bool,
     hits: RefCell<Hits>,
     /// Songs per group, keyed by the range and filter they were counted for.
     counts: RefCell<Option<GroupCounts>>,
@@ -236,6 +234,7 @@ impl WheelScreen {
         };
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(g.hold_start_exit_ms) / 1000.0,
+            ..FlowConfig::default()
         });
         let lib = ctx.library.wheel_library(ctx.store.profile());
         let mut wheel = Wheel::new(lib, style, range, cfg);
@@ -265,7 +264,6 @@ impl WheelScreen {
             textures: TextureCache::new(BANNER_CACHE),
             backdrop: Backdrop::default(),
             now: ctx.now,
-            start_held: false,
             hits: RefCell::default(),
             counts: RefCell::default(),
             totals: RefCell::default(),
@@ -670,23 +668,18 @@ impl WheelScreen {
             }
             // Player 1 starts the song and quits; in SOLO any device is P1.
             if i.player == 1 {
-                if i.action == Action::Start {
-                    self.start_held = i.pressed;
-                }
                 if let Some(cmd) =
                     self.flow
                         .input(FlowScreen::Wheel, i.player, i.action, i.pressed, i.time)
                 {
                     match cmd {
-                        FlowCommand::QuitGame => {
-                            // Back alone goes back to the launcher when
-                            // there is one; Back + Start always quits.
-                            if i.action == Action::Back && !self.start_held && ctx.has_launcher {
-                                self.remember(ctx);
-                                return Next::Menu;
-                            }
-                            return Next::Quit;
+                        // Back alone goes back to the launcher when there
+                        // is one; holding it (or Back + Start) quits.
+                        FlowCommand::Back if ctx.has_launcher => {
+                            self.remember(ctx);
+                            return Next::Menu;
                         }
+                        FlowCommand::QuitGame => return Next::Quit,
                         FlowCommand::PlaySong if self.double_tap > 0.0 => {
                             // Wait for a possible second tap (modifiers).
                             if self.wheel.selected() == WheelEntry::Random {
@@ -734,6 +727,9 @@ impl WheelScreen {
                 }
                 _ => {}
             }
+        }
+        if let Some(FlowCommand::QuitGame) = self.flow.update(FlowScreen::Wheel, ctx.now) {
+            return Next::Quit;
         }
         if self.pending.is_some_and(|t| ctx.now - t > self.double_tap) {
             let n = self.play(ctx);
@@ -1010,6 +1006,7 @@ impl WheelScreen {
         self.draw_footer(ctx, frame);
         self.draw_notice(ctx, frame);
         self.draw_double_tap(ctx, frame);
+        ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
         *self.hits.borrow_mut() = hits;
     }
 
