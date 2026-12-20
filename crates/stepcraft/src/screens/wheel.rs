@@ -49,7 +49,7 @@ use stepcraft_gameplay::{
 use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
 
 use super::{Next, PlayRequest};
-use crate::app::{Ctx, Input, Session};
+use crate::app::{Ctx, Input, Session, TextKey};
 use crate::images::{Decode, ImageLoader, Job, TextureCache};
 use crate::library::SongMeta;
 use crate::songart;
@@ -59,6 +59,8 @@ use crate::visualizer;
 
 /// Rows drawn on each side of the selection (plus one for the scroll).
 const HALF_ROWS: i32 = 5;
+/// Longest search query, in characters.
+const SEARCH_MAX: usize = 40;
 const ROW_H: f32 = 80.0;
 const SEL_H: f32 = 112.0;
 const ROW_GAP: f32 = 10.0;
@@ -286,6 +288,10 @@ pub struct WheelScreen {
     last_input: f64,
     /// Jukebox: idle for [`JUKEBOX_IDLE`], playing random whole songs.
     jukebox: bool,
+    /// Song search: the query while the search lists songs (Some even
+    /// when empty), and whether the box is taking typing.
+    search: Option<String>,
+    typing: bool,
     /// Visual scroll offset in rows, eases to 0.
     anim: f32,
     /// Its speed in rows per second (see [`WheelScreen::ease_anim`]).
@@ -438,6 +444,8 @@ impl WheelScreen {
             entered: ctx.now,
             last_input: ctx.now,
             jukebox: false,
+            search: None,
+            typing: false,
             anim: 0.0,
             anim_v: 0.0,
             loader: ImageLoader::new(2),
@@ -758,6 +766,7 @@ impl WheelScreen {
         match i.action {
             Action::Left | Action::Up | Action::PrevGroup => self.scroll_folders(-1),
             Action::Right | Action::Down | Action::NextGroup => self.scroll_folders(1),
+            Action::Search => self.open_search(ctx),
             Action::ToggleFilter => {
                 let on = !self.wheel.show_all();
                 self.wheel.set_show_all(on);
@@ -765,6 +774,88 @@ impl WheelScreen {
             _ => {}
         }
         Next::Stay
+    }
+
+    /// Opens the search box (or goes back to typing in it). From the group
+    /// list it searches every song.
+    fn open_search(&mut self, ctx: &mut Ctx) {
+        self.folders = None;
+        if self.search.is_none() {
+            self.search = Some(String::new());
+            self.apply_search();
+        }
+        self.typing = true;
+        self.pending = None;
+        ctx.set_text_input(true);
+    }
+
+    /// Ends the search: the wheel goes back to its group and filter.
+    fn end_search(&mut self, ctx: &mut Ctx) {
+        self.search = None;
+        self.typing = false;
+        ctx.set_text_input(false);
+        self.apply_search();
+    }
+
+    /// Stops typing but keeps the results (an empty query ends the search).
+    fn stop_typing(&mut self, ctx: &mut Ctx) {
+        if self.search.as_deref().is_some_and(str::is_empty) {
+            self.end_search(ctx);
+        } else {
+            self.typing = false;
+            ctx.set_text_input(false);
+        }
+    }
+
+    fn apply_search(&mut self) {
+        self.wheel.set_search(self.search.as_deref());
+        self.totals.borrow_mut().clear();
+        self.anim = 0.0;
+        self.last_scroll = None;
+    }
+
+    /// Keys typed into the search box: letters edit the query, Left/Right
+    /// change song, Up/Down the difficulty, Enter keeps the results, Esc
+    /// ends the search.
+    fn update_search_text(&mut self, ctx: &mut Ctx) {
+        if !self.typing {
+            return;
+        }
+        let mut changed = false;
+        for k in std::mem::take(&mut ctx.text) {
+            let Some(q) = self.search.as_mut() else { break };
+            match k {
+                TextKey::Char(t) => {
+                    for c in t.chars().filter(|c| !c.is_control()) {
+                        if q.chars().count() < SEARCH_MAX {
+                            q.push(c);
+                            changed = true;
+                        }
+                    }
+                }
+                TextKey::Backspace => changed |= q.pop().is_some(),
+                TextKey::Left => self.scroll(-1),
+                TextKey::Right => self.scroll(1),
+                TextKey::Up | TextKey::Down => {
+                    let d = if matches!(k, TextKey::Up) { -1 } else { 1 };
+                    if self.change_difficulty(0, d) {
+                        self.anim = 0.0;
+                    }
+                }
+                TextKey::Enter | TextKey::Tab => {
+                    self.stop_typing(ctx);
+                    break;
+                }
+                TextKey::Escape => {
+                    self.end_search(ctx);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if changed {
+            self.apply_search();
+        }
     }
 
     fn select_random(&mut self, ctx: &mut Ctx) {
@@ -860,6 +951,10 @@ impl WheelScreen {
 
     fn play(&mut self, ctx: &mut Ctx) -> Next {
         self.pending = None;
+        if self.typing {
+            self.typing = false;
+            ctx.set_text_input(false);
+        }
         if !self.check_selected(ctx, true, true) {
             return Next::Stay;
         }
@@ -997,6 +1092,7 @@ impl WheelScreen {
                 log::info!("wheel: jukebox off");
             }
         }
+        self.update_search_text(ctx);
         let multi = self.multi();
         let traditional = self.session.traditional;
         for i in inputs {
@@ -1036,7 +1132,11 @@ impl WheelScreen {
                         // Back alone goes back to the group list; holding
                         // it (or Back + Start) quits.
                         FlowCommand::Back => {
-                            self.open_folders();
+                            if self.search.is_some() {
+                                self.end_search(ctx);
+                            } else {
+                                self.open_folders();
+                            }
                             continue;
                         }
                         FlowCommand::QuitGame => return Next::Quit,
@@ -1080,6 +1180,7 @@ impl WheelScreen {
                     self.anim = 0.0;
                 }
                 Action::Random if i.pressed => self.select_random(ctx),
+                Action::Search if i.pressed && !self.typing => self.open_search(ctx),
                 Action::ToggleFilter if i.pressed => {
                     let on = !self.wheel.show_all();
                     self.wheel.set_show_all(on);
@@ -1128,6 +1229,14 @@ impl WheelScreen {
         ctx.update_visualizer(renderer);
         if ctx.args.autoplay && self.folders.is_some() {
             self.folders = None;
+        }
+        if let Some(mode) = ctx.args.nonstop.take() {
+            let i = crate::nonstop::Mode::ALL
+                .iter()
+                .position(|m| m.name().eq_ignore_ascii_case(&mode))
+                .unwrap_or(0);
+            self.folders = None;
+            return self.start_nonstop(ctx, i);
         }
         if ctx.args.autoplay && ctx.now - self.entered.max(self.last_input) >= AUTOPLAY_START {
             // Don't keep retrying a song whose audio failed.
@@ -1374,6 +1483,10 @@ impl WheelScreen {
 
     pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
         self.remember(ctx);
+        if self.typing {
+            self.typing = false;
+            ctx.set_text_input(false);
+        }
         ctx.audio.stop_preview(0.2);
         self.loader.set_jobs(Vec::new());
         self.textures.clear(renderer);
@@ -1503,6 +1616,7 @@ impl WheelScreen {
                     false,
                     "Show all",
                 ),
+                (Cap::Text("/"), false, "Search"),
             ]
         };
         for (cap, filled, text) in items {
@@ -1635,7 +1749,9 @@ impl WheelScreen {
         let r = self.wheel.range();
         let shown = self.wheel.entries().len().saturating_sub(1);
         let all = self.wheel.show_all();
-        let label = if all {
+        let label = if self.search.is_some() {
+            "FOUND".to_string()
+        } else if all {
             "SHOWING ALL".to_string()
         } else if self.session.traditional {
             "ALL SONGS".to_string()
@@ -1643,7 +1759,9 @@ impl WheelScreen {
             format!("FILTERED {}-{}", r.min(), r.max())
         };
         let total = self.group_total();
-        let count = if all {
+        let count = if self.search.is_some() {
+            format!("{shown} song{}", if shown == 1 { "" } else { "s" })
+        } else if all {
             format!("{total} song{}", if total == 1 { "" } else { "s" })
         } else {
             let mut c = format!("{shown} of {total}");
@@ -1696,6 +1814,14 @@ impl WheelScreen {
             Align::Center,
         );
         hits.filter = Some(pill);
+        if self.search.is_some() {
+            self.draw_search_box(ctx, frame, hits, pill.x - 24.0);
+            return;
+        }
+        // SEARCH button left of the filter pill.
+        let sb = self.draw_search_button(ctx, frame, pill.x - 18.0, cy);
+        hits.search = Some(sb);
+        let pill = Rect::new(sb.x - 6.0, pill.y, pill.w, pill.h);
         if self.folders.is_some() {
             ui::spaced(
                 frame,
@@ -1803,6 +1929,140 @@ impl WheelScreen {
         );
         hits.prev = Some(prev);
         hits.next = Some(next);
+    }
+
+    /// "/ SEARCH" button, right-aligned at `right`. Returns its rect.
+    fn draw_search_button(&self, ctx: &Ctx, frame: &mut Frame<'_>, right: f32, cy: f32) -> Rect {
+        let f = &ctx.fonts;
+        let key = "/";
+        let kw = frame.measure_text(f.xbold, key, 15.0)[0] + 20.0;
+        let lw = ui::spaced_width(frame, f.xbold, "SEARCH", 17.0, 2.0);
+        let w = 16.0 + kw + 10.0 + lw + 18.0;
+        let r = Rect::new(right - w, cy - 22.0, w, 44.0);
+        let hot = hit(ctx.pointer.pos, r);
+        frame.round_rect(r, 12.0, if hot { pal().card_selected } else { pal().tile });
+        frame.round_border(r, 12.0, 1.5, pal().keycap);
+        let kr = Rect::new(r.x + 16.0, cy - 14.0, kw, 28.0);
+        frame.round_border(kr, 8.0, 2.0, pal().keycap);
+        ui::label(
+            frame,
+            f.xbold,
+            key,
+            kr.x + kw * 0.5,
+            cy,
+            15.0,
+            pal().label,
+            Align::Center,
+        );
+        ui::spaced(
+            frame,
+            f.xbold,
+            "SEARCH",
+            kr.x + kw + 10.0,
+            cy,
+            17.0,
+            2.0,
+            pal().text,
+            Align::Left,
+        );
+        r
+    }
+
+    /// The search box across the header (in place of the group tabs).
+    fn draw_search_box(&self, ctx: &Ctx, frame: &mut Frame<'_>, hits: &mut Hits, right: f32) {
+        let f = &ctx.fonts;
+        let cy = 72.0;
+        let r = Rect::new(PANEL_X, cy - 25.0, right - PANEL_X, 50.0);
+        frame.round_rect(r, 14.0, pal().tile);
+        frame.round_border(
+            r,
+            14.0,
+            if self.typing { 2.5 } else { 1.5 },
+            if self.typing {
+                pal().accent
+            } else {
+                pal().keycap
+            },
+        );
+        let mut x = r.x + 20.0;
+        ui::spaced(
+            frame,
+            f.xbold,
+            "SEARCH",
+            x,
+            cy,
+            17.0,
+            3.0,
+            pal().accent,
+            Align::Left,
+        );
+        x += ui::spaced_width(frame, f.xbold, "SEARCH", 17.0, 3.0) + 18.0;
+        // ESC cap on the right ends the search.
+        let esc = "ESC";
+        let ew = frame.measure_text(f.xbold, esc, 15.0)[0] + 20.0;
+        let hint = if self.typing {
+            "Enter keeps the list"
+        } else {
+            "/ to type \u{b7} BACK ends"
+        };
+        let hw = frame.measure_text(f.body, hint, 17.0)[0];
+        let er = Rect::new(r.x + r.w - 16.0 - ew, cy - 15.0, ew, 30.0);
+        let eh = hit(ctx.pointer.pos, er);
+        if eh {
+            frame.round_rect(er, 8.0, pal().card_selected);
+        }
+        frame.round_border(er, 8.0, 2.0, if eh { pal().text } else { pal().keycap });
+        ui::label(
+            frame,
+            f.xbold,
+            esc,
+            er.x + ew * 0.5,
+            cy,
+            15.0,
+            pal().label,
+            Align::Center,
+        );
+        ui::label(
+            frame,
+            f.body,
+            hint,
+            er.x - 12.0,
+            cy,
+            17.0,
+            pal().faint,
+            Align::Right,
+        );
+        let q = self.search.as_deref().unwrap_or("");
+        let room = er.x - 12.0 - hw - 24.0 - x;
+        let shown = if q.is_empty() && !self.typing {
+            String::new()
+        } else {
+            theme::fit_text(frame, f.body, q, 24.0, room - 14.0)
+        };
+        if q.is_empty() {
+            ui::label(
+                frame,
+                f.body,
+                "Type a title, artist or pack",
+                x,
+                cy,
+                22.0,
+                pal().faint,
+                Align::Left,
+            );
+        } else {
+            ui::label(frame, f.body, &shown, x, cy, 24.0, pal().text, Align::Left);
+        }
+        if self.typing && (self.now * 2.0).fract() < 0.6 {
+            let cx = if q.is_empty() {
+                x
+            } else {
+                x + frame.measure_text(f.body, &shown, 24.0)[0] + 3.0
+            };
+            frame.rect(Rect::new(cx, cy - 14.0, 2.5, 28.0), pal().text);
+        }
+        hits.search = Some(r);
+        hits.search_clear = Some(er);
     }
 
     /// Songs in the current group with the range filter off (cached per group).
@@ -2639,6 +2899,14 @@ impl WheelScreen {
             self.anim = 0.0;
             return Next::Stay;
         }
+        if inside(hits.search_clear) {
+            self.end_search(ctx);
+            return Next::Stay;
+        }
+        if inside(hits.search) {
+            self.open_search(ctx);
+            return Next::Stay;
+        }
         if inside(hits.filter) {
             let on = !self.wheel.show_all();
             self.wheel.set_show_all(on);
@@ -2706,6 +2974,10 @@ impl WheelScreen {
             return Next::Stay;
         }
         let hits = self.hits.borrow().clone();
+        if hits.search.is_some_and(|r| r.contains(c)) {
+            self.open_search(ctx);
+            return Next::Stay;
+        }
         if hits.filter.is_some_and(|r| r.contains(c)) {
             let on = !self.wheel.show_all();
             self.wheel.set_show_all(on);
@@ -3120,6 +3392,10 @@ struct Hits {
     prev: Option<Rect>,
     next: Option<Rect>,
     filter: Option<Rect>,
+    /// The SEARCH button, or the search box while searching.
+    search: Option<Rect>,
+    /// The ESC cap in the search box (ends the search).
+    search_clear: Option<Rect>,
     tabs: Vec<(Rect, usize)>,
     /// Chart rows of the selected song: (rect, simfile chart index).
     charts: Vec<(Rect, usize)>,

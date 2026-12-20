@@ -284,6 +284,7 @@ impl ConfigStore {
                 // Tables saved before an action existed get its defaults.
                 dirty = b.add_missing_defaults(crate::bindings::Action::ToggleFilter);
                 dirty |= b.migrate_range_actions();
+                dirty |= b.add_missing_defaults(crate::bindings::Action::Search);
                 if let Some(bad) = b.bindings.iter().find(|b| !(1..=4).contains(&b.player)) {
                     return Err(parse_err(format!(
                         "binding player must be 1-4, got {}",

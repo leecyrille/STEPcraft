@@ -57,6 +57,9 @@ pub enum Action {
     /// Song wheel only: shift the difficulty range up by one (keyboard
     /// Page Up and XInput RT by default).
     RangeUp,
+    /// Song wheel only: search songs by title, artist or pack (keyboard /
+    /// by default; the search box takes typing until Enter or Esc).
+    Search,
 }
 
 impl Action {
@@ -356,6 +359,7 @@ impl BindingTable {
         t.add(1, BindingLayer::Game, ToggleFilter, key("Tab"));
         t.add(1, BindingLayer::Game, RangeDown, key("PageDown"));
         t.add(1, BindingLayer::Game, RangeUp, key("PageUp"));
+        t.add(1, BindingLayer::Game, Search, key("/"));
 
         for slot in 0..4u8 {
             let pad = |b: PadButton| Binding {

@@ -1348,6 +1348,7 @@ impl SettingsScreen {
                 Action::ToggleFilter,
                 Action::RangeDown,
                 Action::RangeUp,
+                Action::Search,
             ]);
         }
         v
@@ -3823,6 +3824,7 @@ fn action_label(a: Action) -> &'static str {
         Action::ToggleFilter => "Show all songs",
         Action::RangeDown => "Range down",
         Action::RangeUp => "Range up",
+        Action::Search => "Search songs",
     }
 }
 

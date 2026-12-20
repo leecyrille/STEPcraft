@@ -181,6 +181,19 @@ next group, Left+Right together toggles "show all" (the first press's step is un
 in both chords). Each group starts with a Random entry.
 Song cache built once and saved to disk so the wheel opens instantly.
 
+### Search
+Lee (Dec 20): the wheel can search. Keyboard `/` (the `search` action, rebindable in
+Settings > Controls), or a click on the SEARCH button left of the filter pill, opens a
+search box in place of the group tabs, from the song list or the group list. Typing
+lists every song of the play mode whose title, artist or pack contains all the typed
+words (case and common accents ignored), in title order, whatever the group or the
+range filter (out-of-range songs show their nearest chart); the filter pill reads
+"FOUND n songs". While typing, Left/Right change song and Up/Down the difficulty;
+Enter keeps the list and gives the keys back (Start then plays, `/` types again);
+Esc, the box's ESC cap, or Back ends the search and the wheel returns to its group.
+Pads and controllers can't type, so they keep browsing (an on-screen keyboard could
+come later).
+
 ## Gameplay
 Judgments: Marvelous, Perfect, Great, Good, Boo, Miss; OK/NG for holds and rolls.
 StepMania default windows (tunable): Marvelous 22.5 ms, Perfect 45, Great 90,

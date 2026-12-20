@@ -401,6 +401,32 @@ pub struct Wheel {
     /// Range filter off: every song of the style is listed; songs outside
     /// the range use [`nearest_chart`].
     show_all: bool,
+    /// Search terms (folded, see [`fold`]): when set, the wheel lists every
+    /// song of the style whose title, artist or pack has all of them, in
+    /// title order, whatever the group or range.
+    search: Option<Vec<String>>,
+}
+
+/// Lowercase letters and digits, everything else a space, common accents
+/// dropped ("Beyoncé!" -> "beyonce "), so searches ignore case and marks.
+pub fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => 'a',
+            'ç' | 'č' => 'c',
+            'è' | 'é' | 'ê' | 'ë' | 'ē' => 'e',
+            'ì' | 'í' | 'î' | 'ï' | 'ī' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' | 'ū' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'š' => 's',
+            'ž' => 'z',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect()
 }
 
 impl Wheel {
@@ -458,6 +484,7 @@ impl Wheel {
             by_title,
             id_index,
             show_all: false,
+            search: None,
         };
         w.entries = w.build(0);
         w.selected = if w.entries.len() > 1 { 1 } else { 0 };
@@ -629,6 +656,26 @@ impl Wheel {
         self.reselect(keep, &old_order);
     }
 
+    /// True while a search is listing songs.
+    pub fn searching(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// Lists the songs matching `query` (every word must appear in the
+    /// title, artist or pack), or ends the search with `None`. An empty
+    /// query lists every song. Keeps the selected song if it still matches.
+    pub fn set_search(&mut self, query: Option<&str>) {
+        let terms = query.map(|q| fold(q).split_whitespace().map(String::from).collect());
+        if terms == self.search {
+            return;
+        }
+        let keep = self.selected_song_index();
+        let old_order = self.base_order(self.group);
+        self.search = terms;
+        self.entries = self.build(self.group);
+        self.reselect(keep, &old_order);
+    }
+
     /// True if `song` (index into the library) has a chart inside the range.
     pub fn in_range(&self, song: usize) -> bool {
         self.lib
@@ -756,6 +803,19 @@ impl Wheel {
     fn base_order(&self, group: usize) -> Vec<usize> {
         let style = self.style;
         let has_style = |i: &usize| self.lib.songs[*i].has_style(style);
+        if let Some(terms) = &self.search {
+            return self
+                .by_title
+                .iter()
+                .copied()
+                .filter(has_style)
+                .filter(|&i| {
+                    let s = &self.lib.songs[i];
+                    let hay = fold(&format!("{} {} {}", s.title, s.artist, s.pack));
+                    terms.iter().all(|t| hay.contains(t.as_str()))
+                })
+                .collect();
+        }
         let ids_to_idx = |ids: &[String]| -> Vec<usize> {
             let mut seen = HashSet::new();
             ids.iter()
@@ -824,7 +884,10 @@ impl Wheel {
     }
 
     fn build_with(&self, group: usize, show_all: bool) -> Vec<WheelEntry> {
+        // A search lists every match, nearest chart when out of range.
+        let show_all = show_all || self.search.is_some();
         let limit = match self.groups[group] {
+            _ if self.search.is_some() => usize::MAX,
             GroupKind::MostPlayed => self.config.most_played,
             GroupKind::RecentlyPlayed => self.config.recently_played,
             _ => usize::MAX,
@@ -896,6 +959,41 @@ impl DoubleTap {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn search_lists_every_matching_song_whatever_the_range() {
+        let mut w = Wheel::new(
+            library(),
+            ChartStyle::Single,
+            rng(7, 8, 9),
+            WheelConfig::default(),
+        );
+        let titles = |w: &Wheel| -> Vec<String> {
+            w.entries()
+                .iter()
+                .filter_map(|e| match e {
+                    WheelEntry::Song { song, .. } => Some(w.library().songs[*song].title.clone()),
+                    WheelEntry::Random => None,
+                })
+                .collect()
+        };
+        // Charlie (10 only) is out of range, but a search still finds it.
+        w.set_search(Some("CHAR"));
+        assert!(w.searching());
+        assert_eq!(titles(&w), ["Charlie"]);
+        // Every word must match; case and accents don't matter.
+        w.set_search(Some("bravó p"));
+        assert_eq!(titles(&w), ["bravo"]);
+        w.set_search(Some("zzz"));
+        assert!(titles(&w).is_empty());
+        // Doubles-only songs stay out of a singles search.
+        w.set_search(Some(""));
+        assert_eq!(titles(&w).len(), 4);
+        w.set_search(None);
+        assert!(!w.searching());
+        assert_eq!(titles(&w), ["Alpha", "bravo", "Echo"]);
+        assert_eq!(fold("Beyoncé! (Remix)"), "beyonce   remix ");
+    }
+
     #[test]
     fn pack_volumes_share_a_series() {
         assert_eq!(pack_series("OutFox Serenity Volume 1"), "OutFox Serenity");
