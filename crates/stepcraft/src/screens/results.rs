@@ -44,7 +44,7 @@ use crate::app::{Ctx, Input};
 use crate::images::{decode_file, Decode, ImageLoader, Job};
 use crate::library::SongMeta;
 use crate::theme::{self, judgment_color, pal, player_color, H, W};
-use crate::ui::{self, Dir};
+use crate::ui::{self, hit, Dir};
 use crate::visualizer;
 
 /// Autoplay returns to the wheel after this long.
@@ -289,11 +289,29 @@ pub struct ResultsScreen {
     /// P1's profile (preset) name: the last Up Next pick is saved under it.
     p1_name: String,
     style: ChartStyle,
+    /// The song just played is a favourite (the heart in the header).
+    fav: bool,
+    /// Left / Right held by P1, and when each was pressed (the pad's
+    /// Left+Right chord toggles the heart).
+    lr_held: [Option<f64>; 2],
+    /// The press that completed a chord (not also a highlight move).
+    chord_skip: Option<f64>,
+    /// The heart's rect from the last draw (mouse).
+    fav_rect: std::cell::Cell<Option<Rect>>,
 }
+
+/// Left and Right pressed this close together (both held) is a chord.
+const LR_CHORD: f64 = 0.15;
 
 impl ResultsScreen {
     pub fn new(ctx: &mut Ctx, renderer: &mut Renderer, data: ResultsData) -> Self {
-        let banner = data.meta.banner.as_deref().and_then(|p| {
+        // No banner: the background stands in (cropped to the box).
+        let banner_path = data
+            .meta
+            .banner
+            .as_deref()
+            .or(data.meta.background.as_deref());
+        let banner = banner_path.and_then(|p| {
             match decode_file(
                 p,
                 Decode::Fit {
@@ -351,7 +369,8 @@ impl ResultsScreen {
                 .enumerate()
                 .rev()
                 .filter_map(|(i, s)| {
-                    let path = ctx.library.songs[s.pick.song].banner.clone()?;
+                    let m = &ctx.library.songs[s.pick.song];
+                    let path = m.banner.clone().or_else(|| m.background.clone())?;
                     Some(Job {
                         key: i,
                         path,
@@ -380,7 +399,16 @@ impl ResultsScreen {
             .unwrap_or(0);
         let mut grow = vec![0.0; tiles.len()];
         grow[sel] = 1.0;
+        let fav = ctx
+            .store
+            .profile()
+            .favorites
+            .contains(&data.meta.summary.id);
         ResultsScreen {
+            fav,
+            lr_held: [None; 2],
+            chord_skip: None,
+            fav_rect: std::cell::Cell::new(None),
             replay: data.song.clone(),
             data,
             entered: ctx.now,
@@ -543,7 +571,37 @@ impl ResultsScreen {
         }
         // Ignore input for a moment so a mashed panel doesn't skip results.
         let ready = ctx.now - self.entered > 0.6;
+        // P1's Left + Right together (the pad's chord) toggles the heart;
+        // the first press's highlight move is undone.
+        for i in inputs {
+            let p1 = !self.multi() || i.player <= 1;
+            let k = match i.action {
+                Action::Left => 0,
+                Action::Right => 1,
+                _ => continue,
+            };
+            if !p1 {
+                continue;
+            }
+            if !i.pressed {
+                self.lr_held[k] = None;
+                continue;
+            }
+            if let Some(t) = self.lr_held[1 - k] {
+                if ready && i.time - t <= LR_CHORD {
+                    self.move_sel(if k == 0 { -1 } else { 1 });
+                    self.toggle_fav(ctx);
+                    self.lr_held = [None; 2];
+                    self.chord_skip = Some(i.time);
+                    continue;
+                }
+            }
+            self.lr_held[k] = Some(i.time);
+        }
         for i in inputs.iter().filter(|i| i.pressed) {
+            if self.chord_skip == Some(i.time) && matches!(i.action, Action::Left | Action::Right) {
+                continue;
+            }
             self.last_input = ctx.now;
             if !ready {
                 continue;
@@ -552,6 +610,7 @@ impl ResultsScreen {
             let p1 = !self.multi() || p == 0;
             match i.action {
                 Action::Back => return Self::back(ctx),
+                Action::ToggleFilter if p1 => self.toggle_fav(ctx),
                 Action::Left if p1 => self.move_sel(-1),
                 Action::Right if p1 => self.move_sel(1),
                 // As on the wheel: Up = easier, Down = harder.
@@ -604,6 +663,23 @@ impl ResultsScreen {
         Next::Stay
     }
 
+    /// Adds or removes the song just played from the favourites.
+    fn toggle_fav(&mut self, ctx: &mut Ctx) {
+        let id = self.data.meta.summary.id.clone();
+        let r = if self.fav {
+            ctx.store.favorite_remove(&id)
+        } else {
+            ctx.store.favorite_add(&id)
+        };
+        match r {
+            Ok(_) => {
+                self.fav = !self.fav;
+                log::info!("favourite {id}: {}", self.fav);
+            }
+            Err(e) => log::warn!("favourite {id}: {e:#}"),
+        }
+    }
+
     fn update_mouse(&mut self, ctx: &mut Ctx) -> Next {
         if ctx.pointer.take_right_click() {
             return Self::back(ctx);
@@ -612,6 +688,10 @@ impl ResultsScreen {
             return Next::Stay;
         };
         self.last_input = ctx.now;
+        if self.fav_rect.get().is_some_and(|r| r.contains(c)) {
+            self.toggle_fav(ctx);
+            return Next::Stay;
+        }
         let (start, back) = self.footer_buttons();
         if back.contains(c) {
             return Self::back(ctx);
@@ -940,6 +1020,43 @@ impl ResultsScreen {
             pal().text,
             Align::Left,
         );
+        // The heart: favourite this song (Left+Right on the pad, Tab/F/L3,
+        // or a click).
+        let label = if self.fav {
+            "FAVORITE"
+        } else {
+            "ADD TO FAVORITES"
+        };
+        let lw = ui::spaced_width(frame, f.xbold, label, 14.0, 2.0);
+        let pw = 14.0 + 22.0 + 10.0 + lw + 14.0;
+        let pr = Rect::new(hx + hw - pw, 18.0, pw, 32.0);
+        let hot = hit(ctx.pointer.pos, pr);
+        let pink = pal().accent;
+        if self.fav {
+            frame.round_rect(pr, 16.0, pink.with_alpha(0.22));
+        } else if hot {
+            frame.round_rect(pr, 16.0, pal().card_selected);
+        }
+        frame.round_border(pr, 16.0, 2.0, if self.fav || hot { pink } else { LAVENDER });
+        heart(
+            frame,
+            [pr.x + 14.0 + 11.0, pr.y + 16.0],
+            20.0,
+            pink,
+            self.fav,
+        );
+        ui::spaced(
+            frame,
+            f.xbold,
+            label,
+            pr.x + 14.0 + 22.0 + 10.0,
+            pr.y + 16.0,
+            14.0,
+            2.0,
+            pal().text,
+            Align::Left,
+        );
+        self.fav_rect.set(Some(pr));
         // Artist – Title at 46 px, smaller (down to 30) when long, then cut.
         let max_w = hx + hw - x;
         let artist = &d.meta.summary.artist;
@@ -2069,6 +2186,32 @@ impl ResultsScreen {
             pal().text,
             Align::Left,
         );
+        // Favourite: Left+Right on the pad, Tab / F / L3 elsewhere.
+        let fx = bx + bw + 10.0 + frame.measure_text(f.body, back, px)[0] + 40.0;
+        let cap = "\u{25c0}+\u{25b6} \u{b7} TAB";
+        let kw = frame.measure_text(f.xbold, cap, 15.0)[0] + 20.0;
+        let kr = Rect::new(fx, cy - 15.0, kw, 30.0);
+        frame.round_border(kr, 9.0, 2.0, Color::hex(0x3A3A44));
+        ui::label(
+            frame,
+            f.xbold,
+            cap,
+            kr.x + kw * 0.5,
+            cy,
+            15.0,
+            pal().text,
+            Align::Center,
+        );
+        ui::label(
+            frame,
+            f.body,
+            if self.fav { "Unfavorite" } else { "Favorite" },
+            kr.x + kw + 10.0,
+            cy,
+            px,
+            pal().text,
+            Align::Left,
+        );
         ui::label(
             frame,
             f.body,
@@ -2422,6 +2565,33 @@ fn top_corner_block(frame: &mut Frame<'_>, r: Rect, radius: f32, color: Color, l
     let sq_x = if left { r.x + radius } else { r.x };
     frame.rect(Rect::new(sq_x, r.y, half_w, r.h), color);
     frame.rect(Rect::new(r.x, r.y + radius, r.w, r.h - radius), color);
+}
+
+/// A heart `size` wide centred on `c`: filled, or an outline.
+fn heart(frame: &mut Frame<'_>, c: [f32; 2], size: f32, color: Color, filled: bool) {
+    let draw = |frame: &mut Frame<'_>, s: f32, col: Color| {
+        let r = s * 0.27;
+        let cy = c[1] - s * 0.12;
+        for dx in [-r, r] {
+            frame.round_rect(Rect::new(c[0] + dx - r, cy - r, 2.0 * r, 2.0 * r), r, col);
+        }
+        // The point: a square turned 45 degrees under the two lobes.
+        let side = s * 0.54;
+        frame.shape(
+            stepcraft_render::Shape::White,
+            [c[0], cy + s * 0.17],
+            [side, side],
+            std::f32::consts::FRAC_PI_4,
+            col,
+            stepcraft_render::Blend::Alpha,
+        );
+    };
+    if filled {
+        draw(frame, size, color);
+    } else {
+        draw(frame, size, color);
+        draw(frame, size * 0.62, pal().background);
+    }
 }
 
 #[cfg(test)]

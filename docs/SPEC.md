@@ -297,8 +297,11 @@ characters (a CJK face takes a moment), so startup isn't slowed. Text is not sha
 so Arabic shows unjoined letters and Indic conjuncts are not formed. Titles show in their
 original script.
 
-Rows with no banner use the song's background image instead, centre-cropped to a
-standard banner's shape (the info panel's big banner too); only with neither do they get
+Banners: the simfile's `#BANNER`, else an image named like a banner ("banner", "bn"),
+else one shaped like a banner (2:1 to 4.5:1, not named bg/jacket/cd; ZIv downloads name
+the banner after the song). Rows with no banner use the song's background image instead,
+centre-cropped to a standard banner's shape (the info panel, Results header and Up Next
+tiles too), then a jacket (square art) fitted in a black box; with none of these they get
 a black box the size of a standard banner, so the level chips line up with the other
 rows.
 
@@ -512,6 +515,12 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
   rolls over at 4 AM; "+n" is this song.
 - **UP NEXT** (see below), then the footer: START + what it does, ◀ ▶ Song, ▲ ▼
   Difficulty, BACK Launcher (Song wheel without one), and the idle timer.
+
+### Favourite from Results
+The header has a heart pill at the top right ("ADD TO FAVORITES" / filled "FAVORITE")
+that adds the song just played to the favourites (the wheel's FAVORITES group, saved in
+the profile) or takes it out. Click it, press Tab / F / L3, or on the pad press Left and
+Right together (the first press's highlight move is undone). The footer shows the hint.
 
 ### Up Next
 Tiles left to right: up to four songs (Comfy, Solid, Solid, Spicy), Browse (the song

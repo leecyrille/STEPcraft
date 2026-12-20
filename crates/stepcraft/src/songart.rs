@@ -49,13 +49,38 @@ fn images_in(dir: &Path) -> Vec<PathBuf> {
 
 /// StepMania-style banner fallback when the simfile names none: an image
 /// whose name contains "banner", else one whose name contains "bn"
-/// (`song-bn.png`, `bn.jpg`).
+/// (`song-bn.png`, `bn.jpg`), else one shaped like a banner.
 pub fn find_banner(dir: &Path) -> Option<PathBuf> {
     let imgs = images_in(dir);
     imgs.iter()
         .find(|p| stem_lower(p).contains("banner"))
         .or_else(|| imgs.iter().find(|p| stem_lower(p).contains("bn")))
+        .or_else(|| imgs.iter().find(|p| is_banner_shaped(p)))
         .cloned()
+}
+
+/// True for an image shaped like a banner (2:1 to 4.5:1) whose name doesn't
+/// say it is something else. Catches packs that name the banner after the
+/// song ("Song.png" beside "Song-bg.png"), as ZIv contest downloads do.
+fn is_banner_shaped(p: &Path) -> bool {
+    let s = stem_lower(p);
+    if ["bg", "background", "jacket", "cdtitle", "cd", "disc"]
+        .iter()
+        .any(|k| s.contains(k))
+    {
+        return false;
+    }
+    image::image_dimensions(p).is_ok_and(|(w, h)| {
+        let a = w as f32 / h.max(1) as f32;
+        (2.0..=4.5).contains(&a)
+    })
+}
+
+/// Jacket (square cover art) fallback: an image whose name contains "jacket".
+pub fn find_jacket(dir: &Path) -> Option<PathBuf> {
+    images_in(dir)
+        .into_iter()
+        .find(|p| stem_lower(p).contains("jacket"))
 }
 
 /// Background fallback when the simfile names none: an image whose name
@@ -401,5 +426,26 @@ mod tests {
                 fakes: 1,
             }
         );
+    }
+
+    #[test]
+    fn banner_found_by_shape() {
+        let dir = std::env::temp_dir().join(format!("sc-bnshape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbaImage::new(256, 80)
+            .save(dir.join("Song.png"))
+            .unwrap();
+        image::RgbaImage::new(160, 90)
+            .save(dir.join("Song-bg.png"))
+            .unwrap();
+        image::RgbaImage::new(64, 64)
+            .save(dir.join("Song-jacket.png"))
+            .unwrap();
+        assert_eq!(find_banner(&dir), Some(dir.join("Song.png")));
+        assert_eq!(find_jacket(&dir), Some(dir.join("Song-jacket.png")));
+        std::fs::remove_file(dir.join("Song.png")).unwrap();
+        assert_eq!(find_banner(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

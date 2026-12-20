@@ -38,7 +38,7 @@ use stepcraft_gameplay::{Collection, Library, SongSummary};
 use crate::songart::{self, StepStats};
 
 /// Bump when [`SongMeta`] changes shape.
-const CACHE_VERSION: u32 = 4;
+const CACHE_VERSION: u32 = 5;
 /// Cache file name inside the config directory.
 pub const CACHE_FILE: &str = "song-cache.json";
 
@@ -58,8 +58,14 @@ pub struct SongMeta {
     #[serde(default)]
     pub music_name: Option<String>,
     pub background: Option<PathBuf>,
-    /// The simfile's `#BANNER`, else an image named like a banner.
+    /// The simfile's `#BANNER`, else an image named or shaped like a banner
+    /// (ZIv downloads name it after the song and often leave `#BANNER`
+    /// empty).
     pub banner: Option<PathBuf>,
+    /// Square cover art (an image named like "jacket"): the wheel's last
+    /// stand-in for a banner, after the background.
+    #[serde(default)]
+    pub jacket: Option<PathBuf>,
     /// Wheel row colour: average of the banner's left edge (sRGB).
     pub row_color: Option<[u8; 3]>,
     /// Title colour on that row, picked for WCAG AA contrast.
@@ -113,7 +119,9 @@ impl SongMeta {
             DisplayBpm::Range(a, b) => (a.min(b), a.max(b)),
             DisplayBpm::Actual | DisplayBpm::Random => (lo, hi),
         };
+        let jacket = songart::find_jacket(dir);
         SongMeta {
+            jacket,
             summary: SongSummary::from_song(id, pack, song, false),
             subtitle: song.subtitle.clone(),
             dir: dir.to_path_buf(),

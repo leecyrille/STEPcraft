@@ -112,6 +112,8 @@ enum ImgKey {
     /// A background image standing in for a missing banner (decoded at
     /// full brightness, cropped to banner shape when drawn).
     Art(PathBuf),
+    /// Square cover art, the last stand-in (fitted in a black banner box).
+    Jacket(PathBuf),
 }
 
 impl ImgKey {
@@ -124,16 +126,13 @@ impl ImgKey {
             .map(ImgKey::Banner)
     }
 
-    /// The row's art: the banner, else the background image.
+    /// The row's art: the banner, else the background image, else the
+    /// jacket.
     fn row_art(ctx: &Ctx, song: usize) -> Option<Self> {
-        Self::banner(ctx, song).or_else(|| {
-            ctx.library
-                .songs
-                .get(song)?
-                .background
-                .clone()
-                .map(ImgKey::Art)
-        })
+        let m = ctx.library.songs.get(song)?;
+        Self::banner(ctx, song)
+            .or_else(|| m.background.clone().map(ImgKey::Art))
+            .or_else(|| m.jacket.clone().map(ImgKey::Jacket))
     }
 
     fn background(ctx: &Ctx, song: usize) -> Option<Self> {
@@ -147,7 +146,7 @@ impl ImgKey {
 
     fn path(&self) -> &PathBuf {
         match self {
-            ImgKey::Banner(p) | ImgKey::Background(p) | ImgKey::Art(p) => p,
+            ImgKey::Banner(p) | ImgKey::Background(p) | ImgKey::Art(p) | ImgKey::Jacket(p) => p,
         }
     }
 }
@@ -2201,7 +2200,18 @@ impl WheelScreen {
         let right = r.x + r.w - bw;
         let art = ImgKey::row_art(ctx, song);
         let cropped = matches!(art, Some(ImgKey::Art(_)));
+        let jacket = matches!(art, Some(ImgKey::Jacket(_)));
         let banner_w = match art.and_then(|k| self.textures.peek(&k)) {
+            // Square cover art: fitted at the right of a black banner box.
+            Some(tex) if jacket => {
+                let w = inner * BANNER_ASPECT;
+                frame.rect(
+                    Rect::new(right - w, r.y + bw, w, inner),
+                    Color::BLACK.with_alpha(al),
+                );
+                Self::draw_banner(frame, tex, right, r.y + bw, inner, BANNER_ASPECT, al);
+                w
+            }
             // A background standing in for the banner: cropped to fill a
             // standard banner's box.
             Some((id, size)) if cropped => {
