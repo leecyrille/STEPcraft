@@ -1,7 +1,9 @@
 //! XInput controllers are matched by slot and ignore DirectInput dance pads
 //! and keyboard mappings, and the other way round. Plugging in XInput
 //! controllers or arcade encoders never displaces a dance pad mapped by
-//! DirectInput (VID/PID) or keyboard.
+//! DirectInput (VID/PID) or keyboard. Gamepads take the first player no
+//! dance pad holds (Lee, Dec 20), so with two pads the first XInput
+//! gamepad plays as P3 (slot 2).
 
 use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, BindingTable, Control, DeviceKey, PadButton, PlayMode,
@@ -38,7 +40,7 @@ fn xinput(id: u64, vid: u16, pid: u16, slot: Option<u8>) -> DeviceDescriptor {
 }
 
 /// P1 = dance pad A, P2 = dance pad B (identical, pinned by serial),
-/// P3 = keyboard, P4 = XInput slot 0.
+/// P3 = keyboard, P4 = XInput slot 2.
 fn table() -> BindingTable {
     let mut t = BindingTable::default();
     let pad = |serial: &str| DeviceKey::Hid {
@@ -71,7 +73,7 @@ fn table() -> BindingTable {
         BindingLayer::Game,
         Action::Left,
         Binding {
-            device: DeviceKey::XInput { slot: 0 },
+            device: DeviceKey::XInput { slot: 2 },
             control: Control::Pad(PadButton::DpadLeft),
         },
     );
@@ -118,10 +120,10 @@ fn xinput_controllers_never_displace_dance_pads_or_keyboard() {
     };
     check(&reg, &mut r);
 
-    // XInput controllers take slots 0, 1, ... however many HID pads exist.
+    // XInput gamepads skip the players the two pads hold.
     assert_eq!(
         reg.connect(xinput(10, 0x045E, 0x028E, None)),
-        Some(DeviceKey::XInput { slot: 0 })
+        Some(DeviceKey::XInput { slot: 2 })
     );
     check(&reg, &mut r);
     assert_eq!(
@@ -130,18 +132,19 @@ fn xinput_controllers_never_displace_dance_pads_or_keyboard() {
     );
 
     // An arcade encoder in XInput mode, even one reporting the pad's own
-    // VID/PID, takes the next slot and leaves the DirectInput pads alone.
+    // VID/PID, takes the next free player and leaves the DirectInput pads
+    // alone; with every player taken the next one shares.
     assert_eq!(
         reg.connect(xinput(11, LTEK_VID, LTEK_PID, None)),
-        Some(DeviceKey::XInput { slot: 1 })
+        Some(DeviceKey::XInput { slot: 3 })
     );
     assert_eq!(
         reg.connect(xinput(12, 0x16C0, 0x05E1, Some(3))),
-        Some(DeviceKey::XInput { slot: 3 })
+        Some(DeviceKey::XInput { slot: 2 })
     );
     check(&reg, &mut r);
     // The encoder's buttons never reach the pads' players (button numbers
-    // are not XInput controls, and slot 1 has no binding here).
+    // are not XInput controls, and slot 3 has no binding here).
     assert!(press(&reg, &mut r, 11, Control::Button(1)).is_empty());
     assert!(press(&reg, &mut r, 11, Control::Pad(PadButton::DpadLeft)).is_empty());
 
@@ -156,7 +159,7 @@ fn xinput_controllers_never_displace_dance_pads_or_keyboard() {
     check(&reg, &mut r);
     assert_eq!(
         reg.connect(xinput(13, 0x045E, 0x028E, None)),
-        Some(DeviceKey::XInput { slot: 0 })
+        Some(DeviceKey::XInput { slot: 2 })
     );
     check(&reg, &mut r);
 }
@@ -164,9 +167,12 @@ fn xinput_controllers_never_displace_dance_pads_or_keyboard() {
 #[test]
 fn dance_pads_never_take_xinput_slots() {
     let mut reg = DeviceRegistry::new();
-    let x0 = reg.connect(xinput(10, 0x045E, 0x028E, None)).unwrap();
+    assert_eq!(
+        reg.connect(xinput(10, 0x045E, 0x028E, None)),
+        Some(DeviceKey::XInput { slot: 0 })
+    );
     // Pads and an unknown DirectInput encoder plugged in afterwards get HID
-    // keys; the XInput controller keeps slot 0.
+    // keys; the gamepad steps aside to P2 for the pad, not for the encoder.
     assert!(matches!(
         reg.connect(hid(1, LTEK_VID, LTEK_PID, "A")),
         Some(DeviceKey::Hid { .. })
@@ -175,9 +181,9 @@ fn dance_pads_never_take_xinput_slots() {
         reg.connect(hid(2, 0xD209, 0x0501, "enc")),
         Some(DeviceKey::Hid { .. })
     ));
-    assert_eq!(reg.key_for(10), Some(&x0));
+    assert_eq!(reg.key_for(10), Some(&DeviceKey::XInput { slot: 1 }));
     assert_eq!(
         reg.connect(xinput(11, 0x045E, 0x028E, None)),
-        Some(DeviceKey::XInput { slot: 1 })
+        Some(DeviceKey::XInput { slot: 2 })
     );
 }

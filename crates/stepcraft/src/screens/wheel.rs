@@ -37,8 +37,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use stepcraft_gameplay::skill::{self, Fit, Skill};
 
-use stepcraft_audio::{LoadHandle, PreviewConfig};
+use stepcraft_audio::{PreviewConfig, PreviewLoad, PreviewStatus};
 use stepcraft_config::bindings::Action;
 use stepcraft_config::{Launcher, ScoreKey, SpeedTier};
 use stepcraft_gameplay::{
@@ -48,7 +49,7 @@ use stepcraft_gameplay::{
 use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
 
 use super::{Next, PlayRequest};
-use crate::app::{Ctx, Input, Session};
+use crate::app::{Ctx, Input, Session, TextKey};
 use crate::images::{Decode, ImageLoader, Job, TextureCache};
 use crate::library::SongMeta;
 use crate::songart;
@@ -58,6 +59,8 @@ use crate::visualizer;
 
 /// Rows drawn on each side of the selection (plus one for the scroll).
 const HALF_ROWS: i32 = 5;
+/// Longest search query, in characters.
+const SEARCH_MAX: usize = 40;
 const ROW_H: f32 = 80.0;
 const SEL_H: f32 = 112.0;
 const ROW_GAP: f32 = 10.0;
@@ -92,6 +95,9 @@ const CHORD_UNDO: f64 = 0.6;
 /// Most of a song the wheel decodes for its preview (and the longest a
 /// jukebox song plays): longer songs loop their first five minutes.
 const PREVIEW_MAX: f64 = 300.0;
+/// The selection rests this long before its preview loads (scrolling past
+/// a song doesn't start it).
+const PREVIEW_REST: f64 = 0.2;
 /// With no input for this long the wheel turns into a jukebox.
 const JUKEBOX_IDLE: f64 = 300.0;
 /// Banner textures kept around (rows scrolled past recently).
@@ -168,8 +174,52 @@ impl PackArt {
     /// A merged series ("OutFox Serenity" from its volumes) uses the first
     /// volume with a banner, else one in the folder holding the volumes.
     fn find(ctx: &Ctx, wheel: &Wheel, name: &str) -> Self {
+        Self::find_in(ctx, |i| {
+            wheel.pack_group(&ctx.library.songs[i].summary.pack) == name
+        })
+    }
+
+    /// The same for a folder of packs: a banner in the folder, else a
+    /// collage of its songs.
+    fn find_parent(ctx: &Ctx, name: &str) -> Self {
         let songs: Vec<usize> = (0..ctx.library.songs.len())
-            .filter(|&i| wheel.pack_group(&ctx.library.songs[i].summary.pack) == name)
+            .filter(|&i| ctx.library.songs[i].summary.parent == name)
+            .collect();
+        // The folder holding the packs.
+        let banner = songs
+            .first()
+            .and_then(|&i| ctx.library.songs[i].dir.parent()?.parent())
+            .and_then(songart::find_pack_banner);
+        // One song with a banner from each of the first packs.
+        let mut pick: Vec<usize> = Vec::new();
+        let mut packs: Vec<&str> = Vec::new();
+        for &i in &songs {
+            let m = &ctx.library.songs[i];
+            if pick.len() < COLLAGE
+                && m.banner.is_some()
+                && !packs.contains(&m.summary.pack.as_str())
+            {
+                packs.push(&m.summary.pack);
+                pick.push(i);
+            }
+        }
+        for &i in &songs {
+            if pick.len() >= COLLAGE {
+                break;
+            }
+            if !pick.contains(&i) && ImgKey::row_art(ctx, i).is_some() {
+                pick.push(i);
+            }
+        }
+        PackArt {
+            banner,
+            songs: pick,
+        }
+    }
+
+    fn find_in(ctx: &Ctx, member: impl Fn(usize) -> bool) -> Self {
+        let songs: Vec<usize> = (0..ctx.library.songs.len())
+            .filter(|&i| member(i))
             .collect();
         let mut dirs: Vec<&std::path::Path> = songs
             .iter()
@@ -208,6 +258,12 @@ impl PackArt {
 /// Songs in a pack collage.
 const COLLAGE: usize = 4;
 
+/// [`WheelScreen::pack_art`] key of a folder of packs (kept apart from a
+/// pack of the same name).
+fn parent_art_key(name: &str) -> String {
+    format!("\u{1}{name}")
+}
+
 /// What a group row shows in its banner box.
 enum FolderArt {
     /// The pack's own banner.
@@ -230,7 +286,9 @@ const NONSTOP_BARS: [&[f32]; 3] = [
 struct Preview {
     song: Option<usize>,
     since: f64,
-    handle: Option<LoadHandle>,
+    /// Loading (and handing over to the engine) until the whole window plays.
+    load: Option<PreviewLoad>,
+    /// Loading has been asked for (or there is nothing to play).
     started: bool,
     /// When playback was asked for (the jukebox waits for its end).
     played_at: Option<f64>,
@@ -265,6 +323,12 @@ struct Backdrop {
 pub struct WheelScreen {
     wheel: Wheel,
     session: Session,
+    /// Each player's learned Overall skill (their nominal until they have
+    /// played): the fit faces compare chart levels with it.
+    skill_levels: Vec<f64>,
+    /// Each player's learned skill for the profile strip (`None` in
+    /// traditional mode, which has no profiles).
+    skills: Vec<Option<(Skill, bool)>>,
     style: ChartStyle,
     /// Player charts changed with Left/Right for the selected song (simfile
     /// chart index per player; `None` = default pick).
@@ -282,6 +346,14 @@ pub struct WheelScreen {
     last_input: f64,
     /// Jukebox: idle for [`JUKEBOX_IDLE`], playing random whole songs.
     jukebox: bool,
+    /// Song search: the query while the search lists songs (Some even
+    /// when empty), and whether the box is taking typing.
+    search: Option<String>,
+    typing: bool,
+    /// Up Next-style picks listed above RANDOM (Comfy, Solid, Solid,
+    /// Spicy), and the seed that shuffles equal fits for this visit.
+    suggest: Vec<super::upnext::Pick>,
+    suggest_seed: u64,
     /// Visual scroll offset in rows, eases to 0.
     anim: f32,
     /// Its speed in rows per second (see [`WheelScreen::ease_anim`]).
@@ -315,6 +387,9 @@ pub struct WheelScreen {
     /// The group list is showing (instead of a group's songs), with this
     /// row selected.
     folders: Option<Folder>,
+    /// The group list shows the inside of this folder group (its ALL row,
+    /// Nonstop rows and subgroups) instead of the top level.
+    folder_parent: Option<usize>,
 }
 
 /// A row of the group list.
@@ -335,16 +410,61 @@ const NONSTOP: [(&str, &str); 3] = [
 
 impl WheelScreen {
     pub fn new(ctx: &mut Ctx) -> Self {
-        let session = ctx.session.clone().unwrap_or_else(|| {
+        let mut session = ctx.session.clone().unwrap_or_else(|| {
             Session::new(
                 stepcraft_config::PlayMode::Solo,
                 vec![stepcraft_config::Launchers::fallback_default()],
             )
         });
+        // Opening the wheel ends any Nonstop run.
+        ctx.nonstop = None;
+        // Adaptive profiles: the range follows the skill learned so far
+        // (from the saved profile, so it moves after every song).
+        let mut adaptive = false;
+        if !session.traditional {
+            for p in session.presets.iter_mut() {
+                if p.adaptive() {
+                    let saved = ctx.store.launchers().get(&p.name).cloned();
+                    let base = saved.unwrap_or_else(|| p.clone());
+                    let eff = crate::skill::effective(ctx.store.profile(), &base);
+                    p.min = eff.min;
+                    p.nominal = eff.nominal;
+                    p.max = eff.max;
+                }
+            }
+            adaptive = session.presets[session.lowest()].adaptive();
+            if let Some(s) = ctx.session.as_mut() {
+                s.presets.clone_from(&session.presets);
+            }
+        }
+        let skills: Vec<Option<(Skill, bool)>> = session
+            .presets
+            .iter()
+            .map(|p| {
+                if session.traditional {
+                    return None;
+                }
+                let base = ctx
+                    .store
+                    .launchers()
+                    .get(&p.name)
+                    .cloned()
+                    .unwrap_or_else(|| p.clone());
+                let keyboard = base.play_style == stepcraft_config::PlayStyle::Keyboard;
+                Some((crate::skill::skill_of(ctx.store.profile(), &base), keyboard))
+            })
+            .collect();
+        let skill_levels: Vec<f64> = session
+            .presets
+            .iter()
+            .zip(&skills)
+            .map(|(p, s)| s.map_or(f64::from(p.nominal), |(s, _)| s.overall))
+            .collect();
         let style = ChartStyle::for_mode(session.mode);
         let range = ctx
             .wheel_memory
             .range
+            .filter(|_| !adaptive)
             .unwrap_or_else(|| preset_range(&session.presets[session.lowest()]));
         let g = &ctx.store.settings().gameplay;
         let cfg = WheelConfig {
@@ -380,9 +500,11 @@ impl WheelScreen {
         }
         let players = session.players();
         let double_tap = f64::from(g.double_tap_ms) / 1000.0;
-        WheelScreen {
+        let mut w = WheelScreen {
             wheel,
             session,
+            skill_levels,
+            skills,
             style,
             overrides: vec![None; players],
             overrides_song: None,
@@ -395,6 +517,10 @@ impl WheelScreen {
             entered: ctx.now,
             last_input: ctx.now,
             jukebox: false,
+            search: None,
+            typing: false,
+            suggest: Vec::new(),
+            suggest_seed: ctx.random(),
             anim: 0.0,
             anim_v: 0.0,
             loader: ImageLoader::new(2),
@@ -412,7 +538,37 @@ impl WheelScreen {
             checked: None,
             checking: None,
             folders,
-        }
+            folder_parent: None,
+        };
+        w.refresh_suggestions(ctx);
+        w
+    }
+
+    /// Picks the songs listed above RANDOM like Results' Up Next: Comfy,
+    /// Solid, Solid and Spicy for the most advanced player, never a song
+    /// played this session (Lee, Dec 20).
+    fn refresh_suggestions(&mut self, ctx: &Ctx) {
+        let n = self.session.players();
+        let ranges: Vec<DifficultyRange> = (0..n).map(|p| self.player_range(p)).collect();
+        let skip: std::collections::HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
+        let lib = self.wheel.library();
+        let picks = if self.session.traditional || lib.songs.len() < 8 {
+            Vec::new()
+        } else {
+            super::upnext::recommend(
+                lib.songs.iter(),
+                self.style,
+                &ranges,
+                &skip,
+                self.suggest_seed,
+            )
+        };
+        let rows = picks
+            .iter()
+            .filter_map(|p| Some((p.song, *p.charts.first()?)))
+            .collect();
+        self.suggest = picks;
+        self.wheel.set_suggestions(rows);
     }
 
     /// Traditional menu: player `p`'s chart for the selected song becomes
@@ -483,9 +639,20 @@ impl WheelScreen {
 
     fn selected_song(&self) -> Option<usize> {
         match self.wheel.selected() {
-            WheelEntry::Song { song, .. } => Some(song),
-            WheelEntry::Random => None,
+            WheelEntry::Song { song, .. } | WheelEntry::Suggested { song, .. } => Some(song),
+            WheelEntry::Random | WheelEntry::Nonstop(_) => None,
         }
+    }
+
+    /// How chart `c` fits player `p` (from STEPcraft's rating, else the
+    /// pack meter, against their learned Overall).
+    fn fit(&self, p: usize, c: &stepcraft_gameplay::ChartSummary) -> Fit {
+        let skill = self
+            .skill_levels
+            .get(p)
+            .copied()
+            .unwrap_or_else(|| f64::from(c.meter));
+        Fit::of(c.level() - skill)
     }
 
     /// Player `p`'s chart for library song `song`: their Up/Down choice,
@@ -498,12 +665,17 @@ impl WheelScreen {
             }
         }
         let charts = &self.wheel.library().songs[song].charts;
-        if !self.multi() {
-            if let WheelEntry::Song { song: s, chart } = self.wheel.selected() {
-                if s == song {
-                    return Some(chart);
+        match self.wheel.selected() {
+            // A suggestion plays each player's picked chart.
+            WheelEntry::Suggested { song: s, slot, .. } if s == song => {
+                if let Some(&c) = self.suggest.get(slot).and_then(|k| k.charts.get(p)) {
+                    return Some(c);
                 }
             }
+            WheelEntry::Song { song: s, chart } if s == song && !self.multi() => {
+                return Some(chart);
+            }
+            _ => {}
         }
         let r = self.player_range(p);
         pick_chart(charts, self.style, r)
@@ -592,21 +764,47 @@ impl WheelScreen {
     /// Group list rows: ALL, the Nonstop modes, then every other group
     /// with songs in range (in [`Wheel::groups`] order: Favorites, Most
     /// and Recently Played, collections, packs A-Z).
+    /// Inside a folder group: its ALL row, the Nonstop modes (in that
+    /// folder) and its subgroups.
     fn folder_rows(&self) -> Vec<Folder> {
         let counts = self.group_counts();
+        let has = |g: usize| counts.get(g).copied().unwrap_or(0) > 0;
+        if let Some(p) = self.folder_parent {
+            let mut v = vec![Folder::Group(p)];
+            v.extend((0..NONSTOP.len()).map(Folder::Nonstop));
+            v.extend(
+                self.wheel
+                    .subgroups(p)
+                    .into_iter()
+                    .filter(|&g| has(g))
+                    .map(Folder::Group),
+            );
+            return v;
+        }
         let mut v = vec![Folder::Group(0)];
         v.extend((0..NONSTOP.len()).map(Folder::Nonstop));
         v.extend(
             (1..self.wheel.groups().len())
-                .filter(|&g| counts.get(g).copied().unwrap_or(0) > 0)
+                .filter(|&g| has(g) && self.wheel.parent_of(g).is_none())
                 .map(Folder::Group),
         );
         v
     }
 
-    /// Shows the group list with the current group selected.
+    fn is_folder_group(&self, g: usize) -> bool {
+        matches!(self.wheel.groups().get(g), Some(GroupKind::Parent(_)))
+    }
+
+    /// Shows the group list with the current group selected (inside its
+    /// folder when it is a subgroup or a folder's ALL).
     fn open_folders(&mut self) {
-        self.folders = Some(Folder::Group(self.wheel.group_index()));
+        let g = self.wheel.group_index();
+        self.folder_parent = if self.is_folder_group(g) {
+            Some(g)
+        } else {
+            self.wheel.parent_of(g)
+        };
+        self.folders = Some(Folder::Group(g));
         self.pending = None;
         self.repeat = None;
         self.anim = 0.0;
@@ -624,27 +822,90 @@ impl WheelScreen {
         self.anim = (self.anim + delta as f32).clamp(-3.0, 3.0);
     }
 
-    /// Opens the selected group (Nonstop: not built yet, says so).
-    fn open_folder(&mut self, ctx: &mut Ctx) {
+    /// Opens the selected group; a Nonstop mode starts its run.
+    fn open_folder(&mut self, ctx: &mut Ctx) -> Next {
         match self.folders {
+            // A folder of packs opens to its own list.
+            Some(Folder::Group(g)) if self.folder_parent.is_none() && self.is_folder_group(g) => {
+                self.folder_parent = Some(g);
+                self.folders = Some(Folder::Group(g));
+                self.anim = 0.0;
+                Next::Stay
+            }
             Some(Folder::Group(g)) => {
                 if g != self.wheel.group_index() && !self.wheel.set_group(g) {
-                    return;
+                    return Next::Stay;
                 }
                 self.folders = None;
                 self.anim = 0.0;
+                Next::Stay
             }
-            Some(Folder::Nonstop(i)) => {
-                ctx.notice = Some(crate::app::Notice {
-                    title: format!("{} is coming soon", NONSTOP[i].0),
-                    detail: "Nonstop modes play songs back to back, picked for you. \
-                             They arrive with player profiles."
-                        .into(),
-                    until: ctx.now + 3.0,
-                });
-            }
-            None => {}
+            Some(Folder::Nonstop(i)) => self.start_nonstop(ctx, i, self.folder_parent),
+            None => Next::Stay,
         }
+    }
+
+    /// Back on the group list: out of a folder to the top level (on the
+    /// folder's row). False at the top level.
+    fn folder_back(&mut self) -> bool {
+        match self.folder_parent.take() {
+            Some(p) => {
+                self.folders = Some(Folder::Group(p));
+                self.anim = 0.0;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Starts a Nonstop run (see [`crate::nonstop`]) with its first song,
+    /// playing only group `scope`'s songs when given (not ALL).
+    fn start_nonstop(&mut self, ctx: &mut Ctx, i: usize, scope: Option<usize>) -> Next {
+        let mode = crate::nonstop::Mode::ALL[i.min(2)];
+        let now = stepcraft_config::now_unix() as f64;
+        let mut run =
+            crate::nonstop::Run::new(mode, ctx.store.profile(), &self.session.presets, now);
+        run.scope = scope.filter(|&g| g != 0).map(|g| crate::nonstop::Scope {
+            name: self.wheel.group_name(&self.wheel.groups()[g]),
+            songs: self
+                .wheel
+                .group_songs(g)
+                .into_iter()
+                .map(|s| self.wheel.library().songs[s].id.clone())
+                .collect(),
+        });
+        let seed = ctx.random();
+        let planned = {
+            let songs = || {
+                ctx.library
+                    .songs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.music.is_some())
+                    .map(|(i, m)| (i, &m.summary))
+            };
+            let skip: std::collections::HashSet<&str> =
+                ctx.played.iter().map(String::as_str).collect();
+            run.plan(songs(), self.style, &skip, seed, now)
+                .or_else(|| run.plan(songs(), self.style, &Default::default(), seed, now))
+        };
+        let Some(p) = planned else {
+            ctx.notice = Some(crate::app::Notice {
+                title: format!("No songs for {}", run.title()),
+                detail: "Nonstop needs songs with charts for this play mode.".into(),
+                until: ctx.now + 3.0,
+            });
+            return Next::Stay;
+        };
+        let id = ctx.library.songs[p.song].summary.id.clone();
+        run.start(&id);
+        log::info!("nonstop {}: first song {id}", run.title());
+        ctx.nonstop = Some(run);
+        self.remember(ctx);
+        Next::Play(PlayRequest {
+            song: p.song,
+            charts: p.charts,
+        })
     }
 
     /// Input on the group list. Returns where to go.
@@ -655,15 +916,13 @@ impl WheelScreen {
                     .input(FlowScreen::Wheel, i.player, i.action, i.pressed, i.time)
             {
                 match cmd {
+                    FlowCommand::Back if self.folder_back() => {}
                     FlowCommand::Back if ctx.has_launcher => {
                         self.remember(ctx);
                         return Next::Menu;
                     }
                     FlowCommand::QuitGame => return Next::Quit,
-                    FlowCommand::PlaySong => {
-                        self.open_folder(ctx);
-                        return Next::Stay;
-                    }
+                    FlowCommand::PlaySong => return self.open_folder(ctx),
                     _ => {}
                 }
             }
@@ -674,6 +933,7 @@ impl WheelScreen {
         match i.action {
             Action::Left | Action::Up | Action::PrevGroup => self.scroll_folders(-1),
             Action::Right | Action::Down | Action::NextGroup => self.scroll_folders(1),
+            Action::Search => self.open_search(ctx),
             Action::ToggleFilter => {
                 let on = !self.wheel.show_all();
                 self.wheel.set_show_all(on);
@@ -681,6 +941,88 @@ impl WheelScreen {
             _ => {}
         }
         Next::Stay
+    }
+
+    /// Opens the search box (or goes back to typing in it). From the group
+    /// list it searches every song.
+    fn open_search(&mut self, ctx: &mut Ctx) {
+        self.folders = None;
+        if self.search.is_none() {
+            self.search = Some(String::new());
+            self.apply_search();
+        }
+        self.typing = true;
+        self.pending = None;
+        ctx.set_text_input(true);
+    }
+
+    /// Ends the search: the wheel goes back to its group and filter.
+    fn end_search(&mut self, ctx: &mut Ctx) {
+        self.search = None;
+        self.typing = false;
+        ctx.set_text_input(false);
+        self.apply_search();
+    }
+
+    /// Stops typing but keeps the results (an empty query ends the search).
+    fn stop_typing(&mut self, ctx: &mut Ctx) {
+        if self.search.as_deref().is_some_and(str::is_empty) {
+            self.end_search(ctx);
+        } else {
+            self.typing = false;
+            ctx.set_text_input(false);
+        }
+    }
+
+    fn apply_search(&mut self) {
+        self.wheel.set_search(self.search.as_deref());
+        self.totals.borrow_mut().clear();
+        self.anim = 0.0;
+        self.last_scroll = None;
+    }
+
+    /// Keys typed into the search box: letters edit the query, Left/Right
+    /// change song, Up/Down the difficulty, Enter keeps the results, Esc
+    /// ends the search.
+    fn update_search_text(&mut self, ctx: &mut Ctx) {
+        if !self.typing {
+            return;
+        }
+        let mut changed = false;
+        for k in std::mem::take(&mut ctx.text) {
+            let Some(q) = self.search.as_mut() else { break };
+            match k {
+                TextKey::Char(t) => {
+                    for c in t.chars().filter(|c| !c.is_control()) {
+                        if q.chars().count() < SEARCH_MAX {
+                            q.push(c);
+                            changed = true;
+                        }
+                    }
+                }
+                TextKey::Backspace => changed |= q.pop().is_some(),
+                TextKey::Left => self.scroll(-1),
+                TextKey::Right => self.scroll(1),
+                TextKey::Up | TextKey::Down => {
+                    let d = if matches!(k, TextKey::Up) { -1 } else { 1 };
+                    if self.change_difficulty(0, d) {
+                        self.anim = 0.0;
+                    }
+                }
+                TextKey::Enter | TextKey::Tab => {
+                    self.stop_typing(ctx);
+                    break;
+                }
+                TextKey::Escape => {
+                    self.end_search(ctx);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if changed {
+            self.apply_search();
+        }
     }
 
     fn select_random(&mut self, ctx: &mut Ctx) {
@@ -713,6 +1055,7 @@ impl WheelScreen {
         self.pack_art.clear();
         self.checked = None;
         self.lib_gen = ctx.library_gen;
+        self.refresh_suggestions(ctx);
     }
 
     /// Checks that the selected song's simfile is still on disk (the list
@@ -776,6 +1119,15 @@ impl WheelScreen {
 
     fn play(&mut self, ctx: &mut Ctx) -> Next {
         self.pending = None;
+        if self.typing {
+            self.typing = false;
+            ctx.set_text_input(false);
+        }
+        if let WheelEntry::Nonstop(m) = self.wheel.selected() {
+            // Nonstop in this group.
+            self.save_nominals(ctx);
+            return self.start_nonstop(ctx, usize::from(m), Some(self.wheel.group_index()));
+        }
         if !self.check_selected(ctx, true, true) {
             return Next::Stay;
         }
@@ -893,6 +1245,7 @@ impl WheelScreen {
                 if *s != self.session {
                     self.session = s.clone();
                     self.wheel.set_range(preset_range(&s.presets[s.lowest()]));
+                    self.refresh_suggestions(ctx);
                 }
             }
         }
@@ -913,6 +1266,7 @@ impl WheelScreen {
                 log::info!("wheel: jukebox off");
             }
         }
+        self.update_search_text(ctx);
         let multi = self.multi();
         let traditional = self.session.traditional;
         for i in inputs {
@@ -952,11 +1306,19 @@ impl WheelScreen {
                         // Back alone goes back to the group list; holding
                         // it (or Back + Start) quits.
                         FlowCommand::Back => {
-                            self.open_folders();
+                            if self.search.is_some() {
+                                self.end_search(ctx);
+                            } else {
+                                self.open_folders();
+                            }
                             continue;
                         }
                         FlowCommand::QuitGame => return Next::Quit,
                         FlowCommand::PlaySong if self.double_tap > 0.0 => {
+                            // A Nonstop row starts at once.
+                            if matches!(self.wheel.selected(), WheelEntry::Nonstop(_)) {
+                                return self.play(ctx);
+                            }
                             // Wait for a possible second tap (modifiers).
                             if self.wheel.selected() == WheelEntry::Random {
                                 self.select_random(ctx);
@@ -985,6 +1347,7 @@ impl WheelScreen {
                     } else {
                         self.wheel.lower_range();
                     }
+                    self.refresh_suggestions(ctx);
                     self.anim = 0.0;
                 }
                 Action::PrevGroup if i.pressed => {
@@ -996,6 +1359,7 @@ impl WheelScreen {
                     self.anim = 0.0;
                 }
                 Action::Random if i.pressed => self.select_random(ctx),
+                Action::Search if i.pressed && !self.typing => self.open_search(ctx),
                 Action::ToggleFilter if i.pressed => {
                     let on = !self.wheel.show_all();
                     self.wheel.set_show_all(on);
@@ -1044,6 +1408,14 @@ impl WheelScreen {
         ctx.update_visualizer(renderer);
         if ctx.args.autoplay && self.folders.is_some() {
             self.folders = None;
+        }
+        if let Some(mode) = ctx.args.nonstop.take() {
+            let i = crate::nonstop::Mode::ALL
+                .iter()
+                .position(|m| m.name().eq_ignore_ascii_case(&mode))
+                .unwrap_or(0);
+            self.folders = None;
+            return self.start_nonstop(ctx, i, None);
         }
         if ctx.args.autoplay && ctx.now - self.entered.max(self.last_input) >= AUTOPLAY_START {
             // Don't keep retrying a song whose audio failed.
@@ -1103,11 +1475,17 @@ impl WheelScreen {
             folders.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
             for (_, row) in folders {
                 if let Folder::Group(g) = row {
-                    if let GroupKind::Pack(name) = &self.wheel.groups()[g] {
-                        if !self.pack_art.contains_key(name) {
+                    match &self.wheel.groups()[g] {
+                        GroupKind::Pack(name) if !self.pack_art.contains_key(name) => {
                             let art = PackArt::find(ctx, &self.wheel, name);
                             self.pack_art.insert(name.clone(), art);
                         }
+                        GroupKind::Parent(name) => {
+                            self.pack_art
+                                .entry(parent_art_key(name))
+                                .or_insert_with(|| PackArt::find_parent(ctx, name));
+                        }
+                        _ => {}
                     }
                 }
                 match self.folder_art(ctx, row) {
@@ -1118,7 +1496,9 @@ impl WheelScreen {
             }
         } else {
             for (_, idx) in rows {
-                if let WheelEntry::Song { song, .. } = self.wheel.entries()[idx] {
+                if let WheelEntry::Song { song, .. } | WheelEntry::Suggested { song, .. } =
+                    self.wheel.entries()[idx]
+                {
                     row_keys.extend(ImgKey::row_art(ctx, song));
                 }
             }
@@ -1197,7 +1577,7 @@ impl WheelScreen {
         let next = if self.jukebox {
             // This song is over (or had nothing to play).
             self.preview.started
-                && self.preview.handle.is_none()
+                && self.preview.load.is_none()
                 && self
                     .preview
                     .played_at
@@ -1221,11 +1601,12 @@ impl WheelScreen {
     /// The selected song's preview: decoded on a worker (up to
     /// [`PREVIEW_MAX`]), it starts at the song's sample start, plays to the
     /// end and then loops the whole song. In the jukebox it plays from the
-    /// top, once.
+    /// top, once. A short clip from the start point plays first so the music
+    /// comes in within a tenth of a second ([`PreviewLoad`]).
     fn update_preview(&mut self, ctx: &mut Ctx) {
         let cur = self.selected_song();
         if cur != self.preview.song {
-            if self.preview.started || self.preview.handle.is_some() {
+            if self.preview.started {
                 ctx.audio.stop_preview(0.25);
             }
             self.preview = Preview {
@@ -1235,61 +1616,60 @@ impl WheelScreen {
             };
         }
         let Some(song) = cur else { return };
-        let m = &ctx.library.songs[song];
-        // The decoded window: the song's first five minutes, or five
-        // minutes from a sample start that lies later than that.
-        let sample = m.sample_start.max(0.0);
-        let window_start = if self.jukebox || sample < PREVIEW_MAX - 30.0 {
-            0.0
-        } else {
-            sample
-        };
-        if !self.preview.started
-            && self.preview.handle.is_none()
-            && ctx.now - self.preview.since > 0.35
-        {
-            if let Some(music) = &m.music {
-                self.preview.handle =
-                    Some(ctx.audio.load_preview(music, window_start, PREVIEW_MAX));
+        if !self.preview.started && ctx.now - self.preview.since > PREVIEW_REST {
+            self.preview.started = true;
+            let m = &ctx.library.songs[song];
+            // The decoded window: the song's first five minutes, or five
+            // minutes from a sample start that lies later than that.
+            let sample = m.sample_start.max(0.0);
+            let window_start = if self.jukebox || sample < PREVIEW_MAX - 30.0 {
+                0.0
             } else {
-                self.preview.started = true; // nothing to play
+                sample
+            };
+            let config = if self.jukebox {
+                PreviewConfig {
+                    start: 0.0,
+                    fade_in: 0.5,
+                    fade_out: 2.0,
+                    looping: false,
+                    ..PreviewConfig::default()
+                }
+            } else {
+                PreviewConfig {
+                    start: sample - window_start,
+                    fade_in: 0.3,
+                    fade_out: 1.0,
+                    looping: true,
+                    loop_start: Some(0.0),
+                    ..PreviewConfig::default()
+                }
+            };
+            if let Some(music) = &m.music {
+                self.preview.load =
+                    Some(
+                        ctx.audio
+                            .start_preview(music, window_start, PREVIEW_MAX, config),
+                    );
             }
         }
-        if let Some(h) = self.preview.handle.as_mut() {
-            if let Some(res) = h.try_take() {
-                self.preview.handle = None;
-                self.preview.started = true;
-                let config = if self.jukebox {
-                    PreviewConfig {
-                        start: 0.0,
-                        fade_in: 0.5,
-                        fade_out: 2.0,
-                        looping: false,
-                        ..PreviewConfig::default()
-                    }
-                } else {
-                    PreviewConfig {
-                        start: sample - window_start,
-                        fade_in: 0.3,
-                        fade_out: 1.0,
-                        looping: true,
-                        loop_start: Some(0.0),
-                        ..PreviewConfig::default()
-                    }
-                };
-                match res {
-                    Ok(sound) => {
-                        ctx.audio.play_preview(sound, config);
-                        self.preview.played_at = Some(ctx.now);
-                    }
-                    Err(e) => log::warn!("preview: {e}"),
-                }
+        if let Some(load) = self.preview.load.as_mut() {
+            let status = load.poll(&ctx.audio);
+            if status != PreviewStatus::Loading && self.preview.played_at.is_none() {
+                self.preview.played_at = Some(ctx.now);
+            }
+            if status == PreviewStatus::Done {
+                self.preview.load = None;
             }
         }
     }
 
     pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
         self.remember(ctx);
+        if self.typing {
+            self.typing = false;
+            ctx.set_text_input(false);
+        }
         ctx.audio.stop_preview(0.2);
         self.loader.set_jobs(Vec::new());
         self.textures.clear(renderer);
@@ -1393,7 +1773,15 @@ impl WheelScreen {
             vec![
                 (Cap::LeftRight, false, "Group"),
                 (Cap::Text("START"), true, "Open"),
-                (Cap::Text("BACK"), false, "Launcher"),
+                (
+                    Cap::Text("BACK"),
+                    false,
+                    if self.folder_parent.is_some() {
+                        "Back"
+                    } else {
+                        "Launcher"
+                    },
+                ),
                 (
                     Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
                     false,
@@ -1419,6 +1807,7 @@ impl WheelScreen {
                     false,
                     "Show all",
                 ),
+                (Cap::Text("/"), false, "Search"),
             ]
         };
         for (cap, filled, text) in items {
@@ -1549,9 +1938,11 @@ impl WheelScreen {
 
         // Filter pill first (fixed width), so the tabs know their room.
         let r = self.wheel.range();
-        let shown = self.wheel.entries().len().saturating_sub(1);
+        let shown = self.wheel.song_count();
         let all = self.wheel.show_all();
-        let label = if all {
+        let label = if self.search.is_some() {
+            "FOUND".to_string()
+        } else if all {
             "SHOWING ALL".to_string()
         } else if self.session.traditional {
             "ALL SONGS".to_string()
@@ -1559,7 +1950,9 @@ impl WheelScreen {
             format!("FILTERED {}-{}", r.min(), r.max())
         };
         let total = self.group_total();
-        let count = if all {
+        let count = if self.search.is_some() {
+            format!("{shown} song{}", if shown == 1 { "" } else { "s" })
+        } else if all {
             format!("{total} song{}", if total == 1 { "" } else { "s" })
         } else {
             let mut c = format!("{shown} of {total}");
@@ -1612,11 +2005,28 @@ impl WheelScreen {
             Align::Center,
         );
         hits.filter = Some(pill);
+        if self.search.is_some() {
+            self.draw_search_box(ctx, frame, hits, pill.x - 24.0);
+            return;
+        }
+        // SEARCH button left of the filter pill.
+        let sb = self.draw_search_button(ctx, frame, pill.x - 18.0, cy);
+        hits.search = Some(sb);
+        let pill = Rect::new(sb.x - 6.0, pill.y, pill.w, pill.h);
         if self.folders.is_some() {
+            let title = match self.folder_parent {
+                Some(p) => format!(
+                    "GROUPS \u{203a} {}",
+                    self.wheel
+                        .group_name(&self.wheel.groups()[p])
+                        .to_uppercase()
+                ),
+                None => "GROUPS".to_string(),
+            };
             ui::spaced(
                 frame,
                 f.xbold,
-                "GROUPS",
+                &title,
                 PANEL_X,
                 cy,
                 22.0,
@@ -1721,6 +2131,140 @@ impl WheelScreen {
         hits.next = Some(next);
     }
 
+    /// "/ SEARCH" button, right-aligned at `right`. Returns its rect.
+    fn draw_search_button(&self, ctx: &Ctx, frame: &mut Frame<'_>, right: f32, cy: f32) -> Rect {
+        let f = &ctx.fonts;
+        let key = "/";
+        let kw = frame.measure_text(f.xbold, key, 15.0)[0] + 20.0;
+        let lw = ui::spaced_width(frame, f.xbold, "SEARCH", 17.0, 2.0);
+        let w = 16.0 + kw + 10.0 + lw + 18.0;
+        let r = Rect::new(right - w, cy - 22.0, w, 44.0);
+        let hot = hit(ctx.pointer.pos, r);
+        frame.round_rect(r, 12.0, if hot { pal().card_selected } else { pal().tile });
+        frame.round_border(r, 12.0, 1.5, pal().keycap);
+        let kr = Rect::new(r.x + 16.0, cy - 14.0, kw, 28.0);
+        frame.round_border(kr, 8.0, 2.0, pal().keycap);
+        ui::label(
+            frame,
+            f.xbold,
+            key,
+            kr.x + kw * 0.5,
+            cy,
+            15.0,
+            pal().label,
+            Align::Center,
+        );
+        ui::spaced(
+            frame,
+            f.xbold,
+            "SEARCH",
+            kr.x + kw + 10.0,
+            cy,
+            17.0,
+            2.0,
+            pal().text,
+            Align::Left,
+        );
+        r
+    }
+
+    /// The search box across the header (in place of the group tabs).
+    fn draw_search_box(&self, ctx: &Ctx, frame: &mut Frame<'_>, hits: &mut Hits, right: f32) {
+        let f = &ctx.fonts;
+        let cy = 72.0;
+        let r = Rect::new(PANEL_X, cy - 25.0, right - PANEL_X, 50.0);
+        frame.round_rect(r, 14.0, pal().tile);
+        frame.round_border(
+            r,
+            14.0,
+            if self.typing { 2.5 } else { 1.5 },
+            if self.typing {
+                pal().accent
+            } else {
+                pal().keycap
+            },
+        );
+        let mut x = r.x + 20.0;
+        ui::spaced(
+            frame,
+            f.xbold,
+            "SEARCH",
+            x,
+            cy,
+            17.0,
+            3.0,
+            pal().accent,
+            Align::Left,
+        );
+        x += ui::spaced_width(frame, f.xbold, "SEARCH", 17.0, 3.0) + 18.0;
+        // ESC cap on the right ends the search.
+        let esc = "ESC";
+        let ew = frame.measure_text(f.xbold, esc, 15.0)[0] + 20.0;
+        let hint = if self.typing {
+            "Enter keeps the list"
+        } else {
+            "/ to type \u{b7} BACK ends"
+        };
+        let hw = frame.measure_text(f.body, hint, 17.0)[0];
+        let er = Rect::new(r.x + r.w - 16.0 - ew, cy - 15.0, ew, 30.0);
+        let eh = hit(ctx.pointer.pos, er);
+        if eh {
+            frame.round_rect(er, 8.0, pal().card_selected);
+        }
+        frame.round_border(er, 8.0, 2.0, if eh { pal().text } else { pal().keycap });
+        ui::label(
+            frame,
+            f.xbold,
+            esc,
+            er.x + ew * 0.5,
+            cy,
+            15.0,
+            pal().label,
+            Align::Center,
+        );
+        ui::label(
+            frame,
+            f.body,
+            hint,
+            er.x - 12.0,
+            cy,
+            17.0,
+            pal().faint,
+            Align::Right,
+        );
+        let q = self.search.as_deref().unwrap_or("");
+        let room = er.x - 12.0 - hw - 24.0 - x;
+        let shown = if q.is_empty() && !self.typing {
+            String::new()
+        } else {
+            theme::fit_text(frame, f.body, q, 24.0, room - 14.0)
+        };
+        if q.is_empty() {
+            ui::label(
+                frame,
+                f.body,
+                "Type a title, artist or pack",
+                x,
+                cy,
+                22.0,
+                pal().faint,
+                Align::Left,
+            );
+        } else {
+            ui::label(frame, f.body, &shown, x, cy, 24.0, pal().text, Align::Left);
+        }
+        if self.typing && (self.now * 2.0).fract() < 0.6 {
+            let cx = if q.is_empty() {
+                x
+            } else {
+                x + frame.measure_text(f.body, &shown, 24.0)[0] + 3.0
+            };
+            frame.rect(Rect::new(cx, cy - 14.0, 2.5, 28.0), pal().text);
+        }
+        hits.search = Some(r);
+        hits.search_clear = Some(er);
+    }
+
     /// Songs in the current group with the range filter off (cached per group).
     fn group_total(&self) -> usize {
         let g = self.wheel.group_index();
@@ -1738,14 +2282,22 @@ impl WheelScreen {
         let y = 136.0;
         let bh = 200.0;
         let Some(song) = self.selected_song() else {
-            let empty = self.wheel.entries().len() <= 1;
+            let nonstop = match self.wheel.selected() {
+                WheelEntry::Nonstop(m) => Some(NONSTOP[usize::from(m).min(NONSTOP.len() - 1)]),
+                _ => None,
+            };
+            let empty = nonstop.is_none() && self.wheel.song_count() == 0;
             let br = Rect::new(x, y, w, bh);
             frame.round_rect(br, 20.0, pal().tile.with_alpha(0.92));
             frame.round_border(br, 20.0, 1.5, pal().outline.with_alpha(0.6));
             ui::label(
                 frame,
                 f.heavy,
-                if empty { "NO SONGS" } else { "RANDOM" },
+                match nonstop {
+                    Some((name, _)) => name,
+                    None if empty => "NO SONGS",
+                    None => "RANDOM",
+                },
                 x + w * 0.5,
                 y + bh * 0.5,
                 72.0,
@@ -1762,6 +2314,11 @@ impl WheelScreen {
                     "Nothing between {} and {} in this group. PageUp/PageDown or LT/RT shift the range; Left+Right, Tab or L3 shows every song.",
                     r.min(),
                     r.max()
+                )
+            } else if let Some((_, line)) = nonstop {
+                format!(
+                    "{line}. Start plays songs from {} back to back, picked for you, until you press Back on a result.",
+                    self.wheel.group_name(self.wheel.group())
                 )
             } else {
                 "Start plays a random song from this group.".to_string()
@@ -1865,7 +2422,103 @@ impl WheelScreen {
             .map(|p| self.player_chart(p, song))
             .collect();
         let ty = self.draw_difficulties(ctx, frame, hits, song, &picks, ty);
-        self.draw_stats(ctx, frame, song, m, &picks, ty + 18.0 - 6.0);
+        let bottom = self.draw_stats(ctx, frame, song, m, &picks, ty + 18.0 - 6.0);
+        self.draw_profile_strip(ctx, frame, bottom + 14.0);
+    }
+
+    /// Each player's learned skill under the chart cards (Lee, Dec 20: "show
+    /// your profile's most basic stats in the song wheel"): name, SKILL
+    /// (Overall), Fitness, Technical and songs learned from. Left out when
+    /// there's no room (3-4 players) or no profiles (traditional mode).
+    fn draw_profile_strip(&self, ctx: &Ctx, frame: &mut Frame<'_>, y: f32) {
+        const STRIP_H: f32 = 46.0;
+        const FOOTER_TOP: f32 = 1000.0;
+        if y + STRIP_H > FOOTER_TOP || self.skills.iter().all(Option::is_none) {
+            return;
+        }
+        let f = &ctx.fonts;
+        let n = self.skills.len().max(1);
+        let gap = 14.0;
+        let cw = (PANEL_W - gap * (n as f32 - 1.0)) / n as f32;
+        let cy = y + STRIP_H * 0.5;
+        for (p, s) in self.skills.iter().enumerate() {
+            let Some((sk, keyboard)) = s else { continue };
+            let r = Rect::new(PANEL_X + p as f32 * (cw + gap), y, cw, STRIP_H);
+            let pc = player_color(p + 1);
+            frame.round_rect(r, 12.0, pal().tile.with_alpha(0.92));
+            frame.round_border(r, 12.0, 1.5, pc.with_alpha(0.7));
+            let right = r.x + r.w - 16.0;
+            let mut x = r.x + 16.0;
+            let fit = |v: f64| format!("{v:.1}");
+            let songs = if sk.learning() {
+                format!("LEARNING {}/{}", sk.songs, skill::LEARNING_SONGS)
+            } else {
+                format!("{} SONGS", sk.songs)
+            };
+            let fitness = if *keyboard {
+                "\u{2014}".to_string()
+            } else {
+                fit(sk.fitness)
+            };
+            // Widest layout that fits: full words, then short.
+            let parts_full = [
+                ("SKILL", fit(sk.overall)),
+                ("FITNESS", fitness.clone()),
+                ("TECHNICAL", fit(sk.technical)),
+            ];
+            let parts_short = [
+                ("SKILL", fit(sk.overall)),
+                ("F", fitness),
+                ("T", fit(sk.technical)),
+            ];
+            let name = self.session.presets[p].name.to_uppercase();
+            let measure = |frame: &mut Frame<'_>, parts: &[(&str, String)], with_songs: bool| {
+                let mut w = 0.0;
+                for (k, v) in parts {
+                    w += ui::spaced_width(frame, f.bold, k, 15.0, 2.0)
+                        + 8.0
+                        + frame.measure_text(f.xbold, v, 22.0)[0]
+                        + 18.0;
+                }
+                if with_songs {
+                    w += ui::spaced_width(frame, f.bold, &songs, 15.0, 2.0);
+                }
+                w
+            };
+            let name_room = |frame: &mut Frame<'_>, parts: &[(&str, String)], with_songs: bool| {
+                right - x - measure(frame, parts, with_songs) - 18.0
+            };
+            let (parts, with_songs) = [
+                (&parts_full[..], true),
+                (&parts_short[..], true),
+                (&parts_short[..], false),
+                (&parts_short[..1], false),
+            ]
+            .into_iter()
+            .find(|(parts, ws)| name_room(frame, parts, *ws) >= 80.0)
+            .unwrap_or((&parts_short[..1], false));
+            let room = name_room(frame, parts, with_songs);
+            let name = theme::fit_text(frame, f.xbold, &name, 17.0, room);
+            x += ui::spaced(frame, f.xbold, &name, x, cy, 17.0, 2.0, pc, Align::Left) + 18.0;
+            for (k, v) in parts {
+                x += ui::spaced(frame, f.bold, k, x, cy, 15.0, 2.0, pal().label, Align::Left) + 8.0;
+                ui::label(frame, f.xbold, v, x, cy, 22.0, pal().text, Align::Left);
+                x += frame.measure_text(f.xbold, v, 22.0)[0] + 18.0;
+            }
+            if with_songs {
+                ui::spaced(
+                    frame,
+                    f.bold,
+                    &songs,
+                    right,
+                    cy,
+                    15.0,
+                    2.0,
+                    pal().muted,
+                    Align::Right,
+                );
+            }
+        }
     }
 
     /// Every chart of the style, easiest first, with each player's tag.
@@ -1939,6 +2592,28 @@ impl WheelScreen {
                 text,
                 Align::Center,
             );
+            // STEPcraft's own rating and how it fits the first player.
+            if let Some(r10) = c.rating_x10 {
+                ui::label(
+                    frame,
+                    f.body,
+                    &format!("{:.1}", f64::from(r10) / 10.0),
+                    level_r - 104.0,
+                    cy,
+                    17.0,
+                    pal().label,
+                    Align::Right,
+                );
+            }
+            ui::fit_face(
+                frame,
+                &ctx.fit_faces,
+                self.fit(0, c),
+                level_r - 76.0,
+                cy,
+                30.0,
+                if on { 1.0 } else { 0.55 },
+            );
             for (p, pick) in picks.iter().enumerate() {
                 if *pick != Some(c.index) {
                     continue;
@@ -1989,7 +2664,7 @@ impl WheelScreen {
         m: &SongMeta,
         picks: &[Option<usize>],
         y: f32,
-    ) {
+    ) -> f32 {
         let f = &ctx.fonts;
         let (x, w) = (PANEL_X, PANEL_W);
         let n = picks.len();
@@ -2233,6 +2908,8 @@ impl WheelScreen {
                 }
             }
         }
+        let rows = picks.len().div_ceil(cols);
+        y + rows as f32 * (ch + 14.0) - 14.0
     }
 
     /// Where row `t` (rows from the selection; fractional while animating)
@@ -2337,9 +3014,80 @@ impl WheelScreen {
                     );
                 }
                 WheelEntry::Song { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
+                WheelEntry::Suggested { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
+                WheelEntry::Nonstop(m) => self.draw_nonstop_row(ctx, frame, r, s, al, m),
             }
             Self::row_border(frame, r, radius, s, al, hot);
+            if let WheelEntry::Suggested { slot, .. } = entries[idx] {
+                self.draw_suggest_tag(ctx, frame, r, al, slot);
+            }
         }
+    }
+
+    /// A Nonstop row at the top of a song list: the mode, what it plays,
+    /// and that it stays in this group.
+    fn draw_nonstop_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, s: f32, al: f32, m: u8) {
+        let f = &ctx.fonts;
+        let (name, line) = NONSTOP[usize::from(m).min(NONSTOP.len() - 1)];
+        let cy = r.y + r.h * 0.5;
+        let tp = 25.0 + 5.0 * s;
+        let col = pal().highlight_end.with_alpha(al);
+        ui::label(
+            frame,
+            f.heavy,
+            "\u{bb}",
+            r.x + 20.0,
+            cy,
+            tp + 6.0,
+            col,
+            Align::Left,
+        );
+        ui::spaced(
+            frame,
+            f.xbold,
+            name,
+            r.x + 56.0,
+            cy - 9.0,
+            tp,
+            3.0,
+            col,
+            Align::Left,
+        );
+        let group = self.wheel.group_name(self.wheel.group());
+        let sub = format!("{line} \u{b7} only {group}");
+        ui::label(
+            frame,
+            f.semi,
+            &sub,
+            r.x + 56.0,
+            cy + 15.0,
+            15.0 + 2.0 * s,
+            pal().muted.with_alpha(al),
+            Align::Left,
+        );
+    }
+
+    /// "SUGGESTED · SOLID" straddling a suggestion row's top edge.
+    fn draw_suggest_tag(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, al: f32, slot: usize) {
+        let Some(fit) = self.suggest.get(slot).map(|p| p.fit) else {
+            return;
+        };
+        let f = &ctx.fonts;
+        let text = format!("SUGGESTED \u{b7} {}", fit.label());
+        let tw = ui::spaced_width(frame, f.xbold, &text, 13.0, 2.0);
+        let tag = Rect::new(r.x + 18.0, r.y - 9.0, tw + 20.0, 20.0);
+        frame.round_rect(tag, 6.0, fit.color().with_alpha(al));
+        ui::spaced(
+            frame,
+            f.xbold,
+            &text,
+            tag.x + 10.0,
+            tag.y + 10.0,
+            13.0,
+            2.0,
+            Color::hex(0x0E0B16).with_alpha(al),
+            Align::Left,
+        );
     }
 
     /// One song row: title and artist on the left; each player's level as
@@ -2387,8 +3135,15 @@ impl WheelScreen {
                 w
             }
         };
-        // Level chips, one per player, left of the banner.
-        let cw = 60.0 + 14.0 * s;
+        // Level chips, one per player, left of the banner: the player's
+        // fit face over a dark strip, then the level on their colour.
+        let face = if ctx.fit_faces.is_empty() {
+            0.0
+        } else {
+            (inner * 0.52).min(30.0 + 8.0 * s)
+        };
+        let face_w = if face > 0.0 { face + 12.0 } else { 0.0 };
+        let cw = 60.0 + 14.0 * s + face_w;
         let cfs = 28.0 + 6.0 * s;
         let n = self.session.players();
         let chips_x = right - banner_w - cw * n as f32;
@@ -2396,17 +3151,32 @@ impl WheelScreen {
             let Some(c) = self.player_chart(p, song) else {
                 continue;
             };
-            let Some(meter) = sum.charts.iter().find(|k| k.index == c).map(|k| k.meter) else {
+            let Some(chart) = sum.charts.iter().find(|k| k.index == c) else {
                 continue;
             };
             let pc = player_color(p + 1);
             let cr = Rect::new(chips_x + p as f32 * cw, r.y + bw, cw, inner);
             frame.rect(cr, pc.with_alpha(al));
+            if face > 0.0 {
+                frame.rect(
+                    Rect::new(cr.x, cr.y, face_w, cr.h),
+                    Color::BLACK.with_alpha(0.55 * al),
+                );
+                ui::fit_face(
+                    frame,
+                    &ctx.fit_faces,
+                    self.fit(p, chart),
+                    cr.x + face_w * 0.5,
+                    r.y + r.h * 0.5,
+                    face,
+                    al,
+                );
+            }
             ui::label(
                 frame,
                 f.heavy,
-                &meter.to_string(),
-                cr.x + cw * 0.5,
+                &chart.meter.to_string(),
+                cr.x + face_w + (cw - face_w) * 0.5,
                 r.y + r.h * 0.5,
                 cfs,
                 ui::text_on(pc, 0.5).with_alpha(al),
@@ -2511,6 +3281,14 @@ impl WheelScreen {
             self.anim = 0.0;
             return Next::Stay;
         }
+        if inside(hits.search_clear) {
+            self.end_search(ctx);
+            return Next::Stay;
+        }
+        if inside(hits.search) {
+            self.open_search(ctx);
+            return Next::Stay;
+        }
         if inside(hits.filter) {
             let on = !self.wheel.show_all();
             self.wheel.set_show_all(on);
@@ -2578,6 +3356,10 @@ impl WheelScreen {
             return Next::Stay;
         }
         let hits = self.hits.borrow().clone();
+        if hits.search.is_some_and(|r| r.contains(c)) {
+            self.open_search(ctx);
+            return Next::Stay;
+        }
         if hits.filter.is_some_and(|r| r.contains(c)) {
             let on = !self.wheel.show_all();
             self.wheel.set_show_all(on);
@@ -2591,7 +3373,7 @@ impl WheelScreen {
             let (r, _, al) = Self::row_rect(k as f32 + self.anim);
             if al > 0.5 && r.contains(c) {
                 if k == 0 {
-                    self.open_folder(ctx);
+                    return self.open_folder(ctx);
                 } else {
                     self.scroll_folders(k as isize);
                 }
@@ -2631,10 +3413,12 @@ impl WheelScreen {
         let Folder::Group(g) = row else {
             return FolderArt::Card;
         };
-        let GroupKind::Pack(name) = &self.wheel.groups()[g] else {
-            return FolderArt::Card;
+        let key = match &self.wheel.groups()[g] {
+            GroupKind::Pack(name) => name.clone(),
+            GroupKind::Parent(name) => parent_art_key(name),
+            _ => return FolderArt::Card,
         };
-        match self.pack_art.get(name) {
+        match self.pack_art.get(&key) {
             Some(PackArt {
                 banner: Some(p), ..
             }) => FolderArt::Banner(ImgKey::Banner(p.clone())),
@@ -2771,7 +3555,7 @@ impl WheelScreen {
                     name("ALL SONGS", frame, cx - w * 0.5, b.w);
                 }
             }
-            (_, Some(GroupKind::Pack(p))) => {
+            (_, Some(GroupKind::Pack(p) | GroupKind::Parent(p))) => {
                 let t = theme::fit_text(frame, f.heavy, p, px, b.w - 28.0);
                 let w = frame.measure_text(f.heavy, &t, px)[0];
                 ui::label(frame, f.heavy, &t, cx - w * 0.5, cy, px, white, Align::Left);
@@ -2825,11 +3609,34 @@ impl WheelScreen {
     /// Name and one-line description of a group list row.
     fn folder_text(&self, row: Folder) -> (String, String) {
         match row {
-            Folder::Nonstop(i) => (NONSTOP[i].0.to_string(), NONSTOP[i].1.to_string()),
+            Folder::Nonstop(i) => match self.folder_parent {
+                Some(p) => (
+                    NONSTOP[i].0.to_string(),
+                    format!(
+                        "{} \u{b7} only {}",
+                        NONSTOP[i].1,
+                        self.wheel.group_name(&self.wheel.groups()[p])
+                    ),
+                ),
+                None => (NONSTOP[i].0.to_string(), NONSTOP[i].1.to_string()),
+            },
             Folder::Group(g) => {
                 let kind = &self.wheel.groups()[g];
                 let n = self.group_counts().get(g).copied().unwrap_or(0);
                 let songs = format!("{n} song{}", if n == 1 { "" } else { "s" });
+                if let GroupKind::Parent(name) = kind {
+                    if self.folder_parent == Some(g) {
+                        return (
+                            format!("ALL {name}"),
+                            format!("Every song in it \u{b7} {songs}"),
+                        );
+                    }
+                    let subs = self.wheel.subgroups(g).len();
+                    return (
+                        name.clone(),
+                        format!("Folder \u{b7} {subs} groups \u{b7} {songs}"),
+                    );
+                }
                 let what = match kind {
                     GroupKind::All => "Every song",
                     GroupKind::Favorites => "Your favourites",
@@ -2837,6 +3644,7 @@ impl WheelScreen {
                     GroupKind::RecentlyPlayed => "Played lately",
                     GroupKind::Collection(_) => "Collection",
                     GroupKind::Pack(_) => "Pack",
+                    GroupKind::Parent(_) => "Folder",
                 };
                 (
                     self.wheel.group_name(kind),
@@ -2899,10 +3707,10 @@ impl WheelScreen {
                 Align::Left,
             );
             // Right: the group's art in a banner box; Nonstop rows also get
-            // a COMING SOON tag left of it.
+            // a NONSTOP tag left of it.
             let cy = r.y + r.h * 0.5;
             if nonstop {
-                let t = "COMING SOON";
+                let t = "NONSTOP";
                 let w = ui::spaced_width(frame, f.xbold, t, 15.0, 2.0) + 28.0;
                 let tr = Rect::new(art.x - 18.0 - w, cy - 17.0, w, 34.0);
                 frame.round_border(tr, 9.0, 2.0, pal().highlight_end.with_alpha(al));
@@ -2965,7 +3773,11 @@ impl WheelScreen {
         for t in [
             "START opens the group",
             "BACK on a song list comes back here",
-            "BACK here returns to the launcher",
+            if self.folder_parent.is_some() {
+                "BACK here goes up to all groups"
+            } else {
+                "BACK here returns to the launcher"
+            },
         ] {
             ui::label(
                 frame,
@@ -2992,6 +3804,10 @@ struct Hits {
     prev: Option<Rect>,
     next: Option<Rect>,
     filter: Option<Rect>,
+    /// The SEARCH button, or the search box while searching.
+    search: Option<Rect>,
+    /// The ESC cap in the search box (ends the search).
+    search_clear: Option<Rect>,
     tabs: Vec<(Rect, usize)>,
     /// Chart rows of the selected song: (rect, simfile chart index).
     charts: Vec<(Rect, usize)>,

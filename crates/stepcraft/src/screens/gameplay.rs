@@ -98,6 +98,16 @@ struct Player {
     events: Vec<crate::playlog::StepLog>,
     /// The chart picked (results and scores go to it, even after a drop).
     picked: (stepcraft_chart::Difficulty, i32),
+    /// The picked chart's (Overall, Fitness, Technical) for the skill
+    /// rating.
+    rating: (f64, f64, f64),
+    /// The rater's model inputs for that chart (play log).
+    rating_inputs: Option<Vec<f64>>,
+    /// The profile's learned skill when the song started (play log;
+    /// `None` in traditional mode).
+    skill_before: Option<stepcraft_gameplay::skill::Skill>,
+    /// Accuracy so far when life first ran out (the skill rating uses it).
+    fail_pace: Option<f64>,
     /// "Drop level": the next easier chart, ready to switch to.
     drop: Option<Box<DropChart>>,
     /// The fail has been handled (dropped, or too late to drop).
@@ -309,7 +319,13 @@ fn bg_look(d: f32, e: f32, t: f32, b: f32, bz: f32) -> BgLook {
     let b = b.clamp(0.0, 1.0) * (1.0 - 0.6 * d);
     let gb = 1.0 - 0.6 * d;
     let g = 0.7 * b;
-    let wobble = 0.045 * e * (0.6 + 0.4 * (t * std::f32::consts::TAU * 6.0).cos());
+    // Before the first combo break `t` is infinite (cos -> NaN): no wobble
+    // then, or the NaN zoom would hide the whole background.
+    let wobble = if e > 0.0 && t.is_finite() {
+        0.045 * e * (0.6 + 0.4 * (t * std::f32::consts::TAU * 6.0).cos())
+    } else {
+        0.0
+    };
     BgLook {
         gain: (1.0 + 0.9 * d) * (1.0 - 0.45 * e) * (1.0 + 0.6 * b),
         saturation: (1.0 - 0.9 * e) * (1.0 + 0.3 * b),
@@ -468,6 +484,19 @@ impl GameplayScreen {
                 .get(index)
                 .cloned()
                 .context("chart index out of range")?;
+            // For the skill rating (as written, before any mods).
+            let rating = crate::skill::chart_rating(&song, &chart);
+            let rating_inputs = stepcraft_chart::rating::features(&song, &chart)
+                .map(|f| stepcraft_chart::rating::transformed(&f).to_vec());
+            let skill_before = (!session.traditional).then(|| {
+                let base = ctx
+                    .store
+                    .launchers()
+                    .get(&preset.name)
+                    .cloned()
+                    .unwrap_or_else(|| preset.clone());
+                crate::skill::skill_of(profile, &base)
+            });
             // Turn / Remove / Insert reshape the chart before anything
             // reads it (judge, autoplay, totals, drawing).
             let mods = ctx.args.mods.clone().unwrap_or_else(|| preset.mods.clone());
@@ -545,6 +574,10 @@ impl GameplayScreen {
                 fail_sample: None,
                 events: Vec::new(),
                 picked: (chart.difficulty, chart.meter),
+                rating,
+                rating_inputs,
+                skill_before,
+                fail_pace: None,
                 drop,
                 fail_handled: false,
                 dropped_to: None,
@@ -756,7 +789,7 @@ impl GameplayScreen {
                     judgment,
                     offset,
                     time,
-                    ..
+                    row,
                 } => {
                     pl.last_offset = offset;
                     // Chart seconds run `rate` times faster than real ones:
@@ -765,6 +798,7 @@ impl GameplayScreen {
                     let hit = judgment != TapJudgment::Miss;
                     pl.events.push(crate::playlog::StepLog::tap(
                         time,
+                        row,
                         column,
                         judgment,
                         hit.then_some(real_ms),
@@ -792,10 +826,11 @@ impl GameplayScreen {
                     time,
                     column,
                     roll,
-                    ..
+                    row,
                 } => {
-                    pl.events
-                        .push(crate::playlog::StepLog::hold(time, column, roll, result));
+                    pl.events.push(crate::playlog::StepLog::hold(
+                        time, row, column, roll, result,
+                    ));
                     let ok = result == HoldResult::Held;
                     if result != HoldResult::Missed {
                         pl.hold = Some((ok, time));
@@ -811,9 +846,10 @@ impl GameplayScreen {
                     column,
                     hit: true,
                     time,
-                    ..
+                    row,
                 } => {
-                    pl.events.push(crate::playlog::StepLog::mine(time, column));
+                    pl.events
+                        .push(crate::playlog::StepLog::mine(time, row, column));
                     mine_hit = true;
                     if let Some(l) = pl.lanes.get_mut(usize::from(column)) {
                         l.flash = 1.0;
@@ -940,6 +976,8 @@ impl GameplayScreen {
                     steps_song: p.steps,
                     steps_today: 0,
                     fail_at,
+                    skill: None,
+                    skill_note: None,
                 }
             })
             .collect();
@@ -947,6 +985,20 @@ impl GameplayScreen {
         // Up Next never suggests a song already played this session.
         if !ctx.played.contains(&self.meta.summary.id) {
             ctx.played.push(self.meta.summary.id.clone());
+        }
+        // Nonstop: the run learns from every song (fatigue, its next
+        // pick; autoplay too, so showcase runs move on); a tired player's song counts only if clearly strong.
+        let mut may_count = vec![true; players.len()];
+        if let Some(run) = ctx.nonstop.as_mut() {
+            let now = stepcraft_config::now_unix() as f64;
+            let seconds = self.meta.length / self.music_rate.max(0.1);
+            for (k, (r, p)) in players.iter().zip(&self.players).enumerate() {
+                let (o, fi, _) = crate::skill::at_rate(p.rating, self.music_rate);
+                let acc = p.fail_pace.unwrap_or(r.percent);
+                may_count[k] = run.finish(k, now, seconds, (o, fi), acc);
+            }
+            run.songs += 1;
+            log::info!("nonstop: {}", run.header(now));
         }
         if !self.autoplay {
             let id = &self.meta.summary.id;
@@ -974,6 +1026,62 @@ impl GameplayScreen {
             // Plays at another music rate keep their own bests and records
             // (Lee, Dec 20); a player whose mods make the chart easier or
             // harder (Remove, Insert, holds to rolls) saves nothing.
+            // The skill rating learns from every play but chart-changing
+            // mods (accuracy up to the fail point on a fail).
+            for (k, (r, p)) in players.iter_mut().zip(&self.players).enumerate() {
+                if p.mods.changes_difficulty() {
+                    continue;
+                }
+                if !may_count[k] {
+                    r.skill_note = Some(
+                        "Tired in Nonstop: this song didn't count. Once tired, a small dip doesn't lower your skill; clearly strong songs and misses bigger than tiredness explains still count."
+                            .into(),
+                    );
+                    continue;
+                }
+                let before = crate::skill::skill_of(ctx.store.profile(), &p.preset);
+                let play = crate::skill::play_record(
+                    &p.preset,
+                    format!("{}|{}|{}", id, style_name(style), p.picked.0.as_str()),
+                    p.rating,
+                    p.fail_pace.unwrap_or(r.percent),
+                    r.failed,
+                    &p.preset.speed_mod.to_string(),
+                    self.music_rate,
+                );
+                if let Err(e) = ctx.store.record_skill_play(&p.preset.name, play) {
+                    log::warn!("skill play: {e}");
+                    continue;
+                }
+                let est = crate::skill::estimate(ctx.store.profile(), &p.preset);
+                if let Some(run) = ctx.nonstop.as_mut() {
+                    run.relearn(k, est.skill.overall, est.skill.fitness);
+                }
+                let (o, fi, te) = crate::skill::at_rate(p.rating, self.music_rate);
+                let acc = p.fail_pace.unwrap_or(r.percent);
+                let off = stepcraft_gameplay::skill::performance_offset(acc);
+                r.skill = Some(super::results::SkillChange {
+                    before,
+                    after: est.skill,
+                    held: est.verdicts.last() == Some(&stepcraft_gameplay::skill::Verdict::Held),
+                    expected: stepcraft_gameplay::skill::expected_accuracy(before.overall, o),
+                    song: (o + off, fi + off, te + off),
+                    history: crate::skill::overall_history(ctx.store.profile(), &p.preset, 15),
+                });
+                log::info!(
+                    "{}: skill {:.2} -> {:.2} (F {:.2}, T {:.2}){}",
+                    p.preset.name,
+                    before.overall,
+                    est.skill.overall,
+                    est.skill.fitness,
+                    est.skill.technical,
+                    if r.skill.as_ref().is_some_and(|s| s.held) {
+                        ", held: someone else?"
+                    } else {
+                        ""
+                    }
+                );
+            }
             let rate_mod = (self.music_rate - 1.0).abs() > 1e-6;
             for (r, p) in players.iter_mut().zip(&self.players) {
                 if p.mods.changes_difficulty() {
@@ -1045,7 +1153,11 @@ impl GameplayScreen {
 
     /// One line per player in the play log (docs/SPEC.md "Play log").
     fn write_play_log(&self, ctx: &Ctx, results: &[PlayerResult], day: &str, sessions: &[u32]) {
-        use crate::playlog::{ChartLog, PlayRecord, ResultLog, SetupLog};
+        use crate::playlog::{
+            ChartLog, NonstopLog, PlayRecord, RatingLog, ResultLog, SetupLog, SkillLog,
+        };
+        use stepcraft_gameplay::skill;
+        let r2 = |x: f64| (x * 100.0).round() / 100.0;
         let style = style_name(ChartStyle::for_mode(self.mode));
         let audio = ctx.store.machine().audio;
         let now = stepcraft_config::now_unix();
@@ -1087,6 +1199,11 @@ impl GameplayScreen {
                         fail: p.preset.fail.key().into(),
                         global_offset_ms: audio.global_offset_ms,
                         visual_offset_ms: audio.visual_offset_ms,
+                        play_style: match p.preset.play_style {
+                            stepcraft_config::PlayStyle::Keyboard => "keyboard",
+                            _ => "pad",
+                        }
+                        .into(),
                     },
                     result: ResultLog {
                         percent: (r.percent * 10000.0).round() / 100.0,
@@ -1103,6 +1220,36 @@ impl GameplayScreen {
                         median_abs_offset_ms: (r.timing.median_abs_ms * 10.0).round() / 10.0,
                         unsaved: r.unsaved,
                     },
+                    rating: Some(RatingLog::new(p.rating, p.rating_inputs.as_deref())),
+                    skill: p.skill_before.map(|b| {
+                        let (o, _, _) = crate::skill::at_rate(p.rating, self.music_rate);
+                        SkillLog {
+                            overall: r2(b.overall),
+                            fitness: r2(b.fitness),
+                            technical: r2(b.technical),
+                            songs: b.songs,
+                            expected: r2(skill::expected_accuracy(b.overall, o) * 100.0) / 100.0,
+                            fit: b.fit(o).label().into(),
+                            counted: r.skill.is_some(),
+                            held: r.skill.as_ref().is_some_and(|s| s.held),
+                        }
+                    }),
+                    nonstop: ctx.nonstop.as_ref().map(|run| {
+                        let pl = run.players.get(i);
+                        NonstopLog {
+                            mode: run.mode.name().into(),
+                            song: run.songs,
+                            group: run.scope.as_ref().map(|s| s.name.clone()),
+                            fatigue: r2(pl.map_or(0.0, |pl| pl.tired(now as f64))),
+                            fatigue_load: r2(pl.map_or(0.0, |pl| {
+                                if pl.keyboard {
+                                    0.0
+                                } else {
+                                    pl.fatigue.load_level(now as f64)
+                                }
+                            })),
+                        }
+                    }),
                     life: r.life.clone(),
                     events: p.events.clone(),
                 }
@@ -1448,6 +1595,7 @@ impl GameplayScreen {
                 }
                 if pl.fail_sample.is_none() && pl.session.life.is_failed() {
                     pl.fail_sample = Some(pl.life_trace.len().saturating_sub(1));
+                    pl.fail_pace = Some(pl.session.score.pace());
                 }
             }
             self.handle_drops();
@@ -3087,6 +3235,15 @@ mod tests {
             playable_music(&meta).unwrap_err(),
             "the song folder has no audio file"
         );
+    }
+
+    #[test]
+    fn background_look_is_finite_before_any_combo_break() {
+        // Song start: no drain or burst yet (their times are -infinity).
+        let t = (10.0 - f64::NEG_INFINITY) as f32;
+        let look = bg_look(0.0, 0.0, t, 0.0, 0.0);
+        assert!(look.zoom.is_finite() && (look.zoom - 1.0).abs() < 1e-6);
+        assert!(look.gain.is_finite() && look.saturation.is_finite());
     }
 
     #[test]

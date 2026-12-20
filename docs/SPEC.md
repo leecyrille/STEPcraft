@@ -58,11 +58,26 @@ Every device has a stable key; bindings attach to that key, never a joystick ind
 - DirectInput gamepads (anything SDL recognises as a gamepad that isn't reached
   through Windows' XInput: DInput pads, PlayStation pads, 8BitDo in Switch / DInput
   mode): VID + PID like any DirectInput device, never plug-in order. They report
-  standard gamepad buttons; until a binding names their VID/PID they play as P1's
-  gamepad, and once bound only their own bindings apply.
-- XInput: slot 0-3 (the XInput user index), in their own isolated order. First XInput
-  pad is P1, second is P2, etc. DirectInput gamepads, pads and the keyboard are never
-  counted and never take an XInput slot.
+  standard gamepad buttons; until a binding names their VID/PID they play as the
+  gamepad of the player they are assigned (below), and once bound only their own
+  bindings apply.
+- XInput: bound by slot 0-3, where the slot is the player the controller is assigned
+  (slot 0 = P1's gamepad bindings), not the Windows user index.
+- Which player a controller plays as (Lee, Dec 20; `DeviceRegistry::assign_players`):
+  - Dance pads (the known-pad table, or a device set to "dance pad") claim P1, P2, ...
+    in order. HID pads are still placed by their bindings; they are counted here.
+  - PactoTech encoders keep their XInput order and share players with pads: a 1000T is
+    P1, a 2000T / 2000H is P1-P2, a 4000T / 4000H is P1-P4, whatever pads are in. They
+    enumerate as Xbox 360 controllers (045E:028E); the USB product name ("PactoTech-
+    2000T ...", read from the HID path on Windows when SDL shows a generic name) tells
+    them apart.
+  - Other gamepads (XInput and DirectInput) take the first player no pad, encoder or
+    pinned device holds, in system order: one pad on P1 puts the first gamepad on P2.
+    With every player taken they share in order.
+  - Overrides: `settings.input.devices` (Settings > Controllers & mice, MCP
+    `settings_set`) matches VID/PID plus, for XInput, part of the name, and sets the
+    role (auto / pad / encoder / gamepad) or pins a player (an encoder's first
+    controller; the rest follow). A controller that moves releases what it held.
   An XInput controller that also appears as DirectInput is filtered from the DInput list
   (a known dance pad, e.g. the L-TEK, is never filtered this way).
 - XInput controllers are matched by slot and ignore DirectInput dance pads and keyboard
@@ -143,9 +158,20 @@ Volume 1", "... Volume 2.5", "Club Fantastic Season 2") share one group named af
 series; plain numbers and years ("Summer Contest 2019") stay separate. Settings > Songs
 "Pack volumes" (`library.merge_pack_volumes`, default on) turns it off. A series uses
 the first volume's banner, else one in the folder that holds the volumes.
+Subgroups (Lee, Dec 20): a folder in a song root whose subfolders are packs
+(`<root>/<Group>/<Pack>/<Song>/`, no songs directly inside; one level deep) is a group
+with subgroups. Its packs keep their names and song ids (`Pack/Song`), so moving packs
+into such a folder keeps scores and favourites. On the group list it is one row (art: a
+banner in the folder, else a collage of songs from its first packs) sorted A-Z among
+the packs; opening it shows its own list: "ALL <Group>" (every song in it), the
+Nonstop modes limited to it, then its packs. A "Name - " prefix every pack in it
+shares is dropped from their names ("ZIv - Summer Contest 2019" shows as "Summer
+Contest 2019"). Back there goes up to the top level; Back on a song list of a subgroup
+or of the group's ALL returns inside the group. LB/RB in a song list step through every
+group, folders and their packs included.
 Group list (Lee, Dec 20: folder rows): a fresh session opens on a list of group rows
 drawn like song rows: ALL, then the Nonstop modes CRUISE, REDLINE and INTERVALS
-("coming soon" until Nonstop is built), then the other groups above that have songs in
+(opening one starts a run, see Nonstop below), then the other groups above that have songs in
 range. Left/Right (also Up/Down, LB/RB, mouse scroll) move, Start or a click opens a
 group, Back on a song list returns to the groups, Back on the groups goes to the
 launcher. After a song the wheel reopens in the same group (ALL if an Up Next pick
@@ -163,8 +189,35 @@ Wheel controls are the same on pads, keyboard and XInput: Left/Right change song
 (holding repeats), Up/Down change that player's difficulty (Up = easier, Down =
 harder, stepping through the song's charts by meter), Up+Down together jumps to the
 next group, Left+Right together toggles "show all" (the first press's step is undone
-in both chords). Each group starts with a Random entry.
+in both chords). Each group starts with a Random entry. Above it (above the suggested
+songs, the very top of the list) sit three Nonstop rows, CRUISE, REDLINE and
+INTERVALS, that start a Nonstop run playing only that group's songs (Lee, Dec 20:
+"continuous mode within the groups"); not shown while searching.
 Song cache built once and saved to disk so the wheel opens instantly.
+
+### Suggested songs
+Lee (Dec 20): above RANDOM at the top of every song list sit four suggested songs,
+picked like Results' Up Next (`screens/upnext.rs`): Comfy, Solid, Solid and Spicy for
+the most advanced player, each player on their own closest chart, never a song played
+this session, shuffled per wheel visit. The wheel still opens on the first song, so the
+suggestions show just above it; Left (up the list) reaches them. Each row carries a
+"SUGGESTED · SOLID" tag in the fit's colour, and Start plays it with every player's
+picked chart. They refresh when the library, players or range change, are hidden while
+searching, never come up for RANDOM, don't count in the song totals, and are left out
+of the traditional menu and libraries under 8 songs.
+
+### Search
+Lee (Dec 20): the wheel can search. Keyboard `/` (the `search` action, rebindable in
+Settings > Controls), or a click on the SEARCH button left of the filter pill, opens a
+search box in place of the group tabs, from the song list or the group list. Typing
+lists every song of the play mode whose title, artist or pack contains all the typed
+words (case and common accents ignored), in title order, whatever the group or the
+range filter (out-of-range songs show their nearest chart); the filter pill reads
+"FOUND n songs". While typing, Left/Right change song and Up/Down the difficulty;
+Enter keeps the list and gives the keys back (Start then plays, `/` types again);
+Esc, the box's ESC cap, or Back ends the search and the wheel returns to its group.
+Pads and controllers can't type, so they keep browsing (an on-screen keyboard could
+come later).
 
 ## Gameplay
 Judgments: Marvelous, Perfect, Great, Good, Boo, Miss; OK/NG for holds and rolls.
@@ -252,15 +305,40 @@ The row's background colour is the average colour of the left part of the logo, 
 the title text uses a complementary colour picked for contrast (WCAG AA). Rows with
 no logo use a neutral theme colour. Behind the wheel a dark projectM visualizer reacts
 to the preview audio as you scroll (static image on Low tier).
-Previews play whole songs: after a 0.35 s pause on a song, the first five minutes of
+Previews play whole songs: after a 0.2 s pause on a song, the first five minutes of
 it are decoded on a worker; it starts at the simfile's `#SAMPLESTART`, plays to the end
 and then loops the whole song from the top (songs longer than five minutes loop their
-first five; a sample start past that decodes five minutes from there).
+first five; a sample start past that decodes five minutes from there). So the music
+comes in at once, the worker first decodes a 20 s clip from the start point (about a
+tenth of a second) and plays it, then decodes the whole window (about a second, most of
+it resampling) and splices it in at the same moment with a 10 ms crossfade, lining the
+two up by matching the audio (seeking and decoding from the top can disagree by an
+encoder delay, about 25 ms for MP3). Moving off the song stops the second decode.
+Results' Up Next previews load the same way (after a 0.3 s rest).
 Jukebox: with no input at all (pad, keyboard, mouse, spinner) for 5 minutes the wheel
 jumps to a random song (as R3 Random does) and plays it once from the top, then the
 next random song when it ends, each capped at 5 minutes. Any input stops the jukebox.
 A "show all songs" toggle turns the range filter off and on (keyboard Tab, XInput L3,
 Left+Right together on any device). Songs outside the range are dimmed.
+
+### Fit faces
+Every player's level chip on every row starts with a face saying how the chart fits
+them: 🥱 Snooze, 😌 Comfy, 😀 Solid, 🥵 Spicy, 💀 Long Shot (Twemoji, CC BY 4.0,
+`assets/fit`, built into the binary). The fit is the chart's level minus the player's
+learned Overall skill (their nominal until they have played): Snooze below -3.5,
+Comfy to -1.5, Solid to +0.5, Spicy to +2.5, Long Shot above. The chart's level is
+STEPcraft's Overall rating (`ChartSummary::rating_x10`), else its pack meter. The chart
+list on the left shows STEPcraft's rating and P1's face beside each pack meter.
+Ratings are made when a simfile is read and kept in `song-cache.json` with the rating
+algorithm version; a new version re-reads every simfile in the background scan (the
+wheel shows the old ratings meanwhile). Labels show whatever the filter; adaptive
+profiles' range (round(Overall) - 1 to + 2) is about Solid + Spicy.
+
+Under the chart cards each player has a profile strip (Lee, Dec 20): the profile name
+in the player colour, SKILL (learned Overall), FITNESS (a dash for keyboard
+profiles), TECHNICAL and the songs learned from (LEARNING n/5 while new); shorter
+wording when the room is small, left out when it doesn't fit above the footer (3-4
+players) and in traditional mode.
 
 ## Sequential join
 In a multiplayer mode players pick presets one after another on the launcher list:
@@ -555,8 +633,8 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
   outside each board): VS YOUR EXPECTED (the five verdicts WEAK / SUBPAR / TYPICAL /
   STRONG / PEAK), PLAYER SKILL with OVERALL / TECHNICAL / FITNESS stacked (this song
   and the profile), the OVERALL SKILL · LAST 15 SONGS graph, then STEPS TODAY and the
-  song's timing. Until profiles learn a skill rating the skill parts show "—" and say
-  so. With 3-4 players STEPS TODAY sits beside the LIFE label.
+  song's timing. Plays that don't count (autoplay, chart-changing mods) say so instead
+  of showing skill. With 3-4 players STEPS TODAY sits beside the LIFE label.
 - **Timing · this song**: every hit step's offset in real milliseconds (chart offset /
   music rate; the player's own timing, separate from the song's sync). AVG is the
   signed mean ("6 ms late"); AVG ERROR is the median distance from perfect over all
@@ -611,15 +689,21 @@ the banner, and one level chip per player.
 
 Every play by every player (not autoplay) is also appended, in full, to
 `<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
-1), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+3), as raw material for tuning the chart rating, skill, fatigue and outlier checks
 later (Lee, Dec 20): time, local day, profile and session number; the chart (song
 id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
 index, step counts); the setup (mode, player, players, speed mod, modifiers, music
 rate, fail, global and visual offsets); the result (percent, grade, fail and when,
 judgments, holds, max combo, steps hit, mean and median offsets, unsaved); life
-every 0.5 s; and every judged event: `{t, c, k, o}` = note time, column, `W1`-`W5` /
-`Miss` / `OK` / `NG` / `HoldMiss` / `Roll*` / `Mine`, and the real offset in ms for
-hits. Lines are only ever appended.
+every 0.5 s; and every judged event: `{t, r, c, k, o}` = note time, chart row (48 per
+beat, so `r % 48` is the quantization: 0 = 4th, 24 = 8th, 12/36 = 16th, 16/32 = 12th),
+column, `W1`-`W5` / `Miss` / `OK` / `NG` / `HoldMiss` / `Roll*` / `Mine`, and the real
+offset in ms for hits (negative = early). Since v3 (Lee, Dec 20: per-note early/late
+to find which patterns people fail) a line also has `rating` (algorithm version,
+Overall / Fitness / Technical and the rater's 31 model inputs by name), `skill` (the
+profile's skill before the song, expected accuracy, fit label, whether it counted or
+was held), `nonstop` (mode, song number, group, fatigue and its load-only part) and
+`setup.play_style`. Lines are only ever appended.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve.
@@ -876,8 +960,77 @@ at in-between sizes is drawn scaled from the next whole pixel size instead of st
 a pixel at a time.
 
 ## Launchers
-Preset: name, speed mod (xN/CN/MN), min / nominal / max difficulty, when you fail,
-background brightness.
+Preset (a profile): name, speed mod (xN/CN/MN), min / nominal / max difficulty, when you
+fail, difficulty Fixed / Adaptive, plays with Dance pad / Keyboard, background brightness.
+
+### Profiles and the learned skill
+A preset is a player's profile (the launcher is "Who's playing?"). Each row shows the
+name, a tag (FIXED; ADAPTIVE; ADAPTIVE · LEARNING n/5 for its first 5 songs; ADAPTIVE ·
+SINGLE SESSION for Guest - Beginner), the speed and the LEARNED SKILL: FITNESS (pink)
+and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fitness).
+- Every finished song that isn't autoplay and doesn't use chart-changing mods (Remove,
+  Insert, holds to rolls, shuffles) stores a skill play in `profile.toml`
+  (`[[players.<name>.skill]]`, last 150): time, chart key, the chart's Overall /
+  Fitness / Technical rating (`stepcraft_chart::rating` of the unmodified chart, the
+  pack meter where it can't rate), accuracy (up to the fail point on a fail), failed,
+  keyboard, weight and verdict.
+- The model (`stepcraft-gameplay/src/skill.rs`, designed in the Dec 20 rating review):
+  expected accuracy is a logistic of (skill - level) (88% at your level, 95.5% two
+  below, 72% two above); each play gives a performance level; Fitness and Technical are
+  recency-weighted means (Fitness ~40 songs, Technical ~30), starting from the preset's
+  nominal as a prior worth 1 song that fades over 10 songs (it was 2, and fails
+  counted 0.6: Lee's profile stayed ~2 levels high through two fails, Dec 20). Repeat
+  plays of a chart count less, near-perfect plays (98%+) at half weight, fails in full
+  (accuracy up to the fail point), plays at a music rate or away
+  from the usual speed at half weight (rates also re-rate the chart by +6·log2(rate)).
+  Fitness learns from at most ~3 songs' worth per local day (4 AM roll) and, after 2+
+  weeks away, older plays count less and Fitness drifts down (up to 2 levels). Keyboard
+  plays teach Technical only. Overall = Technical blended with Fitness, Fitness counting
+  fully from about level 8.
+- Someone else? After 20 counted songs a play more than 2.5 robust SD (MAD of recent
+  residuals) from the profile's level is held, shown on Results as "LOOKS LIKE SOMEONE
+  ELSE? · NOT COUNTED YET"; it counts once 3 of the next 5 plays agree. MCP
+  `skill_plays` / `skill_verdict` keep or discard a play by hand.
+- Adaptive profiles past LEARNING play the range round(Overall)-1 to +2 with nominal
+  round(Overall) (the launcher, wheel and Up Next all use it); Fixed profiles keep
+  their range. Guest - Beginner is adaptive for one session: only plays since the last
+  2 h gap count.
+- Results' profile panel shows the expected % against the actual, the verdict band, and
+  OVERALL / TECHNICAL / FITNESS for this song and the profile with ▲ / ▼ changes, plus
+  the last 15 Overall values.
+### Nonstop
+Opening CRUISE, REDLINE or INTERVALS on the wheel's group list (or inside a group with
+subgroups, or from the Nonstop rows at the top of any song list) starts a run of songs
+picked for you. Started inside a group it plays only that group's songs (titles read
+"CRUISE IN <GROUP>"); when it has played them all it goes round again (never the song
+just played twice in a row, unless the group has one song). Code:
+`crates/stepcraft/src/nonstop.rs`, fatigue in `stepcraft-gameplay/src/fatigue.rs`. The lead player is the one with the highest
+Overall; each song is the lead's chart closest to the target, picked at random among up
+to 8 songs within half a level of the best fit and never one already played this
+session; other players get their own closest chart.
+- Targets, as offsets from the player's session level (Overall minus 1.5 x fatigue):
+  CRUISE stays near Solid (-0.5); INTERVALS cycles Comfy, Solid, Comfy, Spicy
+  (-2.5, -0.5, -2.5, +1.5); REDLINE aims half a level above the best of the last 3
+  performances (or Overall).
+- Fatigue (pad profiles only, keyboard has none): three recovery pools (half-lives
+  30 s, 15 min, 90 min) filled by each song's minutes, scaled by how its Fitness
+  rating compares to the player's (x0.25 to x2.5), plus a bit for falling short of
+  the expected accuracy on Solid or harder songs (the first song of a run doesn't
+  count). Roughly 28% after one 4-minute song at your level, 60% after four. Below 15%
+  is FRESH. Over 60% the next song is an extra Comfy +REST song, never two in a row.
+- Skill: songs count normally while fresh. Once tired (fatigue from minutes and
+  intensity alone, not from scores, at 15%+), a song only counts if it clearly beats
+  the profile's expectation (a performance 0.75+ levels above what its Overall
+  predicts) or falls short by more than fatigue explains (1.5 levels x that fatigue,
+  plus 1). So a small tired dip never lowers the profile, but a run that started too
+  high still comes down; Results says so in the profile panel. After each song that
+  counts, the run aims its next picks at the updated skill.
+- Results in a run shows "CRUISE · SONG n", one Up Next tile (the next song) and
+  Browse. The next song starts by itself after 8 s; the footer shows the mode, song
+  number, each player's FRESH / TIRED n% · fresh ~m min, and the countdown. BACK
+  ("End run") or Browse ends the run and goes to the wheel.
+- The constants are first estimates (Claude Opus 5.5, Dec 2026) on the reviewed
+  Fable 5.2 design; see AGENTS.md about offering a re-review.
 Play mode is picked on the preset tile itself: a left/right selector on the tile's
 right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default mode
 (SOLO) and can hide modes; all are shown by default.

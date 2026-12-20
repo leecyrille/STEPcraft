@@ -108,9 +108,9 @@ without the launchers: run `./stepcraft --unlocked` there.)
 ## Major objectives
 
 - **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the PactoTech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
-- **Song selection that knows each player.** Every player keeps their own speed and difficulty range, and the wheel only shows songs they can play. *(Built.)* Next, learning profiles: a skill rating per person that updates after every song and keeps the filter matched to how they actually play. *(In development.)*
-- **Difficulty estimates you can trust.** Packs rate their charts inconsistently, so STEPcraft will compute its own estimate for every chart and show it beside the pack's number. *(In development.)*
-- **Continuous play.** A nonstop mode that picks the next song for you from your skill and estimated fatigue, so you can just keep dancing. *(In development.)*
+- **Song selection that knows each player.** Every player keeps their own speed and difficulty range, and the wheel only shows songs they can play. Learning profiles keep a skill rating per person that updates after every song and keeps the filter matched to how they actually play. *(Built.)*
+- **Difficulty estimates you can trust.** Packs rate their charts inconsistently, so STEPcraft computes its own estimate for every chart and shows it beside the pack's number. *(Built.)*
+- **Continuous play.** Nonstop runs (Cruise, Redline, Intervals) pick the next song for you from your skill and estimated fatigue, so you can just keep dancing. *(Built.)*
 
 ## Four players, one dance pad
 
@@ -122,6 +122,17 @@ Dance pads and Xbox (XInput) controllers work together out of the box, with no s
 single dance pad, three friends can play along on controllers while everyone takes turns on the
 pad. STEPcraft plays up to four players on one screen, singles or doubles, each with their own
 speed, difficulty and colour.
+
+## See every modifier before you pick it
+
+<p align="center">
+  <img src="docs/screenshots/home/modifiers.webp" alt="The Modifiers screen: live previews of X, C and M speeds on a pattern that speeds up and slows down, then the fail options, music rate, Remove and the advanced rows" width="100%">
+</p>
+
+Press Start twice on a song to open Modifiers. Every row explains its options with live previews
+drawn by the game itself: the Speed cards play a pattern whose tempo doubles and halves, so you can
+see how **X** (multiplies the song's tempo), **C** (constant, the easiest to read) and **M** (a cap on
+the fastest part) really differ. Choices are saved to your profile.
 
 ## Why STEPcraft
 
@@ -189,6 +200,7 @@ in the `CREDITS.md` inside that zip.
 **Also bundled or used:**
 - [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate, unmodified DLL with its source) and [GLEW](https://github.com/nigels-com/glew), and the MilkDrop preset format by Ryan Geiss.
 - Menu sounds from [Kenney](https://kenney.nl)'s Interface Sounds (CC0); the mine explosion is qubodup's [Synthesized Explosion](https://opengameart.org/content/synthesized-explosion) (CC0).
+- The fit faces (Snooze, Comfy, Solid, Spicy, Long Shot) are [Twemoji](https://github.com/jdecked/twemoji) graphics by Twitter, Inc and other contributors (CC BY 4.0; [credits](assets/fit/CREDITS.md)).
 - Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
 - Rust libraries including [wgpu](https://wgpu.rs), [SDL3](https://libsdl.org) (zlib), [cpal](https://github.com/RustAudio/cpal), [Symphonia](https://github.com/pdeljanov/Symphonia), libopus and [tiny-skia](https://github.com/RazrFalcon/tiny-skia); the full list is in `Cargo.lock`.
 

@@ -24,7 +24,7 @@ use stepcraft_config::{
     Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps, ThemeColors, UpdateMode,
     VisualizerKind, VisualizerPresets, VisualizerResolution,
 };
-use stepcraft_input::{control_name, known_device};
+use stepcraft_input::{control_name, known_device, DeviceInfo};
 use stepcraft_pack_optimizer::job::{self, Phase};
 use stepcraft_pack_optimizer::{Kind as FileKind, Totals};
 use stepcraft_render::{
@@ -110,7 +110,7 @@ impl Tab {
             Tab::Video => "Display",
             Tab::Library => "Songs",
             Tab::Controls => "Controls",
-            Tab::Mice => "Mouse & spinner",
+            Tab::Mice => "Controllers & mice",
             Tab::Theme => "Theme",
             Tab::Lights => "Lights",
             Tab::Offset => "Timing offset",
@@ -176,6 +176,8 @@ enum RowId {
     CtlReset,
     /// `input.raw_hid` (Windows only).
     RawHid,
+    /// Which player a connected controller plays as (index in `ctx.devices`).
+    Device(usize),
     Mouse(usize),
     MouseSpeed(usize),
     MouseAxis(usize),
@@ -758,6 +760,40 @@ impl SettingsScreen {
                 rows
             }
             Tab::Mice => {
+                let mut players = Vec::new();
+                for (i, d) in ctx.devices.iter().enumerate() {
+                    if d.key == DeviceKey::Keyboard {
+                        continue;
+                    }
+                    if players.is_empty() {
+                        players.push(row(
+                            RowId::Info,
+                            "",
+                            Kind::Info {
+                                value: "Which player each controller plays as. Dance pads take P1, P2, ...; PactoTech encoders keep their own order and share players with pads; other gamepads take the first player no pad or encoder holds. \u{25C0} \u{25B6} to change.".into(),
+                            },
+                        ));
+                    }
+                    let choice = DeviceChoice::of(s.input.device_rule(d.vid, d.pid, &d.os_name));
+                    let player = d.player.map_or("—".to_string(), |p| format!("P{p}"));
+                    let value = match d.role {
+                        stepcraft_input::Role::Bindings => "Placed by its bindings".to_string(),
+                        r => format!("{player} \u{b7} {}", r.label()),
+                    };
+                    let value = match choice {
+                        DeviceChoice::Auto => format!("{value} (auto)"),
+                        c => format!("{value} \u{b7} set: {}", c.label()),
+                    };
+                    players.push(row(
+                        RowId::Device(i),
+                        &d.name,
+                        Kind::Value {
+                            value,
+                            dec: true,
+                            inc: true,
+                        },
+                    ));
+                }
                 let mut rows = vec![row(
                     RowId::Info,
                     "",
@@ -827,7 +863,8 @@ impl SettingsScreen {
                     };
                     rows.push(row(RowId::Info, "", Kind::Info { value: why.into() }));
                 }
-                rows
+                players.extend(rows);
+                players
             }
             Tab::Theme => {
                 let swatch = |id: RowId, label: &str, c: stepcraft_config::Rgb| -> Row {
@@ -1350,6 +1387,7 @@ impl SettingsScreen {
                 Action::ToggleFilter,
                 Action::RangeDown,
                 Action::RangeUp,
+                Action::Search,
             ]);
         }
         v
@@ -1726,6 +1764,22 @@ impl SettingsScreen {
                     BindingLayer::Game => BindingLayer::Menu,
                     BindingLayer::Menu => BindingLayer::Game,
                 };
+            }
+            RowId::Device(i) => {
+                let Some(d) = ctx.devices.get(i).cloned() else {
+                    return;
+                };
+                let mut list = s.input.devices.clone();
+                let now = DeviceChoice::of(s.input.device_rule(d.vid, d.pid, &d.os_name));
+                let all = DeviceChoice::ALL;
+                let k = all.iter().position(|c| *c == now).unwrap_or(0) as i32;
+                let next = all[(k + dir).rem_euclid(all.len() as i32) as usize];
+                list.retain(|r| !r.matches(d.vid, d.pid, &d.os_name));
+                if let Some(rule) = next.rule(&d) {
+                    list.push(rule);
+                }
+                let v = serde_json::to_value(&list).unwrap_or_else(|_| json!([]));
+                self.set(ctx, "settings.input.devices", v);
             }
             RowId::Mouse(i) => {
                 let Some(mouse) = ctx.mice.get(i).cloned() else {
@@ -3848,6 +3902,7 @@ fn action_label(a: Action) -> &'static str {
         Action::ToggleFilter => "Show all songs",
         Action::RangeDown => "Range down",
         Action::RangeUp => "Range up",
+        Action::Search => "Search songs",
     }
 }
 
@@ -3855,11 +3910,11 @@ fn action_label(a: Action) -> &'static str {
 /// description, `stepcraft_config::bindings`).
 pub use stepcraft_config::bindings::XINPUT_NOTE;
 
-/// "Key Left", "XInput 1 A", "L-TEK Dance Pad PRO Start".
+/// "Key Left", "XInput P1 A", "L-TEK Dance Pad PRO Start".
 fn binding_label(ctx: &Ctx, b: &Binding) -> String {
     let dev = match &b.device {
         DeviceKey::Keyboard => "Key".to_string(),
-        DeviceKey::XInput { slot } => format!("XInput {}", slot + 1),
+        DeviceKey::XInput { slot } => format!("XInput P{}", slot + 1),
         DeviceKey::Hid { vid, pid, .. } => known_device(*vid, *pid)
             .map(|d| d.name.to_string())
             .or_else(|| {
@@ -3884,5 +3939,74 @@ fn song_background_label(b: SongBackground) -> &'static str {
         SongBackground::VideosOrVisualizer => "Videos or visualizer",
         SongBackground::VideosOrImages => "Videos or images",
         SongBackground::VisualizerOnly => "Visualizer only",
+    }
+}
+
+/// A controller's player setting in Settings > Controllers & mice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeviceChoice {
+    Auto,
+    Role(stepcraft_config::DeviceRole),
+    Player(u8),
+}
+
+impl DeviceChoice {
+    const ALL: [DeviceChoice; 8] = [
+        DeviceChoice::Auto,
+        DeviceChoice::Role(stepcraft_config::DeviceRole::Pad),
+        DeviceChoice::Role(stepcraft_config::DeviceRole::Encoder),
+        DeviceChoice::Role(stepcraft_config::DeviceRole::Gamepad),
+        DeviceChoice::Player(1),
+        DeviceChoice::Player(2),
+        DeviceChoice::Player(3),
+        DeviceChoice::Player(4),
+    ];
+
+    fn of(rule: Option<&stepcraft_config::DeviceRule>) -> Self {
+        match rule {
+            None => DeviceChoice::Auto,
+            Some(r) => match (r.player, r.role) {
+                (Some(p), _) => DeviceChoice::Player(p),
+                (None, stepcraft_config::DeviceRole::Auto) => DeviceChoice::Auto,
+                (None, role) => DeviceChoice::Role(role),
+            },
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            DeviceChoice::Auto => "auto".into(),
+            DeviceChoice::Role(stepcraft_config::DeviceRole::Pad) => "dance pad".into(),
+            DeviceChoice::Role(stepcraft_config::DeviceRole::Encoder) => {
+                "encoder (own order)".into()
+            }
+            DeviceChoice::Role(_) => "gamepad".into(),
+            DeviceChoice::Player(p) => format!("always P{p}"),
+        }
+    }
+
+    /// The rule to save for `d`, `None` for automatic.
+    fn rule(self, d: &DeviceInfo) -> Option<stepcraft_config::DeviceRule> {
+        let (role, player) = match self {
+            DeviceChoice::Auto => return None,
+            DeviceChoice::Role(r) => (r, None),
+            DeviceChoice::Player(p) => (stepcraft_config::DeviceRole::Auto, Some(p)),
+        };
+        // XInput controllers of different makes share the Xbox 360 ids, so
+        // their rule also names the device.
+        let name = if stepcraft_input::is_pacto_encoder(&d.os_name) {
+            "PactoTech".to_string()
+        } else if matches!(d.key, DeviceKey::XInput { .. }) {
+            d.os_name.clone()
+        } else {
+            String::new()
+        };
+        Some(stepcraft_config::DeviceRule {
+            vid: d.vid,
+            pid: d.pid,
+            name,
+            role,
+            player,
+        })
     }
 }

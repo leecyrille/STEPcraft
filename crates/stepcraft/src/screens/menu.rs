@@ -61,6 +61,11 @@ const HEADER_H: f32 = 26.0;
 /// Name and speed columns (the difficulty strip takes the rest).
 const COL_NAME: f32 = 220.0;
 const COL_SPEED: f32 = 160.0;
+/// LEARNED SKILL: label, then the value 120 px in (about 70 px wide).
+const COL_SKILL: f32 = 200.0;
+/// Room for the difficulty strip: from the skill column's end (plus a
+/// gap) to its right edge, 22 px inside the row.
+const STRIP_ROOM: f32 = (LIST_R - 22.0) - (LIST_X + 32.0 + COL_NAME + COL_SPEED + COL_SKILL + 24.0);
 const ROW_NEW: f32 = 84.0;
 const GAP: f32 = 10.0;
 const TILE_W: f32 = 150.0;
@@ -118,8 +123,11 @@ struct RowBox {
 }
 
 pub struct MenuScreen {
-    /// Presets easiest first; drawn bottom-up.
+    /// Presets easiest first; drawn bottom-up. Adaptive ones carry the
+    /// range their learned skill gives them.
     presets: Vec<Launcher>,
+    /// Each preset's learned skill (same order).
+    skills: Vec<stepcraft_gameplay::skill::Skill>,
     modes: Vec<PlayMode>,
     default_mode: PlayMode,
     mode: PlayMode,
@@ -140,6 +148,7 @@ impl MenuScreen {
     pub fn new(ctx: &mut Ctx) -> Self {
         let mut s = MenuScreen {
             presets: Vec::new(),
+            skills: Vec::new(),
             modes: Vec::new(),
             default_mode: PlayMode::Solo,
             mode: PlayMode::Solo,
@@ -178,6 +187,15 @@ impl MenuScreen {
     fn reload(&mut self, ctx: &Ctx) {
         let keep = self.current_preset().map(|l| l.name.clone());
         self.presets = ctx.store.launchers_sorted().into_iter().cloned().collect();
+        let profile = ctx.store.profile();
+        self.skills = self
+            .presets
+            .iter()
+            .map(|l| crate::skill::skill_of(profile, l))
+            .collect();
+        for p in &mut self.presets {
+            *p = crate::skill::effective(profile, p);
+        }
         let ls = &ctx.store.settings().launcher;
         self.modes = ls.visible_modes();
         self.default_mode = ls.default_mode;
@@ -413,7 +431,7 @@ impl MenuScreen {
 
     fn ask_delete(&mut self, name: &str) {
         if self.presets.len() <= 1 {
-            self.toast("The last preset can't be deleted: add another first");
+            self.toast("The last profile can't be deleted: add another first");
         } else {
             self.confirm = Some(Confirm {
                 name: name.to_string(),
@@ -785,9 +803,12 @@ impl MenuScreen {
 
     /// Chip width on the shared difficulty track (the mockup's
     /// `min(54, 800 / meters)`).
+    /// The track fits between the LEARNED SKILL column and the row's right
+    /// edge (Lee, Dec 20: low bands on a long track ran over the Fitness /
+    /// Technical numbers).
     fn chip_w(&self) -> f32 {
         let n = f32::from(self.track.1 - self.track.0 + 1);
-        (800.0 / n).floor().min(54.0)
+        (STRIP_ROOM / n).floor().min(54.0)
     }
 
     // ---- drawing --------------------------------------------------------------------
@@ -860,7 +881,7 @@ impl MenuScreen {
                     Align::Center,
                 );
                 let text =
-                    theme::fit_text(frame, f.bold, "pick your preset", 30.0, LEFT_W - tw - 14.0);
+                    theme::fit_text(frame, f.bold, "pick your profile", 30.0, LEFT_W - tw - 14.0);
                 ui::label(
                     frame,
                     f.bold,
@@ -874,7 +895,7 @@ impl MenuScreen {
             }
             None => frame.text(
                 f.bold,
-                "Pick your preset",
+                "Who\u{2019}s playing?",
                 [LEFT_X, y],
                 &ui::ts(44.0, pal().text, Align::Left),
             ),
@@ -929,15 +950,15 @@ impl MenuScreen {
         // The step hint: a 5 px bar in the colour of whoever's turn it is.
         let hint = match (&self.pick, turn) {
             (Some(_), Some(t)) => format!(
-                "P{n}\u{2019}s turn: click P{n}\u{2019}s preset. Or P{n} (or P1) moves with \u{25b2}\u{25bc} and presses Start.",
+                "P{n}\u{2019}s turn: click P{n}\u{2019}s profile. Or P{n} (or P1) moves with \u{25b2}\u{25bc} and presses Start.",
                 n = t + 1
             ),
             (None, Some(_)) => format!(
-                "Click a preset, then click a play mode to lock in P1. Or \u{25b2}\u{25bc} to move, \u{25c0}\u{25b6} for mode, Start to lock in. Then P2{} pick{}.",
+                "Click a player, then click a play mode to lock in P1. Or \u{25b2}\u{25bc} to move, \u{25c0}\u{25b6} for mode, Start to lock in. Then P2{} pick{}.",
                 if players > 2 { format!("-P{players}") } else { String::new() },
                 if players > 2 { " in turn" } else { "s" }
             ),
-            _ => "Click a preset, then click a play mode to go. Or \u{25b2}\u{25bc} to move, \u{25c0}\u{25b6} for mode, Start to go.".to_string(),
+            _ => "Click a player, then click a play mode to go. Or \u{25b2}\u{25bc} to move, \u{25c0}\u{25b6} for mode, Start to go.".to_string(),
         };
         y += 4.0;
         let bar = turn.map_or(pal().text, |t| player_color(t + 1));
@@ -987,14 +1008,14 @@ impl MenuScreen {
         // Key hints, bottom up: 136 px caps, 16 px apart, then the quit row
         // built from the live bindings ("BACK + START or ESC  Quit").
         let mut rows: Vec<(Cap<'_>, bool, &str)> = vec![
-            (Cap::UpDown, false, "Preset"),
+            (Cap::UpDown, false, "Player"),
             (Cap::LeftRight, false, "Play mode"),
             (Cap::Text("START"), true, "Go / lock in"),
         ];
         if self.pick.is_some() {
             rows[1] = (Cap::Text("BACK"), false, "Undo last pick");
         } else if ctx.unlocked {
-            rows.push((Cap::Text("HOLD START"), false, "Edit preset"));
+            rows.push((Cap::Text("HOLD START"), false, "Edit profile"));
         }
         let step = 34.0 + 16.0;
         let quit_cy = H - PAD_BOTTOM - 17.0;
@@ -1151,7 +1172,7 @@ impl MenuScreen {
         );
     }
 
-    /// PRESET · SPEED · DIFFICULTY above the rows (DIFFICULTY centred over
+    /// PLAYER · SPEED · LEARNED SKILL · DIFFICULTY above the rows (DIFFICULTY centred over
     /// the strip).
     fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>, rows: &[RowBox]) {
         let Some(first) = rows.first() else { return };
@@ -1163,7 +1184,18 @@ impl MenuScreen {
         let f = &ctx.fonts;
         let x = LIST_X + 32.0;
         let c = pal().text;
-        ui::spaced(frame, f.xbold, "PRESET", x, cy, 16.0, 4.0, c, Align::Left);
+        ui::spaced(frame, f.xbold, "PLAYER", x, cy, 16.0, 4.0, c, Align::Left);
+        ui::spaced(
+            frame,
+            f.xbold,
+            "LEARNED SKILL",
+            x + COL_NAME + COL_SPEED,
+            cy,
+            16.0,
+            4.0,
+            c,
+            Align::Left,
+        );
         ui::spaced(
             frame,
             f.xbold,
@@ -1237,16 +1269,85 @@ impl MenuScreen {
         let name_px = 27.0 * fk.max(0.75);
         let name = theme::fit_text(frame, f.bold, &l.name, name_px, COL_NAME - 12.0);
         let x = r.x + 30.0;
+        let skill = self.skills.get(i).copied();
+        // The profile's tag under its name (rows tall enough for it).
+        let tag = (fk >= 0.7).then(|| profile_tag(l, skill)).flatten();
+        let name_cy = if tag.is_some() { cy - 13.0 * fk } else { cy };
         ui::label(
             frame,
             f.bold,
             &name,
             x,
-            cy,
+            name_cy,
             name_px,
             pal().text,
             Align::Left,
         );
+        if let Some((t, sub, c)) = tag {
+            let tp = 13.0;
+            let tw = ui::spaced_width(frame, f.xbold, t, tp, 1.5) + 16.0;
+            let tr = Rect::new(x, name_cy + name_px * 0.5 + 4.0, tw, 22.0);
+            frame.round_border(tr, 6.0, 1.5, c);
+            ui::spaced(
+                frame,
+                f.xbold,
+                t,
+                tr.x + 8.0,
+                tr.y + 11.0,
+                tp,
+                1.5,
+                c,
+                Align::Left,
+            );
+            if let Some(sub) = sub {
+                ui::spaced(
+                    frame,
+                    f.bold,
+                    &sub,
+                    tr.x + tw + 8.0,
+                    tr.y + 11.0,
+                    12.0,
+                    1.0,
+                    c,
+                    Align::Left,
+                );
+            }
+        }
+        // LEARNED SKILL: Fitness (pink) over Technical (cyan).
+        // A fixed profile with no songs yet shows dashes.
+        if let Some(sk) = skill {
+            let none_yet = sk.songs == 0 && !l.adaptive();
+            let sx = x + COL_NAME + COL_SPEED;
+            let lp = 12.0 * kk_of(fk);
+            let vp = 24.0 * kk_of(fk);
+            let dy = 17.0 * kk_of(fk);
+            let keyboard = l.play_style == stepcraft_config::PlayStyle::Keyboard;
+            for (k, (label, v, c)) in [
+                ("FITNESS", sk.fitness, Color::hex(0xEC008C)),
+                ("TECHNICAL", sk.technical, Color::hex(0x3FD4E8)),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let ly = cy + if k == 0 { -dy } else { dy };
+                let (txt, col) = if none_yet || (keyboard && k == 0) {
+                    ("\u{2014}".to_string(), pal().faint)
+                } else {
+                    (format!("{v:.1}"), pal().text)
+                };
+                ui::spaced(frame, f.xbold, label, sx, ly, lp, 1.5, c, Align::Left);
+                ui::label(
+                    frame,
+                    f.heavy,
+                    &txt,
+                    sx + 120.0 * kk_of(fk),
+                    ly,
+                    vp,
+                    col,
+                    Align::Left,
+                );
+            }
+        }
         let hc = speed_ramp(rb.t);
         let mod_px = 50.0 * fk;
         let m = l.speed_mod.to_string();
@@ -1408,14 +1509,14 @@ impl MenuScreen {
         } else {
             ui::dashed_border(frame, r, 20.0, 3.0, pal().text);
         }
-        let tw = frame.measure_text(f.bold, "New preset", 24.0)[0];
+        let tw = frame.measure_text(f.bold, "New profile", 24.0)[0];
         let x0 = r.x + (r.w - tw - 46.0) * 0.5;
         let cy = r.y + r.h * 0.5;
         ui::plus(frame, [x0 + 15.0, cy], 21.0, 4.5, pal().accent);
         ui::label(
             frame,
             f.bold,
-            "New preset",
+            "New profile",
             x0 + 46.0,
             cy,
             24.0,
@@ -1578,6 +1679,40 @@ fn quit_caps(footer: &str) -> Vec<String> {
         keys.push("HOLD ESC".into());
     }
     pads.into_iter().chain(keys).collect()
+}
+
+/// Label scale for a row's skill column.
+fn kk_of(fk: f32) -> f32 {
+    fk.max(0.75)
+}
+
+/// A profile's tag under its name: ADAPTIVE (white), FIXED (grey), with
+/// "LEARNING n/5" (yellow) while new or "SINGLE SESSION" (cyan) for
+/// Guest - Beginner.
+fn profile_tag(
+    l: &Launcher,
+    skill: Option<stepcraft_gameplay::skill::Skill>,
+) -> Option<(&'static str, Option<String>, Color)> {
+    use stepcraft_gameplay::skill::LEARNING_SONGS;
+    if !l.adaptive() {
+        return Some(("FIXED", None, Color::hex(0x8C8C99)));
+    }
+    if l.session_only() {
+        return Some((
+            "ADAPTIVE",
+            Some("SINGLE SESSION".into()),
+            Color::hex(0x3FD4E8),
+        ));
+    }
+    let songs = skill.map_or(0, |s| s.songs);
+    if songs < LEARNING_SONGS {
+        return Some((
+            "ADAPTIVE",
+            Some(format!("LEARNING {songs}/{LEARNING_SONGS}")),
+            Color::hex(0xFFD23F),
+        ));
+    }
+    Some(("ADAPTIVE", None, Color::WHITE))
 }
 
 #[cfg(test)]

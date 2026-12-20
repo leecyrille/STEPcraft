@@ -12,6 +12,7 @@ use crate::cpal_backend::{AudioConfig, CpalBackend};
 use crate::error::Result;
 use crate::mixer::{Command, Mixer, PreviewConfig, Shared, Volumes};
 use crate::pcm::PcmTap;
+use crate::preview::PreviewLoad;
 use crate::sound::{load_async, LoadHandle, Sound};
 use crate::synth::Metronome;
 
@@ -121,6 +122,20 @@ impl AudioEngine {
     /// (pitch kept). Play the result with [`play_at_rate`](Self::play_at_rate).
     pub fn load_song_at_rate(&self, path: impl Into<PathBuf>, music_rate: f64) -> LoadHandle {
         crate::sound::load_async_at_rate(path, self.sample_rate, 0.0, None, music_rate)
+    }
+
+    /// Load and play a preview of `length` seconds of a song from `start`
+    /// with `config` (its `start` counts from the window's start): a quick
+    /// clip plays first and the whole window follows on. Poll the result
+    /// every frame; dropping it stops loading (not playback).
+    pub fn start_preview(
+        &self,
+        path: impl Into<PathBuf>,
+        start: f64,
+        length: f64,
+        config: PreviewConfig,
+    ) -> PreviewLoad {
+        PreviewLoad::start(path.into(), self.sample_rate, start, length, config)
     }
 
     /// Decode only a preview region (`start`, `length` seconds) on a background thread.
@@ -332,6 +347,18 @@ impl AudioEngine {
     /// Start a song-wheel preview, replacing any current one.
     pub fn play_preview(&self, sound: Arc<Sound>, config: PreviewConfig) {
         self.send(Command::Preview { sound, config });
+    }
+
+    /// Carry the playing preview on in `sound` from the same moment: the
+    /// current sound's frame 0 sits `offset` seconds into `sound`. `config`
+    /// sets the region, loop and fades from here. With no preview playing
+    /// this starts `sound` with `config`; while one fades out, nothing.
+    pub fn continue_preview(&self, sound: Arc<Sound>, offset: f64, config: PreviewConfig) {
+        self.send(Command::ContinuePreview {
+            sound,
+            offset,
+            config,
+        });
     }
 
     /// Fade the preview out over `fade` seconds (0 = cut).

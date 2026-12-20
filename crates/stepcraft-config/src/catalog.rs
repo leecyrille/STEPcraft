@@ -473,6 +473,13 @@ pub(crate) const SHARED: &[Desc] = &[
         "Song pack optimizer default: convert audio to Opus, correcting every #OFFSET so sync holds. Default true.",
     ),
     d(
+        "input.devices",
+        || ValueKind::ObjectList {
+            format: "[{vid: \"045E\", pid: \"028E\", name: \"PactoTech\", role: \"auto\"|\"pad\"|\"encoder\"|\"gamepad\", player: 1-4}]",
+        },
+        "Controller player overrides. Without one: dance pads take P1, P2, ...; PactoTech encoders keep their XInput order (2000T = P1-P2, 4000T = P1-P4) and share players with pads; other gamepads take the first player no pad or encoder holds. name matches part of the device name (XInput pads of different makes share VID/PID); player pins the device (an encoder's first controller) to a player.",
+    ),
+    d(
         "input.raw_hid",
         bool_k,
         "Windows: read HID joysticks and dance pads through Raw Input instead of SDL (pads SDL doesn't list; two identical pads told apart by USB port; timestamps at receipt). XInput controllers and gamepads SDL maps stay with SDL. Off by default; no effect on other systems. Applies at once.",
@@ -671,6 +678,25 @@ pub(crate) const LAUNCHER: &[Desc] = &[
         "mods",
         || ValueKind::TextList,
         "Modifiers by menu name, e.g. [\"Reverse\", \"Drunk\", \"Mirror\", \"Mini 35%\", \"No Mines\"] (empty = none).",
+    ),
+    d(
+        "difficulty",
+        || ValueKind::Choice {
+            values: vec![Value::String("fixed".into()), Value::String("adaptive".into())],
+        },
+        "fixed (min / nominal / max as set) or adaptive (the range follows the learned skill rating once it has 5 songs).",
+    ),
+    d(
+        "play_style",
+        || ValueKind::Choice {
+            values: vec![Value::String("pad".into()), Value::String("keyboard".into())],
+        },
+        "pad or keyboard (keyboard plays teach Technical only).",
+    ),
+    d(
+        "session_only",
+        bool_k,
+        "Learn during one session only, starting over after 2 hours idle (always on for \"Guest - Beginner\").",
     ),
 ];
 

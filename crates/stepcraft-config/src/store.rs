@@ -284,6 +284,7 @@ impl ConfigStore {
                 // Tables saved before an action existed get its defaults.
                 dirty = b.add_missing_defaults(crate::bindings::Action::ToggleFilter);
                 dirty |= b.migrate_range_actions();
+                dirty |= b.add_missing_defaults(crate::bindings::Action::Search);
                 if let Some(bad) = b.bindings.iter().find(|b| !(1..=4).contains(&b.player)) {
                     return Err(parse_err(format!(
                         "binding player must be 1-4, got {}",
@@ -869,6 +870,31 @@ impl ConfigStore {
         let now = crate::now_unix();
         self.update_profile("profile.players", |p| {
             p.record_player_play(player, day, now, steps)
+        })
+    }
+
+    /// Adds a play to `player`'s skill history (keeping the last
+    /// [`crate::SKILL_PLAYS`]).
+    pub fn record_skill_play(&mut self, player: &str, play: crate::SkillPlay) -> Result<()> {
+        self.update_profile("profile.players", |p| {
+            let v = &mut p.players.entry(player.to_string()).or_default().skill;
+            v.push(play);
+            if v.len() > crate::SKILL_PLAYS {
+                let cut = v.len() - crate::SKILL_PLAYS;
+                v.drain(..cut);
+            }
+        })
+    }
+
+    /// Keep (`1`) or discard (`-1`) a held "someone else?" play of
+    /// `player`'s, found by its time.
+    pub fn set_skill_verdict(&mut self, player: &str, at: u64, verdict: i8) -> Result<()> {
+        self.update_profile("profile.players", |p| {
+            if let Some(d) = p.players.get_mut(player) {
+                for s in d.skill.iter_mut().filter(|s| s.at == at) {
+                    s.verdict = verdict;
+                }
+            }
         })
     }
 

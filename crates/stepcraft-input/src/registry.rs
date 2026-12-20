@@ -31,6 +31,7 @@
 use std::fmt;
 
 use stepcraft_config::bindings::{Control, DeviceKey};
+use stepcraft_config::{DeviceRole, DeviceRule};
 
 use crate::known::{known_device, KnownDevice};
 use crate::mouse::MouseInfo;
@@ -52,7 +53,47 @@ pub enum DescriptorKind {
     /// knows this is the HID face of an XInput controller (e.g. a Windows
     /// device path containing `IG_`); it is then suppressed.
     Hid { is_xinput: bool },
+    /// A DirectInput gamepad (SDL maps it, but it isn't reached through
+    /// XInput): a HID key matched by VID/PID that reports standard gamepad
+    /// buttons. Until a binding names it, it plays as the gamepad of the
+    /// player [`DeviceRegistry`] assigns it.
+    Gamepad,
 }
+
+/// How a connected device claims a player (the automatic role or the one
+/// from its [`DeviceRule`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// A dance pad: P1, P2, ... in order.
+    Pad,
+    /// An arcade encoder: its controllers keep their XInput order and share
+    /// players with pads.
+    Encoder,
+    /// A gamepad: the first player no pad or encoder holds.
+    Gamepad,
+    /// The keyboard, or a HID device that only its bindings place.
+    Bindings,
+}
+
+impl Role {
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Pad => "Dance pad",
+            Role::Encoder => "Encoder",
+            Role::Gamepad => "Gamepad",
+            Role::Bindings => "By bindings",
+        }
+    }
+}
+
+/// A PactoTech arcade encoder: they enumerate as Xbox 360 controllers and
+/// carry the board in their USB product name ("PactoTech-2000T ...").
+pub fn is_pacto_encoder(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("pactotech")
+}
+
+/// Most players a device can be given.
+pub const MAX_PLAYERS: u8 = 4;
 
 /// A device as a backend describes it on connect.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +140,17 @@ pub struct DeviceInfo {
     pub backend_id: BackendId,
     /// True when hidden as a duplicate of an XInput controller.
     pub suppressed: bool,
+    /// XInput user index as the system numbers it (the key's slot is the
+    /// assigned player's slot instead).
+    pub hw_slot: Option<u8>,
+    /// A DirectInput gamepad (see [`DescriptorKind::Gamepad`]).
+    pub gamepad: bool,
+    /// How it claims a player.
+    pub role: Role,
+    /// The player (1-based) it plays as by default: XInput controllers and
+    /// unbound gamepads drive this player's bindings; for a dance pad it is
+    /// the player its place in order suggests (its bindings decide).
+    pub player: Option<u8>,
 }
 
 impl DeviceInfo {
@@ -129,7 +181,9 @@ impl fmt::Display for DeviceInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.key {
             DeviceKey::Keyboard => write!(f, "{}", self.name),
-            DeviceKey::XInput { slot } => write!(f, "{} (XInput {slot})", self.name),
+            DeviceKey::XInput { slot } => {
+                write!(f, "{} (XInput {})", self.name, self.hw_slot.unwrap_or(slot))
+            }
             DeviceKey::Hid { vid, pid, .. } => write!(f, "{} {vid:04X}:{pid:04X}", self.name),
         }
     }
@@ -143,6 +197,11 @@ pub struct DeviceRegistry {
     /// platform mouse reader, see [`crate::mouse`]). Kept apart from button
     /// devices: they never produce bindable controls.
     mice: Vec<MouseInfo>,
+    /// Per-device player overrides (`settings.input.devices`).
+    rules: Vec<DeviceRule>,
+    /// Keys that changed since the backend last asked; whatever they held
+    /// must be released.
+    rekeyed: Vec<DeviceKey>,
 }
 
 impl DeviceRegistry {
@@ -187,7 +246,7 @@ impl DeviceRegistry {
         let (key, suppressed) = match desc.kind {
             DescriptorKind::Keyboard => (DeviceKey::Keyboard, false),
             DescriptorKind::XInput { slot } => {
-                let slot = self.pick_slot(slot);
+                let slot = self.pick_hw_slot(slot);
                 for d in &mut self.devices {
                     if is_hid(&d.key)
                         && d.vid == desc.vid
@@ -203,7 +262,8 @@ impl DeviceRegistry {
                 }
                 (DeviceKey::XInput { slot }, false)
             }
-            DescriptorKind::Hid { is_xinput } => {
+            DescriptorKind::Hid { .. } | DescriptorKind::Gamepad => {
+                let is_xinput = matches!(desc.kind, DescriptorKind::Hid { is_xinput: true });
                 // A known dance pad is never the HID face of an XInput
                 // controller, whatever else shares its VID/PID.
                 let twin_xinput = desc.vid != 0
@@ -235,6 +295,13 @@ impl DeviceRegistry {
             path: desc.path,
             backend_id: desc.backend_id,
             suppressed,
+            hw_slot: match (&desc.kind, &key) {
+                (DescriptorKind::XInput { .. }, DeviceKey::XInput { slot }) => Some(*slot),
+                _ => None,
+            },
+            gamepad: desc.kind == DescriptorKind::Gamepad,
+            role: Role::Bindings,
+            player: None,
         };
         if suppressed {
             log::info!("hiding {info}: it is an XInput controller");
@@ -242,7 +309,12 @@ impl DeviceRegistry {
             log::info!("connected {info}");
         }
         self.devices.push(info);
-        (!suppressed).then_some(key)
+        self.assign_players();
+        let backend_id = self.devices.last().map(|d| d.backend_id);
+        self.devices
+            .iter()
+            .find(|d| Some(d.backend_id) == backend_id && !d.suppressed)
+            .map(|d| d.key.clone())
     }
 
     /// Removes a device. Disconnecting the last XInput device with a given
@@ -271,7 +343,169 @@ impl DeviceRegistry {
             }
         }
         log::info!("disconnected {gone}");
+        self.assign_players();
         Some(gone)
+    }
+
+    /// Sets the per-device player overrides and re-assigns players.
+    /// Returns true if they changed.
+    pub fn set_rules(&mut self, rules: &[DeviceRule]) -> bool {
+        if self.rules == rules {
+            return false;
+        }
+        self.rules = rules.to_vec();
+        self.assign_players();
+        true
+    }
+
+    /// Keys whose meaning changed (a controller moved to another player)
+    /// since the last call: release whatever they held.
+    pub fn take_rekeyed(&mut self) -> Vec<DeviceKey> {
+        std::mem::take(&mut self.rekeyed)
+    }
+
+    /// The player each unbound DirectInput gamepad plays as, by key (as a
+    /// 0-based XInput binding slot).
+    pub fn gamepad_slots(&self) -> Vec<(DeviceKey, u8)> {
+        self.devices()
+            .filter(|d| d.gamepad)
+            .filter_map(|d| Some((d.key.clone(), d.player? - 1)))
+            .collect()
+    }
+
+    /// The role a device plays: its rule's, else the automatic one.
+    fn role_of(&self, d: &DeviceInfo) -> (Role, Option<u8>) {
+        let rule = self
+            .rules
+            .iter()
+            .find(|r| r.matches(d.vid, d.pid, &d.os_name));
+        let pin = rule
+            .and_then(|r| r.player)
+            .filter(|p| (1..=MAX_PLAYERS).contains(p));
+        let xinput = matches!(d.key, DeviceKey::XInput { .. });
+        let auto = match d.key {
+            DeviceKey::Keyboard => Role::Bindings,
+            DeviceKey::XInput { .. } if is_pacto_encoder(&d.os_name) => Role::Encoder,
+            DeviceKey::XInput { .. } => Role::Gamepad,
+            DeviceKey::Hid { .. } if d.known().is_some() => Role::Pad,
+            DeviceKey::Hid { .. } if d.gamepad => Role::Gamepad,
+            DeviceKey::Hid { .. } => Role::Bindings,
+        };
+        let role = match rule.map_or(DeviceRole::Auto, |r| r.role) {
+            _ if d.key == DeviceKey::Keyboard => Role::Bindings,
+            DeviceRole::Auto => auto,
+            DeviceRole::Pad => Role::Pad,
+            // Only XInput controllers and gamepads can be moved; other HID
+            // devices are placed by their bindings.
+            DeviceRole::Encoder if xinput => Role::Encoder,
+            DeviceRole::Gamepad if xinput || d.gamepad => Role::Gamepad,
+            DeviceRole::Encoder | DeviceRole::Gamepad => Role::Bindings,
+        };
+        (role, pin)
+    }
+
+    /// Gives every controller its player (Lee, Dec 20):
+    /// * dance pads claim P1, P2, ... in order (HID pads first; their
+    ///   bindings place them, this only counts them);
+    /// * encoders keep their XInput order and share players with pads
+    ///   (a 2000T's two controllers are P1 and P2 whatever pads are in);
+    /// * gamepads take the first player no pad, encoder or pinned device
+    ///   holds, so a gamepad next to a pad on P1 is P2.
+    ///
+    /// A rule's `player` pins a device (an encoder's first controller).
+    fn assign_players(&mut self) {
+        let roles: Vec<(Role, Option<u8>)> = self.devices.iter().map(|d| self.role_of(d)).collect();
+        let mut player: Vec<Option<u8>> = vec![None; self.devices.len()];
+        let live = |i: usize| !self.devices[i].suppressed;
+        // XInput controllers in system order, then the rest in connect order.
+        let mut order: Vec<usize> = (0..self.devices.len()).filter(|&i| live(i)).collect();
+        order.sort_by_key(|&i| {
+            let d = &self.devices[i];
+            (d.hw_slot.is_some(), d.hw_slot.unwrap_or(0))
+        });
+        let mut held = [false; MAX_PLAYERS as usize];
+        let hold = |p: u8, held: &mut [bool; MAX_PLAYERS as usize]| {
+            if let Some(h) = held.get_mut(usize::from(p) - 1) {
+                *h = true;
+            }
+        };
+        // Pinned devices first (encoders count up from their pin).
+        let mut encoder_from: Vec<(u8, u8)> = Vec::new(); // (pin, next)
+        for &i in &order {
+            let (role, pin) = roles[i];
+            let Some(pin) = pin else { continue };
+            if role == Role::Bindings {
+                continue;
+            }
+            let p = if role == Role::Encoder {
+                let e = match encoder_from.iter_mut().find(|e| e.0 == pin) {
+                    Some(e) => e,
+                    None => {
+                        encoder_from.push((pin, pin));
+                        encoder_from.last_mut().expect("just pushed")
+                    }
+                };
+                e.1 += 1;
+                e.1 - 1
+            } else {
+                pin
+            };
+            player[i] = Some(p);
+            hold(p, &mut held);
+        }
+        // Dance pads in order, HID pads first.
+        let mut next_pad = 1u8;
+        let mut pads: Vec<usize> = order
+            .iter()
+            .copied()
+            .filter(|&i| roles[i].0 == Role::Pad && player[i].is_none())
+            .collect();
+        pads.sort_by_key(|&i| self.devices[i].hw_slot.is_some());
+        for i in pads {
+            player[i] = Some(next_pad);
+            hold(next_pad, &mut held);
+            next_pad = next_pad.saturating_add(1);
+        }
+        // Encoders in XInput order.
+        let mut next_enc = 1u8;
+        for &i in &order {
+            if roles[i].0 == Role::Encoder && player[i].is_none() {
+                player[i] = Some(next_enc);
+                hold(next_enc, &mut held);
+                next_enc = next_enc.saturating_add(1);
+            }
+        }
+        // Gamepads take free players.
+        let mut rank = 0u8;
+        for &i in &order {
+            if roles[i].0 != Role::Gamepad || player[i].is_some() {
+                continue;
+            }
+            let p = match held.iter().position(|h| !h) {
+                Some(free) => free as u8 + 1,
+                // Every player is taken: share in order.
+                None => rank % MAX_PLAYERS + 1,
+            };
+            rank += 1;
+            player[i] = Some(p);
+            hold(p, &mut held);
+        }
+        for (i, d) in self.devices.iter_mut().enumerate() {
+            d.role = roles[i].0;
+            d.player = player[i];
+            if let (DeviceKey::XInput { slot }, Some(hw)) = (&d.key, d.hw_slot) {
+                // An XInput controller with no player (a "bindings" rule)
+                // keeps its system slot.
+                let want = d.player.map_or(hw, |p| p - 1);
+                if *slot != want {
+                    log::info!("{} plays as P{}", d.name, want + 1);
+                    if !d.suppressed {
+                        self.rekeyed.push(d.key.clone());
+                    }
+                    d.key = DeviceKey::XInput { slot: want };
+                }
+            }
+        }
     }
 
     /// The event key for a backend device, or `None` if unknown or suppressed.
@@ -345,12 +579,8 @@ impl DeviceRegistry {
         }
     }
 
-    fn pick_slot(&self, wanted: Option<u8>) -> u8 {
-        let taken = |s: u8| {
-            self.devices
-                .iter()
-                .any(|d| d.key == DeviceKey::XInput { slot: s })
-        };
+    fn pick_hw_slot(&self, wanted: Option<u8>) -> u8 {
+        let taken = |s: u8| self.devices.iter().any(|d| d.hw_slot == Some(s));
         match wanted {
             Some(s) if !taken(s) => s,
             _ => (0..=u8::MAX).find(|s| !taken(*s)).unwrap_or(u8::MAX),
@@ -497,27 +727,143 @@ mod tests {
         );
     }
 
+    fn hw(r: &DeviceRegistry, id: BackendId) -> Option<u8> {
+        r.by_backend_id(id).and_then(|d| d.hw_slot)
+    }
+
+    fn slot(r: &DeviceRegistry, id: BackendId) -> Option<u8> {
+        r.key_for(id).and_then(|k| match k {
+            DeviceKey::XInput { slot } => Some(*slot),
+            _ => None,
+        })
+    }
+
+    fn named(id: BackendId, name: &str, hw: u8) -> DeviceDescriptor {
+        DeviceDescriptor {
+            name: name.into(),
+            ..xinput(id, 0x045E, 0x028E, Some(hw))
+        }
+    }
+
+    fn ltek(id: BackendId) -> DeviceDescriptor {
+        hid(id, 0x03EB, 0x8041, None, Some(&format!("usb-{id}")))
+    }
+
     #[test]
-    fn xinput_slots() {
+    fn xinput_hardware_slots() {
         let mut r = DeviceRegistry::new();
-        assert_eq!(
-            r.connect(xinput(1, 0x045E, 0x028E, Some(1))),
-            Some(DeviceKey::XInput { slot: 1 })
-        );
+        r.connect(xinput(1, 0x045E, 0x028E, Some(1)));
         // Unknown slot: lowest free.
-        assert_eq!(
-            r.connect(xinput(2, 0x045E, 0x028E, None)),
-            Some(DeviceKey::XInput { slot: 0 })
-        );
+        r.connect(xinput(2, 0x045E, 0x028E, None));
         // Wanted slot taken: lowest free.
+        r.connect(xinput(3, 0x045E, 0x028E, Some(0)));
         assert_eq!(
-            r.connect(xinput(3, 0x045E, 0x028E, Some(0))),
-            Some(DeviceKey::XInput { slot: 2 })
+            (hw(&r, 1), hw(&r, 2), hw(&r, 3)),
+            (Some(1), Some(0), Some(2))
+        );
+        // Gamepads play in system order.
+        assert_eq!(
+            (slot(&r, 2), slot(&r, 1), slot(&r, 3)),
+            (Some(0), Some(1), Some(2))
         );
         assert_eq!(
-            r.get(&DeviceKey::XInput { slot: 2 }).unwrap().xinput_slot(),
+            r.get(&DeviceKey::XInput { slot: 2 }).unwrap().hw_slot,
             Some(2)
         );
+    }
+
+    #[test]
+    fn gamepads_skip_the_dance_pad_player() {
+        let mut r = DeviceRegistry::new();
+        r.connect(xinput(2, 0x045E, 0x028E, Some(0)));
+        assert_eq!(slot(&r, 2), Some(0), "alone, a gamepad is P1");
+        r.connect(ltek(1));
+        assert_eq!(slot(&r, 2), Some(1), "with a pad on P1 it moves to P2");
+        assert_eq!(r.take_rekeyed(), vec![DeviceKey::XInput { slot: 0 }]);
+        assert_eq!(r.by_backend_id(1).unwrap().role, Role::Pad);
+        assert_eq!(r.by_backend_id(1).unwrap().player, Some(1));
+        r.connect(xinput(3, 0x045E, 0x028E, Some(1)));
+        assert_eq!(slot(&r, 3), Some(2));
+        // Two pads: gamepads start at P3.
+        r.connect(ltek(4));
+        assert_eq!((slot(&r, 2), slot(&r, 3)), (Some(2), Some(3)));
+        r.disconnect(1);
+        r.disconnect(4);
+        assert_eq!((slot(&r, 2), slot(&r, 3)), (Some(0), Some(1)));
+    }
+
+    #[test]
+    fn pacto_encoders_keep_xinput_order_and_share_with_pads() {
+        for (board, n) in [
+            ("1000T", 1u8),
+            ("2000T", 2),
+            ("2000H", 2),
+            ("4000T", 4),
+            ("4000H", 4),
+        ] {
+            let mut r = DeviceRegistry::new();
+            r.connect(ltek(1));
+            let name = format!("PactoTech-{board}-FW 20260701 0040");
+            for i in 0..n {
+                r.connect(named(10 + u64::from(i), &name, i));
+            }
+            for i in 0..n {
+                assert_eq!(
+                    slot(&r, 10 + u64::from(i)),
+                    Some(i),
+                    "{board} controller {i}"
+                );
+                assert_eq!(
+                    r.by_backend_id(10 + u64::from(i)).unwrap().role,
+                    Role::Encoder
+                );
+            }
+            // A gamepad takes the first player neither holds.
+            r.connect(named(20, "Xbox Controller", n));
+            assert_eq!(slot(&r, 20), Some(n % MAX_PLAYERS), "{board} + gamepad");
+        }
+    }
+
+    #[test]
+    fn rules_pin_and_change_roles() {
+        let mut r = DeviceRegistry::new();
+        r.connect(ltek(1));
+        r.connect(named(2, "Xbox Controller", 0));
+        assert_eq!(slot(&r, 2), Some(1));
+        let rule = |name: &str, role, player| DeviceRule {
+            vid: 0x045E,
+            pid: 0x028E,
+            name: name.into(),
+            role,
+            player,
+        };
+        // Pinned to P4.
+        assert!(r.set_rules(&[rule("", DeviceRole::Auto, Some(4))]));
+        assert_eq!(slot(&r, 2), Some(3));
+        // An XInput dance pad counts after the HID one.
+        r.set_rules(&[rule("xbox", DeviceRole::Pad, None)]);
+        assert_eq!(slot(&r, 2), Some(1));
+        assert_eq!(r.by_backend_id(2).unwrap().role, Role::Pad);
+        // Treated as an encoder it shares P1 with the pad.
+        r.set_rules(&[rule("XBOX", DeviceRole::Encoder, None)]);
+        assert_eq!(slot(&r, 2), Some(0));
+        // A rule for another name doesn't apply.
+        r.set_rules(&[rule("8BitDo", DeviceRole::Encoder, None)]);
+        assert_eq!(slot(&r, 2), Some(1));
+    }
+
+    #[test]
+    fn direct_input_gamepads_get_a_player_too() {
+        let mut r = DeviceRegistry::new();
+        let pad = r
+            .connect(DeviceDescriptor {
+                kind: DescriptorKind::Gamepad,
+                ..hid(2, 0x054C, 0x09CC, None, None)
+            })
+            .unwrap();
+        assert_eq!(r.gamepad_slots(), vec![(pad.clone(), 0)]);
+        r.connect(ltek(1));
+        assert_eq!(r.gamepad_slots(), vec![(pad, 1)]);
     }
 
     #[test]

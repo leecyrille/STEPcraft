@@ -5,6 +5,8 @@
 //! * [`AudioEngine`]: output through an [`AudioBackend`] (cpal by default,
 //!   [`NullBackend`] for tests), with the song transport, one-shot effects, a
 //!   metronome and song-wheel previews.
+//! * [`PreviewLoad`]: a preview heard within a tenth of a second (a quick
+//!   clip first, then the whole window spliced in).
 //! * [`AudioEngine::song_time`]: the audio-device song clock every note is drawn from.
 //! * [`AudioEngine::levels`]: band levels of what is playing, for music-reactive lights.
 
@@ -17,6 +19,7 @@ mod engine;
 mod error;
 mod mixer;
 mod pcm;
+mod preview;
 pub mod resample;
 mod sound;
 mod stretch;
@@ -31,5 +34,6 @@ pub use error::{AudioError, Result};
 pub use mixer::{CallbackTiming, PreviewConfig, Volumes, MAX_SFX_VOICES};
 pub use pcm::PcmTap;
 pub use pcm::PCM_RING;
+pub use preview::{PreviewLoad, PreviewStatus, QUICK_CLIP};
 pub use sound::{load_async, load_async_at_rate, LoadHandle, Sound};
 pub use synth::{click_sample, tick, Metronome, CLICK_SECONDS};

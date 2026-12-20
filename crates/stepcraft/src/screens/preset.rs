@@ -25,9 +25,9 @@ const FORM_W: f32 = 1300.0;
 const TILE_Y: f32 = 237.0;
 const TILE_H: f32 = 120.0;
 const FIELDS_Y: f32 = 387.0;
-const FIELD_H: f32 = 74.0;
-const FIELD_GAP: f32 = 10.0;
-const BUTTONS_H: f32 = 84.0;
+const FIELD_H: f32 = 58.0;
+const FIELD_GAP: f32 = 6.0;
+const BUTTONS_H: f32 = 72.0;
 const REPEAT_DELAY: f64 = 0.38;
 const REPEAT_EVERY: f64 = 0.06;
 
@@ -39,16 +39,20 @@ enum Field {
     Nominal,
     Max,
     Fail,
+    Difficulty,
+    PlayStyle,
     Brightness,
 }
 
-const FIELDS: [Field; 7] = [
+const FIELDS: [Field; 9] = [
     Field::Name,
     Field::Speed,
     Field::Min,
     Field::Nominal,
     Field::Max,
     Field::Fail,
+    Field::Difficulty,
+    Field::PlayStyle,
     Field::Brightness,
 ];
 
@@ -197,7 +201,7 @@ impl PresetScreen {
     }
 
     fn arrows(r: Rect) -> (Rect, Rect) {
-        let s = 60.0;
+        let s = (r.h - 8.0).min(60.0);
         let y = r.y + (r.h - s) * 0.5;
         (
             Rect::new(r.x + 332.0, y, s, s),
@@ -260,6 +264,22 @@ impl PresetScreen {
                 let i = all.iter().position(|f| *f == l.fail).unwrap_or(0) as i32;
                 l.fail = all[(i + dir).rem_euclid(all.len() as i32) as usize];
             }
+            Field::Difficulty => {
+                l.difficulty = match l.difficulty {
+                    stepcraft_config::DifficultyMode::Fixed => {
+                        stepcraft_config::DifficultyMode::Adaptive
+                    }
+                    stepcraft_config::DifficultyMode::Adaptive => {
+                        stepcraft_config::DifficultyMode::Fixed
+                    }
+                };
+            }
+            Field::PlayStyle => {
+                l.play_style = match l.play_style {
+                    stepcraft_config::PlayStyle::Pad => stepcraft_config::PlayStyle::Keyboard,
+                    stepcraft_config::PlayStyle::Keyboard => stepcraft_config::PlayStyle::Pad,
+                };
+            }
             Field::Brightness => {
                 let b = (l.background_brightness * 20.0).round() as i32 + dir;
                 l.background_brightness = (b.clamp(0, 20) as f32) / 20.0;
@@ -298,6 +318,8 @@ impl PresetScreen {
                 patch.insert("nominal".into(), json!(l.nominal));
                 patch.insert("max".into(), json!(l.max));
                 patch.insert("fail".into(), json!(l.fail.key()));
+                patch.insert("difficulty".into(), json!(l.difficulty.key()));
+                patch.insert("play_style".into(), json!(l.play_style.key()));
                 patch.insert(
                     "background_brightness".into(),
                     json!((f64::from(l.background_brightness) * 100.0).round() / 100.0),
@@ -512,7 +534,7 @@ impl PresetScreen {
                 self.change(*f, 1);
             } else if *f == Field::Name && !self.editing_name {
                 self.start_name_edit(ctx);
-            } else if *f == Field::Fail {
+            } else if matches!(*f, Field::Fail | Field::Difficulty | Field::PlayStyle) {
                 self.change(*f, 1);
             }
             return Next::Stay;
@@ -634,7 +656,7 @@ impl PresetScreen {
         ui::spaced(
             frame,
             f.xbold,
-            "PRESET",
+            "PLAYER",
             X0 + 34.0,
             hy,
             15.0,
@@ -679,9 +701,13 @@ impl PresetScreen {
             Align::Left,
         );
         let sub = format!(
-            "FAIL {} \u{b7} BG {}%",
-            l.fail.label().to_uppercase(),
-            (l.background_brightness * 100.0).round()
+            "{}{}",
+            if l.adaptive() { "ADAPTIVE" } else { "FIXED" },
+            if l.play_style == stepcraft_config::PlayStyle::Keyboard {
+                " \u{b7} KEYBOARD"
+            } else {
+                ""
+            }
         );
         ui::spaced(
             frame,
@@ -737,6 +763,8 @@ impl PresetScreen {
             Field::Nominal => "Nominal",
             Field::Max => "Max",
             Field::Fail => "Fail",
+            Field::Difficulty => "Difficulty",
+            Field::PlayStyle => "Plays with",
             Field::Brightness => "Background",
         };
         let cy = r.y + r.h * 0.5;
@@ -768,6 +796,29 @@ impl PresetScreen {
                     stepcraft_config::FailSetting::AtEnd => "At end of song: play on",
                     stepcraft_config::FailSetting::Immediately => "Immediately: the song stops",
                     stepcraft_config::FailSetting::Off => "Off: never fail",
+                }
+                .to_string(),
+                false,
+                false,
+            ),
+            Field::Difficulty => (
+                match l.difficulty {
+                    stepcraft_config::DifficultyMode::Adaptive if l.session_only() => {
+                        "Adaptive: learns this session, then resets"
+                    }
+                    stepcraft_config::DifficultyMode::Adaptive => {
+                        "Adaptive: follows the learned skill"
+                    }
+                    stepcraft_config::DifficultyMode::Fixed => "Fixed: the range below",
+                }
+                .to_string(),
+                false,
+                false,
+            ),
+            Field::PlayStyle => (
+                match l.play_style {
+                    stepcraft_config::PlayStyle::Pad => "Dance pad: Fitness + Technical",
+                    stepcraft_config::PlayStyle::Keyboard => "Keyboard: Technical only",
                 }
                 .to_string(),
                 false,

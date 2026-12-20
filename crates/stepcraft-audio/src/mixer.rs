@@ -114,6 +114,14 @@ pub(crate) enum Command {
         sound: Arc<Sound>,
         config: PreviewConfig,
     },
+    /// Carry the playing preview on in `sound`, whose frame for the current
+    /// sound's frame 0 sits `offset` seconds in, with `config` for the rest
+    /// (a fresh [`Command::Preview`] when nothing is playing).
+    ContinuePreview {
+        sound: Arc<Sound>,
+        offset: f64,
+        config: PreviewConfig,
+    },
     StopPreview {
         fade_frames: u32,
     },
@@ -187,9 +195,85 @@ struct PreviewVoice {
     volume: f32,
     /// Remaining frames of a stop fade, and its total length.
     stopping: Option<(u32, u32)>,
+    /// The sound this voice just left (a quick clip handing over to the
+    /// whole song), faded out under the new one.
+    handover: Option<Handover>,
+}
+
+/// Frames a preview hands over from its quick clip to the whole song: a
+/// 10 ms crossfade at 48 kHz hides any sub-sample seek mismatch.
+const HANDOVER_FRAMES: u32 = 480;
+
+struct Handover {
+    sound: Arc<Sound>,
+    pos: usize,
+    rem: u32,
 }
 
 impl PreviewVoice {
+    fn new(sound: Arc<Sound>, config: &PreviewConfig, sample_rate: u32) -> Self {
+        let (start, end, loop_start) = Self::region(&sound, config, sample_rate);
+        let rate = sample_rate as f64;
+        Self {
+            sound,
+            start,
+            loop_start,
+            end,
+            pos: start,
+            fade_in: (config.fade_in.max(0.0) * rate) as usize,
+            fade_out: (config.fade_out.max(0.0) * rate) as usize,
+            looping: config.looping && end > loop_start,
+            volume: config.volume,
+            stopping: None,
+            handover: None,
+        }
+    }
+
+    /// (start, end, loop start) frames of `config`'s region in `sound`.
+    fn region(sound: &Sound, config: &PreviewConfig, sample_rate: u32) -> (usize, usize, usize) {
+        let rate = sample_rate as f64;
+        let frames = sound.frames();
+        let start = ((config.start.max(0.0) * rate) as usize).min(frames);
+        let end = match config.length {
+            Some(l) => (start + (l.max(0.0) * rate) as usize).min(frames),
+            None => frames,
+        };
+        let loop_start = config
+            .loop_start
+            .map_or(start, |s| ((s.max(0.0) * rate) as usize).min(end));
+        (start, end, loop_start)
+    }
+
+    /// Go on playing in `sound` from the same moment: the current sound's
+    /// frame 0 is `offset` seconds into it. The region, loop and fades
+    /// follow `config`; the fade-in already under way carries on.
+    fn continue_in(
+        &mut self,
+        sound: Arc<Sound>,
+        offset: f64,
+        config: &PreviewConfig,
+        sample_rate: u32,
+    ) {
+        let rate = sample_rate as f64;
+        let shift = (offset.max(0.0) * rate).round() as usize;
+        let (_, end, loop_start) = Self::region(&sound, config, sample_rate);
+        let old = std::mem::replace(&mut self.sound, sound);
+        if self.pos < old.frames() {
+            self.handover = Some(Handover {
+                sound: old,
+                pos: self.pos,
+                rem: HANDOVER_FRAMES,
+            });
+        }
+        self.pos = (self.pos + shift).min(end);
+        self.start = (self.start + shift).min(self.pos);
+        self.end = end;
+        self.loop_start = loop_start;
+        self.fade_out = (config.fade_out.max(0.0) * rate) as usize;
+        self.looping = config.looping && end > loop_start;
+        self.volume = config.volume;
+    }
+
     /// Next frame, or `None` when finished.
     #[inline]
     fn next(&mut self) -> Option<(f32, f32)> {
@@ -216,8 +300,19 @@ impl PreviewVoice {
             g *= *rem as f32 / (*total).max(1) as f32;
             *rem -= 1;
         }
-        let (l, r) = self.sound.frame(self.pos as i64);
+        let (mut l, mut r) = self.sound.frame(self.pos as i64);
         self.pos += 1;
+        if let Some(h) = self.handover.as_mut() {
+            let w = h.rem as f32 / HANDOVER_FRAMES as f32;
+            let (ol, or) = h.sound.frame(h.pos as i64);
+            l = l * (1.0 - w) + ol * w;
+            r = r * (1.0 - w) + or * w;
+            h.pos += 1;
+            h.rem -= 1;
+            if h.rem == 0 {
+                self.handover = None;
+            }
+        }
         Some((l * g, r * g))
     }
 }
@@ -295,29 +390,20 @@ impl Mixer {
                 });
             }
             Command::Preview { sound, config } => {
-                let rate = self.sample_rate as f64;
-                let frames = sound.frames();
-                let start = ((config.start.max(0.0) * rate) as usize).min(frames);
-                let end = match config.length {
-                    Some(l) => (start + (l.max(0.0) * rate) as usize).min(frames),
-                    None => frames,
-                };
-                let loop_start = config
-                    .loop_start
-                    .map_or(start, |s| ((s.max(0.0) * rate) as usize).min(end));
-                self.preview = Some(PreviewVoice {
-                    sound,
-                    start,
-                    loop_start,
-                    end,
-                    pos: start,
-                    fade_in: (config.fade_in.max(0.0) * rate) as usize,
-                    fade_out: (config.fade_out.max(0.0) * rate) as usize,
-                    looping: config.looping && end > loop_start,
-                    volume: config.volume,
-                    stopping: None,
-                });
+                self.preview = Some(PreviewVoice::new(sound, &config, self.sample_rate));
             }
+            Command::ContinuePreview {
+                sound,
+                offset,
+                config,
+            } => match self.preview.as_mut() {
+                Some(p) if p.stopping.is_none() => {
+                    p.continue_in(sound, offset, &config, self.sample_rate)
+                }
+                // Fading out: the song has changed, let it go.
+                Some(_) => {}
+                None => self.preview = Some(PreviewVoice::new(sound, &config, self.sample_rate)),
+            },
             Command::StopPreview { fade_frames } => {
                 if fade_frames == 0 {
                     self.preview = None;
@@ -561,5 +647,74 @@ mod tests {
         assert_eq!(buf[2 * 25], 1.0);
         assert_eq!(buf[2 * 50], 0.0); // the loop restarts at frame 0, faded in
         assert_eq!(buf[2 * 100], 1.0); // frame 50 of the full pass
+    }
+
+    #[test]
+    fn continued_preview_carries_on_from_the_same_moment() {
+        let (tx, mut mixer, shared) = setup();
+        let config = PreviewConfig {
+            start: 0.03,
+            length: None,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            looping: true,
+            loop_start: Some(0.0),
+            volume: 1.0,
+        };
+        // The quick clip: what the whole sound holds from frame 30 on.
+        let ramp = |frames: usize, from: usize| {
+            let v: Vec<f32> = (0..frames)
+                .flat_map(|i| {
+                    let x = (from + i) as f32 / 1000.0;
+                    [x, x]
+                })
+                .collect();
+            Arc::new(Sound::from_stereo(v, 1000))
+        };
+        tx.send(Command::Preview {
+            sound: ramp(50, 30),
+            config: PreviewConfig {
+                start: 0.0,
+                looping: false,
+                loop_start: None,
+                ..config
+            },
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 2 * 20];
+        mixer.render(&mut buf, timing());
+        assert!((buf[2 * 19] - 0.049).abs() < 1e-6);
+        tx.send(Command::ContinuePreview {
+            sound: ramp(200, 0),
+            offset: 0.03,
+            config,
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 2 * 600];
+        mixer.render(&mut buf, timing());
+        // The same moment in both sounds: no jump at the splice.
+        assert!((buf[0] - 0.050).abs() < 1e-6, "{}", buf[0]);
+        // After the crossfade: frame 50 + 490 of a 200-frame loop = 140.
+        assert!((buf[2 * 490] - 0.140).abs() < 1e-6, "{}", buf[2 * 490]);
+        assert!(shared.preview_playing.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn continued_preview_starts_fresh_when_nothing_plays() {
+        let (tx, mut mixer, shared) = setup();
+        tx.send(Command::ContinuePreview {
+            sound: dc(1.0, 100),
+            offset: 5.0,
+            config: PreviewConfig {
+                fade_in: 0.0,
+                fade_out: 0.0,
+                ..PreviewConfig::default()
+            },
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 2 * 10];
+        mixer.render(&mut buf, timing());
+        assert_eq!(buf[0], 1.0);
+        assert!(shared.preview_playing.load(Ordering::Relaxed));
     }
 }

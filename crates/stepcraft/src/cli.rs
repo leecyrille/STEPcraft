@@ -84,6 +84,10 @@ pub struct PlayArgs {
     /// instead of the top.
     #[arg(long, hide = true)]
     pub from_sample: bool,
+    /// Showcase captures: start a Nonstop run (cruise, redline or
+    /// intervals) as soon as the wheel opens.
+    #[arg(long, hide = true, value_name = "MODE")]
+    pub nonstop: Option<String>,
     /// Showcase captures: record the window to this video file at 30 fps
     /// (H.264 by FFmpeg, found like the pack optimizer finds it).
     #[arg(long, hide = true, value_name = "PATH")]

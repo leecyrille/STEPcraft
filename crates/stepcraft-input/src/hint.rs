@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn unused_slots_ignored() {
-        // In 2P, the XInput pad in slot 2 (mapping P3) does not count.
+        // In 2P, an XInput pad pinned to P3 does not count.
         let t = BindingTable::defaults();
         let mut r = DeviceRegistry::new();
         r.connect(DeviceDescriptor {
@@ -219,6 +219,13 @@ mod tests {
             path: None,
             kind: DescriptorKind::XInput { slot: Some(2) },
         });
+        r.set_rules(&[stepcraft_config::DeviceRule {
+            vid: 0x045E,
+            pid: 0x028E,
+            name: String::new(),
+            role: stepcraft_config::DeviceRole::Auto,
+            player: Some(3),
+        }]);
         assert_eq!(footer_hint(&t, PlayMode::TwoPlayer, &r), "Quit: Hold Esc");
         assert_eq!(
             footer_hint(&t, PlayMode::FourPlayer, &r),

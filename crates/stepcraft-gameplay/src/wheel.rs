@@ -170,6 +170,19 @@ pub struct ChartSummary {
     pub style: ChartStyle,
     pub difficulty: Difficulty,
     pub meter: i32,
+    /// STEPcraft's Overall rating in tenths of a level (ITG scale), if the
+    /// chart could be rated ([`stepcraft_chart::rating`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_x10: Option<i32>,
+}
+
+impl ChartSummary {
+    /// The level fit labels use: STEPcraft's Overall rating, else the pack
+    /// meter.
+    pub fn level(&self) -> f64 {
+        self.rating_x10
+            .map_or(f64::from(self.meter), |r| f64::from(r) / 10.0)
+    }
 }
 
 /// A song as the wheel sees it (what a song cache would store).
@@ -180,6 +193,11 @@ pub struct SongSummary {
     pub title: String,
     pub artist: String,
     pub pack: String,
+    /// The folder holding the pack when packs are grouped in a folder of
+    /// their own (`<root>/<Group>/<Pack>/<Song>/`): the wheel shows such a
+    /// folder as a group with the packs as its subgroups. Empty otherwise.
+    #[serde(default)]
+    pub parent: String,
     /// Single and double charts only.
     pub charts: Vec<ChartSummary>,
 }
@@ -206,6 +224,7 @@ impl SongSummary {
             title: pick(&song.title, &song.title_translit),
             artist: pick(&song.artist, &song.artist_translit),
             pack: pack.into(),
+            parent: String::new(),
             charts: song
                 .charts
                 .iter()
@@ -216,6 +235,8 @@ impl SongSummary {
                         style: ChartStyle::from_steps_type(&c.steps_type)?,
                         difficulty: c.difficulty,
                         meter: c.meter,
+                        rating_x10: stepcraft_chart::rating::rate(song, c)
+                            .map(|r| (r.overall * 10.0).round() as i32),
                     })
                 })
                 .collect(),
@@ -357,13 +378,28 @@ pub enum GroupKind {
     Collection(usize),
     /// A song pack (the folder a song sits in), by name.
     Pack(String),
+    /// A folder of packs, by name: every song of its packs (its "ALL"),
+    /// with the packs as its subgroups (see [`SongSummary::parent`]).
+    Parent(String),
 }
 
 /// One wheel row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WheelEntry {
-    /// Every group starts with this.
+    /// Every group starts with this (after any suggestions).
     Random,
+    /// A Nonstop mode (0 Cruise, 1 Redline, 2 Intervals) playing only
+    /// this group's songs, at the very top of the list (not while
+    /// searching).
+    Nonstop(u8),
+    /// A suggested song above Random (Lee, Dec 20: go up from the top of
+    /// the wheel to see songs picked like Results' Up Next). `slot` is its
+    /// place among the suggestions, top first.
+    Suggested {
+        song: usize,
+        chart: usize,
+        slot: usize,
+    },
     /// `song` indexes [`Library::songs`]; `chart` indexes the song's
     /// `charts` in the simfile ([`ChartSummary::index`]).
     Song { song: usize, chart: usize },
@@ -386,6 +422,76 @@ pub struct Wheel {
     /// Range filter off: every song of the style is listed; songs outside
     /// the range use [`nearest_chart`].
     show_all: bool,
+    /// Search terms (folded, see [`fold`]): when set, the wheel lists every
+    /// song of the style whose title, artist or pack has all of them, in
+    /// title order, whatever the group or range.
+    search: Option<Vec<String>>,
+    /// Suggested songs (library index, chart index) listed above Random,
+    /// top first. Not shown while searching.
+    suggestions: Vec<(usize, usize)>,
+    /// Pack group name -> its parent folder, for packs inside one.
+    parents: HashMap<String, String>,
+    /// Pack group name -> the name it shows under inside its parent (a
+    /// prefix every pack there shares, such as "ZIv - ", dropped).
+    short_names: HashMap<String, String>,
+}
+
+/// Number of Nonstop rows at the top of a song list.
+pub const NONSTOP_ROWS: u8 = 3;
+
+fn song_rows(entries: &[WheelEntry]) -> usize {
+    entries
+        .iter()
+        .filter(|e| matches!(e, WheelEntry::Song { .. }))
+        .count()
+}
+
+/// Lowercase letters and digits, everything else a space, common accents
+/// dropped ("Beyoncé!" -> "beyonce "), so searches ignore case and marks.
+pub fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => 'a',
+            'ç' | 'č' => 'c',
+            'è' | 'é' | 'ê' | 'ë' | 'ē' => 'e',
+            'ì' | 'í' | 'î' | 'ï' | 'ī' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' | 'ū' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'š' => 's',
+            'ž' => 'z',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect()
+}
+
+/// Display names of packs inside a folder: a "Name - " prefix that every
+/// pack of the folder shares is dropped ("ZIv - Summer Contest 2019" shows
+/// as "Summer Contest 2019").
+fn short_names(parents: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut by_folder: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (pack, folder) in parents {
+        by_folder.entry(folder).or_default().push(pack);
+    }
+    let mut out = HashMap::new();
+    for packs in by_folder.values() {
+        let prefix = |p: &str| p.find(" - ").map(|i| p[..i + 3].to_string());
+        let Some(first) = prefix(packs[0]) else {
+            continue;
+        };
+        if packs
+            .iter()
+            .all(|p| prefix(p).as_deref() == Some(first.as_str()) && p.len() > first.len())
+        {
+            for p in packs {
+                out.insert(p.to_string(), p[first.len()..].trim().to_string());
+            }
+        }
+    }
+    out
 }
 
 impl Wheel {
@@ -419,18 +525,56 @@ impl Wheel {
             GroupKind::RecentlyPlayed,
         ];
         groups.extend((0..lib.collections.len()).map(GroupKind::Collection));
-        // Packs, A-Z (case-insensitive), after the built-in groups.
+        // Packs, A-Z (case-insensitive), after the built-in groups. A
+        // folder of packs sorts among them by its own name, followed by its
+        // packs.
         let merge = config.merge_volumes;
-        let mut packs: Vec<&str> = lib
-            .songs
-            .iter()
-            .map(|s| s.pack.as_str())
-            .filter(|p| !p.is_empty())
-            .map(|p| if merge { pack_series(p) } else { p })
-            .collect();
+        let mut parents: HashMap<String, String> = HashMap::new();
+        let mut packs: Vec<&str> = Vec::new();
+        for s in &lib.songs {
+            if s.pack.is_empty() {
+                continue;
+            }
+            let p = if merge { pack_series(&s.pack) } else { &s.pack };
+            packs.push(p);
+            if !s.parent.is_empty() {
+                parents
+                    .entry(p.to_string())
+                    .or_insert_with(|| s.parent.clone());
+            }
+        }
         packs.sort_by_cached_key(|p| (p.to_lowercase(), p.to_string()));
         packs.dedup();
-        groups.extend(packs.into_iter().map(|p| GroupKind::Pack(p.to_string())));
+        let short_names = short_names(&parents);
+        let key = |name: &str| (name.to_lowercase(), name.to_string());
+        let mut top: Vec<(String, GroupKind)> = packs
+            .iter()
+            .filter(|p| !parents.contains_key(**p))
+            .map(|p| (p.to_string(), GroupKind::Pack(p.to_string())))
+            .collect();
+        let mut folders: Vec<&String> = parents.values().collect();
+        folders.sort();
+        folders.dedup();
+        top.extend(
+            folders
+                .into_iter()
+                .map(|f| (f.clone(), GroupKind::Parent(f.clone()))),
+        );
+        top.sort_by_cached_key(|(name, _)| key(name));
+        for (_, g) in top {
+            if let GroupKind::Parent(f) = &g {
+                let mut subs: Vec<&str> = packs
+                    .iter()
+                    .copied()
+                    .filter(|p| parents.get(*p) == Some(f))
+                    .collect();
+                subs.sort_by_cached_key(|p| key(short_names.get(*p).map_or(p, |s| s)));
+                groups.push(g.clone());
+                groups.extend(subs.into_iter().map(|p| GroupKind::Pack(p.to_string())));
+            } else {
+                groups.push(g);
+            }
+        }
         let mut w = Wheel {
             lib,
             style,
@@ -443,10 +587,60 @@ impl Wheel {
             by_title,
             id_index,
             show_all: false,
+            search: None,
+            suggestions: Vec::new(),
+            parents,
+            short_names,
         };
         w.entries = w.build(0);
-        w.selected = if w.entries.len() > 1 { 1 } else { 0 };
+        w.selected = w.first_index();
         w
+    }
+
+    /// The first song row (just below Random), or Random when the list
+    /// has no songs.
+    fn first_index(&self) -> usize {
+        let r = self
+            .entries
+            .iter()
+            .position(|e| *e == WheelEntry::Random)
+            .unwrap_or(0);
+        if r + 1 < self.entries.len() {
+            r + 1
+        } else {
+            r
+        }
+    }
+
+    /// The Random row.
+    pub fn random_index(&self) -> usize {
+        self.entries
+            .iter()
+            .position(|e| *e == WheelEntry::Random)
+            .unwrap_or(0)
+    }
+
+    /// Song rows in the list (Random and suggestions not counted).
+    pub fn song_count(&self) -> usize {
+        song_rows(&self.entries)
+    }
+
+    /// Lists `picks` (library index, chart index) above Random, top
+    /// first, keeping the selected song.
+    pub fn set_suggestions(&mut self, picks: Vec<(usize, usize)>) {
+        if picks == self.suggestions {
+            return;
+        }
+        let keep = self.selected_song_index();
+        let was_first = self.selected == self.first_index();
+        let old_order = self.base_order(self.group);
+        self.suggestions = picks;
+        self.entries = self.build(self.group);
+        if was_first {
+            self.selected = self.first_index();
+        } else {
+            self.reselect(keep, &old_order);
+        }
     }
 
     pub fn library(&self) -> &Library {
@@ -467,19 +661,19 @@ impl Wheel {
             .into_iter()
             .map(|i| self.lib.songs[i].id.clone())
             .collect();
-        let was_empty = self.entries.len() <= 1;
+        let was_empty = song_rows(&self.entries) == 0;
         let group = self.groups[self.group].clone();
         let show_all = self.show_all;
         *self = Wheel::new(lib, self.style, self.range, self.config);
         self.show_all = show_all;
         self.group = self.groups.iter().position(|g| *g == group).unwrap_or(0);
         self.entries = self.build(self.group);
-        if self.group != 0 && self.entries.len() <= 1 {
+        if self.group != 0 && song_rows(&self.entries) == 0 {
             // The group emptied (its songs were removed): back to ALL.
             self.group = 0;
             self.entries = self.build(0);
         }
-        let first = if self.entries.len() > 1 { 1 } else { 0 };
+        let first = self.first_index();
         let pos_of_id = |w: &Self, id: &str| w.id_index.get(id).and_then(|&i| w.position_of(i));
         self.selected = match keep {
             Some(id) => pos_of_id(self, &id)
@@ -492,7 +686,7 @@ impl Wheel {
                 })
                 .unwrap_or(first),
             None if was_empty => first,
-            None => 0,
+            None => self.random_index(),
         };
     }
 
@@ -527,8 +721,40 @@ impl Wheel {
                 .get(*i)
                 .map(|c| c.name.clone())
                 .unwrap_or_default(),
-            GroupKind::Pack(p) => p.clone(),
+            GroupKind::Pack(p) => self.short_names.get(p).unwrap_or(p).clone(),
+            GroupKind::Parent(p) => p.clone(),
         }
+    }
+
+    /// The folder of packs group `g` (a pack) sits in, as a group index.
+    pub fn parent_of(&self, g: usize) -> Option<usize> {
+        let GroupKind::Pack(p) = self.groups.get(g)? else {
+            return None;
+        };
+        let parent = self.parents.get(p)?;
+        self.groups
+            .iter()
+            .position(|x| matches!(x, GroupKind::Parent(f) if f == parent))
+    }
+
+    /// The packs inside folder group `g` (empty unless it is a
+    /// [`GroupKind::Parent`]), in list order.
+    pub fn subgroups(&self, g: usize) -> Vec<usize> {
+        let Some(GroupKind::Parent(f)) = self.groups.get(g) else {
+            return Vec::new();
+        };
+        (0..self.groups.len())
+            .filter(|&i| matches!(&self.groups[i], GroupKind::Pack(p) if self.parents.get(p) == Some(f)))
+            .collect()
+    }
+
+    /// Every song of group `g` that has charts for the style, whatever the
+    /// range (what a Nonstop run in that group picks from).
+    pub fn group_songs(&self, g: usize) -> Vec<usize> {
+        if g >= self.groups.len() {
+            return Vec::new();
+        }
+        self.order(g, None)
     }
 
     /// Rows of the current group (Random first).
@@ -547,8 +773,8 @@ impl Wheel {
     /// The selected song and its picked chart, unless Random is selected.
     pub fn selected_song(&self) -> Option<(&SongSummary, &ChartSummary)> {
         match self.selected() {
-            WheelEntry::Random => None,
-            WheelEntry::Song { song, chart } => {
+            WheelEntry::Random | WheelEntry::Nonstop(_) => None,
+            WheelEntry::Song { song, chart } | WheelEntry::Suggested { song, chart, .. } => {
                 let s = &self.lib.songs[song];
                 let c = s.charts.iter().find(|c| c.index == chart)?;
                 Some((s, c))
@@ -559,8 +785,14 @@ impl Wheel {
     /// Picks a song for the Random entry from the current group using
     /// `roll` (any random number; reduced modulo the song count).
     pub fn random_pick(&self, roll: u64) -> Option<WheelEntry> {
-        let n = self.entries.len().checked_sub(1).filter(|&n| n > 0)?;
-        Some(self.entries[1 + (roll % n as u64) as usize])
+        let songs: Vec<WheelEntry> = self
+            .entries
+            .iter()
+            .copied()
+            .filter(|e| matches!(e, WheelEntry::Song { .. }))
+            .collect();
+        let n = Some(songs.len()).filter(|&n| n > 0)?;
+        Some(songs[(roll % n as u64) as usize])
     }
 
     /// Moves the cursor by `delta` rows, wrapping.
@@ -614,6 +846,26 @@ impl Wheel {
         self.reselect(keep, &old_order);
     }
 
+    /// True while a search is listing songs.
+    pub fn searching(&self) -> bool {
+        self.search.is_some()
+    }
+
+    /// Lists the songs matching `query` (every word must appear in the
+    /// title, artist or pack), or ends the search with `None`. An empty
+    /// query lists every song. Keeps the selected song if it still matches.
+    pub fn set_search(&mut self, query: Option<&str>) {
+        let terms = query.map(|q| fold(q).split_whitespace().map(String::from).collect());
+        if terms == self.search {
+            return;
+        }
+        let keep = self.selected_song_index();
+        let old_order = self.base_order(self.group);
+        self.search = terms;
+        self.entries = self.build(self.group);
+        self.reselect(keep, &old_order);
+    }
+
     /// True if `song` (index into the library) has a chart inside the range.
     pub fn in_range(&self, song: usize) -> bool {
         self.lib
@@ -652,7 +904,7 @@ impl Wheel {
         if g >= self.groups.len() {
             return 0;
         }
-        self.build(g).len().saturating_sub(1)
+        song_rows(&self.build(g))
     }
 
     /// Songs group `g` holds with the range filter off (the "of N" in
@@ -661,7 +913,7 @@ impl Wheel {
         if g >= self.groups.len() {
             return 0;
         }
-        self.build_with(g, true).len().saturating_sub(1)
+        song_rows(&self.build_with(g, true))
     }
 
     /// Shows group `g` (ALL, or any non-empty group), keeping the selected
@@ -671,7 +923,7 @@ impl Wheel {
             return false;
         }
         let entries = self.build(g);
-        if g != 0 && entries.len() <= 1 {
+        if g != 0 && song_rows(&entries) == 0 {
             return false;
         }
         let keep = self.selected_song_index();
@@ -679,7 +931,7 @@ impl Wheel {
         self.entries = entries;
         self.selected = keep
             .and_then(|k| self.position_of(k))
-            .unwrap_or(if self.entries.len() > 1 { 1 } else { 0 });
+            .unwrap_or_else(|| self.first_index());
         true
     }
 
@@ -690,12 +942,12 @@ impl Wheel {
         for _ in 0..n {
             g = (g + dir).rem_euclid(n);
             let entries = self.build(g as usize);
-            if g == 0 || entries.len() > 1 {
+            if g == 0 || song_rows(&entries) > 0 {
                 self.group = g as usize;
                 self.entries = entries;
                 self.selected = keep
                     .and_then(|k| self.position_of(k))
-                    .unwrap_or(if self.entries.len() > 1 { 1 } else { 0 });
+                    .unwrap_or_else(|| self.first_index());
                 return;
             }
         }
@@ -703,8 +955,8 @@ impl Wheel {
 
     fn selected_song_index(&self) -> Option<usize> {
         match self.selected() {
-            WheelEntry::Song { song, .. } => Some(song),
-            WheelEntry::Random => None,
+            WheelEntry::Song { song, .. } | WheelEntry::Suggested { song, .. } => Some(song),
+            WheelEntry::Random | WheelEntry::Nonstop(_) => None,
         }
     }
 
@@ -716,7 +968,7 @@ impl Wheel {
 
     fn reselect(&mut self, keep: Option<usize>, old_order: &[usize]) {
         let Some(k) = keep else {
-            self.selected = 0;
+            self.selected = self.random_index();
             return;
         };
         if let Some(p) = self.position_of(k) {
@@ -734,13 +986,31 @@ impl Wheel {
                 }
             }
         }
-        self.selected = if self.entries.len() > 1 { 1 } else { 0 };
+        self.selected = self.first_index();
     }
 
     /// Songs of a group before range filtering, in display order.
     fn base_order(&self, group: usize) -> Vec<usize> {
+        self.order(group, self.search.as_deref())
+    }
+
+    /// [`base_order`](Self::base_order) with the search terms given.
+    fn order(&self, group: usize, search: Option<&[String]>) -> Vec<usize> {
         let style = self.style;
         let has_style = |i: &usize| self.lib.songs[*i].has_style(style);
+        if let Some(terms) = search {
+            return self
+                .by_title
+                .iter()
+                .copied()
+                .filter(has_style)
+                .filter(|&i| {
+                    let s = &self.lib.songs[i];
+                    let hay = fold(&format!("{} {} {}", s.title, s.artist, s.pack));
+                    terms.iter().all(|t| hay.contains(t.as_str()))
+                })
+                .collect();
+        }
         let ids_to_idx = |ids: &[String]| -> Vec<usize> {
             let mut seen = HashSet::new();
             ids.iter()
@@ -792,6 +1062,13 @@ impl Wheel {
                 .filter(|&i| self.pack_group(&self.lib.songs[i].pack) == p)
                 .filter(has_style)
                 .collect(),
+            GroupKind::Parent(f) => self
+                .by_title
+                .iter()
+                .copied()
+                .filter(|&i| self.lib.songs[i].parent == *f)
+                .filter(has_style)
+                .collect(),
         }
     }
 
@@ -809,12 +1086,29 @@ impl Wheel {
     }
 
     fn build_with(&self, group: usize, show_all: bool) -> Vec<WheelEntry> {
+        // A search lists every match, nearest chart when out of range.
+        let show_all = show_all || self.search.is_some();
         let limit = match self.groups[group] {
+            _ if self.search.is_some() => usize::MAX,
             GroupKind::MostPlayed => self.config.most_played,
             GroupKind::RecentlyPlayed => self.config.recently_played,
             _ => usize::MAX,
         };
-        let mut entries = vec![WheelEntry::Random];
+        let mut entries: Vec<WheelEntry> = if self.search.is_none() {
+            (0..NONSTOP_ROWS)
+                .map(WheelEntry::Nonstop)
+                .chain(
+                    self.suggestions
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (song, _))| *song < self.lib.songs.len())
+                        .map(|(slot, &(song, chart))| WheelEntry::Suggested { song, chart, slot }),
+                )
+                .collect()
+        } else {
+            Vec::new()
+        };
+        entries.push(WheelEntry::Random);
         entries.extend(
             self.base_order(group)
                 .into_iter()
@@ -882,6 +1176,119 @@ impl DoubleTap {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn suggestions_sit_above_random_and_the_wheel_opens_below_them() {
+        let mut w = Wheel::new(
+            library(),
+            ChartStyle::Single,
+            rng(7, 8, 9),
+            WheelConfig::default(),
+        );
+        let first = w.selected();
+        w.set_suggestions(vec![(2, 0), (0, 1)]);
+        assert_eq!(titles(&w)[..4], ["+c", "+a", "?", "a"]);
+        // Still on the first song, not on a suggestion.
+        assert_eq!(w.selected(), first);
+        assert_eq!(w.song_count(), 3);
+        assert_eq!(w.group_len(0), 3);
+        // Up from the first song: Random, then the suggestions.
+        w.scroll(-2);
+        assert!(matches!(
+            w.selected(),
+            WheelEntry::Suggested {
+                song: 0,
+                slot: 1,
+                ..
+            }
+        ));
+        assert_eq!(w.selected_song().map(|(s, _)| s.id.as_str()), Some("a"));
+        // Random never lands on a suggestion; a search hides them.
+        for roll in 0..10 {
+            assert!(matches!(w.random_pick(roll), Some(WheelEntry::Song { .. })));
+        }
+        w.set_search(Some("echo"));
+        assert_eq!(titles(&w), ["?", "e"]);
+    }
+
+    #[test]
+    fn search_lists_every_matching_song_whatever_the_range() {
+        let mut w = Wheel::new(
+            library(),
+            ChartStyle::Single,
+            rng(7, 8, 9),
+            WheelConfig::default(),
+        );
+        let titles = |w: &Wheel| -> Vec<String> {
+            w.entries()
+                .iter()
+                .filter_map(|e| match e {
+                    WheelEntry::Song { song, .. } => Some(w.library().songs[*song].title.clone()),
+                    WheelEntry::Random | WheelEntry::Suggested { .. } | WheelEntry::Nonstop(_) => {
+                        None
+                    }
+                })
+                .collect()
+        };
+        // Charlie (10 only) is out of range, but a search still finds it.
+        w.set_search(Some("CHAR"));
+        assert!(w.searching());
+        assert_eq!(titles(&w), ["Charlie"]);
+        // Every word must match; case and accents don't matter.
+        w.set_search(Some("bravó p"));
+        assert_eq!(titles(&w), ["bravo"]);
+        w.set_search(Some("zzz"));
+        assert!(titles(&w).is_empty());
+        // Doubles-only songs stay out of a singles search.
+        w.set_search(Some(""));
+        assert_eq!(titles(&w).len(), 4);
+        w.set_search(None);
+        assert!(!w.searching());
+        assert_eq!(titles(&w), ["Alpha", "bravo", "Echo"]);
+        assert_eq!(fold("Beyoncé! (Remix)"), "beyonce   remix ");
+    }
+
+    #[test]
+    fn a_folder_of_packs_is_a_group_with_subgroups() {
+        let mut songs = Vec::new();
+        for (id, pack, parent) in [
+            ("z1", "ZIv - Summer 2019", "Contests"),
+            ("z2", "ZIv - Summer 2019", "Contests"),
+            ("z3", "ZIv - Battle 2020", "Contests"),
+            ("m", "Middle", ""),
+            ("x", "Alpha", ""),
+        ] {
+            let mut s = song(id, id, &[8]);
+            s.pack = pack.into();
+            s.parent = parent.into();
+            songs.push(s);
+        }
+        let lib = Library {
+            songs,
+            ..Library::default()
+        };
+        let w = Wheel::new(lib, ChartStyle::Single, sym(8), WheelConfig::default());
+        let names: Vec<String> = w.groups()[4..].iter().map(|g| w.group_name(g)).collect();
+        // A-Z with the folder among the packs, its packs right after it,
+        // their shared "ZIv - " dropped.
+        assert_eq!(
+            names,
+            ["Alpha", "Contests", "Battle 2020", "Summer 2019", "Middle"]
+        );
+        let folder = 5;
+        assert_eq!(w.groups()[folder], GroupKind::Parent("Contests".into()));
+        assert_eq!(w.subgroups(folder), [6, 7]);
+        assert_eq!(w.parent_of(7), Some(folder));
+        assert_eq!(w.parent_of(4), None);
+        // The folder's own list is every song of its packs.
+        let ids = |v: Vec<usize>| -> Vec<String> {
+            v.into_iter()
+                .map(|i| w.library().songs[i].id.clone())
+                .collect()
+        };
+        assert_eq!(ids(w.group_songs(folder)), ["z1", "z2", "z3"]);
+        assert_eq!(ids(w.group_songs(7)), ["z1", "z2"]);
+    }
+
+    #[test]
     fn pack_volumes_share_a_series() {
         assert_eq!(pack_series("OutFox Serenity Volume 1"), "OutFox Serenity");
         assert_eq!(pack_series("OutFox Serenity Volume 2.5"), "OutFox Serenity");
@@ -912,6 +1319,7 @@ mod tests {
             style: ChartStyle::Single,
             difficulty: Difficulty::Medium,
             meter,
+            rating_x10: None,
         }
     }
 
@@ -921,6 +1329,7 @@ mod tests {
             title: title.into(),
             artist: String::new(),
             pack: "P".into(),
+            parent: String::new(),
             charts: meters
                 .iter()
                 .enumerate()
@@ -1016,18 +1425,21 @@ mod tests {
                 style: ChartStyle::Double,
                 difficulty: Difficulty::Hard,
                 meter: 8,
+                rating_x10: None,
             },
             ChartSummary {
                 index: 1,
                 style: ChartStyle::Single,
                 difficulty: Difficulty::Edit,
                 meter: 8,
+                rating_x10: None,
             },
             ChartSummary {
                 index: 2,
                 style: ChartStyle::Single,
                 difficulty: Difficulty::Hard,
                 meter: 8,
+                rating_x10: None,
             },
         ];
         assert_eq!(
@@ -1059,6 +1471,7 @@ mod tests {
             style: ChartStyle::Double,
             difficulty: Difficulty::Hard,
             meter: 8,
+            rating_x10: None,
         });
         Library {
             songs: vec![
@@ -1088,9 +1501,13 @@ mod tests {
     fn titles(w: &Wheel) -> Vec<String> {
         w.entries()
             .iter()
-            .map(|e| match e {
-                WheelEntry::Random => "?".to_string(),
-                WheelEntry::Song { song, .. } => w.library().songs[*song].id.clone(),
+            .filter_map(|e| match e {
+                WheelEntry::Nonstop(_) => None,
+                WheelEntry::Random => Some("?".to_string()),
+                WheelEntry::Song { song, .. } => Some(w.library().songs[*song].id.clone()),
+                WheelEntry::Suggested { song, .. } => {
+                    Some(format!("+{}", w.library().songs[*song].id))
+                }
             })
             .collect()
     }
@@ -1104,7 +1521,8 @@ mod tests {
             WheelConfig::default(),
         );
         assert_eq!(titles(&w), vec!["?", "a", "b", "e"]);
-        assert_eq!(w.selected_index(), 1);
+        // Nonstop rows, Random, then the first song.
+        assert_eq!(w.selected_index(), NONSTOP_ROWS as usize + 1);
         let (s, c) = w.selected_song().unwrap();
         assert_eq!((s.id.as_str(), c.meter), ("a", 8));
         let d = Wheel::new(
@@ -1142,7 +1560,7 @@ mod tests {
             sym(8),
             WheelConfig::default(),
         );
-        assert_eq!(empty.selected_index(), 0);
+        assert_eq!(empty.selected(), WheelEntry::Random);
         empty.set_library(library());
         assert_eq!(empty.selected_song().unwrap().0.id, "a");
         // The group survives a swap.
@@ -1234,7 +1652,7 @@ mod tests {
         w.set_range(sym(9));
         assert_eq!(w.selected_song().unwrap().0.id, "b");
         // Random stays Random.
-        w.scroll(-(w.selected_index() as isize));
+        w.scroll(w.random_index() as isize - w.selected_index() as isize);
         assert_eq!(w.selected(), WheelEntry::Random);
         w.set_range(sym(4));
         assert_eq!(w.selected(), WheelEntry::Random);
@@ -1292,9 +1710,12 @@ mod tests {
             sym(8),
             WheelConfig::default(),
         );
-        w.scroll(-2);
-        assert_eq!(w.selected_index(), 3);
+        // Nonstop x3, Random, a (selected), b, e.
+        w.scroll(-5);
+        assert_eq!(w.selected_index(), 6);
         w.scroll(1);
+        assert_eq!(w.selected(), WheelEntry::Nonstop(0));
+        w.scroll(3);
         assert_eq!(w.selected(), WheelEntry::Random);
         assert!(matches!(w.random_pick(4), Some(WheelEntry::Song { .. })));
         let empty = Wheel::new(
@@ -1303,7 +1724,7 @@ mod tests {
             sym(30),
             WheelConfig::default(),
         );
-        assert_eq!(empty.entries().len(), 1);
+        assert_eq!(empty.song_count(), 0);
         assert_eq!(empty.random_pick(1), None);
     }
 

@@ -504,7 +504,7 @@ fn device_name(h: HANDLE) -> Option<String> {
 
 /// The HID product string, opening the device without read/write access
 /// (allowed even while another program holds it).
-fn product_string(path: &str) -> Option<String> {
+pub(crate) fn product_string(path: &str) -> Option<String> {
     if path.is_empty() {
         return None;
     }

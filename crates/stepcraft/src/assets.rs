@@ -27,6 +27,16 @@ pub const LOGO_IMAGE: &str = "STEPcraft-logo.png";
 /// The PactoTech logo (`brand/out/pactotech-logo.png`, a trademark used with
 /// permission, not MIT): the "Brought to you by" note on the launcher.
 pub const PACTO_LOGO: &str = "pactotech-logo.png";
+
+/// The fit faces (Twemoji, CC BY 4.0; see `assets/fit/CREDITS.md`), in
+/// [`stepcraft_gameplay::skill::Fit::ALL`] order, built into the binary.
+pub const FIT_FACES: [&[u8]; 5] = [
+    include_bytes!("../../../assets/fit/snooze.png"),
+    include_bytes!("../../../assets/fit/comfy.png"),
+    include_bytes!("../../../assets/fit/solid.png"),
+    include_bytes!("../../../assets/fit/spicy.png"),
+    include_bytes!("../../../assets/fit/longshot.png"),
+];
 /// The app icon (`brand/out/icons/STEPcraft-icon-1024.png`: "STEP" over the
 /// pink "craft" in the rounded pink-bordered dark square): the SDL window
 /// icon and the Linux shortcut icon.
