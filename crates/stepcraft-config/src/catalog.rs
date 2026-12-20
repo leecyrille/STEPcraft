@@ -228,7 +228,7 @@ pub(crate) const SHARED: &[Desc] = &[
                 "visualizer_only".into(),
             ],
         },
-        "Song background: \"videos_or_visualizer\" (the song's video, else the visualizer; default), \"videos_or_images\" (the video, else the background image; the visualizer only when a song has neither) or \"visualizer_only\". Video playback is not implemented yet: songs with a video show their image (videos_or_images) or the visualizer.",
+        "Song background: \"videos_or_visualizer\" (the song's video, else the visualizer; default), \"videos_or_images\" (the video, else the background image; the visualizer only when a song has neither) or \"visualizer_only\". Low quality tier never plays video.",
     ),
     d(
         "video.visualizer",
