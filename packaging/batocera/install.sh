@@ -44,7 +44,7 @@ case "$(uname -m)" in
 esac
 
 if [ ! -d /userdata ]; then
-    echo "This doesn't look like Batocera (no /userdata). For other Linux use STEPcraft-linux-$arch.tar.gz." >&2
+    echo "This doesn't look like Batocera (no /userdata). For other Linux use STEPcraft-linux-x64.zip or STEPcraft-linux-arm64.zip." >&2
     exit 1
 fi
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Packages a Linux release build of STEPcraft into
-#   dist/STEPcraft-linux-<arch>.tar.gz    any desktop Linux (unpack anywhere)
-#   dist/STEPcraft-batocera-<arch>.zip    Batocera: unzip into /userdata/roms/ports
+# Packages a Linux release build of STEPcraft for Batocera:
+#   dist/STEPcraft-batocera-<arch>.zip    unzip into /userdata/roms/ports
+# (Desktop Linux gets STEPcraft-linux-<x64|arm64>.zip from scripts/package.sh,
+# the zip the in-game updater installs.)
 #
 # Usage: packaging/linux/package.sh <arch> <target-dir> [projectm-dir]
 #   arch          x86_64 or aarch64 (only used in the file names)
@@ -20,7 +21,7 @@ dist="$root/dist"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
-# ---- the game folder, shared by both packages --------------------------------
+# ---- the game folder ---------------------------------------------------------
 game="$stage/STEPcraft"
 mkdir -p "$game"
 for b in stepcraft stepcraft-pack-optimizer stepcraft-visualizer; do
@@ -41,9 +42,6 @@ if [ -n "$pm_dir" ] && [ -e "$pm_dir/libprojectM-4.so" ]; then
 fi
 
 mkdir -p "$dist"
-
-# ---- generic Linux tarball ---------------------------------------------------
-tar -C "$stage" -czf "$dist/STEPcraft-linux-$arch.tar.gz" STEPcraft
 
 # ---- Batocera ports zip ------------------------------------------------------
 # Layout matches /userdata/roms/ports: the launchers at the top, the game in

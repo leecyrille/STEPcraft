@@ -73,7 +73,7 @@ same light show on its own, full screen, reacting to whatever your PC is playing
 
 1. Download **`STEPcraft-windows-x64.zip`** from the [latest release](https://github.com/leecyrille/STEPcraft/releases/latest) and unzip it anywhere.
 2. Optional: download **`STEPcraft-Starter-Songs.zip`** from the same page and unzip it into `%APPDATA%\STEPcraft\config\Songs`. You can also point STEPcraft at your existing StepMania, ITGmania or OutFox `Songs` folder in Settings > Songs.
-3. Run `stepcraft.exe --unlocked` the first time to reach Settings (controls, song folders, audio offset). Then run `stepcraft.exe shortcuts` to get **STEPcraft Locked** (kiosk mode, nothing to break) and **STEPcraft Unlocked** in the Start menu and on the desktop.
+3. Double-click **STEPcraft Unlocked** in the folder the first time to reach Settings (controls, song folders, audio offset). **STEPcraft Locked** is the kiosk mode for everyday play: presets only, nothing to break. Optionally run `stepcraft.exe shortcuts` to put both in the Start menu and on the desktop. (Releases before 0.2.0 have no launchers: run `stepcraft.exe --unlocked`.)
 4. Plug in a dance pad and play. Keyboard: arrows or WASD to step, Enter is Start, Esc is Back.
 
 For the music visualizer, add MilkDrop presets (`.milk` files, for example projectM's
@@ -81,6 +81,11 @@ For the music visualizer, add MilkDrop presets (`.milk` files, for example proje
 `%APPDATA%\STEPcraft\config\Visualizer`. The projectM library ships in the zip; the presets don't.
 For the song pack optimizer, put FFmpeg (`ffmpeg.exe` and `ffprobe.exe`) next to the game or on `PATH`.
 
+STEPcraft updates itself: it checks the releases here when it starts and every 12 hours,
+downloads a new version in the background, verifies its checksum and installs it the next
+time it starts. Your settings, scores and songs are never touched. Settings > Updates can
+switch this to "Tell me only" or "Off". Keep the game in a folder you own (not Program Files)
+so it can update.
 ## Download and play (Batocera and Linux)
 
 **Batocera:** on the Batocera machine (over SSH: `ssh root@batocera.local`, password `linux`) run
@@ -92,10 +97,13 @@ the starter songs and the visualizer presets; songs go in `/userdata/roms/stepcr
 **`STEPcraft-batocera-x86_64.zip`** into `roms\ports` on the `\\BATOCERA\share` network share.
 Full steps, Raspberry Pi notes and troubleshooting: [docs/BATOCERA.md](docs/BATOCERA.md).
 
-**Other Linux (x86_64 / aarch64):** download **`STEPcraft-linux-x86_64.tar.gz`** (or `-aarch64`) from the
-[latest release](https://github.com/leecyrille/STEPcraft/releases/latest), unpack it anywhere and run
-`./stepcraft --unlocked`. Settings and songs live in `~/.config/stepcraft`; `./stepcraft shortcuts`
-adds menu entries.
+**Other Linux (x86_64, or arm64 such as a Raspberry Pi 4/5 with a 64-bit OS):** download
+**`STEPcraft-linux-x64.zip`** (or **`STEPcraft-linux-arm64.zip`**) from the
+[latest release](https://github.com/leecyrille/STEPcraft/releases/latest), unzip it somewhere you own
+and open **STEPcraft Unlocked** (or **STEPcraft Locked** for kiosk play). Settings and songs live in
+`~/.config/stepcraft`; `./stepcraft shortcuts` adds menu entries. Linux, Batocera and Windows
+builds all update themselves the same way. (The v0.1.0 release has `.tar.gz` Linux packages
+without the launchers: run `./stepcraft --unlocked` there.)
 
 ## Major objectives
 

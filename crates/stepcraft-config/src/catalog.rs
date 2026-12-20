@@ -485,6 +485,13 @@ pub(crate) const SHARED: &[Desc] = &[
         "Windows: read HID joysticks and dance pads through Raw Input instead of SDL (pads SDL doesn't list; two identical pads told apart by USB port; timestamps at receipt). XInput controllers and gamepads SDL maps stay with SDL. Off by default; no effect on other systems. Applies at once.",
     ),
     d(
+        "update.mode",
+        || ValueKind::Choice {
+            values: vec!["auto".into(), "notify".into(), "off".into()],
+        },
+        "Updates from the STEPcraft releases on GitHub: \"auto\" (download in the background, checked at start and every 12 hours, and install at the next start; default), \"notify\" (only say a new version is out; Settings > Updates downloads it) or \"off\" (never look). Development builds and installs in folders the game can't write to never install by themselves.",
+    ),
+    d(
         "mcp.http_enabled",
         bool_k,
         "Also serve MCP over localhost HTTP.",

@@ -892,19 +892,23 @@ Linux `.desktop` files point `Icon=` at the app icon installed as a 256 px PNG n
 the config (`stepcraft.png`).
 
 ## Linux and Batocera packages
-Built by `.github/workflows/linux.yml` on Ubuntu 22.04 (glibc 2.35 floor) for
-x86_64 and aarch64 on every PR and push to main (workflow artifacts), and attached
-to a GitHub release when it is published (or by a manual run with a tag). SDL3 and
+Built on Ubuntu 22.04 (glibc 2.35 floor) for x86_64 and aarch64: by
+`.github/workflows/linux.yml` on every PR and push to main (workflow artifacts,
+plus a smoke test), and by `.github/workflows/release.yml` for releases (see
+"Updates"). SDL3 and
 libopus are built from source and linked statically; SDL loads X11 / Wayland /
 ALSA / PulseAudio / PipeWire / udev at run time, so the only hard runtime
 libraries are glibc, libasound and libgcc. projectM 4 (same tag as Windows) is
 built from source as one file, `libprojectM-4.so` (no soname links, so zips and
 SMB shares can't break it), with libstdc++ linked into it.
-`packaging/linux/package.sh` makes:
-- `STEPcraft-linux-<arch>.tar.gz`: `STEPcraft/` with `stepcraft`,
-  `stepcraft-pack-optimizer`, `stepcraft-visualizer`, `libprojectM-4.so`,
-  `assets/`, `fonts/`, `images/`, licences. Config in `~/.config/stepcraft`.
-- `STEPcraft-batocera-<arch>.zip`: the contents of `/userdata/roms/ports`:
+Packages:
+- `STEPcraft-linux-x64.zip` / `STEPcraft-linux-arm64.zip` (`scripts/package.sh`,
+  the zip the in-game updater installs): `STEPcraft/` with `stepcraft`, the
+  `STEPcraft Locked` / `STEPcraft Unlocked` launchers, `stepcraft-pack-optimizer`,
+  `stepcraft-visualizer`, `libprojectM-4.so`, `assets/`, `fonts/`, `images/`,
+  licences. Config in `~/.config/stepcraft`. (v0.1.0 had `.tar.gz` packages
+  instead.)
+- `STEPcraft-batocera-<arch>.zip` (`packaging/linux/package.sh`): the contents of `/userdata/roms/ports`:
   `STEPcraft.sh` (kiosk), `STEPcraft (Unlocked).sh` (`--unlocked`), a `.keys`
   file for each (evmapy: Hotkey + Start sends SIGTERM, which SDL turns into a
   normal quit), and the game in `.data/STEPcraft` (hidden from EmulationStation).
@@ -928,6 +932,13 @@ One launcher UI, two shortcuts with the same icon and logo:
 - **STEPcraft Unlocked**: the same screen plus a "+ New preset" row and a Settings
   button (controls, audio/video, offset tester, library, pack optimizer, edit/delete
   presets). Runs `stepcraft --unlocked`.
+Release folders ship both ready to double-click, with no typed flags:
+`STEPcraft Locked` and `STEPcraft Unlocked` (`.exe` on Windows, with the app
+icon), copies of one tiny launcher (`src/bin/stepcraft-launcher.rs`) that starts
+the game beside it with `--unlocked` when its file name says "unlocked", else
+`--locked`, passing other arguments on (on Linux it `exec`s the game). Updates
+replace them along with the game. `stepcraft shortcuts` still adds Start menu /
+applications menu and desktop entries pointing at `stepcraft --locked/--unlocked`.
 The in-game Unlocked screens replace the separate Tauri GUI; everything stays reachable
 from MCP too.
 
@@ -1166,6 +1177,61 @@ stored by VID/PID and XInput slot, never OS paths. Unknown devices are kept and
 reactivate when seen. Per-machine values (audio offset, resolution, quality tier)
 are stored per platform and not overwritten on import unless asked. Song paths are
 relative to the library root. Import: GUI, `stepcraft import file.stepcraft`, or MCP.
+
+## Updates
+The game keeps itself up to date from the GitHub releases of `leecyrille/STEPcraft`
+on every platform a release zip is built for: Windows x64, Linux x64 and Linux arm64
+(Raspberry Pi 4/5 with a 64-bit OS). macOS and Android have no builds yet; the
+updater says "No release is built for this system" there. Code: `crates/stepcraft/src/update.rs`.
+- `settings.update.mode`: `auto` (default) downloads a newer release in the
+  background and installs it at the next start; `notify` only says it is out
+  (Settings > Updates "Download" fetches it); `off` never looks. Turning it off
+  deletes a downloaded update that hasn't been installed.
+- Checks: 5 s after start, then every 12 hours while the game runs, and never more
+  often than every 12 hours across restarts (`<config>/updates/state.json` keeps
+  the last check). One unauthenticated request to
+  `api.github.com/repos/leecyrille/STEPcraft/releases/latest`; drafts,
+  pre-releases and tags that aren't plain `vX.Y.Z` are ignored. Scripted runs
+  (`--autoplay`, `--inject`, `--pointer`, `--record`, `--screenshot-after`,
+  `--quit-after`) and `STEPCRAFT_NO_UPDATE=1` never check or install.
+- Downloads use the system's `curl` (Windows 10 1803+ and 11 have it built in; no
+  console window), HTTPS only. The release must have this platform's zip
+  (`STEPcraft-<os>-<arch>.zip`) and `SHA256SUMS.txt`; a zip whose SHA-256 doesn't
+  match is thrown away. A good one is unpacked into `<config>/updates/<version>`
+  (the zip's top `STEPcraft/` folder dropped, Unix permissions kept). The install
+  isn't touched yet; a corner line says "STEPcraft X downloaded: it installs at
+  the next start". Downloads never pause or slow a song.
+- Install, at the next start before anything loads (or from Settings > Updates
+  "Restart to install X"): every staged file replaces the one in the folder the
+  game runs from. A file in the way is first renamed `<name>.old` (Windows allows
+  this for the running exe); `projectM-4.dll` and `glew32.dll` are only replaced
+  when still there (deleting them picks the built-in visualizer). Files the new
+  version doesn't have are left alone, and nothing in the config folder (settings,
+  scores, songs) is touched. Any error puts every file back. The new game then
+  starts with the same arguments in the old one's place (Unix `exec`; Windows runs
+  it and waits, so front ends and EmulationStation keep waiting for the game), deletes the `.old` files, and says "Updated to
+  STEPcraft X (was Y)" in the corner.
+- Batocera: the game in `/userdata/roms/ports/.data/STEPcraft` updates itself in
+  place from the matching `STEPcraft-linux-*.zip` like any Linux install (the
+  Ports `.sh` launchers outside it don't change); `install.sh` still works too.
+- Never installs over a development build (the exe sits in a Cargo `target`
+  folder) or into a folder it can't write to (Program Files, a distro package):
+  Settings then shows the new version with the reason, and the update is
+  installed by hand.
+- Settings > Updates (Unlocked): the mode, the version with a button (Check now /
+  Download X / Restart to install X) and a status line. Locked kiosks update at
+  their next start.
+
+Releasing: bump `version` in the root `Cargo.toml`, merge, push the tag
+`v<version>`. `.github/workflows/release.yml` checks the tag matches the crate
+version (else the updated game would think it is still old and update forever),
+builds the three updater zips (`scripts/package.sh`; Windows is cross-built with
+mingw-w64 and takes the projectM / GLEW DLLs from v0.1.0, Linux builds
+`libprojectM-4.so`) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
+publishes them, with `docs/releases/<tag>.md` as the notes when it exists. Other
+assets (starter songs, videos) are added to the release by hand.
+`.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux and the Windows
+cross-build on every pull request.
 
 ## Milestones
 1. Input core + console tool showing which player each press maps to.

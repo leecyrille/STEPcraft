@@ -31,6 +31,8 @@ pub struct Settings {
     /// Theme and player colours.
     pub theme: crate::theme::ThemeSettings,
     pub mcp: McpSettings,
+    /// Automatic updates from the GitHub releases.
+    pub update: UpdateSettings,
     /// Defaults for the song pack optimizer (Settings > Optimize packs).
     pub optimizer: OptimizerSettings,
     /// Per-machine values keyed by platform ("windows", "linux", "android", ...).
@@ -608,6 +610,41 @@ impl Default for McpSettings {
         McpSettings {
             http_enabled: false,
             http_port: 47_800,
+        }
+    }
+}
+
+/// Automatic updates (docs/SPEC.md "Updates").
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdateSettings {
+    /// What happens when a newer release is out.
+    pub mode: UpdateMode,
+}
+
+/// What the game does about newer releases.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateMode {
+    /// Download it in the background and install it at the next start
+    /// (default).
+    #[default]
+    Auto,
+    /// Only say that it is out (Settings > Updates downloads it).
+    Notify,
+    /// Never look.
+    Off,
+}
+
+impl UpdateMode {
+    pub const ALL: [UpdateMode; 3] = [UpdateMode::Auto, UpdateMode::Notify, UpdateMode::Off];
+
+    /// The config value: "auto", "notify" or "off".
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UpdateMode::Auto => "auto",
+            UpdateMode::Notify => "notify",
+            UpdateMode::Off => "off",
         }
     }
 }

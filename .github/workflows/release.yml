@@ -1,0 +1,152 @@
+# Builds the release zips for every platform the in-game updater serves and
+# publishes them with SHA256SUMS.txt (docs/SPEC.md "Updates").
+#
+# To release: bump `version` in the root Cargo.toml, merge, then push a tag
+# `v<that version>` (e.g. `git tag v0.2.0 && git push origin v0.2.0`). The
+# tag must match the crate version: the updater compares the two.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to build (must already exist)
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  version:
+    name: Tag matches the crate version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - run: |
+          crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [[ "$TAG" != "v$crate" ]]; then
+            echo "::error::tag $TAG doesn't match the crate version $crate (bump Cargo.toml first)"
+            exit 1
+          fi
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: ubuntu-24.04
+            target: x86_64-pc-windows-gnu
+            deps: windows
+            arch: x86_64
+          # Ubuntu 22.04's glibc 2.35 keeps the Linux builds running on
+          # older distributions and Raspberry Pi OS Bookworm (glibc 2.36).
+          - platform: linux-x64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            arch: x86_64
+          - platform: linux-arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            arch: aarch64
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - run: scripts/ci-deps.sh ${{ matrix.deps }}
+      # Pinned: new clippy lints in a newer stable would fail -D warnings
+      # without any code change. Bump on purpose.
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p stepcraft -p stepcraft-pack-optimizer -p stepcraft-visualizer
+      - name: projectM (Linux; same build as linux.yml)
+        if: startsWith(matrix.platform, 'linux-')
+        env:
+          PROJECTM_TAG: v4.1.8
+        run: |
+          git clone --depth 1 --branch "$PROJECTM_TAG" --recurse-submodules --shallow-submodules \
+            https://github.com/projectM-visualizer/projectm.git pm-src
+          cmake -G Ninja -S pm-src -B pm-build -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON -DENABLE_PLAYLIST=OFF -DENABLE_SDL_UI=OFF -DBUILD_TESTING=OFF \
+            "-DCMAKE_SHARED_LINKER_FLAGS=-static-libgcc -static-libstdc++" \
+            -DCMAKE_INSTALL_PREFIX="$PWD/pm-install"
+          ninja -C pm-build install
+          mkdir -p pm-out /tmp/extras
+          cp -a pm-install/lib/libprojectM-4.so* pm-out/ 2>/dev/null || cp -a pm-install/lib*/libprojectM-4.so* pm-out/
+          strip --strip-unneeded pm-out/libprojectM-4.so.*.* 2>/dev/null || true
+          cp pm-src/LICENSE.txt pm-out/LICENSE-projectM.txt
+          printf '%s\n' \
+            "libprojectM-4.so: projectM $PROJECTM_TAG (LGPL-2.1, LICENSE-projectM.txt), unmodified," \
+            "built from https://github.com/projectM-visualizer/projectm tag $PROJECTM_TAG" \
+            "(commit $(git -C pm-src rev-parse HEAD)) by .github/workflows/release.yml." \
+            "STEPcraft loads it at run time and never links it; replace it with your own" \
+            "projectM 4 build (same file name) if you like. Source: projectm-4.1.8-src.tar.gz" \
+            "on the STEPcraft v0.1.0 release, or the tag above." > pm-out/README-projectM.txt
+          cp -L pm-out/libprojectM-4.so pm-out/LICENSE-projectM.txt pm-out/README-projectM.txt /tmp/extras/
+          echo "EXTRAS=/tmp/extras" >> "$GITHUB_ENV"
+      - name: projectM and GLEW DLLs (unchanged since v0.1.0)
+        if: matrix.platform == 'windows-x64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/pm /tmp/extras
+          gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" -p STEPcraft-windows-x64.zip -D /tmp/pm
+          unzip -q /tmp/pm/STEPcraft-windows-x64.zip -d /tmp/pm
+          for f in projectM-4.dll glew32.dll LICENSE-projectM.txt LICENSE-GLEW.txt; do
+            cp "/tmp/pm/STEPcraft/$f" /tmp/extras/
+          done
+          echo "EXTRAS=/tmp/extras" >> "$GITHUB_ENV"
+      - run: scripts/package.sh ${{ matrix.platform }} target/${{ matrix.target }}/release "${EXTRAS:-}"
+      - name: Batocera zip
+        if: startsWith(matrix.platform, 'linux-')
+        run: packaging/linux/package.sh ${{ matrix.arch }} target/${{ matrix.target }}/release pm-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: STEPcraft-${{ matrix.platform }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=()
+          if [[ -f "docs/releases/$TAG.md" ]]; then
+            notes=(--notes-file "docs/releases/$TAG.md")
+          else
+            notes=(--generate-notes)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "STEPcraft ${TAG#v}" "${notes[@]}"
+          fi

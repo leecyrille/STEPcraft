@@ -4,29 +4,22 @@
 # newer distro, Batocera 39 and later included) for x86_64 and aarch64, with
 # projectM 4 built from source as a separate .so (LGPL, never linked), and
 # packages:
-#   STEPcraft-linux-<arch>.tar.gz   any desktop Linux
-#   STEPcraft-batocera-<arch>.zip   Batocera Ports (docs/BATOCERA.md)
+#   STEPcraft-linux-<x64|arm64>.zip   any desktop Linux (scripts/package.sh)
+#   STEPcraft-batocera-<arch>.zip     Batocera Ports (docs/BATOCERA.md)
 #
-# Pull requests and pushes to main: build and keep the packages as workflow
-# artifacts. A published release, or a manual run with a tag: also upload the
-# packages to that release.
+# Pull requests and pushes to main: build, smoke-test and keep the packages as
+# workflow artifacts. Releases are built and published by release.yml (same
+# steps, plus Windows and SHA256SUMS.txt for the in-game updater).
 name: Linux and Batocera
 
 on:
   push:
     branches: [main]
   pull_request:
-  release:
-    types: [published]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Release tag to upload the packages to (empty: build only)"
-        required: false
-        default: ""
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   PROJECTM_TAG: v4.1.8
@@ -60,7 +53,8 @@ jobs:
             libwayland-dev wayland-protocols libdecor-0-dev \
             libegl-dev libgl-dev libgles-dev libdrm-dev libgbm-dev
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned like ci.yml and release.yml.
+      - uses: dtolnay/rust-toolchain@1.97.0
 
       - uses: actions/cache@v4
         with:
@@ -119,16 +113,14 @@ jobs:
           tail -n 30 "$STEPCRAFT_HOME/logs/stepcraft.log" || true
 
       - name: Package
-        run: packaging/linux/package.sh ${{ matrix.arch }} target/release pm-out
+        run: |
+          case "${{ matrix.arch }}" in x86_64) platform=linux-x64 ;; aarch64) platform=linux-arm64 ;; esac
+          mkdir -p pm-extras
+          cp -L pm-out/libprojectM-4.so pm-out/LICENSE-projectM.txt pm-out/README-projectM.txt pm-extras/
+          scripts/package.sh "$platform" target/release pm-extras
+          packaging/linux/package.sh ${{ matrix.arch }} target/release pm-out
 
       - uses: actions/upload-artifact@v4
         with:
           name: STEPcraft-linux-${{ matrix.arch }}
           path: dist/*
-
-      - name: Upload to release
-        if: github.event_name == 'release' || inputs.tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

@@ -7,7 +7,7 @@ things go:
 
 | | Desktop Linux | Batocera |
 |---|---|---|
-| Package | `STEPcraft-linux-<arch>.tar.gz` | `STEPcraft-batocera-<arch>.zip` |
+| Package | `STEPcraft-linux-x64.zip` / `-arm64.zip` | `STEPcraft-batocera-<arch>.zip` |
 | Game | anywhere you unpack it | `/userdata/roms/ports/.data/STEPcraft` |
 | Started from | a terminal or `stepcraft shortcuts` | EmulationStation > Ports > STEPcraft |
 | Settings, scores, presets, log | `~/.config/stepcraft` | `/userdata/system/configs/stepcraft` |
@@ -48,8 +48,10 @@ STEPcraft writes is under `/userdata`, so Batocera upgrades keep it.
 4. On the TV: **Start > Game settings > Update gamelists**. **Ports** now lists
    **STEPcraft** and **STEPcraft (Unlocked)**.
 
-Run the same command again to update. It replaces only the game; songs,
-settings and scores stay.
+From 0.2.0 STEPcraft also updates itself, like on Windows: it downloads a new
+release in the background and installs it the next time it starts (Settings >
+Updates turns this off). Running the same command again also updates it. Either
+way only the game is replaced; songs, settings and scores stay.
 
 ## Install by hand (no SSH)
 

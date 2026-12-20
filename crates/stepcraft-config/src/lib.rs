@@ -59,8 +59,8 @@ pub use profile::{
 pub use settings::{
     AccuracyPosition, DeviceRole, DeviceRule, HeavyPresets, InputSettings, LauncherSettings,
     MachineSettings, MachineVisualizerApp, MenuStyle, OptimizerSettings, OptimizerVideo, Quality,
-    Resolution, Settings, SongBackground, SpinAxis, SpinDevice, TargetFps, VisualizerKind,
-    VisualizerPresets, VisualizerResolution,
+    Resolution, Settings, SongBackground, SpinAxis, SpinDevice, TargetFps, UpdateMode,
+    UpdateSettings, VisualizerKind, VisualizerPresets, VisualizerResolution,
 };
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};

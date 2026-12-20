@@ -410,6 +410,10 @@ pub struct Ctx {
     pub optimizer: stepcraft_pack_optimizer::job::Manager,
     /// The projectM visualizer (or None from `texture()`: the stand-in).
     pub visualizer: crate::visualizer::Visualizer,
+    /// Automatic updates (checks and downloads in the background).
+    pub updater: crate::update::Updater,
+    /// The last update status seen, to say once when a download is ready.
+    update_seen: crate::update::Status,
     seed: u64,
 }
 
@@ -478,6 +482,8 @@ impl Ctx {
             player_options: Default::default(),
             optimizer: stepcraft_pack_optimizer::job::Manager::new(),
             visualizer: crate::visualizer::Visualizer::new(None),
+            updater: crate::update::Updater::disabled(),
+            update_seen: crate::update::Status::Idle,
             skins: crate::skins::Skins::default(),
             lights: stepcraft_lights::Lights::new(),
             seed: 0x2545_F491_4F6C_DD1D
@@ -523,6 +529,24 @@ impl Ctx {
                 log::warn!("visualizer benchmark: {e:#}");
                 self.vis_tag = Some((format!("{e:#}"), true, self.now + 6.0));
             }
+        }
+    }
+
+    /// Follows the updater (call once a frame): keeps it on
+    /// `settings.update.mode` and says in the corner, once, when a new
+    /// version has downloaded.
+    fn follow_updates(&mut self) {
+        self.updater.set_mode(self.store.settings().update.mode);
+        let status = self.updater.status();
+        if status != self.update_seen {
+            if let crate::update::Status::Ready(v) = &status {
+                self.vis_tag = Some((
+                    format!("STEPcraft {v} downloaded: it installs at the next start"),
+                    false,
+                    self.now + 8.0,
+                ));
+            }
+            self.update_seen = status;
         }
     }
 
@@ -1273,6 +1297,20 @@ pub fn run(args: PlayArgs) -> Result<()> {
     ctx.ui_sounds.preload(&ctx.audio);
     ctx.footer = footer;
     ctx.visualizer = crate::visualizer::Visualizer::new(Some(video.clone()));
+    if !no_offer {
+        let config = ctx.store.dir().to_path_buf();
+        if let Some(from) = crate::update::take_updated_from(&config) {
+            ctx.vis_tag = Some((
+                format!(
+                    "Updated to STEPcraft {} (was {from})",
+                    crate::update::CURRENT
+                ),
+                false,
+                10.0,
+            ));
+        }
+        ctx.updater = crate::update::Updater::start(config, ctx.store.settings().update.mode);
+    }
     update_display(&window, &mut ctx);
     startup_mark("menu sounds and visualizer");
 
@@ -1672,6 +1710,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         // the offer takes the input while it's up.
         let offer_screen = screen.takes_library() && !matches!(screen, Screen::Settings(_));
         ctx.update_vis_bench(offer_screen && !ctx.text_active, no_offer);
+        ctx.follow_updates();
         let none: Vec<Input> = Vec::new();
         let shown = if offer_screen && ctx.vis_offer_input(&inputs, &mut renderer) {
             &none

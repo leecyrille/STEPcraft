@@ -21,8 +21,8 @@ use stepcraft_config::bindings::{
 };
 use stepcraft_config::{
     assets, AccuracyPosition, HeavyPresets, LightsDriver, MenuStyle, OptimizerVideo, Quality,
-    Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps, ThemeColors, VisualizerKind,
-    VisualizerPresets, VisualizerResolution,
+    Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps, ThemeColors, UpdateMode,
+    VisualizerKind, VisualizerPresets, VisualizerResolution,
 };
 use stepcraft_input::{control_name, known_device, DeviceInfo};
 use stepcraft_pack_optimizer::job::{self, Phase};
@@ -85,9 +85,11 @@ pub enum Tab {
     Menus,
     /// The song pack optimizer.
     Optimize,
+    /// Automatic updates.
+    Updates,
 }
 
-const TABS: [Tab; 10] = [
+const TABS: [Tab; 11] = [
     Tab::Controls,
     Tab::Offset,
     Tab::Video,
@@ -98,6 +100,7 @@ const TABS: [Tab; 10] = [
     Tab::Theme,
     Tab::Lights,
     Tab::Mice,
+    Tab::Updates,
 ];
 
 impl Tab {
@@ -113,6 +116,7 @@ impl Tab {
             Tab::Offset => "Timing offset",
             Tab::Menus => "Game menus",
             Tab::Optimize => "Optimize packs",
+            Tab::Updates => "Updates",
         }
     }
 }
@@ -151,6 +155,10 @@ enum RowId {
     CoinOps,
     /// `launcher.menu_style`.
     MenuStyle,
+    /// `update.mode`.
+    UpdateMode,
+    /// Check / download / restart to install.
+    UpdateNow,
     /// `launcher.default_speed_p1..p4` (0-based player).
     DefaultSpeed(u8),
     Root(usize),
@@ -1042,6 +1050,37 @@ impl SettingsScreen {
                 rows
             }
             Tab::Optimize => self.optimize_rows(ctx),
+            Tab::Updates => {
+                let status = ctx.updater.status();
+                vec![
+                    row(
+                        RowId::UpdateMode,
+                        "Automatic updates",
+                        v(match s.update.mode {
+                            UpdateMode::Auto => "Download and install".into(),
+                            UpdateMode::Notify => "Tell me only".into(),
+                            UpdateMode::Off => "Off".into(),
+                        }),
+                    ),
+                    row(
+                        RowId::UpdateNow,
+                        &format!("STEPcraft {}", crate::update::CURRENT),
+                        Kind::Button {
+                            label: crate::update::button_label(&status),
+                        },
+                    ),
+                    row(
+                        RowId::Info,
+                        "",
+                        Kind::Info {
+                            value: format!(
+                                "{}. New versions come from the STEPcraft releases on GitHub, are checked against their published checksums, and install the next time the game starts; your settings, scores and songs are never touched.",
+                                crate::update::status_line(&status)
+                            ),
+                        },
+                    ),
+                ]
+            }
             Tab::Offset => vec![row(
                 RowId::OffsetTester,
                 "Tap along to a metronome",
@@ -1473,6 +1512,23 @@ impl SettingsScreen {
                         ("settings.optimizer.audio_opus", o.audio_opus)
                     };
                     self.set(ctx, path, json!(!on));
+                }
+                return;
+            }
+            RowId::UpdateMode => {
+                let all = UpdateMode::ALL;
+                let i = all
+                    .iter()
+                    .position(|m| *m == ctx.store.settings().update.mode)
+                    .unwrap_or(0) as i32;
+                let next = all[(i + dir).rem_euclid(all.len() as i32) as usize];
+                if self.set(ctx, "settings.update.mode", json!(next.as_str())) {
+                    ctx.updater.set_mode(next);
+                    if next == UpdateMode::Off {
+                        crate::update::discard_staged(ctx.store.dir());
+                    } else {
+                        ctx.updater.check_now();
+                    }
                 }
                 return;
             }
@@ -1944,6 +2000,28 @@ impl SettingsScreen {
                 self.say("Rescanning song folders", false);
             }
             (RowId::CoinOps, _) => self.start_coinops(ctx),
+            (RowId::UpdateNow, _) => {
+                use crate::update::Status;
+                match ctx.updater.status() {
+                    Status::Ready(_) => {
+                        crate::update::request_restart();
+                        return Next::Quit;
+                    }
+                    Status::Available(_, None) => {
+                        ctx.updater.download_now();
+                        self.say("Downloading the new version", false);
+                    }
+                    Status::Checking | Status::Downloading(_) | Status::Unsupported => {}
+                    Status::Available(_, Some(_)) => self.say(
+                        "Download it from github.com/leecyrille/STEPcraft/releases",
+                        false,
+                    ),
+                    _ => {
+                        ctx.updater.check_now();
+                        self.say("Checking for updates", false);
+                    }
+                }
+            }
             (RowId::VisBench, _) => {
                 if ctx.vis_bench.is_none() {
                     ctx.requests.push(Request::VisualizerBench);
