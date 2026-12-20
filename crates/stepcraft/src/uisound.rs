@@ -40,10 +40,12 @@ impl UiSound {
         }
     }
 
-    /// Relative loudness (the select thunk carries more than the tick).
+    /// Relative loudness. The move tick is only 22 ms long, so it plays at
+    /// full gain to be heard at all (on the launcher it is often the only
+    /// sound); the select thunk and back carry more on their own.
     fn gain(self) -> f32 {
         match self {
-            UiSound::Move => 0.55,
+            UiSound::Move => 1.0,
             UiSound::Select => 0.7,
             UiSound::Back => 0.8,
             UiSound::Mine => 1.0,
@@ -96,6 +98,12 @@ impl UiSounds {
         if dir.is_none() {
             log::warn!("menu sounds: no assets/sounds folder found");
         }
+    }
+
+    /// Decodes the sounds now, so the first click on the launcher is not
+    /// late (they otherwise load on first use).
+    pub fn preload(&mut self, audio: &AudioEngine) {
+        self.ensure(audio.sample_rate());
     }
 
     /// Plays `sound` at `volume_pct` (0 = off).

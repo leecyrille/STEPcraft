@@ -258,7 +258,9 @@ through the clear centre line) with its `[AnimatedTexture]` scroll (8 quant pane
 the skin's metrics) into 32 scroll phases per beat-based 2-beat loop, plus the
 spinning mine, the 4-frame silver receptor (beat flash, never tinted), hold / roll bodies and caps
 (active / inactive, roll frames), dim / bright tap explosions (bright from combo 100)
-and the hold explosion. `crates/stepcraft-render/tests/cyber_reference.rs` checks the
+and the hold explosion. Every step flashes its receptor (any skin): an additive copy (or the skin's press
+texture) at full glow, swelling 12%, fading in about 0.15 s to a faint 30% glow while the
+panel stays down. `crates/stepcraft-render/tests/cyber_reference.rs` checks the
 receptors and the 4th / 8th / 12th / 16th taps against a screenshot of the real skin
 (`tests/data/cyber-reference.png`). The bake runs on a worker thread at startup; flat is drawn
 until it finishes. Not used: the skin's lift notes and the "common" HitMine
@@ -574,7 +576,9 @@ A family of clean stock sounds (Kenney's Interface Sounds, CC0, in
 `assets/sounds`): a light click when moving (cursor, song, difficulty, group,
 scroll wheel and spinner, at most one click per 35 ms so ripping through the
 wheel doesn't buzz), a thunk on select / Start / a click, and a softer sound
-on Back / right click. One sound per frame at most. They never play in a song,
+on Back / right click. One sound per frame at most. Every menu plays them,
+the launcher included; the move click plays at full gain because it is so
+short. They never play in a song,
 on the pause screen or in the offset tester. Volume:
 `settings.audio.menu_sound_volume` (percent, default 80, 0 = off; Settings >
 Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
