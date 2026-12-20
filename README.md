@@ -124,6 +124,7 @@ testing on hardware we don't have. Open an issue to talk about bigger changes fi
 Everything you contribute is under the MIT licence, and any bundled asset needs a licence
 that doesn't restrict that (no NC, ND or GPL assets). See [docs/SPEC.md](docs/SPEC.md) for how
 everything is meant to work, and the [Build](#build) section below to get started.
+AI coding agents (and the people driving them): read [AGENTS.md](AGENTS.md) first.
 
 ## Credits and thanks
 
