@@ -314,7 +314,13 @@ fn bg_look(d: f32, e: f32, t: f32, b: f32, bz: f32) -> BgLook {
     let b = b.clamp(0.0, 1.0) * (1.0 - 0.6 * d);
     let gb = 1.0 - 0.6 * d;
     let g = 0.7 * b;
-    let wobble = 0.045 * e * (0.6 + 0.4 * (t * std::f32::consts::TAU * 6.0).cos());
+    // Before the first combo break `t` is infinite (cos -> NaN): no wobble
+    // then, or the NaN zoom would hide the whole background.
+    let wobble = if e > 0.0 && t.is_finite() {
+        0.045 * e * (0.6 + 0.4 * (t * std::f32::consts::TAU * 6.0).cos())
+    } else {
+        0.0
+    };
     BgLook {
         gain: (1.0 + 0.9 * d) * (1.0 - 0.45 * e) * (1.0 + 0.6 * b),
         saturation: (1.0 - 0.9 * e) * (1.0 + 0.3 * b),
@@ -3166,6 +3172,15 @@ mod tests {
             playable_music(&meta).unwrap_err(),
             "the song folder has no audio file"
         );
+    }
+
+    #[test]
+    fn background_look_is_finite_before_any_combo_break() {
+        // Song start: no drain or burst yet (their times are -infinity).
+        let t = (10.0 - f64::NEG_INFINITY) as f32;
+        let look = bg_look(0.0, 0.0, t, 0.0, 0.0);
+        assert!(look.zoom.is_finite() && (look.zoom - 1.0).abs() < 1e-6);
+        assert!(look.gain.is_finite() && look.saturation.is_finite());
     }
 
     #[test]
