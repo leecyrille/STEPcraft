@@ -555,8 +555,8 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
   outside each board): VS YOUR EXPECTED (the five verdicts WEAK / SUBPAR / TYPICAL /
   STRONG / PEAK), PLAYER SKILL with OVERALL / TECHNICAL / FITNESS stacked (this song
   and the profile), the OVERALL SKILL · LAST 15 SONGS graph, then STEPS TODAY and the
-  song's timing. Until profiles learn a skill rating the skill parts show "—" and say
-  so. With 3-4 players STEPS TODAY sits beside the LIFE label.
+  song's timing. Plays that don't count (autoplay, chart-changing mods) say so instead
+  of showing skill. With 3-4 players STEPS TODAY sits beside the LIFE label.
 - **Timing · this song**: every hit step's offset in real milliseconds (chart offset /
   music rate; the player's own timing, separate from the song's sync). AVG is the
   signed mean ("6 ms late"); AVG ERROR is the median distance from perfect over all
@@ -865,8 +865,42 @@ at in-between sizes is drawn scaled from the next whole pixel size instead of st
 a pixel at a time.
 
 ## Launchers
-Preset: name, speed mod (xN/CN/MN), min / nominal / max difficulty, when you fail,
-background brightness.
+Preset (a profile): name, speed mod (xN/CN/MN), min / nominal / max difficulty, when you
+fail, difficulty Fixed / Adaptive, plays with Dance pad / Keyboard, background brightness.
+
+### Profiles and the learned skill
+A preset is a player's profile (the launcher is "Who's playing?"). Each row shows the
+name, a tag (FIXED; ADAPTIVE; ADAPTIVE · LEARNING n/5 for its first 5 songs; ADAPTIVE ·
+SINGLE SESSION for Guest - Beginner), the speed and the LEARNED SKILL: FITNESS (pink)
+and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fitness).
+- Every finished song that isn't autoplay and doesn't use chart-changing mods (Remove,
+  Insert, holds to rolls, shuffles) stores a skill play in `profile.toml`
+  (`[[players.<name>.skill]]`, last 150): time, chart key, the chart's Overall /
+  Fitness / Technical rating (`stepcraft_chart::rating` of the unmodified chart, the
+  pack meter where it can't rate), accuracy (up to the fail point on a fail), failed,
+  keyboard, weight and verdict.
+- The model (`stepcraft-gameplay/src/skill.rs`, designed in the Dec 20 rating review):
+  expected accuracy is a logistic of (skill - level) (88% at your level, 95.5% two
+  below, 72% two above); each play gives a performance level; Fitness and Technical are
+  recency-weighted means (Fitness ~40 songs, Technical ~30), starting from the preset's
+  nominal as a prior that fades over 10 songs. Repeat plays of a chart count less,
+  near-perfect plays (98%+) at half weight, fails at 0.6, plays at a music rate or away
+  from the usual speed at half weight (rates also re-rate the chart by +6·log2(rate)).
+  Fitness learns from at most ~3 songs' worth per local day (4 AM roll) and, after 2+
+  weeks away, older plays count less and Fitness drifts down (up to 2 levels). Keyboard
+  plays teach Technical only. Overall = Technical blended with Fitness, Fitness counting
+  fully from about level 8.
+- Someone else? After 20 counted songs a play more than 2.5 robust SD (MAD of recent
+  residuals) from the profile's level is held, shown on Results as "LOOKS LIKE SOMEONE
+  ELSE? · NOT COUNTED YET"; it counts once 3 of the next 5 plays agree. MCP
+  `skill_plays` / `skill_verdict` keep or discard a play by hand.
+- Adaptive profiles past LEARNING play the range round(Overall)-1 to +2 with nominal
+  round(Overall) (the launcher, wheel and Up Next all use it); Fixed profiles keep
+  their range. Guest - Beginner is adaptive for one session: only plays since the last
+  2 h gap count.
+- Results' profile panel shows the expected % against the actual, the verdict band, and
+  OVERALL / TECHNICAL / FITNESS for this song and the profile with ▲ / ▼ changes, plus
+  the last 15 Overall values.
 Play mode is picked on the preset tile itself: a left/right selector on the tile's
 right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default mode
 (SOLO) and can hide modes; all are shown by default.

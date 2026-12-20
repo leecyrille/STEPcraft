@@ -61,7 +61,10 @@ fn launcher_props() -> Value {
         "nominal": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Preferred meter: the chart closest to it is picked (ties go to the lower meter). Need not be centred, e.g. min 5, nominal 9, max 11." },
         "max": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Highest difficulty meter shown on the wheel." },
         "fail": { "type": "string", "enum": ["drop_level", "at_end", "immediately", "off"], "description": "When you fail: drop_level (default; switch to the next easier chart mid-song, still a fail), at_end (play on, result shows a fail), immediately (the song stops), off (never fail). Old true/false still read as drop_level/at_end." },
-        "background_brightness": { "type": "number", "minimum": 0, "maximum": 1, "description": "0 = black, 1 = full (default 0.5)." }
+        "background_brightness": { "type": "number", "minimum": 0, "maximum": 1, "description": "0 = black, 1 = full (default 0.5)." },
+        "difficulty": { "type": "string", "enum": ["fixed", "adaptive"], "description": "fixed (min / nominal / max as set) or adaptive (the range follows the learned skill rating once it has 5 songs)." },
+        "play_style": { "type": "string", "enum": ["pad", "keyboard"], "description": "pad or keyboard (keyboard plays teach Technical only)." },
+        "session_only": { "type": "boolean", "description": "Learn during one session only, starting over after 2 hours idle." }
     })
 }
 
@@ -242,6 +245,24 @@ pub const TOOLS: &[ToolDef] = &[
         "Run the test pattern (every light alone in turn: marquee UL, UR, LL, LR, bass L, R, then each pad's Left, Down, Up, Right, Start; then all on) on every configured output, even when lights are disabled, and report each output's status. Waits for the pattern to finish. If the game is running and holds a serial port, use Settings > Lights > Test pattern instead.",
         WRITE,
         || obj(json!({ "seconds": { "type": "number", "minimum": 1, "maximum": 30, "description": "How long (default 5)." } }), &[]),
+    ),
+    tool(
+        "skill_plays",
+        "List a profile's skill plays",
+        "The plays that teach a profile's learned skill (newest last, up to 150): time (Unix s), chart, the chart's Overall/Fitness/Technical rating, accuracy, failed, keyboard, weight and verdict (1 = kept, -1 = discarded, 0 = none). Held \"someone else?\" plays are decided by skill_verdict.",
+        RO,
+        || obj(json!({ "profile": { "type": "string", "description": "Profile (launcher preset) name." } }), &["profile"]),
+    ),
+    tool(
+        "skill_verdict",
+        "Keep or discard a skill play",
+        "Decide a play held as \"someone else?\" (or any play): keep counts it toward the learned skill, discard drops it, clear goes back to automatic. The play is found by its time from skill_plays.",
+        WRITE_IDEM,
+        || obj(json!({
+            "profile": { "type": "string" },
+            "at": { "type": "integer", "description": "The play's time (Unix seconds) from skill_plays." },
+            "verdict": { "type": "string", "enum": ["keep", "discard", "clear"] }
+        }), &["profile", "at", "verdict"]),
     ),
     tool(
         "launcher_list",
@@ -614,6 +635,39 @@ pub fn call(
                 other => return Err(format!("unknown config file {other:?}")),
             };
             Ok(json!({ "file": file.file_name(), "schema": ConfigStore::json_schema(file) }))
+        }
+        "skill_plays" => {
+            let name = s(args, "profile")?;
+            let plays = store
+                .profile()
+                .players
+                .get(name)
+                .map(|d| d.skill.clone())
+                .unwrap_or_default();
+            Ok(json!({ "profile": name, "plays": plays }))
+        }
+        "skill_verdict" => {
+            let name = s(args, "profile")?;
+            let at = args
+                .get("at")
+                .and_then(Value::as_u64)
+                .ok_or("missing integer argument \"at\"")?;
+            let verdict = match s(args, "verdict")? {
+                "keep" => 1,
+                "discard" => -1,
+                "clear" => 0,
+                other => return Err(format!("unknown verdict {other:?}")),
+            };
+            let found = store
+                .profile()
+                .players
+                .get(name)
+                .is_some_and(|d| d.skill.iter().any(|p| p.at == at));
+            if !found {
+                return Err(format!("no skill play of {name:?} at {at}"));
+            }
+            store.set_skill_verdict(name, at, verdict).map_err(err)?;
+            Ok(json!({ "profile": name, "at": at, "verdict": verdict }))
         }
         "launcher_list" => Ok(launcher_list(store)),
         "launcher_create" => {

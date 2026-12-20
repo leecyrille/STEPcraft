@@ -45,6 +45,7 @@ pub mod record;
 pub mod scan;
 pub mod screens;
 pub mod shortcuts;
+pub mod skill;
 pub mod skins;
 pub mod songart;
 pub mod standalone;

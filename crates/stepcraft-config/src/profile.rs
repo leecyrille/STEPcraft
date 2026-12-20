@@ -49,7 +49,7 @@ pub struct Profile {
 pub const SESSION_GAP_SECS: u64 = 2 * 60 * 60;
 
 /// One player profile's totals.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlayerStats {
     /// Songs played (finished or failed), ever.
@@ -70,6 +70,46 @@ pub struct PlayerStats {
     /// `solid`, `spicy`, `wheel`, `retry` or `switch`. Empty = `solid`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub up_next: String,
+    /// The plays the adaptive skill rating learns from, oldest first (the
+    /// last [`SKILL_PLAYS`]); see the game's skill model.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skill: Vec<SkillPlay>,
+}
+
+/// Plays kept per profile for the skill rating.
+pub const SKILL_PLAYS: usize = 150;
+
+/// One play as the skill rating sees it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct SkillPlay {
+    /// Unix seconds.
+    pub at: u64,
+    /// The chart: song id, style and difficulty (repeats count less).
+    pub chart: String,
+    /// The chart's Overall, Fitness and Technical ratings (ITG scale; the
+    /// pack meter for all three where the chart has no STEPcraft rating),
+    /// already adjusted for a music rate.
+    pub overall: f32,
+    pub fitness: f32,
+    pub technical: f32,
+    /// Accuracy 0-1 (up to the fail point on a fail).
+    pub accuracy: f32,
+    pub failed: bool,
+    /// Played on a keyboard: teaches Technical only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keyboard: bool,
+    /// Weight 0-1 (0.5 away from the profile's usual speed or at a music
+    /// rate).
+    pub weight: f32,
+    /// "Someone else?" decision from the profile screen: 1 = keep, -1 =
+    /// discard, 0 = none.
+    #[serde(skip_serializing_if = "is_zero_i8")]
+    pub verdict: i8,
+}
+
+fn is_zero_i8(v: &i8) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

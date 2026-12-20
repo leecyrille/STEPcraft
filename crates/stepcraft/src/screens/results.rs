@@ -153,6 +153,49 @@ pub struct PlayerResult {
     pub steps_today: u32,
     /// Where on the life graph (0-1) the player failed.
     pub fail_at: Option<f32>,
+    /// The skill rating before and after this play (None when the play
+    /// didn't count: autoplay, chart-changing mods).
+    pub skill: Option<SkillChange>,
+}
+
+/// What a play did to the player's skill rating.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillChange {
+    pub before: stepcraft_gameplay::skill::Skill,
+    pub after: stepcraft_gameplay::skill::Skill,
+    /// Far off this player's usual results: held ("someone else?").
+    pub held: bool,
+    /// The accuracy expected of the player on this chart (0-1).
+    pub expected: f64,
+    /// How this song played, per axis: (Overall, Fitness, Technical) as
+    /// chart level plus what the accuracy says.
+    pub song: (f64, f64, f64),
+    /// Overall after each of the last (up to) 15 plays, oldest first.
+    pub history: Vec<f64>,
+}
+
+impl SkillChange {
+    /// How the result compares with the expected one, in levels (0 =
+    /// as expected).
+    pub fn vs_expected(&self, actual: f64) -> f64 {
+        use stepcraft_gameplay::skill::performance_offset;
+        performance_offset(actual) - performance_offset(self.expected)
+    }
+}
+
+/// VS YOUR EXPECTED band (0 WEAK .. 4 PEAK) for a result `d` levels off.
+fn expected_band(d: f64) -> usize {
+    if d < -1.5 {
+        0
+    } else if d < -0.5 {
+        1
+    } else if d <= 0.5 {
+        2
+    } else if d <= 1.5 {
+        3
+    } else {
+        4
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1508,7 +1551,13 @@ impl ResultsScreen {
         );
         y += 18.0;
         let got = pct(p.percent * 100.0);
-        let arrow = "\u{2014}  \u{2192}  ";
+        let sk = p.skill.as_ref();
+        let arrow = match sk {
+            Some(s) => format!("{}  \u{2192}  ", pct(s.expected * 100.0)),
+            None => "\u{2014}  \u{2192}  ".to_string(),
+        };
+        let arrow = arrow.as_str();
+        let band = sk.map(|s| expected_band(s.vs_expected(p.percent)));
         let aw = frame.measure_text(f.semi, arrow, 22.0)[0];
         let gw = frame.measure_text(f.heavy, &got, 22.0)[0];
         let gx = (lx + rx) * 0.5 - (aw + gw) * 0.5;
@@ -1529,10 +1578,11 @@ impl ResultsScreen {
         let sw = (rx - lx - 4.0 * 4.0) / 5.0;
         for (k, (name, c)) in names.iter().zip(colors).enumerate() {
             let sx = lx + k as f32 * (sw + 4.0);
+            let on = band == Some(k);
             frame.round_rect(
                 Rect::new(sx, y, sw, 10.0),
                 5.0,
-                Color::hex(c).with_alpha(0.3),
+                Color::hex(c).with_alpha(if on { 1.0 } else { 0.3 }),
             );
             ui::spaced(
                 frame,
@@ -1542,7 +1592,7 @@ impl ResultsScreen {
                 y + 22.0,
                 10.0,
                 1.0,
-                dim,
+                if on { Color::hex(c) } else { dim },
                 Align::Center,
             );
         }
@@ -1585,11 +1635,33 @@ impl ResultsScreen {
             Align::Right,
         );
         y += 16.0;
-        for (name, px, vpx, h) in [
+        let rows = sk.map(|s| {
+            [
+                (
+                    s.song.0,
+                    s.after.overall,
+                    s.after.overall - s.before.overall,
+                ),
+                (
+                    s.song.2,
+                    s.after.technical,
+                    s.after.technical - s.before.technical,
+                ),
+                (
+                    s.song.1,
+                    s.after.fitness,
+                    s.after.fitness - s.before.fitness,
+                ),
+            ]
+        });
+        for (k, (name, px, vpx, h)) in [
             ("OVERALL", 16.0, 30.0, 38.0),
             ("TECHNICAL", 14.0, 22.0, 28.0),
             ("FITNESS", 14.0, 22.0, 28.0),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let cy = y + h * 0.5;
             ui::spaced(
                 frame,
@@ -1602,13 +1674,58 @@ impl ResultsScreen {
                 pal().text,
                 Align::Left,
             );
-            ui::label(frame, f.heavy, "\u{2014}", c2, cy, vpx, dim, Align::Center);
-            ui::label(frame, f.heavy, "\u{2014}", c3, cy, vpx, dim, Align::Right);
+            match rows {
+                Some(rows) => {
+                    let (song, now, delta) = rows[k];
+                    ui::label(
+                        frame,
+                        f.heavy,
+                        &format!("{song:.1}"),
+                        c2,
+                        cy,
+                        vpx,
+                        pal().text,
+                        Align::Center,
+                    );
+                    // Profile value, its change under it on the right.
+                    let tag = if delta.abs() < 0.05 {
+                        "\u{b1}0.0".to_string()
+                    } else if delta > 0.0 {
+                        format!("\u{25b2}{delta:.1}")
+                    } else {
+                        format!("\u{25bc}{:.1}", -delta)
+                    };
+                    let tc = if delta >= 0.05 {
+                        Color::hex(0x5BE37A)
+                    } else if delta <= -0.05 {
+                        Color::hex(0xFF8A3D)
+                    } else {
+                        dim
+                    };
+                    let tw = frame.measure_text(f.bold, &tag, 13.0)[0];
+                    ui::label(frame, f.bold, &tag, c3, cy, 13.0, tc, Align::Right);
+                    ui::label(
+                        frame,
+                        f.heavy,
+                        &format!("{now:.1}"),
+                        c3 - tw - 8.0,
+                        cy,
+                        vpx,
+                        pal().text,
+                        Align::Right,
+                    );
+                }
+                None => {
+                    ui::label(frame, f.heavy, "\u{2014}", c2, cy, vpx, dim, Align::Center);
+                    ui::label(frame, f.heavy, "\u{2014}", c3, cy, vpx, dim, Align::Right);
+                }
+            }
             y += h;
         }
         y += 12.0;
 
-        // OVERALL SKILL · LAST 15 SONGS: the graph's box, empty for now.
+        // OVERALL SKILL · LAST 15 SONGS: a line of the profile's Overall
+        // after each of its last plays.
         ui::spaced(
             frame,
             f.bold,
@@ -1624,21 +1741,25 @@ impl ResultsScreen {
         if spark_bottom - y > 40.0 {
             let bx = Rect::new(lx, y, rx - lx, spark_bottom - y);
             frame.round_rect(bx, 8.0, Color::WHITE.with_alpha(0.04));
-            let note = "Skill ratings, your expected score and fatigue show here once profiles learn from your plays.";
-            let lines = ui::wrap(frame, f.medium, note, 15.0, bx.w - 32.0);
-            let mut ly = bx.y + bx.h * 0.5 - (lines.len() as f32 - 1.0) * 10.0;
-            for line in lines {
-                ui::label(
-                    frame,
-                    f.medium,
-                    &line,
-                    bx.x + bx.w * 0.5,
-                    ly,
-                    15.0,
-                    pal().text.with_alpha(0.7),
-                    Align::Center,
-                );
-                ly += 20.0;
+            if let Some(s) = sk.filter(|s| !s.history.is_empty()) {
+                draw_skill_line(frame, f, bx, &s.history, s.held);
+            } else {
+                let note = "This play didn't count toward the skill rating (autoplay or chart-changing mods).";
+                let lines = ui::wrap(frame, f.medium, note, 15.0, bx.w - 32.0);
+                let mut ly = bx.y + bx.h * 0.5 - (lines.len() as f32 - 1.0) * 10.0;
+                for line in lines {
+                    ui::label(
+                        frame,
+                        f.medium,
+                        &line,
+                        bx.x + bx.w * 0.5,
+                        ly,
+                        15.0,
+                        pal().text.with_alpha(0.7),
+                        Align::Center,
+                    );
+                    ly += 20.0;
+                }
             }
         }
 
@@ -2562,6 +2683,91 @@ fn top_corner_block(frame: &mut Frame<'_>, r: Rect, radius: f32, color: Color, l
     let sq_x = if left { r.x + radius } else { r.x };
     frame.rect(Rect::new(sq_x, r.y, half_w, r.h), color);
     frame.rect(Rect::new(r.x, r.y + radius, r.w, r.h - radius), color);
+}
+
+/// The OVERALL SKILL graph: the profile's Overall after each recent play,
+/// its range labelled, the last point marked; a "someone else?" note when
+/// the last play was held.
+fn draw_skill_line(
+    frame: &mut Frame<'_>,
+    f: &crate::theme::Fonts,
+    bx: Rect,
+    v: &[f64],
+    held: bool,
+) {
+    let inner = Rect::new(
+        bx.x + 44.0,
+        bx.y + 12.0,
+        bx.w - 58.0,
+        bx.h - 24.0 - if held { 22.0 } else { 0.0 },
+    );
+    let lo = v.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let (lo, hi) = if hi - lo < 1.0 {
+        let m = 0.5 * (lo + hi);
+        (m - 0.5, m + 0.5)
+    } else {
+        (lo, hi)
+    };
+    let y_of = |x: f64| inner.y + inner.h * (1.0 - ((x - lo) / (hi - lo)) as f32);
+    let x_of = |i: usize| {
+        if v.len() < 2 {
+            inner.x + inner.w
+        } else {
+            inner.x + inner.w * i as f32 / (v.len() - 1) as f32
+        }
+    };
+    let muted = pal().text.with_alpha(0.55);
+    for (val, y) in [(hi, inner.y), (lo, inner.y + inner.h)] {
+        ui::label(
+            frame,
+            f.bold,
+            &format!("{val:.1}"),
+            bx.x + 10.0,
+            y,
+            12.0,
+            muted,
+            Align::Left,
+        );
+        frame.rect(
+            Rect::new(inner.x, y, inner.w, 1.0),
+            Color::WHITE.with_alpha(0.08),
+        );
+    }
+    for w in 1..v.len() {
+        let (a, b) = ([x_of(w - 1), y_of(v[w - 1])], [x_of(w), y_of(v[w])]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        frame.shape(
+            stepcraft_render::Shape::White,
+            [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
+            [len + 1.0, 3.0],
+            dy.atan2(dx),
+            pal().accent,
+            stepcraft_render::Blend::Alpha,
+        );
+    }
+    if let Some(&last) = v.last() {
+        let c = [x_of(v.len() - 1), y_of(last)];
+        frame.round_rect(
+            Rect::new(c[0] - 5.0, c[1] - 5.0, 10.0, 10.0),
+            5.0,
+            pal().highlight_end,
+        );
+    }
+    if held {
+        ui::spaced(
+            frame,
+            f.xbold,
+            "LOOKS LIKE SOMEONE ELSE? \u{b7} NOT COUNTED YET",
+            bx.x + bx.w * 0.5,
+            bx.y + bx.h - 14.0,
+            11.0,
+            1.5,
+            Color::hex(0xFFD23F),
+            Align::Center,
+        );
+    }
 }
 
 #[cfg(test)]

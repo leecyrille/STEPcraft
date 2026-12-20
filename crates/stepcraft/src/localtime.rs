@@ -23,6 +23,21 @@ pub fn play_day() -> String {
     civil_from_days(days)
 }
 
+/// Seconds to add to Unix time for local time (0 if the clock can't be
+/// read).
+pub fn utc_offset_secs() -> i64 {
+    use sdl3::sys::time::{SDL_DateTime, SDL_GetCurrentTime, SDL_TimeToDateTime};
+    let mut now = 0;
+    // SAFETY: both calls only write to the locals passed in.
+    if unsafe { SDL_GetCurrentTime(&mut now) } {
+        let mut dt: SDL_DateTime = unsafe { std::mem::zeroed() };
+        if unsafe { SDL_TimeToDateTime(now, &mut dt, true) } {
+            return i64::from(dt.utc_offset);
+        }
+    }
+    0
+}
+
 /// `YYYY-MM-DD` of a day count since 1970-01-01 (Howard Hinnant's
 /// algorithm).
 fn civil_from_days(z: i64) -> String {

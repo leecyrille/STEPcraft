@@ -98,6 +98,11 @@ struct Player {
     events: Vec<crate::playlog::StepLog>,
     /// The chart picked (results and scores go to it, even after a drop).
     picked: (stepcraft_chart::Difficulty, i32),
+    /// The picked chart's (Overall, Fitness, Technical) for the skill
+    /// rating.
+    rating: (f64, f64, f64),
+    /// Accuracy so far when life first ran out (the skill rating uses it).
+    fail_pace: Option<f64>,
     /// "Drop level": the next easier chart, ready to switch to.
     drop: Option<Box<DropChart>>,
     /// The fail has been handled (dropped, or too late to drop).
@@ -468,6 +473,8 @@ impl GameplayScreen {
                 .get(index)
                 .cloned()
                 .context("chart index out of range")?;
+            // For the skill rating (as written, before any mods).
+            let rating = crate::skill::chart_rating(&song, &chart);
             // Turn / Remove / Insert reshape the chart before anything
             // reads it (judge, autoplay, totals, drawing).
             let mods = ctx.args.mods.clone().unwrap_or_else(|| preset.mods.clone());
@@ -545,6 +552,8 @@ impl GameplayScreen {
                 fail_sample: None,
                 events: Vec::new(),
                 picked: (chart.difficulty, chart.meter),
+                rating,
+                fail_pace: None,
                 drop,
                 fail_handled: false,
                 dropped_to: None,
@@ -940,6 +949,7 @@ impl GameplayScreen {
                     steps_song: p.steps,
                     steps_today: 0,
                     fail_at,
+                    skill: None,
                 }
             })
             .collect();
@@ -974,6 +984,52 @@ impl GameplayScreen {
             // Plays at another music rate keep their own bests and records
             // (Lee, Dec 20); a player whose mods make the chart easier or
             // harder (Remove, Insert, holds to rolls) saves nothing.
+            // The skill rating learns from every play but chart-changing
+            // mods (accuracy up to the fail point on a fail).
+            for (r, p) in players.iter_mut().zip(&self.players) {
+                if p.mods.changes_difficulty() {
+                    continue;
+                }
+                let before = crate::skill::skill_of(ctx.store.profile(), &p.preset);
+                let play = crate::skill::play_record(
+                    &p.preset,
+                    format!("{}|{}|{}", id, style_name(style), p.picked.0.as_str()),
+                    p.rating,
+                    p.fail_pace.unwrap_or(r.percent),
+                    r.failed,
+                    &p.preset.speed_mod.to_string(),
+                    self.music_rate,
+                );
+                if let Err(e) = ctx.store.record_skill_play(&p.preset.name, play) {
+                    log::warn!("skill play: {e}");
+                    continue;
+                }
+                let est = crate::skill::estimate(ctx.store.profile(), &p.preset);
+                let (o, fi, te) = crate::skill::at_rate(p.rating, self.music_rate);
+                let acc = p.fail_pace.unwrap_or(r.percent);
+                let off = stepcraft_gameplay::skill::performance_offset(acc);
+                r.skill = Some(super::results::SkillChange {
+                    before,
+                    after: est.skill,
+                    held: est.verdicts.last() == Some(&stepcraft_gameplay::skill::Verdict::Held),
+                    expected: stepcraft_gameplay::skill::expected_accuracy(before.overall, o),
+                    song: (o + off, fi + off, te + off),
+                    history: crate::skill::overall_history(ctx.store.profile(), &p.preset, 15),
+                });
+                log::info!(
+                    "{}: skill {:.2} -> {:.2} (F {:.2}, T {:.2}){}",
+                    p.preset.name,
+                    before.overall,
+                    est.skill.overall,
+                    est.skill.fitness,
+                    est.skill.technical,
+                    if r.skill.as_ref().is_some_and(|s| s.held) {
+                        ", held: someone else?"
+                    } else {
+                        ""
+                    }
+                );
+            }
             let rate_mod = (self.music_rate - 1.0).abs() > 1e-6;
             for (r, p) in players.iter_mut().zip(&self.players) {
                 if p.mods.changes_difficulty() {
@@ -1448,6 +1504,7 @@ impl GameplayScreen {
                 }
                 if pl.fail_sample.is_none() && pl.session.life.is_failed() {
                     pl.fail_sample = Some(pl.life_trace.len().saturating_sub(1));
+                    pl.fail_pace = Some(pl.session.score.pace());
                 }
             }
             self.handle_drops();

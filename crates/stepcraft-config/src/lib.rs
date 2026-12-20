@@ -47,13 +47,14 @@ pub use bindings::{BindingTable, PlayMode};
 pub use bundle::{BundleManifest, ExportOptions, ImportOptions, ImportReport};
 pub use catalog::{SettingInfo, ValueKind};
 pub use fsutil::{atomic_write, current_platform, default_config_dir, now_unix, rfc3339, HOME_ENV};
-pub use launchers::{preset_order, FailSetting, Launcher, Launchers};
+pub use launchers::{preset_order, DifficultyMode, FailSetting, Launcher, Launchers, PlayStyle};
 pub use lights::{
     LedRange, LightsDriver, LightsSettings, WledProtocol, LIGHT_NAMES, PACTO_HOST, PACTO_PORT,
 };
 pub use mods::Modifiers;
 pub use profile::{
-    PlayerStats, Profile, Score, ScoreEntry, ScoreKey, ScoreOutcome, SongStats, SpeedTier,
+    PlayerStats, Profile, Score, ScoreEntry, ScoreKey, ScoreOutcome, SkillPlay, SongStats,
+    SpeedTier, SKILL_PLAYS,
 };
 pub use settings::{
     AccuracyPosition, HeavyPresets, InputSettings, LauncherSettings, MachineSettings,

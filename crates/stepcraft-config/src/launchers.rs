@@ -52,6 +52,68 @@ pub struct Launcher {
     /// from Settings).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noteskin: Option<String>,
+    /// Fixed: min / nominal / max as set. Adaptive: they follow the learned
+    /// skill rating (round(Overall) - 1 ..= + 2) once it has 5 songs.
+    #[serde(default)]
+    pub difficulty: DifficultyMode,
+    /// Dance pad or keyboard: keyboard plays teach Technical only (no
+    /// Fitness or fatigue), and the two never mix.
+    #[serde(default)]
+    pub play_style: PlayStyle,
+    /// Learns during a session only and starts over after 2 hours idle
+    /// ("Guest - Beginner").
+    #[serde(default)]
+    pub session_only: bool,
+}
+
+/// How a profile's difficulty range is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DifficultyMode {
+    /// Min / nominal / max as set.
+    #[default]
+    Fixed,
+    /// Follows the learned skill rating.
+    Adaptive,
+}
+
+impl DifficultyMode {
+    pub fn key(self) -> &'static str {
+        match self {
+            DifficultyMode::Fixed => "fixed",
+            DifficultyMode::Adaptive => "adaptive",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            DifficultyMode::Fixed => "Fixed range",
+            DifficultyMode::Adaptive => "Adaptive",
+        }
+    }
+}
+
+/// What a profile plays on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayStyle {
+    #[default]
+    Pad,
+    Keyboard,
+}
+
+impl PlayStyle {
+    pub fn key(self) -> &'static str {
+        match self {
+            PlayStyle::Pad => "pad",
+            PlayStyle::Keyboard => "keyboard",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            PlayStyle::Pad => "Dance pad",
+            PlayStyle::Keyboard => "Keyboard",
+        }
+    }
 }
 
 /// What a preset looks like on disk: [`Launcher`] plus legacy fields that are
@@ -72,6 +134,12 @@ struct LauncherFile {
     mods: Modifiers,
     #[serde(default)]
     noteskin: Option<String>,
+    #[serde(default)]
+    difficulty: DifficultyMode,
+    #[serde(default)]
+    play_style: PlayStyle,
+    #[serde(default)]
+    session_only: bool,
     /// Presets used to carry their play mode; it now lives on the menu tile.
     #[serde(default, rename = "play_mode", alias = "mode")]
     _play_mode: Option<IgnoredAny>,
@@ -89,6 +157,9 @@ impl From<LauncherFile> for Launcher {
             background_brightness: f.background_brightness,
             mods: f.mods,
             noteskin: f.noteskin,
+            difficulty: f.difficulty,
+            play_style: f.play_style,
+            session_only: f.session_only,
         }
     }
 }
@@ -186,7 +257,21 @@ impl Launcher {
             background_brightness: DEFAULT_BRIGHTNESS,
             mods: Modifiers::default(),
             noteskin: None,
+            difficulty: DifficultyMode::Fixed,
+            play_style: PlayStyle::Pad,
+            session_only: false,
         }
+    }
+
+    /// Learns a skill rating and follows it (see [`DifficultyMode`]).
+    pub fn adaptive(&self) -> bool {
+        self.difficulty == DifficultyMode::Adaptive || self.session_only()
+    }
+
+    /// Learns during one session only: set on the profile, and always for
+    /// the built-in "Guest - Beginner".
+    pub fn session_only(&self) -> bool {
+        self.session_only || self.name == GUEST_LAUNCHER
     }
 
     /// The inclusive meter range `(min, max)`.
@@ -304,7 +389,11 @@ impl Launchers {
         vec![
             Launcher::new("C450", SpeedMod::C(450), 7, 9, 11),
             Self::fallback_default(),
-            Launcher::new(GUEST_LAUNCHER, SpeedMod::C(150), 1, 2, 3),
+            Launcher {
+                difficulty: DifficultyMode::Adaptive,
+                session_only: true,
+                ..Launcher::new(GUEST_LAUNCHER, SpeedMod::C(150), 1, 2, 3)
+            },
         ]
     }
 

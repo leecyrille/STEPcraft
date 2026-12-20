@@ -335,16 +335,36 @@ const NONSTOP: [(&str, &str); 3] = [
 
 impl WheelScreen {
     pub fn new(ctx: &mut Ctx) -> Self {
-        let session = ctx.session.clone().unwrap_or_else(|| {
+        let mut session = ctx.session.clone().unwrap_or_else(|| {
             Session::new(
                 stepcraft_config::PlayMode::Solo,
                 vec![stepcraft_config::Launchers::fallback_default()],
             )
         });
+        // Adaptive profiles: the range follows the skill learned so far
+        // (from the saved profile, so it moves after every song).
+        let mut adaptive = false;
+        if !session.traditional {
+            for p in session.presets.iter_mut() {
+                if p.adaptive() {
+                    let saved = ctx.store.launchers().get(&p.name).cloned();
+                    let base = saved.unwrap_or_else(|| p.clone());
+                    let eff = crate::skill::effective(ctx.store.profile(), &base);
+                    p.min = eff.min;
+                    p.nominal = eff.nominal;
+                    p.max = eff.max;
+                }
+            }
+            adaptive = session.presets[session.lowest()].adaptive();
+            if let Some(s) = ctx.session.as_mut() {
+                s.presets.clone_from(&session.presets);
+            }
+        }
         let style = ChartStyle::for_mode(session.mode);
         let range = ctx
             .wheel_memory
             .range
+            .filter(|_| !adaptive)
             .unwrap_or_else(|| preset_range(&session.presets[session.lowest()]));
         let g = &ctx.store.settings().gameplay;
         let cfg = WheelConfig {

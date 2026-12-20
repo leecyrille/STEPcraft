@@ -9,6 +9,7 @@
 //! - [`speed`]: xN / CN speed mods and note scroll positions.
 //! - [`wheel`]: difficulty range (min / nominal / max), chart pick, groups and the song wheel.
 //! - [`flow`]: pause / exit / quit state machine.
+//! - [`skill`]: the adaptive player skill rating (Fitness, Technical, Overall) and fit labels.
 //!
 //! Defaults follow StepMania 5 (MIT licensed); see each module for credits.
 
@@ -18,6 +19,7 @@ pub mod life;
 pub mod mods;
 pub mod score;
 pub mod session;
+pub mod skill;
 pub mod speed;
 pub mod wheel;
 

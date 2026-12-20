@@ -665,6 +665,25 @@ pub(crate) const LAUNCHER: &[Desc] = &[
         || ValueKind::TextList,
         "Modifiers by menu name, e.g. [\"Reverse\", \"Drunk\", \"Mirror\", \"Mini 35%\", \"No Mines\"] (empty = none).",
     ),
+    d(
+        "difficulty",
+        || ValueKind::Choice {
+            values: vec![Value::String("fixed".into()), Value::String("adaptive".into())],
+        },
+        "fixed (min / nominal / max as set) or adaptive (the range follows the learned skill rating once it has 5 songs).",
+    ),
+    d(
+        "play_style",
+        || ValueKind::Choice {
+            values: vec![Value::String("pad".into()), Value::String("keyboard".into())],
+        },
+        "pad or keyboard (keyboard plays teach Technical only).",
+    ),
+    d(
+        "session_only",
+        bool_k,
+        "Learn during one session only, starting over after 2 hours idle (always on for \"Guest - Beginner\").",
+    ),
 ];
 
 pub(crate) fn find(table: &'static [Desc], rel: &str) -> Option<&'static Desc> {

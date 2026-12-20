@@ -872,6 +872,31 @@ impl ConfigStore {
         })
     }
 
+    /// Adds a play to `player`'s skill history (keeping the last
+    /// [`crate::SKILL_PLAYS`]).
+    pub fn record_skill_play(&mut self, player: &str, play: crate::SkillPlay) -> Result<()> {
+        self.update_profile("profile.players", |p| {
+            let v = &mut p.players.entry(player.to_string()).or_default().skill;
+            v.push(play);
+            if v.len() > crate::SKILL_PLAYS {
+                let cut = v.len() - crate::SKILL_PLAYS;
+                v.drain(..cut);
+            }
+        })
+    }
+
+    /// Keep (`1`) or discard (`-1`) a held "someone else?" play of
+    /// `player`'s, found by its time.
+    pub fn set_skill_verdict(&mut self, player: &str, at: u64, verdict: i8) -> Result<()> {
+        self.update_profile("profile.players", |p| {
+            if let Some(d) = p.players.get_mut(player) {
+                for s in d.skill.iter_mut().filter(|s| s.at == at) {
+                    s.verdict = verdict;
+                }
+            }
+        })
+    }
+
     /// Remembers `player`'s Up Next pick (`comfy`, `solid`, `spicy`,
     /// `wheel`, `retry`, `switch`).
     pub fn set_up_next(&mut self, player: &str, pick: &str) -> Result<()> {
