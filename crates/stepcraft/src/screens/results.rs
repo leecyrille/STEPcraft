@@ -156,6 +156,8 @@ pub struct PlayerResult {
     /// The skill rating before and after this play (None when the play
     /// didn't count: autoplay, chart-changing mods).
     pub skill: Option<SkillChange>,
+    /// Why the play didn't count, when it isn't the usual reason.
+    pub skill_note: Option<String>,
 }
 
 /// What a play did to the player's skill rating.
@@ -313,11 +315,14 @@ fn play_results_music(ctx: &Ctx, song: Option<Arc<Sound>>) {
 
 pub struct ResultsScreen {
     data: ResultsData,
+    /// A Nonstop run is on: one next song, played after a countdown.
+    nonstop: bool,
+    /// "RESULTS · STAGE n", or "CRUISE · SONG n" in a Nonstop run.
+    stage_title: String,
     entered: f64,
     /// Last input (the idle timer runs from here).
     last_input: f64,
     banner: Option<(TextureId, [u32; 2])>,
-    stage: u32,
     /// The song just played, for the Try again tile's replay.
     replay: Option<Arc<Sound>>,
     next: Vec<NextSong>,
@@ -382,9 +387,50 @@ impl ResultsScreen {
             .unwrap_or_default();
         let ranges: Vec<_> = presets.iter().map(preset_range).collect();
         let n = data.players.len();
+        // Nonstop: the run picks the one next song.
+        let seed = ctx.random();
+        let mut nonstop_pick = None;
+        if let Some(run) = ctx.nonstop.as_mut() {
+            let now = stepcraft_config::now_unix() as f64;
+            let songs = || {
+                ctx.library
+                    .songs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.music.is_some())
+                    .map(|(i, m)| (i, &m.summary))
+            };
+            let skip: HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
+            nonstop_pick = run
+                .plan(songs(), style, &skip, seed, now)
+                .or_else(|| run.plan(songs(), style, &HashSet::new(), seed, now));
+        }
+        if ctx.nonstop.is_some() && nonstop_pick.is_none() {
+            log::info!("nonstop: no songs left, run over");
+            ctx.nonstop = None;
+        }
+        let nonstop = nonstop_pick.is_some();
+        let stage_title = match ctx.nonstop.as_ref().filter(|_| nonstop) {
+            Some(run) => format!(
+                "{} \u{b7} SONG {}",
+                run.mode.name().to_uppercase(),
+                run.songs
+            ),
+            None => format!("RESULTS \u{b7} STAGE {}", ctx.stage.max(1)),
+        };
         // Recommendations need every player's range.
-        let picks = if ranges.len() == n && n > 0 {
-            let seed = ctx.random();
+        let picks = if let Some(p) = nonstop_pick {
+            use stepcraft_gameplay::skill::Fit as F;
+            vec![Pick {
+                fit: match p.fit {
+                    F::Snooze | F::Comfy => Fit::Comfy,
+                    F::Solid => Fit::Solid,
+                    F::Spicy | F::LongShot => Fit::Spicy,
+                },
+                song: p.song,
+                charts: p.charts,
+            }]
+        } else if ranges.len() == n && n > 0 {
             let mut skip: HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
             skip.insert(data.meta.summary.id.as_str());
             let songs = ctx.library.songs.iter().map(|m| &m.summary);
@@ -429,16 +475,18 @@ impl ResultsScreen {
         );
         let mut tiles: Vec<Tile> = (0..next.len()).map(Tile::Song).collect();
         tiles.push(Tile::Wheel);
-        tiles.push(Tile::Retry);
-        if ctx.has_launcher {
-            tiles.push(Tile::Switch);
+        if !nonstop {
+            tiles.push(Tile::Retry);
+            if ctx.has_launcher {
+                tiles.push(Tile::Switch);
+            }
         }
         let p1_name = presets.first().map(|p| p.name.clone()).unwrap_or_default();
         let picks: Vec<Pick> = next.iter().map(|s| s.pick.clone()).collect();
         let last = ctx.store.profile().up_next(&p1_name).to_string();
         let sel = tiles
             .iter()
-            .position(|t| t.key(&picks) == last)
+            .position(|t| t.key(&picks) == last && !nonstop)
             .or_else(|| tiles.iter().position(|t| t.key(&picks) == "solid"))
             .or_else(|| tiles.iter().position(|t| matches!(t, Tile::Song(_))))
             .unwrap_or(0);
@@ -450,6 +498,8 @@ impl ResultsScreen {
             .favorites
             .contains(&data.meta.summary.id);
         ResultsScreen {
+            nonstop,
+            stage_title,
             fav,
             lr_held: [None; 2],
             chord_skip: None,
@@ -459,7 +509,6 @@ impl ResultsScreen {
             entered: ctx.now,
             last_input: ctx.now,
             banner,
-            stage: ctx.stage.max(1),
             next,
             tiles,
             sel,
@@ -567,7 +616,7 @@ impl ResultsScreen {
         let Some(&tile) = self.tiles.get(self.sel) else {
             return Next::Wheel;
         };
-        if !self.p1_name.is_empty() && !self.data.autoplay {
+        if !self.p1_name.is_empty() && !self.data.autoplay && !self.nonstop {
             let picks: Vec<Pick> = self.next.iter().map(|s| s.pick.clone()).collect();
             if let Err(e) = ctx.store.set_up_next(&self.p1_name, tile.key(&picks)) {
                 log::warn!("up next pick: {e}");
@@ -575,7 +624,7 @@ impl ResultsScreen {
         }
         match tile {
             Tile::Song(i) => {
-                if self.multi() && self.picked_at.is_none() {
+                if self.multi() && self.picked_at.is_none() && !self.nonstop {
                     self.picked_at = Some(ctx.now);
                     self.ready[0] = true;
                     if self.ready.iter().all(|r| *r) {
@@ -585,7 +634,10 @@ impl ResultsScreen {
                 }
                 self.play(ctx, i)
             }
-            Tile::Wheel => Next::Wheel,
+            Tile::Wheel => {
+                ctx.nonstop = None;
+                Next::Wheel
+            }
             Tile::Retry => Next::Play(self.data.request.clone()),
             Tile::Switch => Next::Menu,
         }
@@ -596,6 +648,9 @@ impl ResultsScreen {
         // The wheel comes back on this song.
         if let Some(m) = ctx.library.songs.get(req.song) {
             ctx.wheel_memory.song_id = Some(m.summary.id.clone());
+            if let Some(run) = ctx.nonstop.as_mut() {
+                run.start(&m.summary.id);
+            }
         }
         Next::Play(req)
     }
@@ -654,6 +709,11 @@ impl ResultsScreen {
             let p = usize::from(i.player.max(1)) - 1;
             let p1 = !self.multi() || p == 0;
             match i.action {
+                Action::Back if self.nonstop => {
+                    log::info!("nonstop: run ended by Back");
+                    ctx.nonstop = None;
+                    return Next::Wheel;
+                }
                 Action::Back => return Self::back(ctx),
                 Action::ToggleFilter if p1 => self.toggle_fav(ctx),
                 Action::Left if p1 => self.move_sel(-1),
@@ -690,8 +750,15 @@ impl ResultsScreen {
                 return n;
             }
         }
-        // Countdown after P1's pick: the song starts when it runs out.
-        if let (Some(at), Some(s)) = (self.picked_at, self.sel_song()) {
+        // Nonstop: the next song starts when the countdown runs out (unless
+        // the highlight is on the song wheel tile).
+        if self.nonstop {
+            if let Some(s) = self.sel_song() {
+                if ctx.now - self.entered >= crate::nonstop::COUNTDOWN {
+                    return self.play(ctx, s);
+                }
+            }
+        } else if let (Some(at), Some(s)) = (self.picked_at, self.sel_song()) {
             if ctx.now - at >= PICK_COUNTDOWN {
                 return self.play(ctx, s);
             }
@@ -942,12 +1009,18 @@ impl ResultsScreen {
             .map(|(_, g)| 1.0 + 0.3 * g)
             .sum();
         let gaps = gap * (self.tiles.len().saturating_sub(1)) as f32;
-        let fr = if fr_total > 0.0 {
+        let mut fr = if fr_total > 0.0 {
             (total_w - side - gaps) / fr_total
         } else {
             0.0
         };
         let mut x = x0;
+        if self.nonstop {
+            // One song tile: keep it tile-sized and centre the row.
+            fr = fr.min(560.0);
+            let used = side + gaps + fr * fr_total;
+            x = (W - used) * 0.5;
+        }
         self.tiles
             .iter()
             .zip(&self.grow)
@@ -1053,7 +1126,7 @@ impl ResultsScreen {
         ui::spaced(
             frame,
             f.bold,
-            &format!("RESULTS \u{b7} STAGE {}{rate}", self.stage),
+            &format!("{}{rate}", self.stage_title),
             x,
             34.0,
             17.0,
@@ -1744,7 +1817,9 @@ impl ResultsScreen {
             if let Some(s) = sk.filter(|s| !s.history.is_empty()) {
                 draw_skill_line(frame, f, bx, &s.history, s.held);
             } else {
-                let note = "This play didn't count toward the skill rating (autoplay or chart-changing mods).";
+                let note = p.skill_note.as_deref().unwrap_or(
+                    "This play didn't count toward the skill rating (autoplay or chart-changing mods).",
+                );
                 let lines = ui::wrap(frame, f.medium, note, 15.0, bx.w - 32.0);
                 let mut ly = bx.y + bx.h * 0.5 - (lines.len() as f32 - 1.0) * 10.0;
                 for line in lines {
@@ -2002,7 +2077,7 @@ impl ResultsScreen {
         let Some(s) = rects.get(self.sel) else { return };
         let label_w = 300.0;
         let y = H - 56.0 - 280.0 + 17.0;
-        let right_room = (W - 32.0) - (s.x + s.w) >= label_w + 16.0;
+        let right_room = !self.nonstop && (W - 32.0) - (s.x + s.w) >= label_w + 16.0;
         let lw = ui::spaced_width(frame, f.heavy, "UP NEXT", 30.0, 7.0);
         if right_room {
             let x = s.x + s.w + 16.0;
@@ -2289,7 +2364,9 @@ impl ResultsScreen {
             pal().text,
             Align::Center,
         );
-        let back = if ctx.has_launcher {
+        let back = if self.nonstop {
+            "End run"
+        } else if ctx.has_launcher {
             "Launcher"
         } else {
             "Song wheel"
@@ -2360,6 +2437,20 @@ impl ResultsScreen {
     }
 
     fn timer_label(&self, ctx: &Ctx) -> String {
+        if self.nonstop {
+            let head = ctx
+                .nonstop
+                .as_ref()
+                .map(|r| r.header(stepcraft_config::now_unix() as f64))
+                .unwrap_or_default();
+            if self.sel_song().is_none() {
+                return format!("{head} \u{b7} START ends the run");
+            }
+            let left = (crate::nonstop::COUNTDOWN - (ctx.now - self.entered))
+                .max(0.0)
+                .ceil() as u32;
+            return format!("{head} \u{b7} next song in {left} s \u{b7} BACK ends the run");
+        }
         if let Some(at) = self.picked_at {
             let left = (PICK_COUNTDOWN - (ctx.now - at)).max(0.0).ceil() as u32;
             return format!("Choose your difficulty \u{b7} starts in {left} s");

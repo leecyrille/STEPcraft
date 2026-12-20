@@ -950,6 +950,7 @@ impl GameplayScreen {
                     steps_today: 0,
                     fail_at,
                     skill: None,
+                    skill_note: None,
                 }
             })
             .collect();
@@ -984,10 +985,31 @@ impl GameplayScreen {
             // Plays at another music rate keep their own bests and records
             // (Lee, Dec 20); a player whose mods make the chart easier or
             // harder (Remove, Insert, holds to rolls) saves nothing.
+            // Nonstop: the run learns from every song (fatigue, its next
+            // pick); a tired player's song counts only if clearly strong.
+            let mut may_count = vec![true; players.len()];
+            if let Some(run) = ctx.nonstop.as_mut() {
+                let now = stepcraft_config::now_unix() as f64;
+                let seconds = self.meta.length / self.music_rate.max(0.1);
+                for (k, (r, p)) in players.iter().zip(&self.players).enumerate() {
+                    let (o, fi, _) = crate::skill::at_rate(p.rating, self.music_rate);
+                    let acc = p.fail_pace.unwrap_or(r.percent);
+                    may_count[k] = run.finish(k, now, seconds, (o, fi), acc);
+                }
+                run.songs += 1;
+                log::info!("nonstop: {}", run.header(now));
+            }
             // The skill rating learns from every play but chart-changing
             // mods (accuracy up to the fail point on a fail).
-            for (r, p) in players.iter_mut().zip(&self.players) {
+            for (k, (r, p)) in players.iter_mut().zip(&self.players).enumerate() {
                 if p.mods.changes_difficulty() {
+                    continue;
+                }
+                if !may_count[k] {
+                    r.skill_note = Some(
+                        "Tired in Nonstop: this song didn't count. Once tired, only clearly strong songs count, so a tired dip never lowers your skill."
+                            .into(),
+                    );
                     continue;
                 }
                 let before = crate::skill::skill_of(ctx.store.profile(), &p.preset);

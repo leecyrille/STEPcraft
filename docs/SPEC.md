@@ -160,7 +160,7 @@ series; plain numbers and years ("Summer Contest 2019") stay separate. Settings 
 the first volume's banner, else one in the folder that holds the volumes.
 Group list (Lee, Dec 20: folder rows): a fresh session opens on a list of group rows
 drawn like song rows: ALL, then the Nonstop modes CRUISE, REDLINE and INTERVALS
-("coming soon" until Nonstop is built), then the other groups above that have songs in
+(opening one starts a run, see Nonstop below), then the other groups above that have songs in
 range. Left/Right (also Up/Down, LB/RB, mouse scroll) move, Start or a click opens a
 group, Back on a song list returns to the groups, Back on the groups goes to the
 launcher. After a song the wheel reopens in the same group (ALL if an Up Next pick
@@ -929,6 +929,33 @@ and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fit
 - Results' profile panel shows the expected % against the actual, the verdict band, and
   OVERALL / TECHNICAL / FITNESS for this song and the profile with ▲ / ▼ changes, plus
   the last 15 Overall values.
+### Nonstop
+Opening CRUISE, REDLINE or INTERVALS on the wheel's group list starts a run of songs
+picked for you (`crates/stepcraft/src/nonstop.rs`, fatigue in
+`stepcraft-gameplay/src/fatigue.rs`). The lead player is the one with the highest
+Overall; each song is the lead's chart closest to the target, picked at random among up
+to 8 songs within half a level of the best fit and never one already played this
+session; other players get their own closest chart.
+- Targets, as offsets from the player's session level (Overall minus 1.5 x fatigue):
+  CRUISE stays near Solid (-0.5); INTERVALS cycles Comfy, Solid, Comfy, Spicy
+  (-2.5, -0.5, -2.5, +1.5); REDLINE aims half a level above the best of the last 3
+  performances (or Overall).
+- Fatigue (pad profiles only, keyboard has none): three recovery pools (half-lives
+  30 s, 15 min, 90 min) filled by each song's minutes, scaled by how its Fitness
+  rating compares to the player's (x0.25 to x2.5), plus a bit for falling short of
+  the expected accuracy on Solid or harder songs (the first song of a run doesn't
+  count). Roughly 28% after one 4-minute song at your level, 60% after four. Below 15%
+  is FRESH. Over 60% the next song is an extra Comfy +REST song, never two in a row.
+- Skill: songs count normally while fresh. Once tired, a song only counts if it clearly
+  beats the profile's expectation (a performance 0.75+ levels above what its Overall
+  predicts), so a tired
+  dip never lowers the profile; Results says so in the profile panel.
+- Results in a run shows "CRUISE · SONG n", one Up Next tile (the next song) and
+  Browse. The next song starts by itself after 8 s; the footer shows the mode, song
+  number, each player's FRESH / TIRED n% · fresh ~m min, and the countdown. BACK
+  ("End run") or Browse ends the run and goes to the wheel.
+- The constants are first estimates (Claude Opus 5.5, Dec 2026) on the reviewed
+  Fable 5.2 design; see AGENTS.md about offering a re-review.
 Play mode is picked on the preset tile itself: a left/right selector on the tile's
 right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default mode
 (SOLO) and can hide modes; all are shown by default.

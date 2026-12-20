@@ -345,6 +345,8 @@ impl WheelScreen {
                 vec![stepcraft_config::Launchers::fallback_default()],
             )
         });
+        // Opening the wheel ends any Nonstop run.
+        ctx.nonstop = None;
         // Adaptive profiles: the range follows the skill learned so far
         // (from the saved profile, so it moves after every song).
         let mut adaptive = false;
@@ -676,27 +678,60 @@ impl WheelScreen {
         self.anim = (self.anim + delta as f32).clamp(-3.0, 3.0);
     }
 
-    /// Opens the selected group (Nonstop: not built yet, says so).
-    fn open_folder(&mut self, ctx: &mut Ctx) {
+    /// Opens the selected group; a Nonstop mode starts its run.
+    fn open_folder(&mut self, ctx: &mut Ctx) -> Next {
         match self.folders {
             Some(Folder::Group(g)) => {
                 if g != self.wheel.group_index() && !self.wheel.set_group(g) {
-                    return;
+                    return Next::Stay;
                 }
                 self.folders = None;
                 self.anim = 0.0;
+                Next::Stay
             }
-            Some(Folder::Nonstop(i)) => {
-                ctx.notice = Some(crate::app::Notice {
-                    title: format!("{} is coming soon", NONSTOP[i].0),
-                    detail: "Nonstop modes play songs back to back, picked for you. \
-                             They arrive with player profiles."
-                        .into(),
-                    until: ctx.now + 3.0,
-                });
-            }
-            None => {}
+            Some(Folder::Nonstop(i)) => self.start_nonstop(ctx, i),
+            None => Next::Stay,
         }
+    }
+
+    /// Starts a Nonstop run (see [`crate::nonstop`]) with its first song.
+    fn start_nonstop(&mut self, ctx: &mut Ctx, i: usize) -> Next {
+        let mode = crate::nonstop::Mode::ALL[i.min(2)];
+        let now = stepcraft_config::now_unix() as f64;
+        let mut run =
+            crate::nonstop::Run::new(mode, ctx.store.profile(), &self.session.presets, now);
+        let seed = ctx.random();
+        let planned = {
+            let songs = || {
+                ctx.library
+                    .songs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| m.music.is_some())
+                    .map(|(i, m)| (i, &m.summary))
+            };
+            let skip: std::collections::HashSet<&str> =
+                ctx.played.iter().map(String::as_str).collect();
+            run.plan(songs(), self.style, &skip, seed, now)
+                .or_else(|| run.plan(songs(), self.style, &Default::default(), seed, now))
+        };
+        let Some(p) = planned else {
+            ctx.notice = Some(crate::app::Notice {
+                title: format!("No songs for {}", mode.name()),
+                detail: "Nonstop needs songs with charts for this play mode.".into(),
+                until: ctx.now + 3.0,
+            });
+            return Next::Stay;
+        };
+        let id = ctx.library.songs[p.song].summary.id.clone();
+        run.start(&id);
+        log::info!("nonstop {}: first song {id}", mode.name());
+        ctx.nonstop = Some(run);
+        self.remember(ctx);
+        Next::Play(PlayRequest {
+            song: p.song,
+            charts: p.charts,
+        })
     }
 
     /// Input on the group list. Returns where to go.
@@ -712,10 +747,7 @@ impl WheelScreen {
                         return Next::Menu;
                     }
                     FlowCommand::QuitGame => return Next::Quit,
-                    FlowCommand::PlaySong => {
-                        self.open_folder(ctx);
-                        return Next::Stay;
-                    }
+                    FlowCommand::PlaySong => return self.open_folder(ctx),
                     _ => {}
                 }
             }
@@ -2687,7 +2719,7 @@ impl WheelScreen {
             let (r, _, al) = Self::row_rect(k as f32 + self.anim);
             if al > 0.5 && r.contains(c) {
                 if k == 0 {
-                    self.open_folder(ctx);
+                    return self.open_folder(ctx);
                 } else {
                     self.scroll_folders(k as isize);
                 }
@@ -2995,10 +3027,10 @@ impl WheelScreen {
                 Align::Left,
             );
             // Right: the group's art in a banner box; Nonstop rows also get
-            // a COMING SOON tag left of it.
+            // a NONSTOP tag left of it.
             let cy = r.y + r.h * 0.5;
             if nonstop {
-                let t = "COMING SOON";
+                let t = "NONSTOP";
                 let w = ui::spaced_width(frame, f.xbold, t, 15.0, 2.0) + 28.0;
                 let tr = Rect::new(art.x - 18.0 - w, cy - 17.0, w, 34.0);
                 frame.round_border(tr, 9.0, 2.0, pal().highlight_end.with_alpha(al));

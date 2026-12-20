@@ -351,6 +351,8 @@ pub struct Ctx {
     pub wheel_memory: WheelMemory,
     /// Song ids played since the players were picked (Up Next skips them).
     pub played: Vec<String>,
+    /// The Nonstop run in progress, if any (ends when the wheel opens).
+    pub nonstop: Option<crate::nonstop::Run>,
     /// Songs finished since the game started (the results screen's stage).
     pub stage: u32,
     /// Footer quit hint built from live bindings.
@@ -451,6 +453,7 @@ impl Ctx {
                 ..WheelMemory::default()
             },
             played: Vec::new(),
+            nonstop: None,
             footer: String::new(),
             now: 0.0,
             dt: 0.0,
