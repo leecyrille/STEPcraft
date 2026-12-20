@@ -203,7 +203,7 @@ pub fn script_fallbacks() -> Vec<stepcraft_render::FallbackSource> {
         src(
             "Indic",
             &[(0x0900, 0x0DFF)],
-            &["Nirmala.ttf", "mangal.ttf"],
+            &["Nirmala.ttc", "Nirmala.ttf", "mangal.ttf"],
             &[
                 "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
                 "/usr/share/fonts/noto/NotoSansDevanagari-Regular.ttf",

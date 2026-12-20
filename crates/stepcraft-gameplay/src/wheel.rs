@@ -313,6 +313,8 @@ pub enum GroupKind {
     RecentlyPlayed,
     /// Index into [`Library::collections`].
     Collection(usize),
+    /// A song pack (the folder a song sits in), by name.
+    Pack(String),
 }
 
 /// One wheel row.
@@ -375,6 +377,16 @@ impl Wheel {
             GroupKind::RecentlyPlayed,
         ];
         groups.extend((0..lib.collections.len()).map(GroupKind::Collection));
+        // Packs, A-Z (case-insensitive), after the built-in groups.
+        let mut packs: Vec<&str> = lib
+            .songs
+            .iter()
+            .map(|s| s.pack.as_str())
+            .filter(|p| !p.is_empty())
+            .collect();
+        packs.sort_by_cached_key(|p| (p.to_lowercase(), p.to_string()));
+        packs.dedup();
+        groups.extend(packs.into_iter().map(|p| GroupKind::Pack(p.to_string())));
         let mut w = Wheel {
             lib,
             style,
@@ -471,6 +483,7 @@ impl Wheel {
                 .get(*i)
                 .map(|c| c.name.clone())
                 .unwrap_or_default(),
+            GroupKind::Pack(p) => p.clone(),
         }
     }
 
@@ -728,6 +741,13 @@ impl Wheel {
                 .get(*c)
                 .map(|c| ids_to_idx(&c.songs))
                 .unwrap_or_default(),
+            GroupKind::Pack(p) => self
+                .by_title
+                .iter()
+                .copied()
+                .filter(|&i| self.lib.songs[i].pack == *p)
+                .filter(has_style)
+                .collect(),
         }
     }
 
