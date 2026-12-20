@@ -1,0 +1,134 @@
+# Linux and Batocera builds.
+#
+# Builds STEPcraft on Ubuntu 22.04 (glibc 2.35, so the binaries run on any
+# newer distro, Batocera 39 and later included) for x86_64 and aarch64, with
+# projectM 4 built from source as a separate .so (LGPL, never linked), and
+# packages:
+#   STEPcraft-linux-<arch>.tar.gz   any desktop Linux
+#   STEPcraft-batocera-<arch>.zip   Batocera Ports (docs/BATOCERA.md)
+#
+# Pull requests and pushes to main: build and keep the packages as workflow
+# artifacts. A published release, or a manual run with a tag: also upload the
+# packages to that release.
+name: Linux and Batocera
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to upload the packages to (empty: build only)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  PROJECTM_TAG: v4.1.8
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          # SDL3 is built from source and linked statically; it loads X11,
+          # Wayland, ALSA, PulseAudio, PipeWire and udev at run time, so these
+          # headers add no hard runtime dependencies.
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config zip \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev \
+            libegl-dev libgl-dev libgles-dev libdrm-dev libgbm-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-${{ matrix.arch }}-
+
+      - name: Build STEPcraft
+        run: cargo build --release --locked -p stepcraft -p stepcraft-pack-optimizer -p stepcraft-visualizer
+
+      - name: Build projectM
+        run: |
+          git clone --depth 1 --branch "$PROJECTM_TAG" --recurse-submodules --shallow-submodules \
+            https://github.com/projectM-visualizer/projectm.git pm-src
+          cmake -G Ninja -S pm-src -B pm-build -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON -DENABLE_PLAYLIST=OFF -DENABLE_SDL_UI=OFF -DBUILD_TESTING=OFF \
+            "-DCMAKE_SHARED_LINKER_FLAGS=-static-libgcc -static-libstdc++" \
+            -DCMAKE_INSTALL_PREFIX="$PWD/pm-install"
+          ninja -C pm-build install
+          mkdir -p pm-out
+          cp -a pm-install/lib/libprojectM-4.so* pm-out/ 2>/dev/null || cp -a pm-install/lib*/libprojectM-4.so* pm-out/
+          strip --strip-unneeded pm-out/libprojectM-4.so.*.* 2>/dev/null || true
+          cp pm-src/LICENSE.txt pm-out/LICENSE-projectM.txt
+          printf '%s\n' \
+            "libprojectM-4.so: projectM $PROJECTM_TAG (LGPL-2.1, LICENSE-projectM.txt), unmodified," \
+            "built from https://github.com/projectM-visualizer/projectm tag $PROJECTM_TAG" \
+            "(commit $(git -C pm-src rev-parse HEAD)) by .github/workflows/linux.yml." \
+            "STEPcraft loads it at run time and never links it; replace it with your own" \
+            "projectM 4 build (same file name) if you like. Source: projectm-4.1.8-src.tar.gz" \
+            "on the STEPcraft v0.1.0 release, or the tag above." > pm-out/README-projectM.txt
+
+      - name: Check runtime dependencies
+        run: |
+          for f in target/release/stepcraft pm-out/libprojectM-4.so; do
+            echo "== $f"
+            objdump -p "$f" | grep NEEDED
+            echo "newest glibc symbol: $(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+          done
+          target/release/stepcraft --version
+          target/release/stepcraft --help | head -5
+
+      - name: Smoke test (software Vulkan, virtual X display, no sound card)
+        if: matrix.arch == 'x86_64'
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb mesa-vulkan-drivers
+          export STEPCRAFT_HOME="$RUNNER_TEMP/sc-home"
+          target/release/stepcraft gen-test-song "$RUNNER_TEMP/sc-songs"
+          xvfb-run -a -s "-screen 0 1280x720x24" \
+            target/release/stepcraft --windowed --autoplay \
+            --songs "$RUNNER_TEMP/sc-songs" --screenshot-after 8 \
+            --screenshot-path "$RUNNER_TEMP/smoke.png" --quit-after 10
+          ls -l "$RUNNER_TEMP/smoke.png"
+          tail -n 30 "$STEPCRAFT_HOME/logs/stepcraft.log" || true
+
+      - name: Package
+        run: packaging/linux/package.sh ${{ matrix.arch }} target/release pm-out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: STEPcraft-linux-${{ matrix.arch }}
+          path: dist/*
+
+      - name: Upload to release
+        if: github.event_name == 'release' || inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

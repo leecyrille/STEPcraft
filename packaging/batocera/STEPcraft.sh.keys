@@ -1,0 +1,10 @@
+{
+    "actions_player1": [
+        {
+            "trigger": ["hotkey", "start"],
+            "type": "exec",
+            "target": "killall -TERM stepcraft",
+            "description": "Quit STEPcraft (Back + Start in the game does the same)"
+        }
+    ]
+}
