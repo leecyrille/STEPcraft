@@ -105,6 +105,19 @@ jobs:
           target/release/stepcraft --version
           target/release/stepcraft --help | head -5
 
+      - name: Smoke test (software Vulkan, virtual X display, no sound card)
+        if: matrix.arch == 'x86_64'
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb mesa-vulkan-drivers
+          export STEPCRAFT_HOME="$RUNNER_TEMP/sc-home"
+          target/release/stepcraft gen-test-song "$RUNNER_TEMP/sc-songs"
+          xvfb-run -a -s "-screen 0 1280x720x24" \
+            target/release/stepcraft --windowed --autoplay \
+            --songs "$RUNNER_TEMP/sc-songs" --screenshot-after 8 \
+            --screenshot-path "$RUNNER_TEMP/smoke.png" --quit-after 10
+          ls -l "$RUNNER_TEMP/smoke.png"
+          tail -n 30 "$STEPCRAFT_HOME/logs/stepcraft.log" || true
+
       - name: Package
         run: packaging/linux/package.sh ${{ matrix.arch }} target/release pm-out
 
