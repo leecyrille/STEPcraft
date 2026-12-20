@@ -58,11 +58,26 @@ Every device has a stable key; bindings attach to that key, never a joystick ind
 - DirectInput gamepads (anything SDL recognises as a gamepad that isn't reached
   through Windows' XInput: DInput pads, PlayStation pads, 8BitDo in Switch / DInput
   mode): VID + PID like any DirectInput device, never plug-in order. They report
-  standard gamepad buttons; until a binding names their VID/PID they play as P1's
-  gamepad, and once bound only their own bindings apply.
-- XInput: slot 0-3 (the XInput user index), in their own isolated order. First XInput
-  pad is P1, second is P2, etc. DirectInput gamepads, pads and the keyboard are never
-  counted and never take an XInput slot.
+  standard gamepad buttons; until a binding names their VID/PID they play as the
+  gamepad of the player they are assigned (below), and once bound only their own
+  bindings apply.
+- XInput: bound by slot 0-3, where the slot is the player the controller is assigned
+  (slot 0 = P1's gamepad bindings), not the Windows user index.
+- Which player a controller plays as (Lee, Dec 20; `DeviceRegistry::assign_players`):
+  - Dance pads (the known-pad table, or a device set to "dance pad") claim P1, P2, ...
+    in order. HID pads are still placed by their bindings; they are counted here.
+  - PactoTech encoders keep their XInput order and share players with pads: a 1000T is
+    P1, a 2000T / 2000H is P1-P2, a 4000T / 4000H is P1-P4, whatever pads are in. They
+    enumerate as Xbox 360 controllers (045E:028E); the USB product name ("PactoTech-
+    2000T ...", read from the HID path on Windows when SDL shows a generic name) tells
+    them apart.
+  - Other gamepads (XInput and DirectInput) take the first player no pad, encoder or
+    pinned device holds, in system order: one pad on P1 puts the first gamepad on P2.
+    With every player taken they share in order.
+  - Overrides: `settings.input.devices` (Settings > Controllers & mice, MCP
+    `settings_set`) matches VID/PID plus, for XInput, part of the name, and sets the
+    role (auto / pad / encoder / gamepad) or pins a player (an encoder's first
+    controller; the rest follow). A controller that moves releases what it held.
   An XInput controller that also appears as DirectInput is filtered from the DInput list
   (a known dance pad, e.g. the L-TEK, is never filtered this way).
 - XInput controllers are matched by slot and ignore DirectInput dance pads and keyboard

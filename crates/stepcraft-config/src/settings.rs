@@ -425,9 +425,88 @@ pub struct InputSettings {
     /// USB port, timestamps at receipt). XInput controllers and gamepads SDL
     /// maps stay with SDL. Off by default; ignored on other systems.
     pub raw_hid: bool,
+    /// Per-device player overrides (Settings > Controls > Players). Devices
+    /// without one follow the automatic rules: dance pads take P1, P2, ...;
+    /// PactoTech encoders keep their XInput order and share players with
+    /// pads; other gamepads take the first player no pad or encoder holds.
+    pub devices: Vec<DeviceRule>,
+}
+
+/// How a controller claims a player (see [`InputSettings::devices`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceRole {
+    /// Decide from the device: known dance pads are pads, PactoTech
+    /// encoders are encoders, the rest gamepads.
+    #[default]
+    Auto,
+    /// A dance pad: claims the next player in order (P1 first).
+    Pad,
+    /// An arcade encoder: its controllers keep their XInput order (P1, P2,
+    /// ...) and share those players with dance pads.
+    Encoder,
+    /// A gamepad: takes the first player no pad or encoder holds.
+    Gamepad,
+}
+
+impl DeviceRole {
+    pub const ALL: [DeviceRole; 4] = [
+        DeviceRole::Auto,
+        DeviceRole::Pad,
+        DeviceRole::Encoder,
+        DeviceRole::Gamepad,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            DeviceRole::Auto => "auto",
+            DeviceRole::Pad => "pad",
+            DeviceRole::Encoder => "encoder",
+            DeviceRole::Gamepad => "gamepad",
+        }
+    }
+}
+
+/// A player override for one controller, matched by USB VID/PID and,
+/// when set, a piece of its name (XInput controllers of different makes
+/// can share the Xbox 360 VID/PID).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceRule {
+    /// USB vendor id, written as hex text ("045E") or a number.
+    #[serde(with = "hex_u16")]
+    #[schemars(with = "String")]
+    pub vid: u16,
+    /// USB product id, written as hex text ("028E") or a number.
+    #[serde(with = "hex_u16")]
+    #[schemars(with = "String")]
+    pub pid: u16,
+    /// Only devices whose name contains this (any case); empty = any.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default)]
+    pub role: DeviceRole,
+    /// Pin to a player (1-4). An encoder's first controller takes this
+    /// player and the rest follow in order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<u8>,
+}
+
+impl DeviceRule {
+    /// Whether this rule is for a device with these ids and name.
+    pub fn matches(&self, vid: u16, pid: u16, name: &str) -> bool {
+        self.vid == vid
+            && self.pid == pid
+            && (self.name.is_empty() || name.to_lowercase().contains(&self.name.to_lowercase()))
+    }
 }
 
 impl InputSettings {
+    /// The override for a device, if any (the first match wins).
+    pub fn device_rule(&self, vid: u16, pid: u16, name: &str) -> Option<&DeviceRule> {
+        self.devices.iter().find(|r| r.matches(vid, pid, name))
+    }
+
     /// The spinner entry for a device, if it is mapped.
     pub fn spin_device(&self, vid: u16, pid: u16) -> Option<&SpinDevice> {
         self.spin_devices

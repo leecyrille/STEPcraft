@@ -10,9 +10,9 @@
 //!   SDL has a gamepad mapping for them.
 //! * Real XInput controllers (SDL reaches them through Windows' XInput, so
 //!   their path or name says so) are XInput-class: [`Control::Pad`] with
-//!   `slot` = the XInput user index. XInput controllers keep their own player
-//!   order: the first is P1, the second P2 and so on, whatever else is
-//!   plugged in.
+//!   the XInput user index as the hardware slot; the registry then gives
+//!   each its player (pads first, PactoTech encoders in their own order,
+//!   gamepads on the first free player; see `DeviceRegistry`).
 //! * Other devices SDL recognises as gamepads (DirectInput pads, 8BitDo sticks
 //!   in Switch / DInput mode, PlayStation pads, ...) are matched by USB VID and
 //!   PID like any DirectInput device, never by plug-in order: they report
@@ -220,7 +220,14 @@ impl SdlBackend {
                 }
             } else {
                 // A DirectInput gamepad: matched by VID/PID, never by order.
-                DescriptorKind::Hid { is_xinput: false }
+                DescriptorKind::Gamepad
+            };
+            // PactoTech encoders look like Xbox 360 controllers; their USB
+            // product name says what they are, so prefer it when SDL shows
+            // a generic name.
+            let name = match product_name(path.as_deref()) {
+                Some(p) if crate::registry::is_pacto_encoder(&p) => p,
+                _ => name,
             };
             let desc = DeviceDescriptor {
                 backend_id: raw.into(),
@@ -551,6 +558,14 @@ impl InputBackend for SdlBackend {
     fn poll(&mut self, out: &mut Vec<RawEvent>) {
         #[cfg(feature = "rawhid")]
         self.poll_raw_hid();
+        // Controllers that moved to another player let go of what they held.
+        let rekeyed = self.registry.take_rekeyed();
+        if !rekeyed.is_empty() {
+            let now = Self::now();
+            for key in rekeyed {
+                self.held.release_device(&key, now, &mut self.queue);
+            }
+        }
         // Keep the queue in time order even if SDL interleaves sources.
         self.queue.sort_by_key(|e| e.timestamp);
         out.append(&mut self.queue);
@@ -563,6 +578,20 @@ impl InputBackend for SdlBackend {
 
 /// A gamepad SDL reaches through Windows' XInput: its path marks it as XInput
 /// (`IG_` HID collection or SDL's `XInput#N`), or SDL's XInput driver named it.
+/// The USB product string of a device by its HID path (Windows with the
+/// `rawhid` feature; `None` elsewhere).
+fn product_name(path: Option<&str>) -> Option<String> {
+    #[cfg(all(windows, feature = "rawhid"))]
+    {
+        path.and_then(super::rawhid::windows::product_string)
+    }
+    #[cfg(not(all(windows, feature = "rawhid")))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 fn is_xinput_gamepad(name: &str, path: Option<&str>) -> bool {
     path.is_some_and(looks_like_xinput) || name.starts_with("XInput Controller")
 }

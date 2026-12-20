@@ -16,8 +16,10 @@
 //!   pad is pinned, generic bindings no longer apply to it. This is what keeps
 //!   two identical pads apart in DOUBLES.
 //! * A DirectInput gamepad (HID key, [`Control::Pad`] buttons) that no binding
-//!   names by its VID/PID yet plays as player 1's gamepad, so a new pad works
-//!   out of the box; once any binding names its VID/PID, only those apply.
+//!   names by its VID/PID yet plays as the gamepad of the player the registry
+//!   assigned it (P1, or the first player no dance pad holds), so a new pad
+//!   works out of the box; once any binding names its VID/PID, only those
+//!   apply.
 //! * A held control remembers what it pressed, so its release always undoes
 //!   exactly that, even if the layer, mode or table changed in between.
 
@@ -68,6 +70,9 @@ pub struct Resolver {
     pinned: HashSet<DeviceKey>,
     /// VID/PIDs named by any HID binding (bound DirectInput devices).
     bound_hid: HashSet<(u16, u16)>,
+    /// The XInput binding slot each unbound DirectInput gamepad plays as
+    /// (from [`crate::DeviceRegistry::gamepad_slots`]; default slot 0, P1).
+    gamepad_slots: HashMap<DeviceKey, u8>,
     /// Held control → the targets its press activated.
     held: HashMap<ControlKey, Vec<Target>>,
     /// How many held controls keep each target down.
@@ -83,6 +88,7 @@ impl Resolver {
             index: HashMap::new(),
             pinned: HashSet::new(),
             bound_hid: HashSet::new(),
+            gamepad_slots: HashMap::new(),
             held: HashMap::new(),
             counts: HashMap::new(),
         };
@@ -123,6 +129,20 @@ impl Resolver {
         }
     }
 
+    /// Which player's gamepad bindings each unbound DirectInput gamepad
+    /// uses (as a 0-based XInput slot). Held controls still release what
+    /// they pressed.
+    pub fn set_gamepad_slots(&mut self, slots: &[(DeviceKey, u8)]) {
+        if slots.len() == self.gamepad_slots.len()
+            && slots
+                .iter()
+                .all(|(k, s)| self.gamepad_slots.get(k) == Some(s))
+        {
+            return;
+        }
+        self.gamepad_slots = slots.iter().cloned().collect();
+    }
+
     /// The targets a control would drive right now (for binding UIs and the probe).
     pub fn targets(&self, device: &DeviceKey, control: &Control) -> Vec<Target> {
         let mut out: Vec<Target> = Vec::new();
@@ -150,10 +170,12 @@ impl Resolver {
                 });
             }
         }
-        // An unbound DirectInput gamepad plays as player 1's gamepad.
+        // An unbound DirectInput gamepad plays as its assigned player's
+        // gamepad (P1 unless a pad holds it).
         if let (DeviceKey::Hid { vid, pid, .. }, Control::Pad(_)) = (device, control) {
             if !self.bound_hid.contains(&(*vid, *pid)) {
-                add(&DeviceKey::XInput { slot: 0 });
+                let slot = self.gamepad_slots.get(device).copied().unwrap_or(0);
+                add(&DeviceKey::XInput { slot });
             }
         }
         out

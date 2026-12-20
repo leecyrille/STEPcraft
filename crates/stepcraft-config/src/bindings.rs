@@ -85,7 +85,8 @@ pub enum DeviceKey {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         instance: Option<String>,
     },
-    /// An XInput controller by slot (0-3). XInput controllers are matched by
+    /// An XInput controller by slot (0-3): the player it is assigned (slot 0
+    /// = P1), not the Windows user index. XInput controllers are matched by
     /// slot and ignore DirectInput dance pads and keyboard mappings, and the
     /// other way round. Plugging in XInput controllers or arcade encoders
     /// never displaces a dance pad mapped by DirectInput (VID/PID) or

@@ -27,7 +27,21 @@ impl MockBackend {
         &mut self,
         desc: DeviceDescriptor,
     ) -> Option<stepcraft_config::bindings::DeviceKey> {
-        self.registry.connect(desc)
+        let key = self.registry.connect(desc);
+        self.release_rekeyed(Timestamp::ZERO);
+        key
+    }
+
+    /// Sets per-device player overrides (`settings.input.devices`).
+    pub fn set_rules(&mut self, rules: &[stepcraft_config::DeviceRule], timestamp: Timestamp) {
+        self.registry.set_rules(rules);
+        self.release_rekeyed(timestamp);
+    }
+
+    fn release_rekeyed(&mut self, timestamp: Timestamp) {
+        for key in self.registry.take_rekeyed() {
+            self.held.release_device(&key, timestamp, &mut self.queue);
+        }
     }
 
     /// Unplugs a device, releasing whatever it held.
@@ -36,6 +50,7 @@ impl MockBackend {
             self.held.release_device(&key, timestamp, &mut self.queue);
         }
         self.registry.disconnect(backend_id);
+        self.release_rekeyed(timestamp);
     }
 
     /// Reports a control changing state on a device.

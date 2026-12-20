@@ -57,10 +57,10 @@ pub use profile::{
     SpeedTier, SKILL_PLAYS,
 };
 pub use settings::{
-    AccuracyPosition, HeavyPresets, InputSettings, LauncherSettings, MachineSettings,
-    MachineVisualizerApp, MenuStyle, OptimizerSettings, OptimizerVideo, Quality, Resolution,
-    Settings, SongBackground, SpinAxis, SpinDevice, TargetFps, VisualizerKind, VisualizerPresets,
-    VisualizerResolution,
+    AccuracyPosition, DeviceRole, DeviceRule, HeavyPresets, InputSettings, LauncherSettings,
+    MachineSettings, MachineVisualizerApp, MenuStyle, OptimizerSettings, OptimizerVideo, Quality,
+    Resolution, Settings, SongBackground, SpinAxis, SpinDevice, TargetFps, VisualizerKind,
+    VisualizerPresets, VisualizerResolution,
 };
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};

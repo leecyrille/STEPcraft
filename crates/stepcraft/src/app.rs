@@ -1543,7 +1543,16 @@ pub fn run(args: PlayArgs) -> Result<()> {
         }
         actions.clear();
         raw_events.clear();
+        if input
+            .registry_mut()
+            .set_rules(&ctx.store.settings().input.devices)
+        {
+            ctx.devices = input.devices().devices().cloned().collect();
+        }
         input.poll(&mut raw_events);
+        pipeline
+            .resolver
+            .set_gamepad_slots(&input.devices().gamepad_slots());
         ctx.raw.clear();
         for ev in raw_events.iter().filter(|e| e.pressed) {
             let key = input.devices().binding_key(&ev.device);
