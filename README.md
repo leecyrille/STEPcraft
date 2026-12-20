@@ -23,6 +23,12 @@
 </p>
 
 <p align="center">
+  <sub>BROUGHT TO YOU BY</sub><br>
+  <a href="https://store.pactotech.com"><img src="brand/out/pactotech-logo.png" alt="PactoTech" width="240"></a><br>
+  Check out <a href="https://store.pactotech.com">arcade encoders and LED controllers from PactoTech</a>.
+</p>
+
+<p align="center">
   <img src="docs/screenshots/home/song-wheel.jpg" alt="The song wheel over a projectM visualizer" width="100%">
 </p>
 
@@ -75,7 +81,7 @@ For the song pack optimizer, put FFmpeg (`ffmpeg.exe` and `ffprobe.exe`) next to
 
 ## Major objectives
 
-- **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the Pacto Tech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
+- **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the PactoTech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
 - **Song selection that knows each player.** Every player keeps their own speed and difficulty range, and the wheel only shows songs they can play. *(Built.)* Next, learning profiles: a skill rating per person that updates after every song and keeps the filter matched to how they actually play. *(In development.)*
 - **Difficulty estimates you can trust.** Packs rate their charts inconsistently, so STEPcraft will compute its own estimate for every chart and show it beside the pack's number. *(In development.)*
 - **Continuous play.** A nonstop mode that picks the next song for you from your skill and estimated fatigue, so you can just keep dancing. *(In development.)*
@@ -105,16 +111,18 @@ speed, difficulty and colour.
 - **Scriptable:** a built-in MCP server lets a local AI agent change any setting, and `.stepcraft` files move all settings (and songs) between machines.
 - **Fast:** written in Rust on wgpu and SDL3, aimed at low-end PCs and a Raspberry Pi 4 later.
 
-## Supported by Pacto Tech
+## Brought to you by PactoTech
 
-STEPcraft is made and supported by the owner of [Pacto Tech](https://store.pactotech.com),
-which builds hardware for home arcade cabinets:
+<a href="https://store.pactotech.com"><img src="brand/out/pactotech-logo.png" alt="PactoTech" width="280"></a>
+
+STEPcraft is made and supported by the owner of [PactoTech](https://store.pactotech.com),
+which builds arcade encoders and LED controllers for home arcade cabinets. Go check them out:
 
 - **Control interfaces (arcade encoders):** the [4000T](https://store.pactotech.com/products/copy-of-pacto-tech-4000t-4-player-control-interface-for-arcade-cabinets-supports-xinput-protocol) (4 players), [2000T](https://store.pactotech.com/products/pacto-tech-2000t-2-player-control-interface-for-arcade-cabinets-supports-xinput-protocol) (2 players) and [1000T](https://store.pactotech.com/products/products-pacto-tech-1000t-1-player-twinstick-control-interface-for-arcade-cabinets-supports-xinput-protocol) (1 player twin-stick), all XInput.
 - **Trackball encoders:** [ATLAS1](https://store.pactotech.com/products/pacto-tech-atlas1) (trackball and keyboard) and [ATLAS0](https://store.pactotech.com/products/pacto-tech-atlas0-trackball-encoder) (trackball). STEPcraft can use a trackball or spinner to fly through the song wheel.
 - **[SpecVision](https://store.pactotech.com/products/accessory-pacto-xinput-status-display)** status display and the **[DongleMaster](https://store.pactotech.com/products/donglemaster-xbox-wireless-adapter-controller)** Xbox wireless adapter module.
 - **Wiring kits** for HAPP and Sanwa controls, mode switches and accessories.
-- **In development:** an LED board with deep STEPcraft integration (pads, judgments, beats and music on your cabinet's lights).
+- **LED controllers (in development):** an LED board with deep STEPcraft integration (pads, judgments, beats and music on your cabinet's lights).
 
 STEPcraft stays highly compatible with everyone else's hardware too: any dance pad, any
 gamepad or encoder, keyboards, WLED strips, E1.31 controllers and the SextetStream boards
@@ -158,7 +166,9 @@ in the `CREDITS.md` inside that zip.
 - Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
 - Rust libraries including [wgpu](https://wgpu.rs), [SDL3](https://libsdl.org) (zlib), [cpal](https://github.com/RustAudio/cpal), [Symphonia](https://github.com/pdeljanov/Symphonia), libopus and [tiny-skia](https://github.com/RazrFalcon/tiny-skia); the full list is in `Cargo.lock`.
 
-Full licence texts and notices: [NOTICE](NOTICE).
+Full licence texts and notices: [NOTICE](NOTICE). The PactoTech name and logo
+(`brand/out/pactotech-logo.png`) are PactoTech's trademarks, included with permission; they
+are not covered by the MIT licence.
 
 ## More screenshots
 

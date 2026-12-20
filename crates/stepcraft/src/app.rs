@@ -363,6 +363,8 @@ pub struct Ctx {
     pub launchers_changed: bool,
     /// The STEPcraft logo (brand/out/STEPcraft-logo.png), if found.
     pub logo: Option<crate::logo::Logo>,
+    /// The PactoTech logo for the launcher's "Brought to you by" note, if found.
+    pub sponsor_logo: Option<crate::logo::Logo>,
     /// Unlocked launcher (`--unlocked`): new / edit / delete presets and
     /// Settings. Locked (the default) only picks presets.
     pub unlocked: bool,
@@ -451,6 +453,7 @@ impl Ctx {
             dt: 0.0,
             launchers_changed: false,
             logo: None,
+            sponsor_logo: None,
             unlocked: false,
             has_launcher: false,
             pointer: Pointer::default(),
@@ -1273,6 +1276,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
         if ctx.unlocked { "unlocked" } else { "locked" }
     );
     ctx.logo = logo_image.map(|l| crate::logo::upload(&mut renderer, &l));
+    ctx.sponsor_logo = crate::assets::find_image(crate::assets::PACTO_LOGO)
+        .and_then(|p| crate::logo::read(&p).map_err(|e| log::warn!("{e:#}")).ok())
+        .map(|l| crate::logo::upload(&mut renderer, &l));
     let mut mice_source = stepcraft_input::open_mouse_source();
     let mut mouse = MouseTracker::new();
     let mouse_util = sdl.mouse();

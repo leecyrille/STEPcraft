@@ -24,6 +24,9 @@ pub const UI_FONTS: [&str; 6] = [
 /// export): launcher header and the small logo on the other menu screens
 /// (see [`crate::logo`]).
 pub const LOGO_IMAGE: &str = "STEPcraft-logo.png";
+/// The PactoTech logo (`brand/out/pactotech-logo.png`, a trademark used with
+/// permission, not MIT): the "Brought to you by" note on the launcher.
+pub const PACTO_LOGO: &str = "pactotech-logo.png";
 /// The app icon (`brand/out/icons/STEPcraft-icon-1024.png`: "STEP" over the
 /// pink "craft" in the rounded pink-bordered dark square): the SDL window
 /// icon and the Linux shortcut icon.
@@ -251,6 +254,7 @@ mod tests {
         }
         assert!(find_image(LOGO_IMAGE).is_some());
         assert!(find_image(ICON_IMAGE).is_some());
+        assert!(find_image(PACTO_LOGO).is_some());
         assert!(find_image(ICON_ICO).is_some());
         let cyber = find_noteskin("cyber").expect("assets/noteskins/cyber");
         assert!(cyber.join("CREDITS.md").is_file());
