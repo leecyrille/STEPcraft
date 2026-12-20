@@ -139,6 +139,15 @@ range. Left/Right (also Up/Down, LB/RB, mouse scroll) move, Start or a click ope
 group, Back on a song list returns to the groups, Back on the groups goes to the
 launcher. After a song the wheel reopens in the same group (ALL if an Up Next pick
 isn't in it). LB/RB and the tabs still switch groups inside the song list.
+Group art (Lee, Dec 20: "showing logos when they are not there looks lame"): each
+group row has art in the banner box, also shown large in the left panel. A pack shows
+its own banner, found StepMania style in the pack folder (an image named "banner" or
+"bn", else banner-shaped, else any image), or an image beside the folder named after
+the pack. A pack with none shows a collage of up to four of its songs' banners (real
+banners first, then backgrounds), and a pack with no art at all a drawn card with its
+name. ALL, the Nonstop modes, Favorites, Most/Recently Played and collections get drawn
+STEPcraft cards (ALL: the logo; Nonstop: the mode's pattern as bars; others an icon
+and name). No folder icons.
 Wheel controls are the same on pads, keyboard and XInput: Left/Right change song
 (holding repeats), Up/Down change that player's difficulty (Up = easier, Down =
 harder, stepping through the song's charts by meter), Up+Down together jumps to the

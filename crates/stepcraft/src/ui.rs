@@ -1027,3 +1027,30 @@ pub fn quit_hold(frame: &mut Frame<'_>, fonts: &Fonts, progress: f32) {
         pal().accent,
     );
 }
+
+/// A heart `size` wide centred on `c`: filled, or an outline.
+pub fn heart(frame: &mut Frame<'_>, c: [f32; 2], size: f32, color: Color, filled: bool) {
+    let draw = |frame: &mut Frame<'_>, s: f32, col: Color| {
+        let r = s * 0.27;
+        let cy = c[1] - s * 0.12;
+        for dx in [-r, r] {
+            frame.round_rect(Rect::new(c[0] + dx - r, cy - r, 2.0 * r, 2.0 * r), r, col);
+        }
+        // The point: a square turned 45 degrees under the two lobes.
+        let side = s * 0.54;
+        frame.shape(
+            stepcraft_render::Shape::White,
+            [c[0], cy + s * 0.17],
+            [side, side],
+            std::f32::consts::FRAC_PI_4,
+            col,
+            stepcraft_render::Blend::Alpha,
+        );
+    };
+    if filled {
+        draw(frame, size, color);
+    } else {
+        draw(frame, size, color);
+        draw(frame, size * 0.62, crate::theme::pal().background);
+    }
+}

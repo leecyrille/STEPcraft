@@ -1038,7 +1038,7 @@ impl ResultsScreen {
             frame.round_rect(pr, 16.0, pal().card_selected);
         }
         frame.round_border(pr, 16.0, 2.0, if self.fav || hot { pink } else { LAVENDER });
-        heart(
+        ui::heart(
             frame,
             [pr.x + 14.0 + 11.0, pr.y + 16.0],
             20.0,
@@ -2565,33 +2565,6 @@ fn top_corner_block(frame: &mut Frame<'_>, r: Rect, radius: f32, color: Color, l
     let sq_x = if left { r.x + radius } else { r.x };
     frame.rect(Rect::new(sq_x, r.y, half_w, r.h), color);
     frame.rect(Rect::new(r.x, r.y + radius, r.w, r.h - radius), color);
-}
-
-/// A heart `size` wide centred on `c`: filled, or an outline.
-fn heart(frame: &mut Frame<'_>, c: [f32; 2], size: f32, color: Color, filled: bool) {
-    let draw = |frame: &mut Frame<'_>, s: f32, col: Color| {
-        let r = s * 0.27;
-        let cy = c[1] - s * 0.12;
-        for dx in [-r, r] {
-            frame.round_rect(Rect::new(c[0] + dx - r, cy - r, 2.0 * r, 2.0 * r), r, col);
-        }
-        // The point: a square turned 45 degrees under the two lobes.
-        let side = s * 0.54;
-        frame.shape(
-            stepcraft_render::Shape::White,
-            [c[0], cy + s * 0.17],
-            [side, side],
-            std::f32::consts::FRAC_PI_4,
-            col,
-            stepcraft_render::Blend::Alpha,
-        );
-    };
-    if filled {
-        draw(frame, size, color);
-    } else {
-        draw(frame, size, color);
-        draw(frame, size * 0.62, pal().background);
-    }
 }
 
 #[cfg(test)]

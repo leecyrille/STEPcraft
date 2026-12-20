@@ -35,6 +35,7 @@
 //! closest to their own nominal).
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use stepcraft_audio::{LoadHandle, PreviewConfig};
@@ -50,6 +51,7 @@ use super::{Next, PlayRequest};
 use crate::app::{Ctx, Input, Session};
 use crate::images::{Decode, ImageLoader, Job, TextureCache};
 use crate::library::SongMeta;
+use crate::songart;
 use crate::theme::{self, pal, player_color, rgb8, H, W};
 use crate::ui::{self, hit, Cap};
 use crate::visualizer;
@@ -151,6 +153,68 @@ impl ImgKey {
     }
 }
 
+/// A pack's art for the group list: its own banner, and up to four of its
+/// songs for a collage when it has none.
+#[derive(Debug, Clone, Default)]
+struct PackArt {
+    banner: Option<PathBuf>,
+    songs: Vec<usize>,
+}
+
+impl PackArt {
+    /// Looks in the pack folder (beside the first song of the pack) and
+    /// picks collage songs: ones with a real banner first, then ones with
+    /// any stand-in art.
+    fn find(ctx: &Ctx, name: &str) -> Self {
+        let songs: Vec<usize> = (0..ctx.library.songs.len())
+            .filter(|&i| ctx.library.songs[i].summary.pack == name)
+            .collect();
+        let banner = songs
+            .first()
+            .and_then(|&i| ctx.library.songs[i].dir.parent())
+            .and_then(songart::find_pack_banner);
+        let mut pick: Vec<usize> = songs
+            .iter()
+            .copied()
+            .filter(|&i| ctx.library.songs[i].banner.is_some())
+            .take(COLLAGE)
+            .collect();
+        for &i in &songs {
+            if pick.len() >= COLLAGE {
+                break;
+            }
+            if !pick.contains(&i) && ImgKey::row_art(ctx, i).is_some() {
+                pick.push(i);
+            }
+        }
+        PackArt {
+            banner,
+            songs: pick,
+        }
+    }
+}
+
+/// Songs in a pack collage.
+const COLLAGE: usize = 4;
+
+/// What a group row shows in its banner box.
+enum FolderArt {
+    /// The pack's own banner.
+    Banner(ImgKey),
+    /// Slices of a few of the pack's song banners.
+    Collage(Vec<ImgKey>),
+    /// A drawn STEPcraft card (ALL, Nonstop, Favorites..., or a pack with
+    /// no art at all).
+    Card,
+}
+
+/// Nonstop pattern bars on the group cards (relative song difficulty).
+const NONSTOP_BARS: [&[f32]; 3] = [
+    &[0.55, 0.6, 0.55, 0.6, 0.55, 0.6, 0.55, 0.6],
+    &[0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
+    &[0.35, 0.6, 0.35, 0.95, 0.35, 0.6, 0.35, 0.95],
+];
+
 #[derive(Default)]
 struct Preview {
     song: Option<usize>,
@@ -216,6 +280,8 @@ pub struct WheelScreen {
     hits: RefCell<Hits>,
     /// Songs per group, keyed by the range and filter they were counted for.
     counts: RefCell<Option<GroupCounts>>,
+    /// Pack banners and collage songs for the group list (found lazily).
+    pack_art: HashMap<String, PackArt>,
     /// Songs per group with the filter off.
     totals: RefCell<Vec<Option<usize>>>,
     /// When Start was tapped once on a song; a second press within
@@ -322,6 +388,7 @@ impl WheelScreen {
             now: ctx.now,
             hits: RefCell::default(),
             counts: RefCell::default(),
+            pack_art: HashMap::new(),
             totals: RefCell::default(),
             pending: None,
             double_tap,
@@ -600,6 +667,7 @@ impl WheelScreen {
         self.overrides_song = index_of(&self.wheel, overrides);
         *self.counts.borrow_mut() = None;
         self.totals.borrow_mut().clear();
+        self.pack_art.clear();
         self.checked = None;
         self.lib_gen = ctx.library_gen;
     }
@@ -989,23 +1057,45 @@ impl WheelScreen {
         let mut rows = self.visible_rows();
         // Farther rows first so the nearest end up on top of the stack.
         rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
-        for (_, idx) in rows {
-            if let WheelEntry::Song { song, .. } = self.wheel.entries()[idx] {
-                if let Some(key) = ImgKey::row_art(ctx, song) {
-                    want.push(key.clone());
-                    if !self.textures.settled(&key) {
-                        let max_h = if matches!(key, ImgKey::Art(_)) {
-                            576
-                        } else {
-                            300
-                        };
-                        jobs.push(Job {
-                            path: key.path().clone(),
-                            key,
-                            decode: Decode::Fit { max_w: 1024, max_h },
-                        });
+        let mut row_keys = Vec::new();
+        if self.folders.is_some() {
+            let mut folders = self.folder_visible();
+            folders.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
+            for (_, row) in folders {
+                if let Folder::Group(g) = row {
+                    if let GroupKind::Pack(name) = &self.wheel.groups()[g] {
+                        if !self.pack_art.contains_key(name) {
+                            let art = PackArt::find(ctx, name);
+                            self.pack_art.insert(name.clone(), art);
+                        }
                     }
                 }
+                match self.folder_art(ctx, row) {
+                    FolderArt::Banner(k) => row_keys.push(k),
+                    FolderArt::Collage(ks) => row_keys.extend(ks),
+                    FolderArt::Card => {}
+                }
+            }
+        } else {
+            for (_, idx) in rows {
+                if let WheelEntry::Song { song, .. } = self.wheel.entries()[idx] {
+                    row_keys.extend(ImgKey::row_art(ctx, song));
+                }
+            }
+        }
+        for key in row_keys {
+            want.push(key.clone());
+            if !self.textures.settled(&key) {
+                let max_h = if matches!(key, ImgKey::Art(_)) {
+                    576
+                } else {
+                    300
+                };
+                jobs.push(Job {
+                    path: key.path().clone(),
+                    key,
+                    decode: Decode::Fit { max_w: 1024, max_h },
+                });
             }
         }
         // Background of the selected song, once the selection settles a bit.
@@ -2444,6 +2534,203 @@ impl WheelScreen {
         out
     }
 
+    /// The art a group row shows: a pack's banner, else a collage of its
+    /// songs' banners; a drawn card for everything else.
+    fn folder_art(&self, ctx: &Ctx, row: Folder) -> FolderArt {
+        let Folder::Group(g) = row else {
+            return FolderArt::Card;
+        };
+        let GroupKind::Pack(name) = &self.wheel.groups()[g] else {
+            return FolderArt::Card;
+        };
+        match self.pack_art.get(name) {
+            Some(PackArt {
+                banner: Some(p), ..
+            }) => FolderArt::Banner(ImgKey::Banner(p.clone())),
+            Some(a) if !a.songs.is_empty() => FolderArt::Collage(
+                a.songs
+                    .iter()
+                    .filter_map(|&i| ImgKey::row_art(ctx, i))
+                    .collect(),
+            ),
+            _ => FolderArt::Card,
+        }
+    }
+
+    /// Draws a group row's art in its banner box `b`.
+    fn draw_folder_art(&self, ctx: &Ctx, frame: &mut Frame<'_>, b: Rect, row: Folder, al: f32) {
+        frame.rect(b, Color::BLACK.with_alpha(al));
+        match self.folder_art(ctx, row) {
+            FolderArt::Banner(k) => {
+                if let Some(tex) = self.textures.peek(&k) {
+                    let w = Self::draw_banner(frame, tex, b.x + b.w, b.y, b.h, BANNER_ASPECT, al);
+                    // A narrow pack image sits centred, not at the edge.
+                    if w < b.w - 1.0 {
+                        frame.rect(b, Color::BLACK.with_alpha(al));
+                        Self::draw_banner(
+                            frame,
+                            tex,
+                            b.x + (b.w + w) * 0.5,
+                            b.y,
+                            b.h,
+                            BANNER_ASPECT,
+                            al,
+                        );
+                    }
+                }
+            }
+            FolderArt::Collage(keys) => {
+                let n = keys.len().max(1) as f32;
+                let sw = b.w / n;
+                for (i, k) in keys.iter().enumerate() {
+                    let Some((id, size)) = self.textures.peek(k) else {
+                        continue;
+                    };
+                    let x = b.x + i as f32 * sw;
+                    let mut sp = Sprite::new(id, [x + sw * 0.5, b.y + b.h * 0.5], [sw, b.h]);
+                    sp.uv = UvRect::cover(size, [sw, b.h]);
+                    sp.color = Color::WHITE.with_alpha(al);
+                    frame.sprite(&sp);
+                    if i > 0 {
+                        frame.rect(
+                            Rect::new(x - 1.5, b.y, 3.0, b.h),
+                            Color::BLACK.with_alpha(al),
+                        );
+                    }
+                }
+            }
+            FolderArt::Card => self.draw_folder_card(ctx, frame, b, row, al),
+        }
+    }
+
+    /// A drawn banner for groups with no art: a dark neon gradient with an
+    /// icon and the group's name (Nonstop modes show their pattern).
+    fn draw_folder_card(&self, ctx: &Ctx, frame: &mut Frame<'_>, b: Rect, row: Folder, al: f32) {
+        let f = &ctx.fonts;
+        let kind = match row {
+            Folder::Group(g) => Some(&self.wheel.groups()[g]),
+            Folder::Nonstop(_) => None,
+        };
+        let pack = matches!(kind, Some(GroupKind::Pack(_)));
+        let (c0, c1) = if pack {
+            (
+                pal().row.lerp(pal().outline, 0.25),
+                pal().row.lerp(pal().outline, 0.08),
+            )
+        } else {
+            (
+                pal().accent.scale_rgb(0.32),
+                pal().highlight_end.scale_rgb(0.28),
+            )
+        };
+        let strips = 32;
+        let sw = b.w / strips as f32;
+        for i in 0..strips {
+            let t = i as f32 / (strips - 1) as f32;
+            frame.rect(
+                Rect::new(b.x + i as f32 * sw, b.y, sw + 0.5, b.h),
+                c0.lerp(c1, t).with_alpha(al),
+            );
+        }
+        // A neon line along the bottom edge.
+        let stops = ui::ring_hot();
+        for i in 0..strips {
+            let t = i as f32 / (strips - 1) as f32;
+            let c = if pack {
+                pal().outline
+            } else {
+                ui::gradient_at(&stops, 0.45 + 0.55 * t)
+            };
+            frame.rect(
+                Rect::new(b.x + i as f32 * sw, b.y + b.h - 3.0, sw + 0.5, 3.0),
+                c.with_alpha(al),
+            );
+        }
+        let cx = b.x + b.w * 0.5;
+        let cy = b.y + b.h * 0.5;
+        let px = (b.h * 0.3).min(34.0);
+        let white = pal().text.with_alpha(al);
+        let name = |s: &str, frame: &mut Frame<'_>, x: f32, max_w: f32| {
+            let t = theme::fit_text(frame, f.heavy, s, px, max_w);
+            ui::spaced(frame, f.heavy, &t, x, cy, px, 2.0, white, Align::Left);
+        };
+        match (row, kind) {
+            (Folder::Nonstop(i), _) => {
+                let bars = NONSTOP_BARS[i];
+                let n = bars.len() as f32;
+                let left = b.x + b.w * 0.08;
+                let span = b.w * 0.84;
+                let bw = span / n * 0.62;
+                for (j, h) in bars.iter().enumerate() {
+                    let bh = (b.h - 22.0) * h;
+                    let x = left + span * (j as f32 + 0.5) / n - bw * 0.5;
+                    let c = ui::gradient_at(&stops, 0.45 + 0.55 * h);
+                    frame.round_rect(
+                        Rect::new(x, b.y + b.h - 8.0 - bh, bw, bh),
+                        3.0,
+                        c.with_alpha(0.85 * al),
+                    );
+                }
+            }
+            (_, Some(GroupKind::All)) => {
+                let lw =
+                    ui::brand_logo(frame, ctx.logo, cx, cy - 1.5, b.h * 0.72, Align::Center, al);
+                if lw <= 0.0 {
+                    let w = ui::spaced_width(frame, f.heavy, "ALL SONGS", px, 2.0);
+                    name("ALL SONGS", frame, cx - w * 0.5, b.w);
+                }
+            }
+            (_, Some(GroupKind::Pack(p))) => {
+                let t = theme::fit_text(frame, f.heavy, p, px, b.w - 28.0);
+                let w = frame.measure_text(f.heavy, &t, px)[0];
+                ui::label(frame, f.heavy, &t, cx - w * 0.5, cy, px, white, Align::Left);
+            }
+            (_, Some(k)) => {
+                let label = match k {
+                    GroupKind::Favorites => "FAVORITES".to_string(),
+                    GroupKind::MostPlayed => "MOST PLAYED".to_string(),
+                    GroupKind::RecentlyPlayed => "RECENT".to_string(),
+                    k => self.wheel.group_name(k).to_uppercase(),
+                };
+                let icon = px * 1.3;
+                let tw = ui::spaced_width(frame, f.heavy, &label, px, 2.0).min(b.w - icon - 48.0);
+                let x0 = cx - (icon + 14.0 + tw) * 0.5;
+                let ic = [x0 + icon * 0.5, cy];
+                let accent = pal().accent.with_alpha(al);
+                match k {
+                    GroupKind::Favorites => ui::heart(frame, ic, icon, accent, true),
+                    GroupKind::MostPlayed => ui::tri(frame, ic, icon * 0.8, ui::Dir::Right, accent),
+                    GroupKind::RecentlyPlayed => {
+                        let r = icon * 0.45;
+                        frame.round_border(
+                            Rect::new(ic[0] - r, ic[1] - r, 2.0 * r, 2.0 * r),
+                            r,
+                            3.0,
+                            accent,
+                        );
+                        frame.rect(
+                            Rect::new(ic[0] - 1.5, ic[1] - r * 0.65, 3.0, r * 0.65),
+                            accent,
+                        );
+                        frame.rect(Rect::new(ic[0] - 1.5, ic[1] - 1.5, r * 0.5, 3.0), accent);
+                    }
+                    _ => {
+                        for d in [-0.3f32, 0.0, 0.3] {
+                            let w = icon * 0.8;
+                            frame.round_rect(
+                                Rect::new(ic[0] - w * 0.5, ic[1] + d * icon - 3.0, w, 6.0),
+                                3.0,
+                                accent,
+                            );
+                        }
+                    }
+                }
+                name(&label, frame, x0 + icon + 14.0, tw);
+            }
+            (_, None) => {}
+        }
+    }
+
     /// Name and one-line description of a group list row.
     fn folder_text(&self, row: Folder) -> (String, String) {
         match row {
@@ -2510,7 +2797,11 @@ impl WheelScreen {
             let block = tp * 1.15 + 2.0 + ap * 1.21;
             let top = r.y + (r.h - block) * 0.5;
             let tx = r.x + 22.0;
-            let max_w = r.w - 44.0 - 220.0;
+            let edge = 1.5 + 1.5 * s;
+            let inner = r.h - 2.0 * edge;
+            let art_w = inner * BANNER_ASPECT;
+            let art = Rect::new(r.x + r.w - edge - art_w, r.y + edge, art_w, inner);
+            let max_w = art.x - tx - if nonstop { 220.0 } else { 24.0 };
             let title = theme::fit_text(frame, f.bold, &name, tp, max_w);
             ui::label(
                 frame,
@@ -2537,13 +2828,13 @@ impl WheelScreen {
                 pal().text.lerp(pal().label, 0.15).with_alpha(al),
                 Align::Left,
             );
-            // Right: a tag for the Nonstop modes, a folder mark otherwise.
+            // Right: the group's art in a banner box; Nonstop rows also get
+            // a COMING SOON tag left of it.
             let cy = r.y + r.h * 0.5;
-            let right = r.x + r.w - 22.0;
             if nonstop {
                 let t = "COMING SOON";
                 let w = ui::spaced_width(frame, f.xbold, t, 15.0, 2.0) + 28.0;
-                let tr = Rect::new(right - w, cy - 17.0, w, 34.0);
+                let tr = Rect::new(art.x - 18.0 - w, cy - 17.0, w, 34.0);
                 frame.round_border(tr, 9.0, 2.0, pal().highlight_end.with_alpha(al));
                 ui::spaced(
                     frame,
@@ -2556,15 +2847,8 @@ impl WheelScreen {
                     pal().highlight_end.with_alpha(al),
                     Align::Left,
                 );
-            } else {
-                // A folder: tab on top of a body.
-                let (fw, fh) = (44.0 + 8.0 * s, 32.0 + 6.0 * s);
-                let fx = right - fw;
-                let fy = cy - fh * 0.5 + 3.0;
-                let c = pal().outline.lerp(pal().text, 0.3 * s).with_alpha(al);
-                frame.round_rect(Rect::new(fx, fy - 6.0, fw * 0.42, 10.0), 3.0, c);
-                frame.round_rect(Rect::new(fx, fy, fw, fh), 4.0, c);
             }
+            self.draw_folder_art(ctx, frame, art, row, al);
             let bw = 1.5 + 1.5 * s;
             if s > 0.5 {
                 let stops = ui::ring_hot().map(|(p, c)| (p, c.with_alpha(al)));
@@ -2609,6 +2893,11 @@ impl WheelScreen {
             pal().muted,
             Align::Center,
         );
+        // The group's art, large, under the help lines.
+        let art_h = w / BANNER_ASPECT;
+        let ar = Rect::new(x, y + 380.0, w, art_h);
+        self.draw_folder_art(ctx, frame, ar, row, 1.0);
+        frame.round_border(ar, 4.0, 1.5, pal().outline.with_alpha(0.6));
         let mut ty = y + 250.0;
         for t in [
             "START opens the group",

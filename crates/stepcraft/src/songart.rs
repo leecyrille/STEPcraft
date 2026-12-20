@@ -76,6 +76,26 @@ fn is_banner_shaped(p: &Path) -> bool {
     })
 }
 
+/// A pack's own banner, StepMania style: an image in the pack folder (one
+/// named "banner" or "bn" first, then one shaped like a banner, then any
+/// image), else an image beside the folder named after it
+/// (`Songs/My Pack.png`).
+pub fn find_pack_banner(pack_dir: &Path) -> Option<PathBuf> {
+    let imgs = images_in(pack_dir);
+    imgs.iter()
+        .find(|p| stem_lower(p).contains("banner"))
+        .or_else(|| imgs.iter().find(|p| stem_lower(p).contains("bn")))
+        .or_else(|| imgs.iter().find(|p| is_banner_shaped(p)))
+        .or_else(|| imgs.first())
+        .cloned()
+        .or_else(|| {
+            let name = pack_dir.file_name()?.to_string_lossy().to_lowercase();
+            images_in(pack_dir.parent()?)
+                .into_iter()
+                .find(|p| stem_lower(p) == name)
+        })
+}
+
 /// Jacket (square cover art) fallback: an image whose name contains "jacket".
 pub fn find_jacket(dir: &Path) -> Option<PathBuf> {
     images_in(dir)
@@ -447,5 +467,27 @@ mod tests {
         std::fs::remove_file(dir.join("Song.png")).unwrap();
         assert_eq!(find_banner(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pack_banner_in_folder_or_beside_it() {
+        let root = std::env::temp_dir().join(format!("sc-packbn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let pack = root.join("My Pack");
+        std::fs::create_dir_all(pack.join("Song")).unwrap();
+        assert_eq!(find_pack_banner(&pack), None);
+        image::RgbaImage::new(30, 10)
+            .save(root.join("my pack.png"))
+            .unwrap();
+        assert_eq!(find_pack_banner(&pack), Some(root.join("my pack.png")));
+        image::RgbaImage::new(64, 64)
+            .save(pack.join("cover.png"))
+            .unwrap();
+        assert_eq!(find_pack_banner(&pack), Some(pack.join("cover.png")));
+        image::RgbaImage::new(256, 80)
+            .save(pack.join("logo.png"))
+            .unwrap();
+        assert_eq!(find_pack_banner(&pack), Some(pack.join("logo.png")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
