@@ -2000,7 +2000,16 @@ impl WheelScreen {
         let right = r.x + r.w - bw;
         let banner_w = match ImgKey::banner(ctx, song).and_then(|k| self.textures.peek(&k)) {
             Some(tex) => Self::draw_banner(frame, tex, right, r.y + bw, inner, BANNER_ASPECT, al),
-            None => 0.0,
+            // No art (or not loaded yet): a black box of a standard banner's
+            // size, so the level chips stay in line with the other rows.
+            None => {
+                let w = inner * BANNER_ASPECT;
+                frame.rect(
+                    Rect::new(right - w, r.y + bw, w, inner),
+                    Color::BLACK.with_alpha(al),
+                );
+                w
+            }
         };
         // Level chips, one per player, left of the banner.
         let cw = 60.0 + 14.0 * s;

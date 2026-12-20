@@ -756,13 +756,21 @@ impl Renderer {
 
     /// Size `[w, h]` of text in canvas pixels.
     pub fn measure_text(&self, font: FontId, text: &str, px: f32) -> [f32; 2] {
-        text::measure(self.text.font(font), text, px)
+        text::measure_chain(self.text.chain(font), text, px)
+    }
+
+    /// Fallback fonts for characters the UI fonts lack (Korean, Japanese,
+    /// Chinese, Thai, Arabic... song titles). Each loads on a background
+    /// thread the first time text needs it, and is drawn from then on.
+    pub fn set_fallback_fonts(&mut self, sources: Vec<text::FallbackSource>) {
+        self.text.set_lazy_fallbacks(sources);
     }
 
     // ---- frames -------------------------------------------------------------------------------
 
     /// Start recording a frame. Draw with the returned [`Frame`], then call [`Frame::end`].
     pub fn begin_frame(&mut self) -> Frame<'_> {
+        self.text.poll_loaded();
         self.draw.clear();
         Frame { r: self }
     }
@@ -1413,6 +1421,67 @@ impl Frame<'_> {
         }
     }
 
+    /// A soft glow (CSS box-shadow): full `color` inside `rect`, fading
+    /// smoothly to nothing `blur` pixels outside it. Corners use `radius`
+    /// so the glow follows a rounded box. One smooth texture ramp, so no
+    /// stepped rings at any size.
+    pub fn soft_rect(&mut self, rect: Rect, radius: f32, blur: f32, color: Color) {
+        let blur = blur.max(0.0);
+        // Start the falloff a little inside the box so rounded corners don't
+        // read as square, and widen it by the same amount.
+        let k = radius
+            .min(blur)
+            .min(rect.w * 0.5)
+            .min(rect.h * 0.5)
+            .max(0.0)
+            * 0.5;
+        let w = blur + k;
+        let core = Rect::new(rect.x + k, rect.y + k, rect.w - 2.0 * k, rect.h - 2.0 * k);
+        if core.w > 0.0 && core.h > 0.0 {
+            self.rect(core, color);
+        }
+        if w < 0.5 {
+            return;
+        }
+        let a = self.r.shapes.rect(Shape::Glow);
+        let size = self.r.packer.size();
+        let (sw, sh) = (size[0] as f32, size[1] as f32);
+        // Texel centres: inner = first texel, outer = last.
+        let ui = (a.x as f32 + 0.5) / sw;
+        let uo = (a.x as f32 + a.w as f32 - 0.5) / sw;
+        let vi = (a.y as f32 + 0.5) / sh;
+        let vo = (a.y as f32 + a.h as f32 - 0.5) / sh;
+        let mut quad = |x: f32, y: f32, qw: f32, qh: f32, uv: UvRect| {
+            if qw <= 0.0 || qh <= 0.0 {
+                return;
+            }
+            self.r.draw.push(
+                TextureId::ATLAS,
+                Instance::new(
+                    [x + qw * 0.5, y + qh * 0.5],
+                    [qw, qh],
+                    0.0,
+                    uv,
+                    color,
+                    Blend::Alpha,
+                ),
+            );
+        };
+        let (x0, y0) = (core.x, core.y);
+        let (x1, y1) = (core.x + core.w.max(0.0), core.y + core.h.max(0.0));
+        let uv = |u0, v0, u1, v1| UvRect { u0, v0, u1, v1 };
+        // Sides: the ramp along the first row/column of the texture.
+        quad(x0, y0 - w, x1 - x0, w, uv(ui, vo, ui, vi));
+        quad(x0, y1, x1 - x0, w, uv(ui, vi, ui, vo));
+        quad(x0 - w, y0, w, y1 - y0, uv(uo, vi, ui, vi));
+        quad(x1, y0, w, y1 - y0, uv(ui, vi, uo, vi));
+        // Corners: the quarter, flipped so its full texel meets the core.
+        quad(x0 - w, y0 - w, w, w, uv(uo, vo, ui, vi));
+        quad(x1, y0 - w, w, w, uv(ui, vo, uo, vi));
+        quad(x0 - w, y1, w, w, uv(uo, vi, ui, vo));
+        quad(x1, y1, w, w, uv(ui, vi, uo, vo));
+    }
+
     /// A rounded-rectangle outline `thickness` thick drawn inside `rect`
     /// (straight edges plus short segments along each corner arc).
     pub fn round_border(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
@@ -1581,27 +1650,46 @@ impl Frame<'_> {
             draw,
             ..
         } = &mut *self.r;
-        let TextSystem { fonts, glyphs } = ts;
-        let Some(f) = fonts.get(font.0 as usize) else {
+        ts.request_for(font, text);
+        let TextSystem {
+            fonts,
+            glyphs,
+            fallbacks,
+            ..
+        } = ts;
+        if fonts.get(font.0 as usize).is_none() {
             return;
+        }
+        let chain = text::FontChain {
+            fonts,
+            id: font.0,
+            fallbacks,
         };
         let (s, c) = angle.sin_cos();
-        text::layout(f, text, pos, style.px, style.align, |g, x, baseline| {
-            if let Some(gl) = glyphs.get(packer, font, f, g, style.px) {
-                let local = [
-                    x + gl.xmin + gl.w * 0.5 - pos[0],
-                    baseline - gl.top + gl.h * 0.5 - pos[1],
-                ];
-                let center = [
-                    pos[0] + offset[0] + local[0] * c - local[1] * s,
-                    pos[1] + offset[1] + local[0] * s + local[1] * c,
-                ];
-                draw.push(
-                    TextureId::ATLAS,
-                    Instance::new(center, [gl.w, gl.h], angle, gl.uv, color, Blend::Alpha),
-                );
-            }
-        });
+        text::layout(
+            chain,
+            text,
+            pos,
+            style.px,
+            style.align,
+            |fi, g, x, baseline| {
+                let f = &fonts[fi as usize];
+                if let Some(gl) = glyphs.get(packer, FontId(fi), f, g, style.px) {
+                    let local = [
+                        x + gl.xmin + gl.w * 0.5 - pos[0],
+                        baseline - gl.top + gl.h * 0.5 - pos[1],
+                    ];
+                    let center = [
+                        pos[0] + offset[0] + local[0] * c - local[1] * s,
+                        pos[1] + offset[1] + local[0] * s + local[1] * c,
+                    ];
+                    draw.push(
+                        TextureId::ATLAS,
+                        Instance::new(center, [gl.w, gl.h], angle, gl.uv, color, Blend::Alpha),
+                    );
+                }
+            },
+        );
     }
 
     /// Draw a notefield (receptors, holds, notes, flashes): one draw call for

@@ -132,6 +132,112 @@ pub fn system_body_font() -> Option<PathBuf> {
     candidates.iter().map(PathBuf::from).find(|p| p.is_file())
 }
 
+/// Fallback fonts for scripts Inter doesn't cover, in the order they are
+/// tried. All come from the operating system (nothing extra to ship): on
+/// Windows its own UI fonts, which are clean sans faces that sit well beside
+/// Inter; elsewhere Noto (the usual distro packages) or WenQuanYi. Each is
+/// loaded the first time a title needs one of its characters.
+pub fn script_fallbacks() -> Vec<stepcraft_render::FallbackSource> {
+    let win = |f: &str| PathBuf::from(r"C:\Windows\Fonts").join(f);
+    let unix = |f: &str| PathBuf::from(f);
+    let cjk_unix = [
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+    ];
+    let src = |name: &str, ranges: &[(u32, u32)], win_files: &[&str], unix_files: &[&str]| {
+        let mut paths: Vec<PathBuf> = Vec::new();
+        if cfg!(windows) {
+            paths.extend(win_files.iter().map(|f| win(f)));
+        } else {
+            paths.extend(unix_files.iter().map(|f| unix(f)));
+        }
+        stepcraft_render::FallbackSource {
+            name: name.into(),
+            ranges: ranges.to_vec(),
+            paths,
+            index: 0,
+        }
+    };
+    let hangul = [
+        (0x1100, 0x11FF),
+        (0x3130, 0x318F),
+        (0xA960, 0xA97F),
+        (0xAC00, 0xD7FF),
+    ];
+    // Kana, CJK punctuation, ideographs and full-width forms.
+    let cjk = [
+        (0x2E80, 0x2FDF),
+        (0x3000, 0x30FF),
+        (0x31C0, 0x31FF),
+        (0x3200, 0x32FF),
+        (0x3300, 0x33FF),
+        (0x3400, 0x4DBF),
+        (0x4E00, 0x9FFF),
+        (0xF900, 0xFAFF),
+        (0xFE30, 0xFE4F),
+        (0xFF00, 0xFFEF),
+        (0x20000, 0x2FA1F),
+    ];
+    vec![
+        src("Korean", &hangul, &["malgun.ttf", "gulim.ttc"], &cjk_unix),
+        src(
+            "Japanese",
+            &cjk,
+            &["YuGothM.ttc", "meiryo.ttc", "msgothic.ttc"],
+            &cjk_unix,
+        ),
+        // Ideographs the Japanese face lacks (simplified Chinese).
+        src("Chinese", &cjk, &["msyh.ttc", "simsun.ttc"], &cjk_unix),
+        src(
+            "Thai",
+            &[(0x0E00, 0x0E7F)],
+            &["LeelawUI.ttf", "tahoma.ttf"],
+            &[
+                "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+                "/usr/share/fonts/noto/NotoSansThai-Regular.ttf",
+            ],
+        ),
+        src(
+            "Indic",
+            &[(0x0900, 0x0DFF)],
+            &["Nirmala.ttf", "mangal.ttf"],
+            &[
+                "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
+                "/usr/share/fonts/noto/NotoSansDevanagari-Regular.ttf",
+            ],
+        ),
+        // Arabic, Hebrew, Armenian, Georgian, extra Latin/Cyrillic/Greek.
+        src(
+            "Other scripts",
+            &[
+                (0x0080, 0x08FF),
+                (0x10A0, 0x10FF),
+                (0x1E00, 0x1FFF),
+                (0xFB00, 0xFDFF),
+                (0xFE70, 0xFEFF),
+            ],
+            &["segoeui.ttf", "arial.ttf"],
+            &[
+                "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            ],
+        ),
+        // Symbols, arrows, music notes, emoji (one colour).
+        src(
+            "Symbols",
+            &[(0x2000, 0x2BFF), (0x1F000, 0x1FAFF), (0x2600, 0x27BF)],
+            &["seguisym.ttf", "seguiemj.ttf"],
+            &[
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+            ],
+        ),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

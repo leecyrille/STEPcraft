@@ -725,18 +725,8 @@ pub fn glow(
     color: Color,
     alpha: f32,
 ) {
-    let steps = 6;
-    for i in 0..steps {
-        let k = (i as f32 + 1.0) / steps as f32;
-        let grow = blur * (1.0 - k);
-        let g = Rect::new(
-            r.x + off[0] - grow,
-            r.y + off[1] - grow,
-            r.w + 2.0 * grow,
-            r.h + 2.0 * grow,
-        );
-        frame.round_rect(g, radius + grow, color.with_alpha(alpha / steps as f32));
-    }
+    let g = Rect::new(r.x + off[0], r.y + off[1], r.w, r.h);
+    frame.soft_rect(g, radius, blur, color.with_alpha(alpha));
 }
 
 /// A polyline through `pts`, `t` thick.

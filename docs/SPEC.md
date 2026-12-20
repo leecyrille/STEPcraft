@@ -278,6 +278,20 @@ receptors, hold / roll bodies and caps, and mine (4th red, 8th blue, 12th purple
 is the gradient variant. Assets load from `assets/` next to the executable, its
 parent folders, or the repo, like the fonts.
 
+## Other scripts in song titles
+Inter covers Latin, Greek and Cyrillic. Characters it lacks (Korean, Japanese,
+Chinese, Thai, Indic scripts, Arabic, Hebrew, symbols and emoji) are drawn from
+fallback fonts the operating system already has, so nothing extra ships: on Windows
+Malgun Gothic, Yu Gothic (then Meiryo), Microsoft YaHei, Leelawadee UI, Nirmala UI,
+Segoe UI and Segoe UI Symbol/Emoji; on Linux Noto (Noto Sans CJK etc.) or WenQuanYi.
+Each fallback loads on a background thread the first time text needs one of its
+characters (a CJK face takes a moment), so startup isn't slowed. Text is not shaped,
+so Arabic shows unjoined letters and Indic conjuncts are not formed. Titles show in their
+original script.
+
+Rows with no banner art get a black box the size of a standard banner, so the level
+chips line up with the other rows.
+
 ## Drop-in theme parts
 Parts of other games' themes can be used as they are, from folders in the config dir
 (never copied into the repo; user-installed assets need no licence check):

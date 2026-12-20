@@ -53,6 +53,12 @@ pub enum Shape {
     White,
     /// Anti-aliased filled circle.
     Circle,
+    /// Soft glow falloff: a quarter, full at the top-left texel, fading to
+    /// nothing right and down (product of two smooth 1D ramps). Corners
+    /// and, sampled along an edge, the sides of [`Frame::soft_rect`].
+    ///
+    /// [`Frame::soft_rect`]: crate::Frame::soft_rect
+    Glow,
 }
 
 /// A note skin: which look the skinnable [`Shape`]s (arrows, receptors,
@@ -83,7 +89,10 @@ impl NoteSkin {
 impl Shape {
     /// Drawn differently per [`NoteSkin`].
     pub fn skinned(self) -> bool {
-        !matches!(self, Shape::Flash | Shape::White | Shape::Circle)
+        !matches!(
+            self,
+            Shape::Flash | Shape::White | Shape::Circle | Shape::Glow
+        )
     }
 
     /// Every shape, in atlas order.
@@ -99,6 +108,7 @@ impl Shape {
             Shape::Flash,
             Shape::White,
             Shape::Circle,
+            Shape::Glow,
         ])
     }
 
@@ -115,12 +125,13 @@ impl Shape {
             Shape::Flash => 16,
             Shape::White => 17,
             Shape::Circle => 18,
+            Shape::Glow => 19,
         }
     }
 }
 
 /// Base shapes; the flat versions of the skinned ones follow.
-const BASE_COUNT: usize = 19;
+const BASE_COUNT: usize = 20;
 /// Skinned shapes (slots 0..16).
 const SKINNED_COUNT: usize = 16;
 const SHAPE_COUNT: usize = BASE_COUNT + SKINNED_COUNT;
@@ -696,6 +707,34 @@ fn circle() -> Pixmap {
     pm
 }
 
+/// Side of the [`Shape::Glow`] texture.
+pub const GLOW_TEX: u32 = 64;
+
+/// The glow falloff at `t` (0 = inner edge, 1 = outer edge): a Gaussian
+/// pulled down so it reaches exactly 0 at the outer edge.
+pub fn glow_ramp(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let k = 4.0f32;
+    let tail = (-k).exp();
+    (((-k * t * t).exp()) - tail) / (1.0 - tail)
+}
+
+fn glow() -> Pixmap {
+    let n = GLOW_TEX;
+    let mut pm = Pixmap::new(n, n).expect("pixmap");
+    let data = pm.data_mut();
+    for y in 0..n {
+        let fy = glow_ramp((y as f32 + 0.5) / n as f32);
+        for x in 0..n {
+            let fx = glow_ramp((x as f32 + 0.5) / n as f32);
+            let a = (fx * fy * 255.0).round() as u8;
+            let i = ((y * n + x) * 4) as usize;
+            data[i..i + 4].copy_from_slice(&[a, a, a, a]);
+        }
+    }
+    pm
+}
+
 /// Rasterize one shape in `skin`.
 pub fn rasterize_skin(skin: NoteSkin, shape: Shape) -> Pixmap {
     if skin == NoteSkin::Classic || !shape.skinned() {
@@ -729,6 +768,7 @@ pub fn rasterize(shape: Shape) -> Pixmap {
         Shape::Flash => flash(),
         Shape::White => white(),
         Shape::Circle => circle(),
+        Shape::Glow => glow(),
     }
 }
 

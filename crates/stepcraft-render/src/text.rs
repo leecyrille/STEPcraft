@@ -1,6 +1,8 @@
 //! Text: TTF loading (fontdue), a glyph cache living in the shared atlas, and layout.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, Sender};
 
 use fontdue::{Font, FontSettings};
 
@@ -117,6 +119,76 @@ pub(crate) struct GlyphCache {
 pub(crate) struct TextSystem {
     pub fonts: Vec<Font>,
     pub glyphs: GlyphCache,
+    /// Fonts tried, in order, for characters the requested font lacks
+    /// (Korean, Japanese and Chinese song titles, mostly).
+    pub fallbacks: Vec<u16>,
+    /// Fallback fonts not loaded yet: loaded on a background thread the
+    /// first time text needs a character in their ranges.
+    lazy: Vec<(FallbackSource, LazyState)>,
+    loaded_tx: Sender<(usize, Option<Font>)>,
+    loaded_rx: Receiver<(usize, Option<Font>)>,
+}
+
+/// A fallback font for some Unicode ranges, loaded only when needed.
+#[derive(Clone, Debug)]
+pub struct FallbackSource {
+    /// Short name for the log ("Korean").
+    pub name: String,
+    /// Inclusive code point ranges this font is for.
+    pub ranges: Vec<(u32, u32)>,
+    /// Candidate files; the first that exists is used.
+    pub paths: Vec<PathBuf>,
+    /// Face index inside a .ttc collection.
+    pub index: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LazyState {
+    Idle,
+    Loading,
+    Done,
+}
+
+/// A font plus the fallbacks to use for characters it has no glyph for.
+#[derive(Clone, Copy)]
+pub struct FontChain<'a> {
+    pub fonts: &'a [Font],
+    pub id: u16,
+    pub fallbacks: &'a [u16],
+}
+
+impl<'a> FontChain<'a> {
+    /// A single font with no fallbacks.
+    pub fn single(font: &'a Font) -> Self {
+        Self {
+            fonts: std::slice::from_ref(font),
+            id: 0,
+            fallbacks: &[],
+        }
+    }
+
+    fn primary(&self) -> &'a Font {
+        &self.fonts[self.id as usize]
+    }
+
+    /// The font (index) and glyph to draw `c` with: the primary font when it
+    /// has the glyph, else the first fallback that does, else the primary's
+    /// missing-glyph box.
+    fn pick(&self, c: char) -> (u16, u16) {
+        let idx = self.primary().lookup_glyph_index(c);
+        if idx != 0 || c.is_control() {
+            return (self.id, idx);
+        }
+        for &f in self.fallbacks {
+            if let Some(font) = self.fonts.get(f as usize) {
+                let i = font.lookup_glyph_index(c);
+                if i != 0 {
+                    return (f, i);
+                }
+            }
+        }
+        (self.id, idx)
+    }
 }
 
 /// Size key: text is rasterized at whole-pixel sizes.
@@ -126,6 +198,7 @@ pub(crate) fn size_key(px: f32) -> u16 {
 
 impl TextSystem {
     pub fn new() -> Self {
+        let (tx, rx) = channel();
         Self {
             fonts: Vec::new(),
             glyphs: GlyphCache {
@@ -133,7 +206,97 @@ impl TextSystem {
                 pending: Vec::new(),
                 mark: None,
             },
+            fallbacks: Vec::new(),
+            lazy: Vec::new(),
+            loaded_tx: tx,
+            loaded_rx: rx,
         }
+    }
+
+    /// Set the lazily loaded fallback fonts (replaces any not loaded yet).
+    pub fn set_lazy_fallbacks(&mut self, sources: Vec<FallbackSource>) {
+        self.lazy = sources.into_iter().map(|s| (s, LazyState::Idle)).collect();
+    }
+
+    /// Start loading the fallbacks for any character in `text` that no
+    /// loaded font has. Cheap for ASCII.
+    pub fn request_for(&mut self, id: FontId, text: &str) {
+        if text.is_ascii() || self.lazy.is_empty() {
+            return;
+        }
+        let mut want: Vec<usize> = Vec::new();
+        for c in text.chars().filter(|c| !c.is_ascii() && !c.is_whitespace()) {
+            if self.chain(id).pick(c).1 != 0 {
+                continue;
+            }
+            let cp = c as u32;
+            // The first source for this character that isn't done yet: load
+            // it unless it's already on its way (the next one is only tried
+            // once this one turns out not to have the character).
+            let covers = |s: &FallbackSource| s.ranges.iter().any(|&(a, b)| (a..=b).contains(&cp));
+            if let Some(i) = self
+                .lazy
+                .iter()
+                .position(|(s, st)| *st != LazyState::Done && covers(s))
+            {
+                if self.lazy[i].1 == LazyState::Idle && !want.contains(&i) {
+                    want.push(i);
+                }
+            }
+        }
+        for i in want {
+            self.lazy[i].1 = LazyState::Loading;
+            let src = self.lazy[i].0.clone();
+            let tx = self.loaded_tx.clone();
+            std::thread::Builder::new()
+                .name(format!("font {}", src.name))
+                .spawn(move || {
+                    let t = std::time::Instant::now();
+                    let font = src.paths.iter().find(|p| p.is_file()).and_then(|p| {
+                        let bytes = std::fs::read(p).ok()?;
+                        let settings = FontSettings {
+                            collection_index: src.index,
+                            ..FontSettings::default()
+                        };
+                        match Font::from_bytes(bytes, settings) {
+                            Ok(f) => {
+                                log::info!(
+                                    "fallback font {} ({}) loaded in {} ms",
+                                    src.name,
+                                    p.display(),
+                                    t.elapsed().as_millis()
+                                );
+                                Some(f)
+                            }
+                            Err(e) => {
+                                log::warn!("fallback font {}: {e}", p.display());
+                                None
+                            }
+                        }
+                    });
+                    if font.is_none() {
+                        log::info!("no {} fallback font on this system", src.name);
+                    }
+                    let _ = tx.send((i, font));
+                })
+                .ok();
+        }
+    }
+
+    /// Take in fallback fonts that finished loading. True if any arrived
+    /// (text may now lay out differently).
+    pub fn poll_loaded(&mut self) -> bool {
+        let mut any = false;
+        while let Ok((i, font)) = self.loaded_rx.try_recv() {
+            if let Some(slot) = self.lazy.get_mut(i) {
+                slot.1 = LazyState::Done;
+            }
+            if let Some(f) = font {
+                self.add_fallback(f);
+                any = true;
+            }
+        }
+        any
     }
 
     /// Remember where the permanent atlas content ends so the cache can be flushed.
@@ -147,8 +310,25 @@ impl TextSystem {
         Ok(FontId((self.fonts.len() - 1) as u16))
     }
 
+    /// Add an already parsed font as a fallback for every other font.
+    pub fn add_fallback(&mut self, font: Font) -> FontId {
+        self.fonts.push(font);
+        let id = (self.fonts.len() - 1) as u16;
+        self.fallbacks.push(id);
+        FontId(id)
+    }
+
     pub fn font(&self, id: FontId) -> &Font {
         &self.fonts[id.0 as usize]
+    }
+
+    /// `id` with this system's fallbacks.
+    pub fn chain(&self, id: FontId) -> FontChain<'_> {
+        FontChain {
+            fonts: &self.fonts,
+            id: id.0,
+            fallbacks: &self.fallbacks,
+        }
     }
 }
 
@@ -225,72 +405,81 @@ pub fn cap_middle(font: &Font, px: f32) -> f32 {
     ascent(font, px) - cap * 0.5
 }
 
-/// Width of a single line (no newlines considered).
-pub fn line_width(font: &Font, line: &str, px: f32) -> f32 {
+fn chain_line_width(chain: FontChain<'_>, line: &str, px: f32) -> f32 {
     let mut w = 0.0;
-    layout_line(font, line, px, |_, _| {}, &mut w);
+    layout_line(chain, line, px, |_, _, _| {}, &mut w);
     w
 }
 
 /// Size `[width, height]` of (possibly multi-line) text.
 pub fn measure(font: &Font, text: &str, px: f32) -> [f32; 2] {
+    measure_chain(FontChain::single(font), text, px)
+}
+
+/// [`measure`] with fallback fonts for missing characters.
+pub fn measure_chain(chain: FontChain<'_>, text: &str, px: f32) -> [f32; 2] {
     let px = size_key(px) as f32;
     let mut w: f32 = 0.0;
     let mut lines = 0;
     for line in text.split('\n') {
-        w = w.max(line_width(font, line, px));
+        w = w.max(chain_line_width(chain, line, px));
         lines += 1;
     }
-    [w, lines as f32 * line_height(font, px)]
+    [w, lines as f32 * line_height(chain.primary(), px)]
 }
 
-/// Walk a line, calling `emit(glyph_index, pen_x)` per character; writes the width.
+/// Walk a line, calling `emit(font_index, glyph_index, pen_x)` per
+/// character; writes the width.
 pub fn layout_line(
-    font: &Font,
+    chain: FontChain<'_>,
     line: &str,
     px: f32,
-    mut emit: impl FnMut(u16, f32),
+    mut emit: impl FnMut(u16, u16, f32),
     width: &mut f32,
 ) {
     let mut pen = 0.0f32;
-    let mut prev: Option<u16> = None;
+    let mut prev: Option<(u16, u16)> = None;
     for c in line.chars() {
-        let idx = font.lookup_glyph_index(c);
-        if let Some(p) = prev {
-            pen += font.horizontal_kern_indexed(p, idx, px).unwrap_or(0.0);
+        let (fi, idx) = chain.pick(c);
+        let font = &chain.fonts[fi as usize];
+        if let Some((pf, p)) = prev {
+            if pf == fi {
+                pen += font.horizontal_kern_indexed(p, idx, px).unwrap_or(0.0);
+            }
         }
-        emit(idx, pen);
+        emit(fi, idx, pen);
         pen += font.metrics_indexed(idx, px).advance_width;
-        prev = Some(idx);
+        prev = Some((fi, idx));
     }
     *width = pen;
 }
 
 /// Lay out text with its top-left/centre/right anchor at `pos`; calls
-/// `emit(glyph_index, pen_x, baseline_y)` for every character.
+/// `emit(font_index, glyph_index, pen_x, baseline_y)` for every character.
 pub fn layout(
-    font: &Font,
+    chain: FontChain<'_>,
     text: &str,
     pos: [f32; 2],
     px: f32,
     align: Align,
-    mut emit: impl FnMut(u16, f32, f32),
+    mut emit: impl FnMut(u16, u16, f32, f32),
 ) {
     let px = size_key(px) as f32;
+    let font = chain.primary();
     let lh = line_height(font, px);
     let mut baseline = pos[1] + ascent(font, px);
     for line in text.split('\n') {
         let x0 = match align {
             Align::Left => pos[0],
-            Align::Center => pos[0] - line_width(font, line, px) * 0.5,
-            Align::Right => pos[0] - line_width(font, line, px),
+            Align::Center => pos[0] - chain_line_width(chain, line, px) * 0.5,
+            Align::Right => pos[0] - chain_line_width(chain, line, px),
         };
         let mut w = 0.0;
         layout_line(
-            font,
+            chain,
             line,
             px,
-            |g, x| emit(g, (x0 + x).round(), baseline.round()),
+            |f, g, x| emit(f, g, (x0 + x).round(), baseline.round()),
             &mut w,
         );
         baseline += lh;
@@ -324,31 +513,36 @@ mod tests {
     #[test]
     fn alignment_positions_lines() {
         let f = titan();
-        let w = line_width(&f, "MARVELOUS", 64.0);
+        let w = chain_line_width(FontChain::single(&f), "MARVELOUS", 64.0);
         let mut xs = Vec::new();
         layout(
-            &f,
+            FontChain::single(&f),
             "MARVELOUS",
             [960.0, 0.0],
             64.0,
             Align::Center,
-            |_, x, _| xs.push(x),
+            |_, _, x, _| xs.push(x),
         );
         assert!((xs[0] - (960.0 - w * 0.5)).abs() <= 1.0);
         let mut xs = Vec::new();
         layout(
-            &f,
+            FontChain::single(&f),
             "MARVELOUS",
             [960.0, 0.0],
             64.0,
             Align::Right,
-            |_, x, _| xs.push(x),
+            |_, _, x, _| xs.push(x),
         );
         assert!(xs.iter().all(|&x| x < 960.0));
         let mut ys = Vec::new();
-        layout(&f, "a\nb", [0.0, 100.0], 40.0, Align::Left, |_, _, y| {
-            ys.push(y)
-        });
+        layout(
+            FontChain::single(&f),
+            "a\nb",
+            [0.0, 100.0],
+            40.0,
+            Align::Left,
+            |_, _, _, y| ys.push(y),
+        );
         assert!(ys[0] > 100.0 && ys[1] > ys[0]);
     }
 
@@ -364,7 +558,7 @@ mod tests {
         let mut packer = ShelfPacker::new(256, 256, 1);
         ts.set_mark(packer.mark());
         let idx = ts.font(id).lookup_glyph_index('S');
-        let TextSystem { fonts, glyphs } = &mut ts;
+        let TextSystem { fonts, glyphs, .. } = &mut ts;
         let font = &fonts[0];
         let g1 = glyphs.get(&mut packer, id, font, idx, 48.0).unwrap();
         let g2 = glyphs.get(&mut packer, id, font, idx, 48.2).unwrap();

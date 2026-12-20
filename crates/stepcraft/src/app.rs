@@ -890,6 +890,7 @@ pub(crate) fn load_fonts(
             .next()
             .unwrap_or(fallback)
     };
+    r.set_fallback_fonts(assets::script_fallbacks());
     let mut fonts = Fonts {
         heading,
         body: pick(0),
