@@ -281,10 +281,9 @@ fn is_dev_build(dir: &Path) -> bool {
 // ---- installing ----------------------------------------------------------------------
 
 /// Installs a staged update into the install folder and starts the new
-/// game with the same arguments. Ok(true): the new game is running and
-/// this one should exit. Also deletes the `.old` files of the last install.
-// The new game is left running on its own when this one exits.
-#[allow(clippy::zombie_processes)]
+/// game with the same arguments in this one's place (Unix: `exec`;
+/// Windows: runs it and waits). Ok(true): the new game has run and this one
+/// should exit. Also deletes the `.old` files of the last install.
 pub fn apply_staged(config: &Path) -> Result<bool> {
     let mut state = load_state(config);
     if !state.cleanup.is_empty() {
@@ -317,6 +316,9 @@ pub fn apply_staged(config: &Path) -> Result<bool> {
         "installing STEPcraft {version} over {CURRENT} in {}",
         dir.display()
     );
+    // Before the install: on Linux the running exe's path follows it when
+    // it is renamed to `.old`.
+    let exe = std::env::current_exe().context("finding the game")?;
     let olds = install_files(&staged, &dir).with_context(|| format!("installing {version}"))?;
     state.staged = None;
     state.updated_from = Some(CURRENT.to_string());
@@ -324,12 +326,24 @@ pub fn apply_staged(config: &Path) -> Result<bool> {
     save_state(config, &state)?;
     let _ = fs::remove_dir_all(&staged);
 
-    let exe = std::env::current_exe().context("finding the game")?;
+    // Run the new game in this process's place, so whatever started us (a
+    // front end, EmulationStation, a shortcut) keeps waiting for the game.
     let mut cmd = Command::new(&exe);
     cmd.args(std::env::args_os().skip(1));
-    cmd.spawn()
-        .with_context(|| format!("starting {}", exe.display()))?;
-    Ok(true)
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = cmd.exec();
+        Err(err).with_context(|| format!("starting {}", exe.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        let status = cmd
+            .status()
+            .with_context(|| format!("starting {}", exe.display()))?;
+        log::info!("updated game exited: {status}");
+        Ok(true)
+    }
 }
 
 /// Copies every file under `src` into `dst` (same relative paths). A file

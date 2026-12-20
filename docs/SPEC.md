@@ -1055,7 +1055,8 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
   when still there (deleting them picks the built-in visualizer). Files the new
   version doesn't have are left alone, and nothing in the config folder (settings,
   scores, songs) is touched. Any error puts every file back. The new game then
-  starts with the same arguments, deletes the `.old` files, and says "Updated to
+  starts with the same arguments in the old one's place (Unix `exec`; Windows runs
+  it and waits, so front ends and EmulationStation keep waiting for the game), deletes the `.old` files, and says "Updated to
   STEPcraft X (was Y)" in the corner.
 - Batocera: the game in `/userdata/roms/ports/.data/STEPcraft` updates itself in
   place from the matching `STEPcraft-linux-*.zip` like any Linux install (the
