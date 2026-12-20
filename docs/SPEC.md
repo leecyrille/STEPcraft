@@ -127,11 +127,22 @@ files load but is unused. Pads have no range gesture: use the preset editor, the
 keyboard, an XInput trigger or MCP.)
 Re-filters instantly and tries to stay on the same song.
 Display: big NOMINAL with small MIN and MAX either side, e.g. `5  9  11`.
+Launcher PactoTech note (Lee, Dec 20): the left column's free space between the hint
+and the key hints shows "BROUGHT TO YOU BY", the PactoTech logo
+(`brand/out/pactotech-logo.png`, a trademark used with permission, not MIT) and "Check
+out arcade encoders and LED controllers at store.pactotech.com"; it is left out when it
+doesn't fit. The README carries the same line under the tagline.
 Launcher logo range text shows MIN-MAX (e.g. `5-11` plus the foot icon).
 Defaults: C450 = 7/9/11, 1X = 3/4/5, "Guest - Beginner" (C150) = 1/2/3, the preset for anyone who walks up to the machine. Once profiles land it is the Guest profile: it learns during a session and resets afterwards.
 Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
 (last N, default 30), user collections, then every song pack (folder) A-Z. The N lists
 count only songs inside MIN..MAX.
+Pack volumes (Lee, Dec 20: "put all outfox serenity songs together"): packs whose
+names differ only by a trailing Volume/Vol./Season/Part/Pt number ("OutFox Serenity
+Volume 1", "... Volume 2.5", "Club Fantastic Season 2") share one group named after the
+series; plain numbers and years ("Summer Contest 2019") stay separate. Settings > Songs
+"Pack volumes" (`library.merge_pack_volumes`, default on) turns it off. A series uses
+the first volume's banner, else one in the folder that holds the volumes.
 Group list (Lee, Dec 20: folder rows): a fresh session opens on a list of group rows
 drawn like song rows: ALL, then the Nonstop modes CRUISE, REDLINE and INTERVALS
 ("coming soon" until Nonstop is built), then the other groups above that have songs in
@@ -178,6 +189,16 @@ Low-life warning (Lee, Dec 20): below 30% life the visualizer (and its line stan
 turns red and brighter, smoothly down to 0%, easing back as life recovers: the tone
 layer gets more exposure and is multiplied by a red tint, with a faint red wash added.
 It follows the lowest player who hasn't already failed and played on.
+Combo break drain (Lee, Dec 20, "not red"): when any player loses a combo over 20, the
+visualizer drains for 0.5 s: colour drops out (saturation down to 10%), it dims by up
+to 45% and the picture punches in and wobbles back (6 Hz), then snaps back. Strength
+grows with the lost combo (0.4 at 21, full at 200). No red, so it never reads as the
+low-life warning.
+Combo milestones (Lee, Dec 20: 50, 100, then every 100; "gold for a moment"; vary 50 vs
+100): 50 is a soft 0.45 s gold shimmer (warm tint plus a gold wash, a little brighter, no
+zoom). 100 is a full gold flash with a zoom-in pulse and a switch to the next visualizer
+preset. Each hundred after is the same, a little brighter and longer, topping out at
+500 (1.0 s). Bursts are held back while the low-life warning is on.
 
 | Input | Song wheel | During a song | Paused |
 |---|---|---|---|
@@ -185,11 +206,11 @@ It follows the lowest player who hasn't already failed and played on.
 | Hold Start 3 s | - | Exit to wheel | Exit to wheel |
 | Tap Back (Esc) | Back to the launcher (nothing when started with `--profile`, i.e. no launcher shown) | - | Exit to wheel |
 | Hold Back (Esc) 1 s | Quit game (also on the launcher) | - | - |
-| Hold Back (Esc) 5 s | - | Exit to wheel | - |
+| Hold Back (Esc) 3 s | - | Exit to wheel | - |
 | Back + Start | Quit game | Quit game | Quit game |
 
 Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
-Mid-song Back must be held (Lee, Dec 20: 5 s, `gameplay.hold_back_exit_ms`) so a stray
+Mid-song Back must be held (Lee, Dec 20: 3 s, `gameplay.hold_back_exit_ms`) so a stray
 press can't end a song; after a moment a "KEEP HOLDING TO EXIT SONG" bar fills.
 The wheel shows a footer built from live bindings, e.g.
 `Quit: Hold Esc  |  Pad/XInput: Back + Start` (Xbox names View + Menu).
@@ -786,6 +807,40 @@ Shortcuts: Windows `.lnk` files take the exe's embedded icon (`stepcraft.exe,0`)
 Linux `.desktop` files point `Icon=` at the app icon installed as a 256 px PNG next to
 the config (`stepcraft.png`).
 
+## Linux and Batocera packages
+Built on Ubuntu 22.04 (glibc 2.35 floor) for x86_64 and aarch64: by
+`.github/workflows/linux.yml` on every PR and push to main (workflow artifacts,
+plus a smoke test), and by `.github/workflows/release.yml` for releases (see
+"Updates"). SDL3 and
+libopus are built from source and linked statically; SDL loads X11 / Wayland /
+ALSA / PulseAudio / PipeWire / udev at run time, so the only hard runtime
+libraries are glibc, libasound and libgcc. projectM 4 (same tag as Windows) is
+built from source as one file, `libprojectM-4.so` (no soname links, so zips and
+SMB shares can't break it), with libstdc++ linked into it.
+Packages:
+- `STEPcraft-linux-x64.zip` / `STEPcraft-linux-arm64.zip` (`scripts/package.sh`,
+  the zip the in-game updater installs): `STEPcraft/` with `stepcraft`, the
+  `STEPcraft Locked` / `STEPcraft Unlocked` launchers, `stepcraft-pack-optimizer`,
+  `stepcraft-visualizer`, `libprojectM-4.so`, `assets/`, `fonts/`, `images/`,
+  licences. Config in `~/.config/stepcraft`. (v0.1.0 had `.tar.gz` packages
+  instead.)
+- `STEPcraft-batocera-<arch>.zip` (`packaging/linux/package.sh`): the contents of `/userdata/roms/ports`:
+  `STEPcraft.sh` (kiosk), `STEPcraft (Unlocked).sh` (`--unlocked`), a `.keys`
+  file for each (evmapy: Hotkey + Start sends SIGTERM, which SDL turns into a
+  normal quit), and the game in `.data/STEPcraft` (hidden from EmulationStation).
+  The launcher sets `STEPCRAFT_HOME=/userdata/system/configs/stepcraft`, adds
+  `--songs /userdata/roms/stepcraft` (created if missing) and
+  `/userdata/roms/stepmania` when present, sets `DISPLAY=:0.0` only when neither
+  `DISPLAY` nor `WAYLAND_DISPLAY` is set (LabWC images run Wayland), and restores
+  the binaries' execute bits (lost when copied over the share).
+- `packaging/batocera/install.sh` (one command over SSH) picks the zip for
+  `uname -m`, swaps in the new game folder, keeps songs and settings, and by default adds the
+  starter songs (only into an empty songs folder)
+  and Cream of the Crop presets into `<config>/Visualizer/cream-of-the-crop`
+  (`--no-songs`, `--no-presets`, `--version TAG`). It unzips with Python so
+  Windows-made zips (backslash paths) extract correctly.
+User steps: docs/BATOCERA.md. aarch64 is untested on hardware.
+
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
 - **STEPcraft Locked** (kiosk): presets and the mode selector only. No new preset,
@@ -810,6 +865,15 @@ all settings screens are mouse-friendly. The scroll wheel rips through the song 
 (raw HID) to song-wheel spin, with an adjustable speed, so a trackball spins the wheel
 like an arcade spinner. Other mice keep normal behaviour. In Locked mode the mouse can
 still pick presets and songs but can't reach settings.
+Click and hold (Lee, Dec 20) repeats like a held key: after 0.4 s every 0.15 s,
+speeding up to every 0.03 s. Only things that step take repeats: ◀ ▶ steppers in
+Modifiers, the preset editor and Settings (where long holds jump in bigger steps), the
+wheel's group arrows, and wheel rows above or below the selection (which keep
+scrolling that way). Buttons that open, start or confirm never repeat.
+The song wheel's selection grows and shrinks smoothly: the scroll eases with a
+critically damped spring, the row size is eased, glow and ring cross-fade, and text
+at in-between sizes is drawn scaled from the next whole pixel size instead of stepping
+a pixel at a time.
 
 ## Launchers
 Preset: name, speed mod (xN/CN/MN), min / nominal / max difficulty, when you fail,
@@ -993,6 +1057,9 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
   scores, songs) is touched. Any error puts every file back. The new game then
   starts with the same arguments, deletes the `.old` files, and says "Updated to
   STEPcraft X (was Y)" in the corner.
+- Batocera: the game in `/userdata/roms/ports/.data/STEPcraft` updates itself in
+  place from the matching `STEPcraft-linux-*.zip` like any Linux install (the
+  Ports `.sh` launchers outside it don't change); `install.sh` still works too.
 - Never installs over a development build (the exe sits in a Cargo `target`
   folder) or into a folder it can't write to (Program Files, a distro package):
   Settings then shows the new version with the reason, and the update is
@@ -1004,8 +1071,9 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
 Releasing: bump `version` in the root `Cargo.toml`, merge, push the tag
 `v<version>`. `.github/workflows/release.yml` checks the tag matches the crate
 version (else the updated game would think it is still old and update forever),
-builds the three zips (`scripts/package.sh`; Windows is cross-built with mingw-w64
-and takes the projectM / GLEW DLLs from v0.1.0), writes `SHA256SUMS.txt` and
+builds the three updater zips (`scripts/package.sh`; Windows is cross-built with
+mingw-w64 and takes the projectM / GLEW DLLs from v0.1.0, Linux builds
+`libprojectM-4.so`) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
 publishes them, with `docs/releases/<tag>.md` as the notes when it exists. Other
 assets (starter songs, videos) are added to the release by hand.
 `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux and the Windows

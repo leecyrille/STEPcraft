@@ -12,6 +12,7 @@
 mod error;
 pub mod msd;
 mod notes;
+pub mod rating;
 pub mod scan;
 mod song;
 mod timing;

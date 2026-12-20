@@ -9,17 +9,25 @@
 <p align="center">
   <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows%20x64-ff2d95?style=for-the-badge&logo=windows&logoColor=white"></a>
   &nbsp;
+  <a href="docs/BATOCERA.md"><img alt="Batocera and Linux" src="https://img.shields.io/badge/Batocera%20%2F%20Linux-x86__64%20%C2%B7%20arm64-ff2d95?style=for-the-badge&logo=linux&logoColor=white"></a>
+  &nbsp;
   <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Free starter songs" src="https://img.shields.io/badge/Starter%20songs-16%20free%20songs-2ed18a?style=for-the-badge"></a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-3aa0ff"></a>
   <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/leecyrille/STEPcraft?color=ff2d95"></a>
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20(Linux%20builds%20from%20source)-555">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20Batocera-555">
 </p>
 
 <p align="center">
   Built from scratch in <b>performant Rust</b> · <b>MIT licensed</b>
+</p>
+
+<p align="center">
+  <sub>BROUGHT TO YOU BY</sub><br>
+  <a href="https://store.pactotech.com"><img src="brand/out/pactotech-logo.png" alt="PactoTech" width="240"></a><br>
+  Check out <a href="https://store.pactotech.com">arcade encoders and LED controllers from PactoTech</a>.
 </p>
 
 <p align="center">
@@ -77,12 +85,29 @@ STEPcraft updates itself: it checks the releases here when it starts and every 1
 downloads a new version in the background, verifies its checksum and installs it the next
 time it starts. Your settings, scores and songs are never touched. Settings > Updates can
 switch this to "Tell me only" or "Off". Keep the game in a folder you own (not Program Files)
-so it can update. From the next release there are Linux builds too: `STEPcraft-linux-x64.zip`
-and `STEPcraft-linux-arm64.zip` (Raspberry Pi 4/5 with a 64-bit OS).
+so it can update.
+## Download and play (Batocera and Linux)
+
+**Batocera:** on the Batocera machine (over SSH: `ssh root@batocera.local`, password `linux`) run
+```
+curl -fsSL https://raw.githubusercontent.com/leecyrille/STEPcraft/main/packaging/batocera/install.sh | bash
+```
+then Start > Game settings > Update gamelists, and STEPcraft is in **Ports**. It installs the game,
+the starter songs and the visualizer presets; songs go in `/userdata/roms/stepcraft`. No SSH? Unzip
+**`STEPcraft-batocera-x86_64.zip`** into `roms\ports` on the `\\BATOCERA\share` network share.
+Full steps, Raspberry Pi notes and troubleshooting: [docs/BATOCERA.md](docs/BATOCERA.md).
+
+**Other Linux (x86_64, or arm64 such as a Raspberry Pi 4/5 with a 64-bit OS):** download
+**`STEPcraft-linux-x64.zip`** (or **`STEPcraft-linux-arm64.zip`**) from the
+[latest release](https://github.com/leecyrille/STEPcraft/releases/latest), unzip it somewhere you own
+and open **STEPcraft Unlocked** (or **STEPcraft Locked** for kiosk play). Settings and songs live in
+`~/.config/stepcraft`; `./stepcraft shortcuts` adds menu entries. Linux, Batocera and Windows
+builds all update themselves the same way. (The v0.1.0 release has `.tar.gz` Linux packages
+without the launchers: run `./stepcraft --unlocked` there.)
 
 ## Major objectives
 
-- **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the Pacto Tech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
+- **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the PactoTech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
 - **Song selection that knows each player.** Every player keeps their own speed and difficulty range, and the wheel only shows songs they can play. *(Built.)* Next, learning profiles: a skill rating per person that updates after every song and keeps the filter matched to how they actually play. *(In development.)*
 - **Difficulty estimates you can trust.** Packs rate their charts inconsistently, so STEPcraft will compute its own estimate for every chart and show it beside the pack's number. *(In development.)*
 - **Continuous play.** A nonstop mode that picks the next song for you from your skill and estimated fatigue, so you can just keep dancing. *(In development.)*
@@ -112,16 +137,18 @@ speed, difficulty and colour.
 - **Scriptable:** a built-in MCP server lets a local AI agent change any setting, and `.stepcraft` files move all settings (and songs) between machines.
 - **Fast:** written in Rust on wgpu and SDL3, aimed at low-end PCs and a Raspberry Pi 4 later.
 
-## Supported by Pacto Tech
+## Brought to you by PactoTech
 
-STEPcraft is made and supported by the owner of [Pacto Tech](https://store.pactotech.com),
-which builds hardware for home arcade cabinets:
+<a href="https://store.pactotech.com"><img src="brand/out/pactotech-logo.png" alt="PactoTech" width="280"></a>
+
+STEPcraft is made and supported by the owner of [PactoTech](https://store.pactotech.com),
+which builds arcade encoders and LED controllers for home arcade cabinets. Go check them out:
 
 - **Control interfaces (arcade encoders):** the [4000T](https://store.pactotech.com/products/copy-of-pacto-tech-4000t-4-player-control-interface-for-arcade-cabinets-supports-xinput-protocol) (4 players), [2000T](https://store.pactotech.com/products/pacto-tech-2000t-2-player-control-interface-for-arcade-cabinets-supports-xinput-protocol) (2 players) and [1000T](https://store.pactotech.com/products/products-pacto-tech-1000t-1-player-twinstick-control-interface-for-arcade-cabinets-supports-xinput-protocol) (1 player twin-stick), all XInput.
 - **Trackball encoders:** [ATLAS1](https://store.pactotech.com/products/pacto-tech-atlas1) (trackball and keyboard) and [ATLAS0](https://store.pactotech.com/products/pacto-tech-atlas0-trackball-encoder) (trackball). STEPcraft can use a trackball or spinner to fly through the song wheel.
 - **[SpecVision](https://store.pactotech.com/products/accessory-pacto-xinput-status-display)** status display and the **[DongleMaster](https://store.pactotech.com/products/donglemaster-xbox-wireless-adapter-controller)** Xbox wireless adapter module.
 - **Wiring kits** for HAPP and Sanwa controls, mode switches and accessories.
-- **In development:** an LED board with deep STEPcraft integration (pads, judgments, beats and music on your cabinet's lights).
+- **LED controllers (in development):** an LED board with deep STEPcraft integration (pads, judgments, beats and music on your cabinet's lights).
 
 STEPcraft stays highly compatible with everyone else's hardware too: any dance pad, any
 gamepad or encoder, keyboards, WLED strips, E1.31 controllers and the SextetStream boards
@@ -165,7 +192,9 @@ in the `CREDITS.md` inside that zip.
 - Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
 - Rust libraries including [wgpu](https://wgpu.rs), [SDL3](https://libsdl.org) (zlib), [cpal](https://github.com/RustAudio/cpal), [Symphonia](https://github.com/pdeljanov/Symphonia), libopus and [tiny-skia](https://github.com/RazrFalcon/tiny-skia); the full list is in `Cargo.lock`.
 
-Full licence texts and notices: [NOTICE](NOTICE).
+Full licence texts and notices: [NOTICE](NOTICE). The PactoTech name and logo
+(`brand/out/pactotech-logo.png`) are PactoTech's trademarks, included with permission; they
+are not covered by the MIT licence.
 
 ## More screenshots
 

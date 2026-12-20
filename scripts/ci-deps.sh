@@ -8,7 +8,7 @@ sudo apt-get install -y -q --no-install-recommends \
   build-essential cmake ninja-build pkg-config zip \
   libasound2-dev libpulse-dev libudev-dev libdbus-1-dev \
   libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
-  libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols \
+  libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
   libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev
 if [[ "${1:-}" == windows ]]; then
   sudo apt-get install -y -q --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64

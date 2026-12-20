@@ -167,6 +167,8 @@ enum RowId {
     AddRoot,
     /// `library.hide_songs_without_audio`.
     HideNoAudio,
+    /// `library.merge_pack_volumes`.
+    MergeVolumes,
     Rescan,
     CtlSlot,
     CtlLayer,
@@ -297,6 +299,8 @@ pub struct SettingsScreen {
     row: usize,
     /// Sub-cursor in a bindings row (chip index; == chips.len() is "+ Add").
     sub: usize,
+    /// Repeats of the click being held on a value's arrows.
+    held_steps: u32,
     scroll: usize,
     slot: u8,
     layer: BindingLayer,
@@ -348,6 +352,7 @@ impl SettingsScreen {
             devices,
             message: None,
             confirm_reset: false,
+            held_steps: 0,
             repeat: None,
             chip_cache: Default::default(),
             opt: OptState::default(),
@@ -681,6 +686,15 @@ impl SettingsScreen {
                         (true, n) => format!("Hidden ({n})"),
                         (false, 0) => "Shown".into(),
                         (false, n) => format!("Shown ({n}, won't play)"),
+                    }),
+                ));
+                rows.push(row(
+                    RowId::MergeVolumes,
+                    "Pack volumes",
+                    v(if m.library.merge_pack_volumes {
+                        "One group per series".into()
+                    } else {
+                        "A group each".into()
                     }),
                 ));
                 rows.push(row(
@@ -1353,6 +1367,31 @@ impl SettingsScreen {
 
     // ---- actions ----------------------------------------------------------------------
 
+    /// A held click on a value row's arrows (or the value) keeps stepping,
+    /// counted like a held key so big ranges speed up.
+    fn repeat_value(&mut self, ctx: &mut Ctx, c: [f32; 2]) {
+        if self.entry.is_some() {
+            return;
+        }
+        let rows = self.rows(ctx);
+        for (i, row) in rows.iter().enumerate() {
+            let Some(r) = self.row_rect(i) else { continue };
+            if !r.contains(c) {
+                continue;
+            }
+            if let Kind::Value { dec, inc, .. } = &row.kind {
+                let (l, rr) = Self::value_arrows(r);
+                let step = self.held_steps;
+                if l.contains(c) && *dec {
+                    self.change(ctx, row.id, -1, step);
+                } else if *inc && (rr.contains(c) || (c[0] > l.x + l.w && c[0] < rr.x)) {
+                    self.change(ctx, row.id, 1, step);
+                }
+            }
+            return;
+        }
+    }
+
     fn change(&mut self, ctx: &mut Ctx, id: RowId, dir: i32, step: u32) {
         match id {
             RowId::NoteSkin(p) => {
@@ -1530,6 +1569,10 @@ impl SettingsScreen {
                 if self.set(ctx, "settings.library.hide_songs_without_audio", json!(on)) {
                     ctx.requests.push(Request::Rescan);
                 }
+            }
+            RowId::MergeVolumes => {
+                let on = !m.library.merge_pack_volumes;
+                self.set(ctx, "settings.library.merge_pack_volumes", json!(on));
             }
             RowId::Fullscreen => {
                 let on = !s.video.fullscreen;
@@ -2394,9 +2437,16 @@ impl SettingsScreen {
             }
             return Next::Menu;
         }
-        let Some(c) = ctx.pointer.take_click() else {
+        let Some((c, held)) = ctx.pointer.take_press() else {
             return Next::Stay;
         };
+        if held {
+            // A held click repeats only on a value's arrows (and the value).
+            self.held_steps += 1;
+            self.repeat_value(ctx, c);
+            return Next::Stay;
+        }
+        self.held_steps = 0;
         if self.entry.is_some() {
             let on_entry = self
                 .rows(ctx)

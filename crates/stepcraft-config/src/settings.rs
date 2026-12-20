@@ -287,7 +287,7 @@ impl Default for GameplaySettings {
             recent_n: 30,
             double_tap_ms: 300,
             hold_start_exit_ms: 3000,
-            hold_back_exit_ms: 5000,
+            hold_back_exit_ms: 3000,
             debounce_release_ms: 20,
             noteskin: crate::assets::DEFAULT_SKIN.into(),
             noteskin_p2: None,
@@ -751,6 +751,10 @@ pub struct MachineLibrary {
     /// Leave songs whose music file is missing (and that have no other
     /// audio file in their folder) off the song wheel.
     pub hide_songs_without_audio: bool,
+    /// Packs that differ only by a trailing volume ("OutFox Serenity
+    /// Volume 1", "... Volume 2.5", "Club Fantastic Season 2") share one
+    /// song wheel group named after the series.
+    pub merge_pack_volumes: bool,
 }
 
 impl Default for MachineLibrary {
@@ -759,6 +763,7 @@ impl Default for MachineLibrary {
             song_roots: vec!["Songs".into()],
             noteskin_dirs: Vec::new(),
             hide_songs_without_audio: true,
+            merge_pack_volumes: true,
         }
     }
 }

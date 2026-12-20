@@ -165,14 +165,25 @@ impl PackArt {
     /// Looks in the pack folder (beside the first song of the pack) and
     /// picks collage songs: ones with a real banner first, then ones with
     /// any stand-in art.
-    fn find(ctx: &Ctx, name: &str) -> Self {
+    /// A merged series ("OutFox Serenity" from its volumes) uses the first
+    /// volume with a banner, else one in the folder holding the volumes.
+    fn find(ctx: &Ctx, wheel: &Wheel, name: &str) -> Self {
         let songs: Vec<usize> = (0..ctx.library.songs.len())
-            .filter(|&i| ctx.library.songs[i].summary.pack == name)
+            .filter(|&i| wheel.pack_group(&ctx.library.songs[i].summary.pack) == name)
             .collect();
-        let banner = songs
-            .first()
-            .and_then(|&i| ctx.library.songs[i].dir.parent())
-            .and_then(songart::find_pack_banner);
+        let mut dirs: Vec<&std::path::Path> = songs
+            .iter()
+            .filter_map(|&i| ctx.library.songs[i].dir.parent())
+            .collect();
+        dirs.sort_by_cached_key(|d| d.to_string_lossy().to_lowercase());
+        dirs.dedup();
+        let mut banner = dirs.iter().find_map(|d| songart::find_pack_banner(d));
+        if banner.is_none() && dirs.len() > 1 {
+            let parent = dirs[0].parent();
+            if parent.is_some() && dirs.iter().all(|d| d.parent() == parent) {
+                banner = parent.and_then(songart::find_pack_banner);
+            }
+        }
         let mut pick: Vec<usize> = songs
             .iter()
             .copied()
@@ -273,6 +284,8 @@ pub struct WheelScreen {
     jukebox: bool,
     /// Visual scroll offset in rows, eases to 0.
     anim: f32,
+    /// Its speed in rows per second (see [`WheelScreen::ease_anim`]).
+    anim_v: f32,
     loader: ImageLoader<ImgKey>,
     textures: TextureCache<ImgKey>,
     backdrop: Backdrop,
@@ -337,6 +350,7 @@ impl WheelScreen {
         let cfg = WheelConfig {
             most_played: g.most_played_n as usize,
             recently_played: g.recent_n as usize,
+            merge_volumes: ctx.store.machine().library.merge_pack_volumes,
         };
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(g.hold_start_exit_ms) / 1000.0,
@@ -382,6 +396,7 @@ impl WheelScreen {
             last_input: ctx.now,
             jukebox: false,
             anim: 0.0,
+            anim_v: 0.0,
             loader: ImageLoader::new(2),
             textures: TextureCache::new(BANNER_CACHE),
             backdrop: Backdrop::default(),
@@ -524,6 +539,34 @@ impl WheelScreen {
             self.note_nominal(p);
         }
         moved
+    }
+
+    /// Settles the scroll offset with a critically damped spring (exact
+    /// step): a move starts and ends gently, never with a jump in speed,
+    /// and fast repeats keep gliding.
+    fn ease_anim(&mut self, dt: f32) {
+        const W: f32 = 26.0;
+        if self.anim == 0.0 {
+            self.anim_v = 0.0;
+            return;
+        }
+        let (x, v) = (self.anim, self.anim_v);
+        let e = (-W * dt).exp();
+        let c = v + W * x;
+        self.anim = (x + c * dt) * e;
+        self.anim_v = (v - W * c * dt) * e;
+        if self.anim.abs() < 0.0005 && self.anim_v.abs() < 0.01 {
+            self.anim = 0.0;
+            self.anim_v = 0.0;
+        }
+    }
+
+    /// Which visible row (offset from the selection) is under `c`.
+    fn row_under(&self, c: [f32; 2], rows: impl Iterator<Item = i32>) -> Option<i32> {
+        rows.into_iter().find(|&k| {
+            let (r, _, al) = Self::row_rect(k as f32 + self.anim);
+            al > 0.5 && r.contains(c)
+        })
     }
 
     fn scroll(&mut self, delta: isize) {
@@ -990,10 +1033,7 @@ impl WheelScreen {
                 self.last_scroll = None;
             }
         }
-        self.anim *= (-(ctx.dt as f32) * 18.0).exp();
-        if self.anim.abs() < 0.001 {
-            self.anim = 0.0;
-        }
+        self.ease_anim(ctx.dt as f32);
         self.update_jukebox(ctx);
         // Settled: the same song for 150 ms (fast scrolling never checks).
         let settled =
@@ -1065,7 +1105,7 @@ impl WheelScreen {
                 if let Folder::Group(g) = row {
                     if let GroupKind::Pack(name) = &self.wheel.groups()[g] {
                         if !self.pack_art.contains_key(name) {
-                            let art = PackArt::find(ctx, name);
+                            let art = PackArt::find(ctx, &self.wheel, name);
                             self.pack_art.insert(name.clone(), art);
                         }
                     }
@@ -1401,8 +1441,12 @@ impl WheelScreen {
         } else {
             W - 64.0
         };
-        let hint = "In a song: tap Start to pause \u{b7} hold Start 3 s to exit";
-        let hint = theme::fit_text(frame, f.body, hint, 19.0, right - x);
+        let secs = f64::from(ctx.store.settings().gameplay.hold_back_exit_ms) / 1000.0;
+        let hint = format!(
+            "In a song: tap Start to pause \u{b7} hold Back (Esc) {} s to exit",
+            (secs * 10.0).round() / 10.0
+        );
+        let hint = theme::fit_text(frame, f.body, &hint, 19.0, right - x);
         ui::label(
             frame,
             f.body,
@@ -2196,7 +2240,9 @@ impl WheelScreen {
     /// The selection pokes out 42 px left (and 6 px right).
     fn row_rect(t: f32) -> (Rect, f32, f32) {
         let a = t.abs().min(1.0);
+        // Eased so a row starts and finishes growing gently.
         let s = 1.0 - a;
+        let s = s * s * (3.0 - 2.0 * s);
         let h = ROW_H + (SEL_H - ROW_H) * s;
         let cy = LIST_CY + t * (ROW_H + ROW_GAP) + t.clamp(-1.0, 1.0) * (SEL_H - ROW_H) * 0.5;
         let x = LIST_X - POKE_L * s;
@@ -2205,6 +2251,46 @@ impl WheelScreen {
             .min((LIST_BOTTOM - r.y - r.h) / 24.0 + 1.0)
             .clamp(0.0, 1.0);
         (r, s, fade)
+    }
+
+    /// A row's glow: pink low-left and cyan high-right on the selection, a
+    /// faint lavender halo on the others, cross-faded by `s` (how selected
+    /// the row looks) so nothing pops while a row grows or shrinks.
+    fn row_glow(frame: &mut Frame<'_>, r: Rect, radius: f32, s: f32, al: f32) {
+        if s > 0.01 {
+            let a = al * s;
+            ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, pal().accent, 0.5 * a);
+            ui::glow(
+                frame,
+                r,
+                radius,
+                [6.0, -6.0],
+                18.0,
+                pal().highlight_end,
+                0.4 * a,
+            );
+        }
+        if s < 0.99 {
+            let a = 0.3 * al * (1.0 - s);
+            ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, a);
+        }
+    }
+
+    /// A row's border: the hot gradient ring on the selection, the quiet
+    /// one (white under the pointer) on the others, blended by `s`.
+    fn row_border(frame: &mut Frame<'_>, r: Rect, radius: f32, s: f32, al: f32, hot: bool) {
+        let quiet = if hot {
+            [(0.0, pal().text); 3]
+        } else {
+            ui::ring_quiet()
+        };
+        let ring = ui::ring_hot();
+        let stops: [(f32, Color); 3] = std::array::from_fn(|i| {
+            let (qp, qc) = quiet[i];
+            let (hp, hc) = ring[i];
+            (qp + (hp - qp) * s, qc.lerp(hc, s).with_alpha(al))
+        });
+        ui::gradient_border(frame, r, radius, 1.5 + 1.5 * s, &stops);
     }
 
     fn draw_list(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
@@ -2220,30 +2306,7 @@ impl WheelScreen {
             }
             let radius = 12.0;
             let hot = hit(ctx.pointer.pos, r);
-            // Glow: pink low-left and cyan high-right on the selection, a
-            // faint lavender halo on the others.
-            if s > 0.5 {
-                ui::glow(
-                    frame,
-                    r,
-                    radius,
-                    [-6.0, 6.0],
-                    18.0,
-                    pal().accent,
-                    0.5 * al * s,
-                );
-                ui::glow(
-                    frame,
-                    r,
-                    radius,
-                    [6.0, -6.0],
-                    18.0,
-                    pal().highlight_end,
-                    0.4 * al * s,
-                );
-            } else {
-                ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, 0.3 * al);
-            }
+            Self::row_glow(frame, r, radius, s, al);
             let fill = pal().row.lerp(pal().accent, 0.03 * s);
             frame.round_rect(r, radius, fill.with_alpha(0.8 * al));
             match entries[idx] {
@@ -2275,17 +2338,7 @@ impl WheelScreen {
                 }
                 WheelEntry::Song { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
             }
-            let bw = 1.5 + 1.5 * s;
-            if s > 0.5 {
-                let stops = ui::ring_hot().map(|(p, c)| (p, c.with_alpha(al)));
-                ui::gradient_border(frame, r, radius, bw, &stops);
-            } else {
-                let mut stops = ui::ring_quiet().map(|(p, c)| (p, c.with_alpha(al)));
-                if hot {
-                    stops = [(0.0, pal().text.with_alpha(al)); 3];
-                }
-                ui::gradient_border(frame, r, radius, bw, &stops);
-            }
+            Self::row_border(frame, r, radius, s, al, hot);
         }
     }
 
@@ -2421,11 +2474,29 @@ impl WheelScreen {
             self.remember(ctx);
             return Next::Menu;
         }
-        let Some(c) = ctx.pointer.take_click() else {
+        let Some((c, held)) = ctx.pointer.take_press() else {
             return Next::Stay;
         };
         let hits = self.hits.borrow().clone();
         let inside = |r: Option<Rect>| r.is_some_and(|r| r.contains(c));
+        if held {
+            // Holding keeps going: the group arrows step groups, a row above
+            // or below the selection keeps scrolling that way.
+            if inside(hits.prev) {
+                self.wheel.prev_group();
+                self.anim = 0.0;
+            } else if inside(hits.next) {
+                self.wheel.next_group();
+                self.anim = 0.0;
+            } else if let Some(k) =
+                self.row_under(c, self.visible_rows().into_iter().map(|(k, _)| k))
+            {
+                if k != 0 {
+                    self.scroll(k.signum() as isize);
+                }
+            }
+            return Next::Stay;
+        }
         if inside(hits.back) {
             self.remember(ctx);
             return Next::Menu;
@@ -2493,9 +2564,19 @@ impl WheelScreen {
             self.remember(ctx);
             return Next::Menu;
         }
-        let Some(c) = ctx.pointer.take_click() else {
+        let Some((c, held)) = ctx.pointer.take_press() else {
             return Next::Stay;
         };
+        if held {
+            // Holding on a row above or below keeps scrolling that way.
+            let rows = self.folder_visible().into_iter().map(|(k, _)| k);
+            if let Some(k) = self.row_under(c, rows) {
+                if k != 0 {
+                    self.scroll_folders(k.signum() as isize);
+                }
+            }
+            return Next::Stay;
+        }
         let hits = self.hits.borrow().clone();
         if hits.filter.is_some_and(|r| r.contains(c)) {
             let on = !self.wheel.show_all();
@@ -2776,28 +2857,7 @@ impl WheelScreen {
                 continue;
             }
             let radius = 12.0;
-            if s > 0.5 {
-                ui::glow(
-                    frame,
-                    r,
-                    radius,
-                    [-6.0, 6.0],
-                    18.0,
-                    pal().accent,
-                    0.5 * al * s,
-                );
-                ui::glow(
-                    frame,
-                    r,
-                    radius,
-                    [6.0, -6.0],
-                    18.0,
-                    pal().highlight_end,
-                    0.4 * al * s,
-                );
-            } else {
-                ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, 0.3 * al);
-            }
+            Self::row_glow(frame, r, radius, s, al);
             let fill = pal().row.lerp(pal().accent, 0.03 * s);
             frame.round_rect(r, radius, fill.with_alpha(0.8 * al));
             let (name, line) = self.folder_text(row);
@@ -2859,14 +2919,7 @@ impl WheelScreen {
                 );
             }
             self.draw_folder_art(ctx, frame, art, row, al);
-            let bw = 1.5 + 1.5 * s;
-            if s > 0.5 {
-                let stops = ui::ring_hot().map(|(p, c)| (p, c.with_alpha(al)));
-                ui::gradient_border(frame, r, radius, bw, &stops);
-            } else {
-                let stops = ui::ring_quiet().map(|(p, c)| (p, c.with_alpha(al)));
-                ui::gradient_border(frame, r, radius, bw, &stops);
-            }
+            Self::row_border(frame, r, radius, s, al, false);
         }
     }
 

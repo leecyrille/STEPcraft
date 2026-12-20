@@ -1588,10 +1588,16 @@ impl Frame<'_> {
     /// Like [`end_tone_layer`](Self::end_tone_layer), with the tone-mapped
     /// layer multiplied by `tint` (e.g. less green and blue for a red cast).
     pub fn end_tone_layer_tinted(&mut self, tint: Color) {
+        self.end_tone_layer_with(tint, 1.0);
+    }
+
+    /// [`Frame::end_tone_layer_tinted`], composited `zoom` times the
+    /// canvas size about its centre (keep it >= 1 so no edge shows).
+    pub fn end_tone_layer_with(&mut self, tint: Color, zoom: f32) {
         let canvas = self.r.canvas_size();
         let quad = Instance::new(
             [canvas[0] * 0.5, canvas[1] * 0.5],
-            canvas,
+            [canvas[0] * zoom, canvas[1] * zoom],
             0.0,
             UvRect::FULL,
             tint,
@@ -1678,12 +1684,13 @@ impl Frame<'_> {
             pos,
             style.px,
             style.align,
-            |fi, g, x, baseline| {
+            |fi, g, x, baseline, k| {
                 let f = &fonts[fi as usize];
                 if let Some(gl) = glyphs.get(packer, FontId(fi), f, g, style.px) {
+                    let (gw, gh) = (gl.w * k, gl.h * k);
                     let local = [
-                        x + gl.xmin + gl.w * 0.5 - pos[0],
-                        baseline - gl.top + gl.h * 0.5 - pos[1],
+                        x + (gl.xmin + gl.w * 0.5) * k - pos[0],
+                        baseline + (gl.h * 0.5 - gl.top) * k - pos[1],
                     ];
                     let center = [
                         pos[0] + offset[0] + local[0] * c - local[1] * s,
@@ -1691,7 +1698,7 @@ impl Frame<'_> {
                     ];
                     draw.push(
                         TextureId::ATLAS,
-                        Instance::new(center, [gl.w, gl.h], angle, gl.uv, color, Blend::Alpha),
+                        Instance::new(center, [gw, gh], angle, gl.uv, color, Blend::Alpha),
                     );
                 }
             },
@@ -1719,8 +1726,8 @@ impl Frame<'_> {
     /// Distance from a text line's top to the middle of its capitals: draw
     /// at `y = centre - cap_middle` to centre a label on `centre`.
     pub fn cap_middle(&self, font: FontId, px: f32) -> f32 {
-        let px = text::size_key(px) as f32;
-        text::cap_middle(self.r.text.font(font), px)
+        let (px, k) = text::raster(px);
+        text::cap_middle(self.r.text.font(font), px) * k
     }
 
     /// Size of a texture in pixels.

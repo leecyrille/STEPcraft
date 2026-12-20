@@ -205,6 +205,8 @@ const SAVE_EVERY: Duration = Duration::from_secs(30);
 pub enum Msg {
     Config(Config),
     Audio(PcmTap),
+    /// Switch to the next preset now (a combo milestone).
+    Next,
 }
 
 /// Shared between the threads.
@@ -410,6 +412,7 @@ fn run_inner(
     let mut rotation = Rotation::new(0, true, 1);
     let mut current: Option<usize> = None;
     let mut next_switch = Instant::now();
+    let mut skip_now = false;
     let mut rescan = true;
     // When the last scan found nothing: look again now and then.
     let mut empty_since: Option<Instant> = None;
@@ -440,6 +443,7 @@ fn run_inner(
                     config = c;
                 }
                 Msg::Audio(t) => tap = t,
+                Msg::Next => skip_now = true,
             }
         }
         let active = shared.active.load(Ordering::Acquire);
@@ -569,7 +573,9 @@ fn run_inner(
             }
             next_switch = started + Duration::from_secs(3600);
         }
-        if !list.is_empty() && (current.is_none() || started >= next_switch) {
+        // A locked preset never skips.
+        let skip = std::mem::take(&mut skip_now) && config.lock.is_none();
+        if !list.is_empty() && (current.is_none() || started >= next_switch || skip) {
             match rotation.next_preset() {
                 Some(i) => {
                     log::debug!("visualizer: preset {}", list[i].rel);

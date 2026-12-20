@@ -351,7 +351,7 @@ pub(crate) const SHARED: &[Desc] = &[
             min: 500,
             max: 10_000,
         },
-        "Hold Back (Esc) this long (ms) to exit a song while it plays; a tap does nothing (default 5000).",
+        "Hold Back (Esc) this long (ms) to exit a song while it plays; a tap does nothing (default 3000).",
     ),
     d(
         "gameplay.debounce_release_ms",
@@ -576,6 +576,11 @@ pub(crate) const MACHINE: &[Desc] = &[
         "library.hide_songs_without_audio",
         bool_k,
         "Leave songs with no playable audio off the song wheel (their #MUSIC file is missing and the folder has no other audio file; a warning is logged for each). Default true.",
+    ),
+    d(
+        "library.merge_pack_volumes",
+        bool_k,
+        "Song wheel: packs whose names differ only by a trailing Volume/Vol./Season/Part number (\"OutFox Serenity Volume 1\", \"... Volume 2.5\") share one group named after the series. Default true.",
     ),
     d(
         "visualizer_app.remember",

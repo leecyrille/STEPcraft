@@ -45,4 +45,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-gnu
-      - run: cargo build --release --target x86_64-pc-windows-gnu -p stepcraft -p stepcraft-pack-optimizer
+      - run: cargo build --release --target x86_64-pc-windows-gnu -p stepcraft -p stepcraft-pack-optimizer -p stepcraft-visualizer

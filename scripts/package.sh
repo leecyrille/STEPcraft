@@ -6,8 +6,10 @@
 #   scripts/package.sh <platform> <bin dir> [extras dir]
 #
 # platform: windows-x64, linux-x64 or linux-arm64. bin dir: where cargo put
-# stepcraft and stepcraft-pack-optimizer. extras dir: more files to copy into
-# the top folder (the projectM / GLEW DLLs and their licences on Windows).
+# stepcraft, stepcraft-launcher and stepcraft-pack-optimizer (and
+# stepcraft-visualizer, if built). extras dir: more files to copy into the top
+# folder (projectM: the DLLs and GLEW on Windows, libprojectM-4.so on Linux,
+# with their licences).
 set -euo pipefail
 
 platform=$1
@@ -28,6 +30,10 @@ stage=$(mktemp -d)
 root="$stage/STEPcraft"
 mkdir -p "$root/fonts" "$root/images/icons" "$root/assets"
 cp "$bin/stepcraft$exe" "$bin/stepcraft-pack-optimizer$exe" "$root/"
+# The standalone visualizer, where it was built.
+if [[ -f "$bin/stepcraft-visualizer$exe" ]]; then
+  cp "$bin/stepcraft-visualizer$exe" "$root/"
+fi
 # Double-click launchers (docs/SPEC.md "Locked and Unlocked launchers").
 cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Locked$exe"
 cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Unlocked$exe"

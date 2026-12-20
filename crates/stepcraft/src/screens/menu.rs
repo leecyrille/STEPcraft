@@ -999,6 +999,12 @@ impl MenuScreen {
         let step = 34.0 + 16.0;
         let quit_cy = H - PAD_BOTTOM - 17.0;
         let mut ry = quit_cy - rows.len() as f32 * step;
+        let below = if self.pick.is_some() {
+            self.undo_button().y + self.undo_button().h
+        } else {
+            self.hint_bottom.get()
+        };
+        self.draw_sponsor(ctx, frame, below + 28.0, ry - 17.0 - 34.0);
         for (cap, filled, text) in rows {
             ui::keycap(frame, f, LEFT_X, ry, cap, filled, 136.0);
             ui::label(
@@ -1041,6 +1047,64 @@ impl MenuScreen {
             pal().muted,
             Align::Left,
         );
+    }
+
+    /// "BROUGHT TO YOU BY" the PactoTech logo and a line about its hardware
+    /// (Lee, Dec 20), bottom-aligned in the left column's free space
+    /// between `top` and `bottom`; left out when it doesn't fit.
+    fn draw_sponsor(&self, ctx: &Ctx, frame: &mut Frame<'_>, top: f32, bottom: f32) {
+        let Some(logo) = ctx.sponsor_logo else {
+            return;
+        };
+        let f = &ctx.fonts;
+        let w = 230.0;
+        let lh = 24.0;
+        let lines = ui::wrap(
+            frame,
+            f.body,
+            "Check out arcade encoders and LED controllers at store.pactotech.com",
+            17.0,
+            LEFT_W,
+        );
+        let logo_h = logo.height_for(w);
+        let h = 16.0 + 14.0 + logo_h + 14.0 + lines.len() as f32 * lh;
+        if bottom - top < h {
+            return;
+        }
+        let mut y = bottom - h;
+        ui::spaced(
+            frame,
+            f.bold,
+            "BROUGHT TO YOU BY",
+            LEFT_X,
+            y + 8.0,
+            13.0,
+            3.0,
+            pal().muted,
+            Align::Left,
+        );
+        y += 30.0;
+        let mut s = Sprite::new(
+            logo.texture,
+            [LEFT_X + w * 0.5, y + logo_h * 0.5],
+            [w, logo_h],
+        );
+        s.color = Color::WHITE;
+        frame.sprite(&s);
+        y += logo_h + 14.0;
+        for line in &lines {
+            ui::label(
+                frame,
+                f.body,
+                line,
+                LEFT_X,
+                y + lh * 0.5,
+                17.0,
+                pal().muted,
+                Align::Left,
+            );
+            y += lh;
+        }
     }
 
     /// "◀ Back: undo last pick" under the hint while players pick.

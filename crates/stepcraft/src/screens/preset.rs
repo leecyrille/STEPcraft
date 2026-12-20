@@ -481,9 +481,21 @@ impl PresetScreen {
             }
             return Next::Menu;
         }
-        let Some(c) = ctx.pointer.take_click() else {
+        let Some((c, held)) = ctx.pointer.take_press() else {
             return Next::Stay;
         };
+        if held {
+            // A held click repeats only on the ◀ ▶ arrows.
+            for (i, f) in FIELDS.iter().enumerate() {
+                let (l, rr) = Self::arrows(Self::field_rect(i));
+                if l.contains(c) {
+                    self.change(*f, -1);
+                } else if rr.contains(c) {
+                    self.change(*f, 1);
+                }
+            }
+            return Next::Stay;
+        }
         if self.editing_name && !Self::field_rect(0).contains(c) {
             self.stop_name_edit(ctx, true);
         }
