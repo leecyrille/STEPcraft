@@ -181,6 +181,17 @@ next group, Left+Right together toggles "show all" (the first press's step is un
 in both chords). Each group starts with a Random entry.
 Song cache built once and saved to disk so the wheel opens instantly.
 
+### Suggested songs
+Lee (Dec 20): above RANDOM at the top of every song list sit four suggested songs,
+picked like Results' Up Next (`screens/upnext.rs`): Comfy, Solid, Solid and Spicy for
+the most advanced player, each player on their own closest chart, never a song played
+this session, shuffled per wheel visit. The wheel still opens on the first song, so the
+suggestions show just above it; Left (up the list) reaches them. Each row carries a
+"SUGGESTED · SOLID" tag in the fit's colour, and Start plays it with every player's
+picked chart. They refresh when the library, players or range change, are hidden while
+searching, never come up for RANDOM, don't count in the song totals, and are left out
+of the traditional menu and libraries under 8 songs.
+
 ### Search
 Lee (Dec 20): the wheel can search. Keyboard `/` (the `search` action, rebindable in
 Settings > Controls), or a click on the SEARCH button left of the filter pill, opens a

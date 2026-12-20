@@ -377,8 +377,16 @@ pub enum GroupKind {
 /// One wheel row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WheelEntry {
-    /// Every group starts with this.
+    /// Every group starts with this (after any suggestions).
     Random,
+    /// A suggested song above Random (Lee, Dec 20: go up from the top of
+    /// the wheel to see songs picked like Results' Up Next). `slot` is its
+    /// place among the suggestions, top first.
+    Suggested {
+        song: usize,
+        chart: usize,
+        slot: usize,
+    },
     /// `song` indexes [`Library::songs`]; `chart` indexes the song's
     /// `charts` in the simfile ([`ChartSummary::index`]).
     Song { song: usize, chart: usize },
@@ -405,6 +413,16 @@ pub struct Wheel {
     /// song of the style whose title, artist or pack has all of them, in
     /// title order, whatever the group or range.
     search: Option<Vec<String>>,
+    /// Suggested songs (library index, chart index) listed above Random,
+    /// top first. Not shown while searching.
+    suggestions: Vec<(usize, usize)>,
+}
+
+fn song_rows(entries: &[WheelEntry]) -> usize {
+    entries
+        .iter()
+        .filter(|e| matches!(e, WheelEntry::Song { .. }))
+        .count()
 }
 
 /// Lowercase letters and digits, everything else a space, common accents
@@ -485,10 +503,49 @@ impl Wheel {
             id_index,
             show_all: false,
             search: None,
+            suggestions: Vec::new(),
         };
         w.entries = w.build(0);
-        w.selected = if w.entries.len() > 1 { 1 } else { 0 };
+        w.selected = w.first_index();
         w
+    }
+
+    /// The first song row (just below Random), or Random when the list
+    /// has no songs.
+    fn first_index(&self) -> usize {
+        let r = self
+            .entries
+            .iter()
+            .position(|e| *e == WheelEntry::Random)
+            .unwrap_or(0);
+        if r + 1 < self.entries.len() {
+            r + 1
+        } else {
+            r
+        }
+    }
+
+    /// Song rows in the list (Random and suggestions not counted).
+    pub fn song_count(&self) -> usize {
+        song_rows(&self.entries)
+    }
+
+    /// Lists `picks` (library index, chart index) above Random, top
+    /// first, keeping the selected song.
+    pub fn set_suggestions(&mut self, picks: Vec<(usize, usize)>) {
+        if picks == self.suggestions {
+            return;
+        }
+        let keep = self.selected_song_index();
+        let was_first = self.selected == self.first_index();
+        let old_order = self.base_order(self.group);
+        self.suggestions = picks;
+        self.entries = self.build(self.group);
+        if was_first {
+            self.selected = self.first_index();
+        } else {
+            self.reselect(keep, &old_order);
+        }
     }
 
     pub fn library(&self) -> &Library {
@@ -521,7 +578,7 @@ impl Wheel {
             self.group = 0;
             self.entries = self.build(0);
         }
-        let first = if self.entries.len() > 1 { 1 } else { 0 };
+        let first = self.first_index();
         let pos_of_id = |w: &Self, id: &str| w.id_index.get(id).and_then(|&i| w.position_of(i));
         self.selected = match keep {
             Some(id) => pos_of_id(self, &id)
@@ -590,7 +647,7 @@ impl Wheel {
     pub fn selected_song(&self) -> Option<(&SongSummary, &ChartSummary)> {
         match self.selected() {
             WheelEntry::Random => None,
-            WheelEntry::Song { song, chart } => {
+            WheelEntry::Song { song, chart } | WheelEntry::Suggested { song, chart, .. } => {
                 let s = &self.lib.songs[song];
                 let c = s.charts.iter().find(|c| c.index == chart)?;
                 Some((s, c))
@@ -601,8 +658,14 @@ impl Wheel {
     /// Picks a song for the Random entry from the current group using
     /// `roll` (any random number; reduced modulo the song count).
     pub fn random_pick(&self, roll: u64) -> Option<WheelEntry> {
-        let n = self.entries.len().checked_sub(1).filter(|&n| n > 0)?;
-        Some(self.entries[1 + (roll % n as u64) as usize])
+        let songs: Vec<WheelEntry> = self
+            .entries
+            .iter()
+            .copied()
+            .filter(|e| matches!(e, WheelEntry::Song { .. }))
+            .collect();
+        let n = Some(songs.len()).filter(|&n| n > 0)?;
+        Some(songs[(roll % n as u64) as usize])
     }
 
     /// Moves the cursor by `delta` rows, wrapping.
@@ -714,7 +777,7 @@ impl Wheel {
         if g >= self.groups.len() {
             return 0;
         }
-        self.build(g).len().saturating_sub(1)
+        song_rows(&self.build(g))
     }
 
     /// Songs group `g` holds with the range filter off (the "of N" in
@@ -723,7 +786,7 @@ impl Wheel {
         if g >= self.groups.len() {
             return 0;
         }
-        self.build_with(g, true).len().saturating_sub(1)
+        song_rows(&self.build_with(g, true))
     }
 
     /// Shows group `g` (ALL, or any non-empty group), keeping the selected
@@ -741,7 +804,7 @@ impl Wheel {
         self.entries = entries;
         self.selected = keep
             .and_then(|k| self.position_of(k))
-            .unwrap_or(if self.entries.len() > 1 { 1 } else { 0 });
+            .unwrap_or_else(|| self.first_index());
         true
     }
 
@@ -757,7 +820,7 @@ impl Wheel {
                 self.entries = entries;
                 self.selected = keep
                     .and_then(|k| self.position_of(k))
-                    .unwrap_or(if self.entries.len() > 1 { 1 } else { 0 });
+                    .unwrap_or_else(|| self.first_index());
                 return;
             }
         }
@@ -765,7 +828,7 @@ impl Wheel {
 
     fn selected_song_index(&self) -> Option<usize> {
         match self.selected() {
-            WheelEntry::Song { song, .. } => Some(song),
+            WheelEntry::Song { song, .. } | WheelEntry::Suggested { song, .. } => Some(song),
             WheelEntry::Random => None,
         }
     }
@@ -778,7 +841,7 @@ impl Wheel {
 
     fn reselect(&mut self, keep: Option<usize>, old_order: &[usize]) {
         let Some(k) = keep else {
-            self.selected = 0;
+            self.selected = self.first_index().saturating_sub(1);
             return;
         };
         if let Some(p) = self.position_of(k) {
@@ -796,7 +859,7 @@ impl Wheel {
                 }
             }
         }
-        self.selected = if self.entries.len() > 1 { 1 } else { 0 };
+        self.selected = self.first_index();
     }
 
     /// Songs of a group before range filtering, in display order.
@@ -892,7 +955,17 @@ impl Wheel {
             GroupKind::RecentlyPlayed => self.config.recently_played,
             _ => usize::MAX,
         };
-        let mut entries = vec![WheelEntry::Random];
+        let mut entries: Vec<WheelEntry> = if self.search.is_none() {
+            self.suggestions
+                .iter()
+                .enumerate()
+                .filter(|(_, (song, _))| *song < self.lib.songs.len())
+                .map(|(slot, &(song, chart))| WheelEntry::Suggested { song, chart, slot })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        entries.push(WheelEntry::Random);
         entries.extend(
             self.base_order(group)
                 .into_iter()
@@ -960,6 +1033,40 @@ impl DoubleTap {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn suggestions_sit_above_random_and_the_wheel_opens_below_them() {
+        let mut w = Wheel::new(
+            library(),
+            ChartStyle::Single,
+            rng(7, 8, 9),
+            WheelConfig::default(),
+        );
+        let first = w.selected();
+        w.set_suggestions(vec![(2, 0), (0, 1)]);
+        assert_eq!(titles(&w)[..4], ["+c", "+a", "?", "a"]);
+        // Still on the first song, not on a suggestion.
+        assert_eq!(w.selected(), first);
+        assert_eq!(w.song_count(), 3);
+        assert_eq!(w.group_len(0), 3);
+        // Up from the first song: Random, then the suggestions.
+        w.scroll(-2);
+        assert!(matches!(
+            w.selected(),
+            WheelEntry::Suggested {
+                song: 0,
+                slot: 1,
+                ..
+            }
+        ));
+        assert_eq!(w.selected_song().map(|(s, _)| s.id.as_str()), Some("a"));
+        // Random never lands on a suggestion; a search hides them.
+        for roll in 0..10 {
+            assert!(matches!(w.random_pick(roll), Some(WheelEntry::Song { .. })));
+        }
+        w.set_search(Some("echo"));
+        assert_eq!(titles(&w), ["?", "e"]);
+    }
+
+    #[test]
     fn search_lists_every_matching_song_whatever_the_range() {
         let mut w = Wheel::new(
             library(),
@@ -972,7 +1079,7 @@ mod tests {
                 .iter()
                 .filter_map(|e| match e {
                     WheelEntry::Song { song, .. } => Some(w.library().songs[*song].title.clone()),
-                    WheelEntry::Random => None,
+                    WheelEntry::Random | WheelEntry::Suggested { .. } => None,
                 })
                 .collect()
         };
@@ -1209,6 +1316,9 @@ mod tests {
             .map(|e| match e {
                 WheelEntry::Random => "?".to_string(),
                 WheelEntry::Song { song, .. } => w.library().songs[*song].id.clone(),
+                WheelEntry::Suggested { song, .. } => {
+                    format!("+{}", w.library().songs[*song].id)
+                }
             })
             .collect()
     }

@@ -34,6 +34,16 @@ pub enum Fit {
 }
 
 impl Fit {
+    /// The fit's colour (tile headers, wheel suggestion tags).
+    pub fn color(self) -> stepcraft_render::Color {
+        use stepcraft_render::Color;
+        match self {
+            Fit::Comfy => Color::hex(0x3FD4E8),
+            Fit::Solid => Color::hex(0x5BE37A),
+            Fit::Spicy => Color::hex(0xFF8A3D),
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Fit::Comfy => "COMFY",

@@ -292,6 +292,10 @@ pub struct WheelScreen {
     /// when empty), and whether the box is taking typing.
     search: Option<String>,
     typing: bool,
+    /// Up Next-style picks listed above RANDOM (Comfy, Solid, Solid,
+    /// Spicy), and the seed that shuffles equal fits for this visit.
+    suggest: Vec<super::upnext::Pick>,
+    suggest_seed: u64,
     /// Visual scroll offset in rows, eases to 0.
     anim: f32,
     /// Its speed in rows per second (see [`WheelScreen::ease_anim`]).
@@ -428,7 +432,7 @@ impl WheelScreen {
         }
         let players = session.players();
         let double_tap = f64::from(g.double_tap_ms) / 1000.0;
-        WheelScreen {
+        let mut w = WheelScreen {
             wheel,
             session,
             skill_levels,
@@ -446,6 +450,8 @@ impl WheelScreen {
             jukebox: false,
             search: None,
             typing: false,
+            suggest: Vec::new(),
+            suggest_seed: ctx.random(),
             anim: 0.0,
             anim_v: 0.0,
             loader: ImageLoader::new(2),
@@ -463,7 +469,36 @@ impl WheelScreen {
             checked: None,
             checking: None,
             folders,
-        }
+        };
+        w.refresh_suggestions(ctx);
+        w
+    }
+
+    /// Picks the songs listed above RANDOM like Results' Up Next: Comfy,
+    /// Solid, Solid and Spicy for the most advanced player, never a song
+    /// played this session (Lee, Dec 20).
+    fn refresh_suggestions(&mut self, ctx: &Ctx) {
+        let n = self.session.players();
+        let ranges: Vec<DifficultyRange> = (0..n).map(|p| self.player_range(p)).collect();
+        let skip: std::collections::HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
+        let lib = self.wheel.library();
+        let picks = if self.session.traditional || lib.songs.len() < 8 {
+            Vec::new()
+        } else {
+            super::upnext::recommend(
+                lib.songs.iter(),
+                self.style,
+                &ranges,
+                &skip,
+                self.suggest_seed,
+            )
+        };
+        let rows = picks
+            .iter()
+            .filter_map(|p| Some((p.song, *p.charts.first()?)))
+            .collect();
+        self.suggest = picks;
+        self.wheel.set_suggestions(rows);
     }
 
     /// Traditional menu: player `p`'s chart for the selected song becomes
@@ -534,7 +569,7 @@ impl WheelScreen {
 
     fn selected_song(&self) -> Option<usize> {
         match self.wheel.selected() {
-            WheelEntry::Song { song, .. } => Some(song),
+            WheelEntry::Song { song, .. } | WheelEntry::Suggested { song, .. } => Some(song),
             WheelEntry::Random => None,
         }
     }
@@ -560,12 +595,17 @@ impl WheelScreen {
             }
         }
         let charts = &self.wheel.library().songs[song].charts;
-        if !self.multi() {
-            if let WheelEntry::Song { song: s, chart } = self.wheel.selected() {
-                if s == song {
-                    return Some(chart);
+        match self.wheel.selected() {
+            // A suggestion plays each player's picked chart.
+            WheelEntry::Suggested { song: s, slot, .. } if s == song => {
+                if let Some(&c) = self.suggest.get(slot).and_then(|k| k.charts.get(p)) {
+                    return Some(c);
                 }
             }
+            WheelEntry::Song { song: s, chart } if s == song && !self.multi() => {
+                return Some(chart);
+            }
+            _ => {}
         }
         let r = self.player_range(p);
         pick_chart(charts, self.style, r)
@@ -888,6 +928,7 @@ impl WheelScreen {
         self.pack_art.clear();
         self.checked = None;
         self.lib_gen = ctx.library_gen;
+        self.refresh_suggestions(ctx);
     }
 
     /// Checks that the selected song's simfile is still on disk (the list
@@ -1072,6 +1113,7 @@ impl WheelScreen {
                 if *s != self.session {
                     self.session = s.clone();
                     self.wheel.set_range(preset_range(&s.presets[s.lowest()]));
+                    self.refresh_suggestions(ctx);
                 }
             }
         }
@@ -1169,6 +1211,7 @@ impl WheelScreen {
                     } else {
                         self.wheel.lower_range();
                     }
+                    self.refresh_suggestions(ctx);
                     self.anim = 0.0;
                 }
                 Action::PrevGroup if i.pressed => {
@@ -1311,7 +1354,9 @@ impl WheelScreen {
             }
         } else {
             for (_, idx) in rows {
-                if let WheelEntry::Song { song, .. } = self.wheel.entries()[idx] {
+                if let WheelEntry::Song { song, .. } | WheelEntry::Suggested { song, .. } =
+                    self.wheel.entries()[idx]
+                {
                     row_keys.extend(ImgKey::row_art(ctx, song));
                 }
             }
@@ -1747,7 +1792,7 @@ impl WheelScreen {
 
         // Filter pill first (fixed width), so the tabs know their room.
         let r = self.wheel.range();
-        let shown = self.wheel.entries().len().saturating_sub(1);
+        let shown = self.wheel.song_count();
         let all = self.wheel.show_all();
         let label = if self.search.is_some() {
             "FOUND".to_string()
@@ -2082,7 +2127,7 @@ impl WheelScreen {
         let y = 136.0;
         let bh = 200.0;
         let Some(song) = self.selected_song() else {
-            let empty = self.wheel.entries().len() <= 1;
+            let empty = self.wheel.song_count() == 0;
             let br = Rect::new(x, y, w, bh);
             frame.round_rect(br, 20.0, pal().tile.with_alpha(0.92));
             frame.round_border(br, 20.0, 1.5, pal().outline.with_alpha(0.6));
@@ -2703,9 +2748,36 @@ impl WheelScreen {
                     );
                 }
                 WheelEntry::Song { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
+                WheelEntry::Suggested { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
             }
             Self::row_border(frame, r, radius, s, al, hot);
+            if let WheelEntry::Suggested { slot, .. } = entries[idx] {
+                self.draw_suggest_tag(ctx, frame, r, al, slot);
+            }
         }
+    }
+
+    /// "SUGGESTED · SOLID" straddling a suggestion row's top edge.
+    fn draw_suggest_tag(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, al: f32, slot: usize) {
+        let Some(fit) = self.suggest.get(slot).map(|p| p.fit) else {
+            return;
+        };
+        let f = &ctx.fonts;
+        let text = format!("SUGGESTED \u{b7} {}", fit.label());
+        let tw = ui::spaced_width(frame, f.xbold, &text, 13.0, 2.0);
+        let tag = Rect::new(r.x + 18.0, r.y - 9.0, tw + 20.0, 20.0);
+        frame.round_rect(tag, 6.0, fit.color().with_alpha(al));
+        ui::spaced(
+            frame,
+            f.xbold,
+            &text,
+            tag.x + 10.0,
+            tag.y + 10.0,
+            13.0,
+            2.0,
+            Color::hex(0x0E0B16).with_alpha(al),
+            Align::Left,
+        );
     }
 
     /// One song row: title and artist on the left; each player's level as

@@ -222,11 +222,7 @@ const VIZ_BRIGHTNESS: f32 = 0.75;
 
 /// Fit colours (the mockup's): Comfy cyan, Solid green, Spicy orange.
 fn fit_color(f: Fit) -> Color {
-    match f {
-        Fit::Comfy => Color::hex(0x3FD4E8),
-        Fit::Solid => Color::hex(0x5BE37A),
-        Fit::Spicy => Color::hex(0xFF8A3D),
-    }
+    f.color()
 }
 
 /// The highlight pink of the Up Next tiles.
