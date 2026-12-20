@@ -109,6 +109,9 @@ pub fn preset_range(l: &Launcher) -> DifficultyRange {
 enum ImgKey {
     Banner(PathBuf),
     Background(PathBuf),
+    /// A background image standing in for a missing banner (decoded at
+    /// full brightness, cropped to banner shape when drawn).
+    Art(PathBuf),
 }
 
 impl ImgKey {
@@ -119,6 +122,18 @@ impl ImgKey {
             .banner
             .clone()
             .map(ImgKey::Banner)
+    }
+
+    /// The row's art: the banner, else the background image.
+    fn row_art(ctx: &Ctx, song: usize) -> Option<Self> {
+        Self::banner(ctx, song).or_else(|| {
+            ctx.library
+                .songs
+                .get(song)?
+                .background
+                .clone()
+                .map(ImgKey::Art)
+        })
     }
 
     fn background(ctx: &Ctx, song: usize) -> Option<Self> {
@@ -132,7 +147,7 @@ impl ImgKey {
 
     fn path(&self) -> &PathBuf {
         match self {
-            ImgKey::Banner(p) | ImgKey::Background(p) => p,
+            ImgKey::Banner(p) | ImgKey::Background(p) | ImgKey::Art(p) => p,
         }
     }
 }
@@ -977,16 +992,18 @@ impl WheelScreen {
         rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
         for (_, idx) in rows {
             if let WheelEntry::Song { song, .. } = self.wheel.entries()[idx] {
-                if let Some(key) = ImgKey::banner(ctx, song) {
+                if let Some(key) = ImgKey::row_art(ctx, song) {
                     want.push(key.clone());
                     if !self.textures.settled(&key) {
+                        let max_h = if matches!(key, ImgKey::Art(_)) {
+                            576
+                        } else {
+                            300
+                        };
                         jobs.push(Job {
                             path: key.path().clone(),
                             key,
-                            decode: Decode::Fit {
-                                max_w: 1024,
-                                max_h: 300,
-                            },
+                            decode: Decode::Fit { max_w: 1024, max_h },
                         });
                     }
                 }
@@ -1627,7 +1644,7 @@ impl WheelScreen {
         // Banner (cover-fitted) on the row colour.
         let br = Rect::new(x, y, w, bh);
         frame.round_rect(br, 20.0, m.row_color.map_or(pal().card, rgb8));
-        match ImgKey::banner(ctx, song).and_then(|k| self.textures.peek(&k)) {
+        match ImgKey::row_art(ctx, song).and_then(|k| self.textures.peek(&k)) {
             Some((tex, size)) => {
                 let mut s = Sprite::new(tex, [x + w * 0.5, y + bh * 0.5], [w, bh]);
                 s.uv = UvRect::cover(size, [w, bh]);
@@ -2182,7 +2199,19 @@ impl WheelScreen {
         let bw = 1.5 + 1.5 * s;
         let inner = r.h - 2.0 * bw;
         let right = r.x + r.w - bw;
-        let banner_w = match ImgKey::banner(ctx, song).and_then(|k| self.textures.peek(&k)) {
+        let art = ImgKey::row_art(ctx, song);
+        let cropped = matches!(art, Some(ImgKey::Art(_)));
+        let banner_w = match art.and_then(|k| self.textures.peek(&k)) {
+            // A background standing in for the banner: cropped to fill a
+            // standard banner's box.
+            Some((id, size)) if cropped => {
+                let w = inner * BANNER_ASPECT;
+                let mut sp = Sprite::new(id, [right - w * 0.5, r.y + bw + inner * 0.5], [w, inner]);
+                sp.uv = UvRect::cover(size, [w, inner]);
+                sp.color = Color::WHITE.with_alpha(al);
+                frame.sprite(&sp);
+                w
+            }
             Some(tex) => Self::draw_banner(frame, tex, right, r.y + bw, inner, BANNER_ASPECT, al),
             // No art (or not loaded yet): a black box of a standard banner's
             // size, so the level chips stay in line with the other rows.

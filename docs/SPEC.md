@@ -297,8 +297,10 @@ characters (a CJK face takes a moment), so startup isn't slowed. Text is not sha
 so Arabic shows unjoined letters and Indic conjuncts are not formed. Titles show in their
 original script.
 
-Rows with no banner art get a black box the size of a standard banner, so the level
-chips line up with the other rows.
+Rows with no banner use the song's background image instead, centre-cropped to a
+standard banner's shape (the info panel's big banner too); only with neither do they get
+a black box the size of a standard banner, so the level chips line up with the other
+rows.
 
 ## Drop-in theme parts
 Parts of other games' themes can be used as they are, from folders in the config dir
