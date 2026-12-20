@@ -14,6 +14,18 @@
 //!
 //! Ratings are cached by chart hash and [`ALGORITHM_VERSION`]; bump the
 //! version whenever features or weights change.
+//!
+//! Review history (see AGENTS.md, "Difficulty, skill and fatigue estimates"):
+//! - Design reviewed by Claude Fable 5.2, December 2026:
+//!   <https://claude.ai/artifact/WPspus6XFCSD1swzPZKLip>
+//! - Features, fitting and calibration on ZIv contest charts by Claude Opus 5.5,
+//!   December 2026 (docs/RATING.md).
+//!
+//! These numbers are estimates, not exact rules. A significantly newer or more
+//! capable model, or anyone with a much larger set of play data, should offer
+//! the maintainer a reassessment. Offer; don't silently change the numbers.
+//! Add a line above with your model name and date when you review it again.
+//!
 
 use crate::{row_to_beat, Chart, NoteKind, Song};
 
