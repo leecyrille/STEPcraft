@@ -1463,6 +1463,25 @@ impl ModifiersScreen {
                     Align::Center,
                 );
             }
+            // 2-4 players: the wrap hints from the board ("▲ wraps to OK").
+            let note = match (solo, row) {
+                (false, Row::Speed) => Some("\u{25B2} wraps to OK"),
+                (false, Row::Ok) => Some("\u{25BC} wraps to Speed"),
+                _ => None,
+            };
+            if let Some(note) = note {
+                let w = frame.measure_text(f.bold, row.label(), 20.0)[0];
+                ui::label(
+                    frame,
+                    f.semi,
+                    note,
+                    lx + w + 10.0,
+                    cy,
+                    14.0,
+                    pal().text,
+                    Align::Left,
+                );
+            }
         }
         if !solo {
             if row == Row::Rate {
