@@ -328,7 +328,7 @@ Outputs (`settings.lights.drivers`, per machine; `lights.enabled` turns them on)
   2 s timeout so WLED returns to its own effects when the game stops.
 - `e131`: E1.31 / sACN data packets (ANSI E1.31-2018), multicast to 239.255.x.y or
   unicast, spilling into the next universes past 512 channels.
-- `pacto`: Pacto Game Signals v1 (`docs/PACTO_GAME_SIGNALS.md` is the contract): JSON
+- `pacto`: Pacto Game Signals v1: JSON
   over UDP to the Pacto Tech Utility (default `127.117.73.87:47392`), which owns the
   cabinet's LEDs. Sends what happens, never colours or ports: a `state` datagram (the
   lamps above as bitmasks plus screen, held panels, music bands / level from the

@@ -1,27 +1,117 @@
-# STEPcraft
+<p align="center">
+  <img src="brand/out/STEPcraft-logo.png" alt="STEPcraft" width="460">
+</p>
 
-A clean, arcade-friendly 4-panel dance game, built from scratch in Rust.
-Part of the "craft" suite. MIT licensed; bundled fonts and the Cyber note skin
-keep their own licences and credits (see [NOTICE](NOTICE)).
+<p align="center">
+  <b>A clean, arcade-friendly 4-panel dance game for home pads and cabinets.</b><br>
+  Built from scratch in Rust. Free, open source and MIT licensed.
+</p>
 
-- Boots straight to a song wheel from a launcher preset (C450, 1X, C150...).
-- Difficulty-range wheel (min / nominal / max) that finds songs at your level fast.
-- Stable input: dance pads locked by USB VID/PID, XInput by slot, keyboard always on.
-  XInput controllers never displace a DirectInput dance pad or the keyboard (and the
-  other way round); don't put dance pads in XInput mode.
-- Several song folders (local, Dropbox, Google Drive...); a song found twice is shown once.
-- Best scores per preset and machine records, shown on the wheel and the results.
-- Player colours (P1 pink, P2 blue, P3 green, P4 amber), every theme colour and the
-  note skin ("cyber" by LightningXCE by default; "flat" and "classic" selectable) are
-  plain config.
-- Drop-in theme parts: StepMania 5 / ITGmania / OutFox dance note skins (per player),
-  judgment sheets, fonts and backgrounds from folders in the config dir.
-- Cabinet and pad lights: StepMania SextetStream (file, pipe or serial), WLED and
-  E1.31 / sACN.
-- Built-in MCP server so a local agent can change anything.
-- One-file `.stepcraft` export/import of settings (and songs) across machines.
+<p align="center">
+  <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows%20x64-ff2d95?style=for-the-badge&logo=windows&logoColor=white"></a>
+  &nbsp;
+  <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Free starter songs" src="https://img.shields.io/badge/Starter%20songs-16%20free%20songs-2ed18a?style=for-the-badge"></a>
+</p>
 
-See [docs/SPEC.md](docs/SPEC.md) for the full spec.
+<p align="center">
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-3aa0ff"></a>
+  <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/leecyrille/STEPcraft?color=ff2d95"></a>
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20(Linux%20builds%20from%20source)-555">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/home/song-wheel.jpg" alt="The song wheel over a projectM visualizer" width="100%">
+</p>
+
+| Pick a preset and a play mode | Play (1 player, Cyber note skin) | Up to 4 players on one screen |
+|:---:|:---:|:---:|
+| ![Launcher](docs/screenshots/home/launcher.jpg) | ![Gameplay](docs/screenshots/home/gameplay.jpg) | ![Two players](docs/screenshots/home/gameplay-2p.jpg) |
+| **Results** | **Every chart at a glance** | **The visualizer follows the music** |
+| ![Results](docs/screenshots/home/results.jpg) | ![Song wheel](docs/screenshots/home/song-wheel-2.jpg) | ![Gameplay with the visualizer](docs/screenshots/home/gameplay-visualizer.jpg) |
+
+<sub>Songs shown are from the free STEPcraft Starter pack (OutFox Serenity songs, see [Credits](#credits-and-thanks)). Backgrounds are projectM running MilkDrop presets.</sub>
+
+## Download and play (Windows)
+
+1. Download **`STEPcraft-windows-x64.zip`** from the [latest release](https://github.com/leecyrille/STEPcraft/releases/latest) and unzip it anywhere.
+2. Optional: download **`STEPcraft-Starter-Songs.zip`** from the same page and unzip it into `%APPDATA%\STEPcraft\config\Songs`. You can also point STEPcraft at your existing StepMania, ITGmania or OutFox `Songs` folder in Settings > Songs.
+3. Run `stepcraft.exe --unlocked` the first time to reach Settings (controls, song folders, audio offset). Then run `stepcraft.exe shortcuts` to get **STEPcraft Locked** (kiosk mode, nothing to break) and **STEPcraft Unlocked** in the Start menu and on the desktop.
+4. Plug in a dance pad and play. Keyboard: arrows or WASD to step, Enter is Start, Esc is Back.
+
+For the music visualizer, add MilkDrop presets (`.milk` files, for example projectM's
+[Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) pack) to
+`%APPDATA%\STEPcraft\config\Visualizer`. The projectM library ships in the zip; the presets don't.
+For the song pack optimizer, put FFmpeg (`ffmpeg.exe` and `ffprobe.exe`) next to the game or on `PATH`.
+
+## Why STEPcraft
+
+- **Boots straight to playing.** Pick a launcher preset (for example C450, 1X or a kids' C150) and you're on the song wheel. The Locked mode hides every setting, so it suits a cabinet or a kids' setup.
+- **Songs at your level.** Each preset has a min / favourite / max difficulty. The wheel shows the songs in your range and picks your chart for you.
+- **Pads that stay put.** Dance pads are tied to their USB VID/PID, Xbox controllers keep their own slots, and the keyboard always works. Unplugging something never shuffles the players.
+- **1 to 4 players**, singles and doubles, each with their own speed, difficulty and colour.
+- **Reads what you already have:** StepMania 5, ITGmania and OutFox song folders (`.sm` and `.ssc`), note skins, judgment graphics, fonts and backgrounds.
+- **Looks good:** projectM (MilkDrop) visualizer backgrounds, song videos, whole-song previews and an idle jukebox, and a clean neon theme where every colour can be changed.
+- **Cabinet lights:** StepMania's SextetStream (file, pipe or serial), WLED and E1.31 / sACN.
+- **Scriptable:** a built-in MCP server lets a local AI agent change any setting, and `.stepcraft` files move all settings (and songs) between machines.
+- **Fast:** written in Rust on wgpu and SDL3, aimed at low-end PCs and a Raspberry Pi 4 later.
+
+## Supported by Pacto Tech
+
+STEPcraft is made and supported by the owner of [Pacto Tech](https://store.pactotech.com),
+which builds hardware for home arcade cabinets:
+
+- **Control interfaces (arcade encoders):** the [4000T](https://store.pactotech.com/products/copy-of-pacto-tech-4000t-4-player-control-interface-for-arcade-cabinets-supports-xinput-protocol) (4 players), [2000T](https://store.pactotech.com/products/pacto-tech-2000t-2-player-control-interface-for-arcade-cabinets-supports-xinput-protocol) (2 players) and [1000T](https://store.pactotech.com/products/products-pacto-tech-1000t-1-player-twinstick-control-interface-for-arcade-cabinets-supports-xinput-protocol) (1 player twin-stick), all XInput.
+- **Trackball encoders:** [ATLAS1](https://store.pactotech.com/products/pacto-tech-atlas1) (trackball and keyboard) and [ATLAS0](https://store.pactotech.com/products/pacto-tech-atlas0-trackball-encoder) (trackball). STEPcraft can use a trackball or spinner to fly through the song wheel.
+- **[SpecVision](https://store.pactotech.com/products/accessory-pacto-xinput-status-display)** status display and the **[DongleMaster](https://store.pactotech.com/products/donglemaster-xbox-wireless-adapter-controller)** Xbox wireless adapter module.
+- **Wiring kits** for HAPP and Sanwa controls, mode switches and accessories.
+- **In development:** an LED board with deep STEPcraft integration (pads, judgments, beats and music on your cabinet's lights).
+
+STEPcraft stays highly compatible with everyone else's hardware too: any dance pad, any
+gamepad or encoder, keyboards, WLED strips, E1.31 controllers and the SextetStream boards
+that StepMania supports (LitBoard, Arduino sketches).
+
+## Contributing
+
+Contributions are welcome: bug reports, pull requests, note skins, translations, and
+testing on hardware we don't have. Open an issue to talk about bigger changes first.
+Everything you contribute is under the MIT licence, and any bundled asset needs a licence
+that doesn't restrict that (no NC, ND or GPL assets). See [docs/SPEC.md](docs/SPEC.md) for how
+everything is meant to work, and the [Build](#build) section below to get started.
+
+## Credits and thanks
+
+STEPcraft is written from scratch, but it stands on a lot of other people's work. Its author,
+Lee, is a long-time fan of StepMania and OutFox and has been playing StepMania since around
+2006. STEPcraft wouldn't exist without them.
+
+**StepMania 5** (MIT, [stepmania/stepmania](https://github.com/stepmania/stepmania)), by the StepMania team:
+- The simfile format and its parsing rules (`.sm` / `.ssc`, the MSD tokenizer), timing data (BPM changes, stops, delays, warps, fakes), judging, timing windows, hold and roll rules, mines and the "Normal" life bar all follow StepMania 5's behaviour.
+- The SextetStream lights encoding is ported from StepMania 5 (code by Peter S. May; licence in [NOTICE](NOTICE)).
+- Note skin, song folder and theme-part layouts, quantization colours, the global offset convention and banner fallbacks match StepMania so existing content just works.
+
+**In The Groove, ITGmania and Simply Love:** the EX score and its weights, the pad-first
+arcade feel and a lot of the presentation are inspired by ITG and its community.
+The default **Cyber** note skin is by **LightningXCE**, bundled from ITGmania while it was
+MIT licensed ([commit 9737482f](https://github.com/itgmania/itgmania/tree/9737482f7c50dccd52ea36aecad7127fbbf942f4/NoteSkins/dance/cyber); details in [its credits](assets/noteskins/cyber/CREDITS.md)).
+
+**Project OutFox:** inspiration for a modern, multi-player engine, and the
+[OutFox Serenity](https://github.com/TeamRizu/OutFox-Serenity) packs, which STEPcraft was tested
+with. The free **STEPcraft Starter** songs download is 16 Serenity songs whose music, art and
+charts are under free licences (CC BY / CC BY-SA). Their artists and chart authors are credited
+in the `CREDITS.md` inside that zip.
+
+**Also bundled or used:**
+- [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate, unmodified DLL with its source) and [GLEW](https://github.com/nigels-com/glew), and the MilkDrop preset format by Ryan Geiss.
+- Menu and mine sounds from [Kenney](https://kenney.nl)'s Interface Sounds and Sci-Fi Sounds (CC0).
+- Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
+- Rust libraries including [wgpu](https://wgpu.rs), [SDL3](https://libsdl.org) (zlib), [cpal](https://github.com/RustAudio/cpal), [Symphonia](https://github.com/pdeljanov/Symphonia), libopus and [tiny-skia](https://github.com/RazrFalcon/tiny-skia); the full list is in `Cargo.lock`.
+
+Full licence texts and notices: [NOTICE](NOTICE).
+
+## More screenshots
+
+<details>
+<summary>Launchers, settings, every player count, results and note skins (captured on the generated test songs)</summary>
 
 | Launcher (Locked) | Launcher (Unlocked) | New preset |
 |---|---|---|
@@ -49,6 +139,8 @@ See [docs/SPEC.md](docs/SPEC.md) for the full spec.
 
 (Captured on the generated test songs, `stepcraft gen-test-song DIR`, with
 `--autoplay` and the hidden `--inject` / `--pointer` input scripts.)
+
+</details>
 
 ## Build
 ```

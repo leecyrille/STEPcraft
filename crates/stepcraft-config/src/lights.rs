@@ -134,7 +134,7 @@ pub enum LightsDriver {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         map: Vec<LedRange>,
     },
-    /// Pacto Game Signals v1 (docs/PACTO_GAME_SIGNALS.md): what is happening
+    /// Pacto Game Signals v1: what is happening
     /// in the game as JSON over UDP, for the Pacto Tech Utility to light the
     /// cabinet its own way. No LED colours or ports here.
     Pacto {

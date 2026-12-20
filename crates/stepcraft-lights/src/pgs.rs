@@ -1,6 +1,6 @@
 //! Pacto Game Signals (PGS) v1: what is happening in the game, as JSON
-//! over UDP, for the Pacto Tech Utility (docs/PACTO_GAME_SIGNALS.md is the
-//! contract). Games send signals, never LED colours: the utility decides
+//! over UDP, for the Pacto Tech Utility (see [`encode_state`] and
+//! [`encode_event`] for the fields). Games send signals, never LED colours: the utility decides
 //! what each one looks like on its cabinet.
 //!
 //! Two kinds of datagram: `state` (everything at once, sent on change and
