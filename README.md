@@ -43,6 +43,13 @@ For the music visualizer, add MilkDrop presets (`.milk` files, for example proje
 `%APPDATA%\STEPcraft\config\Visualizer`. The projectM library ships in the zip; the presets don't.
 For the song pack optimizer, put FFmpeg (`ffmpeg.exe` and `ffprobe.exe`) next to the game or on `PATH`.
 
+## Major objectives
+
+- **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the Pacto Tech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
+- **Song selection that knows each player.** Every player keeps their own speed and difficulty range, and the wheel only shows songs they can play. *(Built.)* Next, learning profiles: a skill rating per person that updates after every song and keeps the filter matched to how they actually play. *(In development.)*
+- **Difficulty estimates you can trust.** Packs rate their charts inconsistently, so STEPcraft will compute its own estimate for every chart and show it beside the pack's number. *(In development.)*
+- **Continuous play.** A nonstop mode that picks the next song for you from your skill and estimated fatigue, so you can just keep dancing. *(In development.)*
+
 ## Why STEPcraft
 
 - **Boots straight to playing.** Pick a launcher preset (for example C450, 1X or a kids' C150) and you're on the song wheel. The Locked mode hides every setting, so it suits a cabinet or a kids' setup.
