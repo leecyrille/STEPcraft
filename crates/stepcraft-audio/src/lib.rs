@@ -19,6 +19,7 @@ mod mixer;
 mod pcm;
 pub mod resample;
 mod sound;
+mod stretch;
 mod synth;
 
 pub use analyzer::{Levels, MusicMeter, BANDS};
@@ -30,5 +31,5 @@ pub use error::{AudioError, Result};
 pub use mixer::{CallbackTiming, PreviewConfig, Volumes, MAX_SFX_VOICES};
 pub use pcm::PcmTap;
 pub use pcm::PCM_RING;
-pub use sound::{load_async, LoadHandle, Sound};
+pub use sound::{load_async, load_async_at_rate, LoadHandle, Sound};
 pub use synth::{click_sample, tick, Metronome, CLICK_SECONDS};

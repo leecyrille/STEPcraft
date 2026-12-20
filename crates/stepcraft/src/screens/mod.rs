@@ -10,15 +10,15 @@
 //! Traditional menu (settings.launcher.menu_style = "traditional"): "Menu" is
 //! the play-style screen instead of the preset launcher:
 //! Style --Start--> Wheel --Start--> Gameplay ...
-//!                  Wheel --Start, Start--> Player options --Start--> Gameplay
-//!                                          Player options --Back--> Wheel
+//!                  Wheel --Start, Start--> Modifiers --Start--> Gameplay
+//!                                          Modifiers --Back--> Wheel
 //! Unlocked: Style -> Settings.
 //! ```
 
 pub mod gameplay;
 pub mod menu;
+pub mod modifiers;
 pub mod offset;
-pub mod options;
 pub mod preset;
 pub mod results;
 pub mod settings;
@@ -32,8 +32,8 @@ use crate::app::{Ctx, Input};
 
 pub use gameplay::{GameplayScreen, PlayRequest};
 pub use menu::MenuScreen;
+pub use modifiers::ModifiersScreen;
 pub use offset::OffsetScreen;
-pub use options::OptionsScreen;
 pub use preset::PresetScreen;
 pub use results::{ResultsData, ResultsScreen};
 pub use settings::{SettingsScreen, Tab};
@@ -53,7 +53,7 @@ pub enum Next {
     Offset,
     Wheel,
     Play(PlayRequest),
-    /// Traditional menu: per-player options, then this song.
+    /// Modifiers (Start twice on the wheel), then this song.
     PlayerOptions(PlayRequest),
     Results(Box<ResultsData>),
     Quit,
@@ -70,8 +70,8 @@ pub enum Screen {
     Offset(Box<OffsetScreen>),
     /// Traditional menu: play style.
     Style(Box<StyleScreen>),
-    /// Traditional menu: player options.
-    Options(Box<OptionsScreen>),
+    /// Modifiers, opened from the wheel.
+    Options(Box<ModifiersScreen>),
 }
 
 impl Screen {
@@ -112,7 +112,9 @@ impl Screen {
                     Self::wheel(ctx)
                 }
             },
-            Next::PlayerOptions(req) => Screen::Options(Box::new(OptionsScreen::new(ctx, req))),
+            Next::PlayerOptions(req) => {
+                Screen::Options(Box::new(ModifiersScreen::new(ctx, renderer, req)))
+            }
             Next::Results(data) => {
                 Screen::Results(Box::new(ResultsScreen::new(ctx, renderer, *data)))
             }
@@ -219,11 +221,8 @@ impl Screen {
             Screen::Gameplay(s) => s.leave(ctx, renderer),
             Screen::Offset(s) => s.leave(ctx),
             Screen::Results(s) => s.leave(ctx, renderer),
-            Screen::Menu(_)
-            | Screen::Preset(_)
-            | Screen::Settings(_)
-            | Screen::Style(_)
-            | Screen::Options(_) => {}
+            Screen::Options(s) => s.leave(renderer),
+            Screen::Menu(_) | Screen::Preset(_) | Screen::Settings(_) | Screen::Style(_) => {}
         }
     }
 }

@@ -124,6 +124,7 @@ testing on hardware we don't have. Open an issue to talk about bigger changes fi
 Everything you contribute is under the MIT licence, and any bundled asset needs a licence
 that doesn't restrict that (no NC, ND or GPL assets). See [docs/SPEC.md](docs/SPEC.md) for how
 everything is meant to work, and the [Build](#build) section below to get started.
+AI coding agents (and the people driving them): read [AGENTS.md](AGENTS.md) first.
 
 ## Credits and thanks
 
@@ -134,6 +135,7 @@ Lee, is a long-time fan of StepMania and OutFox and has been playing StepMania s
 **StepMania 5** (MIT, [stepmania/stepmania](https://github.com/stepmania/stepmania)), by the StepMania team:
 - The simfile format and its parsing rules (`.sm` / `.ssc`, the MSD tokenizer), timing data (BPM changes, stops, delays, warps, fakes), judging, timing windows, hold and roll rules, mines and the "Normal" life bar all follow StepMania 5's behaviour.
 - The SextetStream lights encoding is ported from StepMania 5 (code by Peter S. May; licence in [NOTICE](NOTICE)).
+- The modifiers (Turn, Remove, Insert, Accel, Drunk, Tornado, Hidden, Reverse, Hallway and the rest) are ported from StepMania 5's NoteDataUtil and ArrowEffects (Chris Danford, Glenn Maynard; licence in [NOTICE](NOTICE)).
 - Note skin, song folder and theme-part layouts, quantization colours, the global offset convention and banner fallbacks match StepMania so existing content just works.
 
 **In The Groove, ITGmania and Simply Love:** the EX score and its weights, the pad-first
@@ -149,7 +151,7 @@ in the `CREDITS.md` inside that zip.
 
 **Also bundled or used:**
 - [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate, unmodified DLL with its source) and [GLEW](https://github.com/nigels-com/glew), and the MilkDrop preset format by Ryan Geiss.
-- Menu and mine sounds from [Kenney](https://kenney.nl)'s Interface Sounds and Sci-Fi Sounds (CC0).
+- Menu sounds from [Kenney](https://kenney.nl)'s Interface Sounds (CC0); the mine explosion is qubodup's [Synthesized Explosion](https://opengameart.org/content/synthesized-explosion) (CC0).
 - Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
 - Rust libraries including [wgpu](https://wgpu.rs), [SDL3](https://libsdl.org) (zlib), [cpal](https://github.com/RustAudio/cpal), [Symphonia](https://github.com/pdeljanov/Symphonia), libopus and [tiny-skia](https://github.com/RazrFalcon/tiny-skia); the full list is in `Cargo.lock`.
 

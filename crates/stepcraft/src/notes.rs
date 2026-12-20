@@ -2,8 +2,9 @@
 //! song clock and the preset's speed mod.
 
 use stepcraft_chart::{Note, NoteKind, TimingData};
+use stepcraft_gameplay::mods::{ArrowEffects, Camera, Placement, ARROW};
 use stepcraft_gameplay::{Judge, SpeedMod, TapJudgment};
-use stepcraft_render::{HoldState, NoteView, Quant};
+use stepcraft_render::{HoldState, LaneView, NoteView, PathPoint, PathRange, Quant};
 
 /// One chart note with its times precomputed.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,6 +101,11 @@ pub fn visible_notes(
             hold_length: tail_y - y,
             hold_state: HoldState::Pending,
             alpha: 1.0,
+            dx: 0.0,
+            zoom: 1.0,
+            spin: 0.0,
+            glow: 0.0,
+            path: Default::default(),
         };
         match n.kind {
             NoteKind::Tap | NoteKind::Lift => {
@@ -135,6 +141,193 @@ pub fn visible_notes(
             NoteKind::Fake => {}
         }
         out.push(view);
+    }
+}
+
+/// Where a modded notefield sits on the canvas.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldGeom {
+    /// Field centre x.
+    pub center_x: f32,
+    /// Standard (top) receptor row y.
+    pub receptor_y: f32,
+    /// Reverse (bottom) receptor row y.
+    pub reverse_y: f32,
+    /// Arrow size, canvas px.
+    pub note_size: f32,
+    /// Canvas size.
+    pub canvas: [f32; 2],
+}
+
+impl FieldGeom {
+    /// Canvas px per StepMania px.
+    pub fn unit(&self) -> f32 {
+        self.note_size / ARROW
+    }
+
+    /// Point the effects at this field (screen height and reverse distance
+    /// in StepMania px), and return its camera.
+    pub fn camera(&self, fx: &mut ArrowEffects) -> Camera {
+        let u = self.unit();
+        fx.screen_h = self.canvas[1] / u;
+        fx.reverse_offset = (self.reverse_y - self.receptor_y) / u;
+        let origin = [self.center_x, (self.receptor_y + self.reverse_y) * 0.5];
+        Camera::new(fx, u, origin, self.canvas)
+    }
+}
+
+/// Places receptors under the modifiers: fills each lane's position,
+/// shift from `receptor_y`, size, spin and (Dark) opacity.
+pub fn place_lanes(
+    fx: &ArrowEffects,
+    cam: &Camera,
+    receptor_y: f32,
+    dark: bool,
+    lanes: &mut [LaneView],
+) {
+    for (c, lane) in lanes.iter_mut().enumerate() {
+        let p = fx.receptor(c);
+        let (pos, scale) = cam.project(&p);
+        lane.x = pos[0];
+        lane.dy = pos[1] - receptor_y;
+        lane.zoom = scale * p.zoom;
+        lane.spin = p.rotation.to_radians();
+        lane.alpha = if dark { 0.0 } else { 1.0 };
+    }
+}
+
+/// Most points along one bent hold body.
+const MAX_PATH_POINTS: usize = 160;
+
+/// [`visible_notes`] under modifier effects: every note is placed by
+/// `fx` through `cam` (lanes already placed by [`place_lanes`]), and hold
+/// bodies become paths in `paths`.
+#[allow(clippy::too_many_arguments)]
+pub fn visible_notes_fx(
+    notes: &[FieldNote],
+    judge: &Judge,
+    timing: &TimingData,
+    time: f64,
+    speed: SpeedMod,
+    fx: &ArrowEffects,
+    cam: &Camera,
+    lanes: &[LaneView],
+    out: &mut Vec<NoteView>,
+    paths: &mut Vec<PathPoint>,
+) {
+    out.clear();
+    paths.clear();
+    let now = timing.position_at(time);
+    let raw = |beat: f64, t: f64| (speed.scroll_offset(beat, t, &now) as f32) * ARROW;
+    let canvas_h = cam.eye * 2.0 * (22.5f32).to_radians().tan();
+    let field = canvas_h / (cam.unit * cam.zoom.max(0.1));
+    // Far enough ahead for anything that can reach the screen, and far
+    // enough behind for notes that have passed (they keep moving).
+    let ahead = fx.reach(field * 1.3);
+    let behind = -field * 1.3;
+    let margin = cam.unit * ARROW * 2.0;
+    let on_screen = |y: f32| (-margin..=canvas_h + margin).contains(&y);
+    for n in notes {
+        let head = raw(n.beat, n.time);
+        if head > ahead {
+            break;
+        }
+        let tail = raw(n.end_beat, n.end_time);
+        if head.max(tail) < behind {
+            continue;
+        }
+        let judged = judge.judgment_at(n.row, n.column);
+        let kind = match n.kind {
+            NoteKind::Tap | NoteKind::Lift => stepcraft_render::NoteKind::Tap,
+            NoteKind::Hold => stepcraft_render::NoteKind::Hold,
+            NoteKind::Roll => stepcraft_render::NoteKind::Roll,
+            NoteKind::Mine => stepcraft_render::NoteKind::Mine,
+            NoteKind::Fake => continue,
+        };
+        let mut head_raw = head;
+        let mut state = HoldState::Pending;
+        match n.kind {
+            NoteKind::Tap | NoteKind::Lift => {
+                if matches!(judged, Some(j) if j != TapJudgment::Miss) {
+                    continue;
+                }
+            }
+            NoteKind::Mine => {
+                if judge.is_resolved(n.row, n.column) && head < 0.0 {
+                    continue;
+                }
+            }
+            NoteKind::Hold | NoteKind::Roll => match judged {
+                Some(TapJudgment::Miss) => state = HoldState::Dropped,
+                Some(_) => {
+                    let alive = judge.hold_life(n.row, n.column);
+                    if time >= n.end_time {
+                        if alive.is_some() {
+                            continue;
+                        }
+                        state = HoldState::Dropped;
+                    } else if alive.is_some() {
+                        state = HoldState::Held;
+                        head_raw = head.max(0.0);
+                    } else {
+                        state = HoldState::Dropped;
+                    }
+                }
+                None => {}
+            },
+            NoteKind::Fake => {}
+        }
+        let col = usize::from(n.column);
+        let Some(lane) = lanes.get(col) else { continue };
+        let is_hold = matches!(n.kind, NoteKind::Hold | NoteKind::Roll);
+        let p: Placement = fx.note(col, head_raw, n.beat as f32, is_hold);
+        let (pos, scale) = cam.project(&p);
+        let mut path = PathRange::default();
+        let mut hold_length = 0.0;
+        let mut seen = on_screen(pos[1]);
+        if is_hold && tail > head_raw {
+            let start = paths.len();
+            let span = tail - head_raw;
+            let steps = ((span / 8.0).ceil() as usize).clamp(1, MAX_PATH_POINTS - 1);
+            for i in 0..=steps {
+                let r = head_raw + span * i as f32 / steps as f32;
+                let b = fx.body(col, r);
+                let (bp, bs) = cam.project(&b);
+                seen |= on_screen(bp[1]);
+                paths.push(PathPoint {
+                    x: bp[0],
+                    y: bp[1],
+                    zoom: bs * b.zoom,
+                    alpha: b.alpha,
+                });
+            }
+            let last = paths[paths.len() - 1];
+            hold_length = last.y - pos[1];
+            path = PathRange {
+                start: start as u32,
+                len: (paths.len() - start) as u32,
+            };
+        }
+        if !seen {
+            if path.len > 0 {
+                paths.truncate(path.start as usize);
+            }
+            continue;
+        }
+        out.push(NoteView {
+            column: n.column,
+            y: pos[1],
+            quant: n.quant,
+            kind,
+            hold_length,
+            hold_state: state,
+            alpha: p.alpha,
+            dx: pos[0] - lane.x,
+            zoom: scale * p.zoom,
+            spin: p.rotation.to_radians(),
+            glow: p.glow,
+            path,
+        });
     }
 }
 
@@ -204,5 +397,51 @@ mod tests {
         assert_eq!(out[0].hold_state, HoldState::Held);
         assert_eq!(out[0].y, 100.0);
         assert!((out[0].hold_length - 64.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn reverse_puts_receptors_at_the_bottom_and_notes_above() {
+        use stepcraft_gameplay::mods::{ArrowEffects, Modifiers, Scroll};
+        let (notes, judge, t) = setup();
+        let mods = Modifiers {
+            scroll: Scroll::Reverse,
+            ..Modifiers::default()
+        };
+        let mut fx = ArrowEffects::new(&mods, 4);
+        fx.set_clock(0.0, 0.0);
+        let geom = FieldGeom {
+            center_x: 400.0,
+            receptor_y: 100.0,
+            reverse_y: 900.0,
+            note_size: 64.0,
+            canvas: [1920.0, 1080.0],
+        };
+        let cam = geom.camera(&mut fx);
+        let mut lanes: Vec<LaneView> = (0..4)
+            .map(|i| LaneView::new(0.0, stepcraft_render::dance_rotation(i)))
+            .collect();
+        place_lanes(&fx, &cam, 100.0, false, &mut lanes);
+        assert!((lanes[0].dy - 800.0).abs() < 1e-3);
+        assert!((lanes[0].x - (400.0 - 96.0)).abs() < 1e-3);
+        let (mut out, mut paths) = (vec![], vec![]);
+        visible_notes_fx(
+            &notes,
+            &judge,
+            &t,
+            0.0,
+            SpeedMod::X(1.0),
+            &fx,
+            &cam,
+            &lanes,
+            &mut out,
+            &mut paths,
+        );
+        assert_eq!(out.len(), 3);
+        // The beat-1 tap is one beat above the bottom receptors.
+        assert!((out[1].y - (900.0 - 64.0)).abs() < 1e-3);
+        assert_eq!(out[1].dx, 0.0);
+        // The hold's body runs upward along a path.
+        assert!(out[2].path.len >= 2);
+        assert!(out[2].hold_length < 0.0);
     }
 }

@@ -21,11 +21,13 @@ Must have (v1, Windows):
   (`stepcraft --profile <name>`) carries its own preset: C450, 1X (nominal 4, range 3-5), C150.
 - Difficulty-range wheel with min / nominal / max (below).
 - Stable input (below).
-- Speed mods only: xN (0.25 steps) and CN constant speed (ignores BPM changes).
+- Speed mods: xN (0.25 steps), CN constant speed (ignores BPM changes) and MN max
+  speed (an xN picked per song so its fastest BPM scrolls at N).
 - StepMania-style judging with Marvelous, life bar, fail on/off.
 - Play modes: SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE (see "Play modes").
 - Pause/exit rules (below). Background brightness setting.
-Not doing: other modifiers (turn/hidden/sudden...), online, song editor, Roku.
+- Modifiers (StepMania 5's set, see "Modifiers"), saved per preset.
+Not doing: online, song editor, Roku.
 
 ## Stack
 Rust workspace. wgpu (DX12/Vulkan/GL ES) rendering, SDL3 window + input
@@ -126,7 +128,7 @@ keyboard, an XInput trigger or MCP.)
 Re-filters instantly and tries to stay on the same song.
 Display: big NOMINAL with small MIN and MAX either side, e.g. `5  9  11`.
 Launcher logo range text shows MIN-MAX (e.g. `5-11` plus the foot icon).
-Defaults: C450 = 7/9/11, 1X = 3/4/5, C150 = 1/2/3.
+Defaults: C450 = 7/9/11, 1X = 3/4/5, "Guest - Beginner" (C150) = 1/2/3, the preset for anyone who walks up to the machine. Once profiles land it is the Guest profile: it learns during a session and resets afterwards.
 Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
 (last N, default 30), then user collections. The N lists count only songs inside MIN..MAX.
 Wheel controls are the same on pads, keyboard and XInput: Left/Right change song
@@ -146,12 +148,15 @@ Life bar StepMania-style; Fail On stops at empty, Off keeps playing and marks fa
 |---|---|---|---|
 | Tap Start | Play song | Pause | Unpause |
 | Hold Start 3 s | - | Exit to wheel | Exit to wheel |
-| Back (Esc) | Back to the launcher (quit when started with `--profile`, i.e. no launcher shown) | Exit to wheel | Exit to wheel |
+| Back (Esc) | Back to the launcher (nothing when started with `--profile`, i.e. no launcher shown) | Exit to wheel | Exit to wheel |
+| Hold Back (Esc) 1 s | Quit game (also on the launcher) | - | - |
 | Back + Start | Quit game | Quit game | Quit game |
 
 Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
 The wheel shows a footer built from live bindings, e.g.
-`Quit: Esc  |  Pad/XInput: Back + Start` (Xbox names View + Menu).
+`Quit: Hold Esc  |  Pad/XInput: Back + Start` (Xbox names View + Menu).
+A tap of Esc never quits, so backing out of a menu can't close the game by
+accident; on the launcher a tap shows "Hold BACK to quit".
 
 ### In-game HUD
 - One full-width progress bar flush with the top edge, the time left centred in it
@@ -626,8 +631,8 @@ on the pause screen or in the offset tester. Volume:
 Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
 the shipped ones.
 
-Mines: a hit mine plays an explosion (`mine.ogg`, Kenney's Sci-Fi Sounds
-`explosionCrunch_000`, CC0; at most one per frame, full volume, not tied to the
+Mines: a hit mine plays an explosion (`mine.ogg`, qubodup's Synthesized
+Explosion `synthetic_explosion_1` cut to 0.32 s, CC0; at most one per frame, full volume, not tied to the
 menu sound volume) and flashes its lane in the Miss colour. A `mine` file in
 `<config>/Sounds` replaces it. Mines are parsed, drawn (the skin's mine),
 judged (hit when the panel is held as the mine passes) and scored (life -0.16,
@@ -674,7 +679,7 @@ like an arcade spinner. Other mice keep normal behaviour. In Locked mode the mou
 still pick presets and songs but can't reach settings.
 
 ## Launchers
-Preset: name, speed mod (xN/CN), min / nominal / max difficulty, fail on/off,
+Preset: name, speed mod (xN/CN/MN), min / nominal / max difficulty, fail on/off,
 background brightness.
 Play mode is picked on the preset tile itself: a left/right selector on the tile's
 right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default mode
@@ -711,6 +716,84 @@ and 30 s videos" (every preset into `<config>/CoinOps`, in the background, with
   0.5 s fade in and 1.5 s fade out. Ends early if the song does.
 File names are sanitized for Windows (`<>:"/\|?*` become `_`).
 
+### Clips (for agents)
+`stepcraft [--mode 4P] [--profile NAME ...] clip --out FILE.mp4 --song ID [--at SECS]
+[--seconds 8] [--fps 30|60] [--size WxH] [--speed MOD ...] [--mods LIST ...] [--chart METER|NAME]
+[--background song|none] [--mute] [--json]` and the MCP tool `clip_record`: the
+CoinOps recorder for one song from any song time, any play mode, a speed mod per
+player (one speed = everyone; a player with a speed and no preset is labelled with
+it), one chart for everyone, background off and music off on request. Frames are
+exact, so clips of one song and start line up frame for frame (a 4P clip with four
+speeds is a side-by-side speed comparison; `--mods` per player does the same for
+modifiers). Meant for agents making song previews
+for chart authors and promo or training material; not a player feature. The
+projectM visualizer isn't in offline clips (the stand-in or `none` is).
+
+## Modifiers
+Kept on each preset as `[launcher.mods]` (stepcraft-config `mods.rs` has every name);
+`--mods "boost,drunk,reverse,mini=35"` overrides them for one run. Ported from
+StepMania 5 (`NoteDataUtil.cpp`, `ArrowEffects.cpp`, the notefield camera in
+`Player.cpp`; MIT-style, notices kept in `stepcraft-gameplay/src/mods/`):
+- Chart transforms, applied before play in StepMania's order: Remove (Little, No
+  Jumps / Hands / Quads / Holds / Rolls / Mines, No Stretch in doubles), Insert (Big,
+  Quick, BMRize, Skippy, Mines, Echo, Wide, Stomp, Planted, Floored, Twister), Holds to
+  rolls, then Turn (Mirror, Left, Right, Shuffle, Soft Shuffle, Super Shuffle; a fresh
+  seed each song, one per player). Soft Shuffle always changes something.
+- Arrow effects each frame: Accel (Boost, Brake, Wave, Expand, Boomerang), Effects
+  (Drunk, Dizzy, Confusion, Tiny, Flip, Invert, Tornado, Tipsy, Bumpy, Beat), Mini,
+  Appearance (Hidden, Sudden, Stealth, Blink, R.Vanish, with StepMania's glow while
+  fading), Scroll (Reverse, Split, Alternate, Cross, Centered) and Perspective
+  (Hallway, Distant, Incoming, Space: a 45-degree camera tilted 30 degrees).
+  Accel works on the distance on screen, so it looks the same at every speed. The
+  effects clock is the song time, so recordings match live play. Hold bodies bend
+  along the arrows' path.
+- Hide: Dark (no receptors), Blind (no judgment, combo or OK/NG), Cover (black
+  behind the field). Lane dim 0-80 % (55 % unless set). Music rate is per song.
+- Plain play draws exactly as before (the effects path only runs when a modifier
+  moves arrows).
+
+### Modifiers screen
+START twice on a song (within `settings.gameplay.double_tap_ms`, 300 ms) opens it;
+one START plays the song once that time is up. One player gets COMMON (Speed, When
+you fail, Music rate, Remove), an Advanced modifiers row that opens the other 12
+(Accel, Effect, Mini, Appearance, Hide, Turn, Insert, Holds, Scroll, Perspective,
+Noteskin, Lane dim), then OK. Pick-one rows are buttons, stackable rows checkboxes
+tagged STACKS, numbers ◀ value ▶ steppers. The focused row shows a card for every
+option with a live, muted preview: a small notefield drawn by the engine with the
+real note skin and that option on, autoplaying a built-in loop (`preview.rs`;
+Remove gets a busy pattern, Insert a sparse one, Speed a stream at 150, then 300,
+then 150 BPM so X, C and M differ). Two to four players get a column each and every
+row, without cards. Up/Down change row (wrapping), Left/Right change a value or move
+along a stackable row, START toggles a stackable option, opens Advanced, readies
+on OK and otherwise jumps to OK; the song starts when everyone is ready; BACK
+un-readies, else returns to the wheel. Mouse: hover explains, click picks.
+Choices are saved to each player's preset on leaving (a preset two players share
+keeps P1's); the traditional menu keeps them per player until restart. Music rate
+is shared and for this song only (0.5-2.0x in 0.1 steps). The song is
+time-stretched with its pitch kept (WSOLA, `crates/stepcraft-audio/src/stretch.rs`,
+once on the decoder thread; ~0.6-1 s for a 3-minute song). Song time stays in the
+chart's seconds and runs `rate` times as fast as the wall clock
+(`AudioEngine::play_at_rate`); timing windows widen by the rate in song seconds so
+they keep their real-time width; C and M mods keep their real-time scroll speed (C450
+at 1.5x is C300 in song seconds), X mods follow the faster music (as in StepMania).
+The HUD clock shows real time left. Scores (Lee, Dec 20): each chart keeps a 1.0x
+best and record and, apart from them, a rate-mod best and record (`rate_mod = true`
+on the key, the rate on the score). One slot for every rate: the wheel shows
+"BEST (RATE MOD) 97.10% @1.5×" beside BEST, results say "@1.5× RATE MOD" and tag
+"NEW BEST (RATE MOD)".
+Speed tiers (Lee, Dec 20: "a 3X best is sometimes much harder than a C best"): every
+chart also keeps three bests and records by scroll speed, **1X** (exactly 1X), **X**
+(any plain multiplier) and **ANY** (C and M too). A play counts in every tier it
+qualifies for (a 1X play can set all three; `SpeedTier::for_speed_mod`). The 1P wheel
+shows 1X BEST / X BEST / ANY BEST side by side with the player's own tier outlined;
+2-4P show only their own tier's best. RECORD follows the player's tier ("1X RECORD"),
+and results name it ("NEW 1X RECORD"; ANY reads as plain "NEW RECORD"). Files from
+before tiers get their 1X / X scores copied into those tiers on load. Speed
+(X/C/M), turns and visual mods don't matter. Mods that make the chart easier or
+harder (Remove, Insert, holds to rolls: `Modifiers::changes_difficulty`) save
+nothing for that player; results tag "NOT SAVED · MODS". When you fail offers Immediately (Fail On) and At
+end of song (Fail Off); Drop level and Off come with profiles.
+
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
 `modern` (the preset launcher with profiles above, the default) and `traditional`,
@@ -719,14 +802,10 @@ which works like other StepMania-style games:
 2. Song wheel with every song (no difficulty-range filter). Up/Down picks each
    player's difficulty; the range tracks the last chart picked.
 3. START plays the song. A second START within `settings.gameplay.double_tap_ms`
-   (300 ms) opens Player options instead.
-4. Player options, one column per player: Speed (0.25X-8X, then C100-C1000),
-   NoteSkin, Fail, Background brightness. START readies a player; the song plays
-   when all are ready. BACK returns to the wheel.
-Options and picked difficulties stay per player until the game restarts. Each
+   (300 ms) opens the Modifiers screen instead (as in the modern menu).
+Modifiers and picked difficulties stay per player until the game restarts. Each
 player starts at `settings.launcher.default_speed_p1`..`p4` (xN or CN, default 1X).
-Scores are saved under "Player 1".."Player 4". The double-tap only applies in
-traditional mode; modern mode is unchanged.
+Scores are saved under "Player 1".."Player 4".
 
 ## MCP / config API
 Everything lives in TOML with a JSON schema. One config API used by GUI, game and MCP.

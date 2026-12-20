@@ -129,6 +129,9 @@ pub struct Batch {
     pub end: u32,
     /// Where the run is drawn.
     pub kind: BatchKind,
+    /// Scissor rectangle in canvas pixels `[x, y, w, h]` (`None` = the
+    /// whole canvas). See [`DrawList::set_clip`].
+    pub clip: Option<[i32; 4]>,
 }
 
 /// Where a [`Batch`] is drawn.
@@ -154,6 +157,8 @@ pub struct DrawList {
     pub batches: Vec<Batch>,
     /// Instances pushed now go into the tone layer.
     in_layer: bool,
+    /// Instances pushed now are clipped to this canvas rectangle.
+    clip: Option<[i32; 4]>,
 }
 
 impl DrawList {
@@ -162,6 +167,25 @@ impl DrawList {
         self.instances.clear();
         self.batches.clear();
         self.in_layer = false;
+        self.clip = None;
+    }
+
+    /// Clip following instances to `rect` (canvas pixels, rounded out to
+    /// whole pixels), or stop clipping with `None`. Each change starts a new
+    /// batch, so keep clipped runs short and few (a preview box, a list).
+    pub fn set_clip(&mut self, rect: Option<crate::Rect>) {
+        self.clip = rect.map(|r| {
+            let x0 = r.x.floor() as i32;
+            let y0 = r.y.floor() as i32;
+            let x1 = (r.x + r.w).ceil() as i32;
+            let y1 = (r.y + r.h).ceil() as i32;
+            [x0, y0, (x1 - x0).max(0), (y1 - y0).max(0)]
+        });
+    }
+
+    /// The clip rectangle in effect (canvas pixels `[x, y, w, h]`).
+    pub fn clip(&self) -> Option<[i32; 4]> {
+        self.clip
     }
 
     /// Append one instance.
@@ -175,12 +199,17 @@ impl DrawList {
             BatchKind::Main
         };
         match self.batches.last_mut() {
-            Some(b) if b.texture == texture && b.end == i && b.kind == kind => b.end = i + 1,
+            Some(b)
+                if b.texture == texture && b.end == i && b.kind == kind && b.clip == self.clip =>
+            {
+                b.end = i + 1
+            }
             _ => self.batches.push(Batch {
                 texture,
                 start: i,
                 end: i + 1,
                 kind,
+                clip: self.clip,
             }),
         }
     }
@@ -203,6 +232,7 @@ impl DrawList {
             start: i,
             end: i + 1,
             kind: BatchKind::Composite,
+            clip: None,
         });
     }
 
@@ -226,6 +256,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn clip_changes_start_new_batches() {
+        let mut dl = DrawList::default();
+        let i = Instance::new(
+            [0.0; 2],
+            [1.0; 2],
+            0.0,
+            UvRect::FULL,
+            Color::WHITE,
+            Blend::Alpha,
+        );
+        dl.push(TextureId::ATLAS, i);
+        dl.set_clip(Some(crate::Rect::new(10.2, 20.0, 30.5, 40.0)));
+        dl.push(TextureId::ATLAS, i);
+        dl.push(TextureId::ATLAS, i);
+        dl.set_clip(None);
+        dl.push(TextureId::ATLAS, i);
+        let clips: Vec<_> = dl
+            .batches
+            .iter()
+            .map(|b| (b.end - b.start, b.clip))
+            .collect();
+        assert_eq!(
+            clips,
+            vec![(1, None), (2, Some([10, 20, 31, 40])), (1, None)]
+        );
+    }
+
+    #[test]
     fn batches_split_only_on_texture_change() {
         let mut dl = DrawList::default();
         let a = TextureId::ATLAS;
@@ -243,6 +301,7 @@ mod tests {
                 start: 0,
                 end: 100,
                 kind: BatchKind::Main,
+                clip: None,
             }
         );
         assert_eq!(
@@ -252,6 +311,7 @@ mod tests {
                 start: 101,
                 end: 102,
                 kind: BatchKind::Main,
+                clip: None,
             }
         );
         let cap = dl.instances.capacity();

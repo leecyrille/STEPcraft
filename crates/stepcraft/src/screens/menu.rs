@@ -18,9 +18,11 @@
 //!
 //! **Locked** (`--locked`, the default) only picks presets. **Unlocked**
 //! (`--unlocked`) adds a "+ New preset" row under the easiest preset, a
-//! Settings button above the hardest, hold Start to edit a preset and hold
-//! Back to delete one (then Left, Up, Down within 10 s to confirm). Any
-//! preset can be deleted, the built-ins too, except the last one left.
+//! Settings button above the hardest, and hold Start to edit a preset. A
+//! preset is deleted from its Delete button (hover) or from the editor, then
+//! confirmed with Left, Up, Down within 10 s. Any preset can be deleted, the
+//! built-ins too, except the last one left. Hold Back (Esc) 1 s quits; a tap
+//! of Back only shows that hint.
 //!
 //! Mouse: click a preset to select it, click it again (or double-click) or
 //! click one of its mode tiles to go (in a multiplayer mode that locks in
@@ -125,7 +127,6 @@ pub struct MenuScreen {
     pick: Option<PlayerPick>,
     flow: FlowController,
     start: Held,
-    back: Held,
     confirm: Option<Confirm>,
     toast: Option<(String, f64)>,
     now: f64,
@@ -146,7 +147,6 @@ impl MenuScreen {
             pick: None,
             flow: FlowController::default(),
             start: Held::default(),
-            back: Held::default(),
             confirm: None,
             toast: None,
             now: ctx.now,
@@ -363,7 +363,7 @@ impl MenuScreen {
         {
             match cmd {
                 FlowCommand::PlaySong => return self.pick_lock_in(ctx),
-                FlowCommand::QuitGame if i.action == Action::Start => return Next::Quit,
+                FlowCommand::QuitGame => return Next::Quit,
                 _ => {}
             }
         }
@@ -460,7 +460,11 @@ impl MenuScreen {
                 return n;
             }
         }
-        // Holds (Unlocked): Start = edit, Back = delete.
+        // Holding Back quits (a tap never does: Esc is also Back).
+        if let Some(FlowCommand::QuitGame) = self.flow.update(FlowScreen::Wheel, ctx.now) {
+            return Next::Quit;
+        }
+        // Hold Start (Unlocked): edit.
         if ctx.unlocked && self.pick.is_none() && self.confirm.is_none() {
             if let Some(since) = self.start.since {
                 if !self.start.consumed && ctx.now - since >= HOLD {
@@ -470,58 +474,48 @@ impl MenuScreen {
                     }
                 }
             }
-            if let Some(since) = self.back.since {
-                if !self.back.consumed && ctx.now - since >= HOLD {
-                    self.back.consumed = true;
-                    if let Some(name) = self.current_preset().map(|l| l.name.clone()) {
-                        self.ask_delete(&name);
-                    }
-                }
-            }
         }
         Next::Stay
     }
 
     fn update_input(&mut self, ctx: &mut Ctx, i: &Input) -> Next {
         let p1 = i.player == 1;
-        // Start / Back: the flow controller still decides Back + Start (quit).
+        // Start / Back: the flow controller decides Back + Start and a held
+        // Back (quit; see `update`). A tap of Back does nothing here but
+        // say how to quit.
         if matches!(i.action, Action::Start | Action::Back) {
-            let start_held = self.start.since.is_some();
             let cmd = self
                 .flow
                 .input(FlowScreen::Wheel, i.player, i.action, i.pressed, i.time);
+            match cmd {
+                Some(FlowCommand::QuitGame) => return Next::Quit,
+                Some(FlowCommand::Back) => {
+                    self.toast("Hold BACK to quit");
+                    return Next::Stay;
+                }
+                _ => {}
+            }
+            if i.action == Action::Back {
+                return Next::Stay;
+            }
             if !ctx.unlocked {
                 return match cmd {
-                    Some(FlowCommand::QuitGame) => Next::Quit,
                     Some(FlowCommand::PlaySong) => self.activate(ctx),
                     _ => Next::Stay,
                 };
             }
-            // Unlocked: taps act on release, holds edit / delete.
-            if matches!(cmd, Some(FlowCommand::QuitGame))
-                && (i.action == Action::Start || start_held)
-            {
-                return Next::Quit;
-            }
-            let held = if i.action == Action::Start {
-                &mut self.start
-            } else {
-                &mut self.back
-            };
+            // Unlocked: a tap acts on release, a hold edits.
             if i.pressed {
-                *held = Held {
+                self.start = Held {
                     since: Some(i.time),
                     consumed: false,
                 };
                 return Next::Stay;
             }
-            let tap = held.since.is_some() && !held.consumed;
-            *held = Held::default();
+            let tap = self.start.since.is_some() && !self.start.consumed;
+            self.start = Held::default();
             if tap && p1 {
-                return match i.action {
-                    Action::Start => self.activate(ctx),
-                    _ => Next::Quit,
-                };
+                return self.activate(ctx);
             }
             return Next::Stay;
         }
@@ -819,6 +813,7 @@ impl MenuScreen {
         if let Some(c) = &self.confirm {
             self.draw_confirm(ctx, frame, c);
         }
+        ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
     }
 
     fn draw_left(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
@@ -999,7 +994,6 @@ impl MenuScreen {
             rows[1] = (Cap::Text("BACK"), false, "Undo last pick");
         } else if ctx.unlocked {
             rows.push((Cap::Text("HOLD START"), false, "Edit preset"));
-            rows.push((Cap::Text("HOLD BACK"), false, "Delete preset"));
         }
         let step = 34.0 + 16.0;
         let quit_cy = H - PAD_BOTTOM - 17.0;
@@ -1252,9 +1246,9 @@ impl MenuScreen {
                     Align::Center,
                 );
             }
-            // Hold progress (Unlocked): edit / delete.
+            // Hold progress (Unlocked): edit.
             if ctx.unlocked && self.pick.is_none() {
-                for (h, c) in [(&self.start, pal().accent), (&self.back, pal().text)] {
+                for (h, c) in [(&self.start, pal().accent)] {
                     if let (Some(since), false) = (h.since, h.consumed) {
                         let p = ((self.now - since) / HOLD).clamp(0.0, 1.0) as f32;
                         if p > 0.15 {
@@ -1492,8 +1486,8 @@ pub fn speed_ramp(t: f32) -> Color {
 }
 
 /// Key caps for the quit hint from the live footer
-/// (`Quit: Esc  |  Pad: Back + Start` gives `BACK + START`, `ESC`): pad
-/// combos first, like the mockup, then keys.
+/// (`Quit: Hold Esc  |  Pad: Back + Start` gives `BACK + START`,
+/// `HOLD ESC`): pad combos first, like the mockup, then keys.
 fn quit_caps(footer: &str) -> Vec<String> {
     let body = footer.strip_prefix("Quit:").unwrap_or(footer);
     let mut pads = Vec::new();
@@ -1506,11 +1500,33 @@ fn quit_caps(footer: &str) -> Vec<String> {
                     pads.push(c);
                 }
             }
-            None => keys.extend(part.split('/').map(|k| k.trim().to_uppercase())),
+            None => {
+                let held = part.strip_prefix("Hold ").unwrap_or(part);
+                keys.extend(
+                    held.split('/')
+                        .map(|k| format!("HOLD {}", k.trim().to_uppercase())),
+                );
+            }
         }
     }
     if keys.is_empty() && pads.is_empty() {
-        keys.push("ESC".into());
+        keys.push("HOLD ESC".into());
     }
     pads.into_iter().chain(keys).collect()
+}
+
+#[cfg(test)]
+mod quit_caps_tests {
+    #[test]
+    fn quit_caps_hold() {
+        assert_eq!(
+            super::quit_caps("Quit: Hold Esc  |  Pad: Back + Start"),
+            ["BACK + START", "HOLD ESC"]
+        );
+        assert_eq!(
+            super::quit_caps("Quit: Hold Esc / Q"),
+            ["HOLD ESC", "HOLD Q"]
+        );
+        assert_eq!(super::quit_caps(""), ["HOLD ESC"]);
+    }
 }

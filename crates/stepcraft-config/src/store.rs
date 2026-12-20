@@ -292,7 +292,11 @@ impl ConfigStore {
                 }
                 self.bindings = b;
             }
-            ConfigFile::Profile => self.profile = parse_toml(&text).map_err(parse_err)?,
+            ConfigFile::Profile => {
+                let mut p: Profile = parse_toml(&text).map_err(parse_err)?;
+                dirty = p.fill_speed_tiers();
+                self.profile = p;
+            }
         }
         self.stamps[file.index()] = st;
         if dirty {
@@ -385,7 +389,7 @@ impl ConfigStore {
     }
 
     fn launcher_json(&self) -> Value {
-        Value::Array(self.launchers.launchers.iter().map(to_json).collect())
+        Value::Array(self.launchers.launchers.iter().map(launcher_view).collect())
     }
 
     /// Read any value by dotted path, e.g. `settings`, `settings.audio.global_offset_ms`,
@@ -407,7 +411,7 @@ impl ConfigStore {
                         .launchers
                         .get(name)
                         .ok_or_else(|| ConfigError::NotFound(format!("launcher {name:?}")))?;
-                    navigate(to_json(l), rest).ok_or_else(unknown)
+                    navigate(launcher_view(l), rest).ok_or_else(unknown)
                 }
             },
             "bindings" => navigate(to_json(&self.bindings), rest).ok_or_else(unknown),
@@ -591,7 +595,7 @@ impl ConfigStore {
             }
         }
         for l in &self.launchers.launchers {
-            let lv = to_json(l);
+            let lv = launcher_view(l);
             for d in catalog::LAUNCHER {
                 out.push(info(
                     format!("launchers.{}.{}", l.name, d.rel),
@@ -652,6 +656,18 @@ impl ConfigStore {
             (desc.kind)()
                 .check(&value)
                 .map_err(|m| ConfigError::invalid(&path, m))?;
+            let value = if field == "mods" {
+                // A list of menu names in, the stored table out.
+                let list: Vec<&str> = value
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                let m = crate::Modifiers::parse_list(&list.join(","))
+                    .map_err(|m| ConfigError::invalid(&path, m))?;
+                to_json(&m)
+            } else {
+                value
+            };
             obj.insert(field.clone(), value);
         }
         let updated: Launcher = serde_json::from_value(v)
@@ -860,6 +876,26 @@ impl ConfigStore {
         self.update_profile("profile.scores", |p| p.record_score(profile, key, score))
     }
 
+    /// [`record_score`](Self::record_score) in every speed tier the score's
+    /// speed mod counts in (1X, X, ANY), narrowest first.
+    pub fn record_score_tiers(
+        &mut self,
+        profile: &str,
+        key: ScoreKey,
+        score: Score,
+    ) -> Result<Vec<(crate::SpeedTier, ScoreOutcome)>> {
+        check_song(&key.song)?;
+        if !(0.0..=100.0).contains(&score.percent) {
+            return Err(ConfigError::invalid(
+                "profile.scores.percent",
+                "percent must be 0-100",
+            ));
+        }
+        self.update_profile("profile.scores", |p| {
+            p.record_score_tiers(profile, key, score)
+        })
+    }
+
     // ----- schema --------------------------------------------------------------
 
     /// JSON schema of a config file's TOML contents.
@@ -992,6 +1028,17 @@ fn normalize_launcher_field(field: &str, value: Value) -> Value {
 
 fn parse_toml<T: DeserializeOwned>(text: &str) -> std::result::Result<T, String> {
     toml::from_str(text).map_err(|e| e.to_string())
+}
+
+/// A preset as the config API shows it: its file fields, with `mods` as a
+/// list of menu names (what [`Store::launcher_update`] takes).
+fn launcher_view(l: &Launcher) -> Value {
+    let mut v = to_json(l);
+    if let Some(o) = v.as_object_mut() {
+        o.insert("mods".into(), Value::from(l.mods.to_list()));
+        o.entry("noteskin").or_insert(Value::Null);
+    }
+    v
 }
 
 pub(crate) fn to_json<T: Serialize>(v: &T) -> Value {

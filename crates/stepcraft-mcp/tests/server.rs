@@ -301,11 +301,11 @@ fn settings_tools() {
 fn launcher_tools() {
     let mut h = Harness::new();
     let v = h.ok("launcher_list", json!({}));
-    // Hardest first: C450, 1X, C150.
+    // Hardest first: C450, 1X, Guest - Beginner.
     assert_eq!(v["launchers"].as_array().unwrap().len(), 3);
     assert_eq!(v["launchers"][0]["range_label"], "7-11");
     assert_eq!(v["launchers"][0]["nominal"], 9);
-    assert_eq!(v["launchers"][2]["name"], "C150");
+    assert_eq!(v["launchers"][2]["name"], "Guest - Beginner");
     assert_eq!(v["modes"].as_array().unwrap().len(), 6);
     assert_eq!(v["default_mode"], "solo");
     assert_eq!(v["default_preset"], "1X");
@@ -351,7 +351,7 @@ fn launcher_tools() {
         .iter()
         .map(|l| l["name"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(names, ["C450", "Team", "Duo", "1X", "C150"]);
+    assert_eq!(names, ["C450", "Team", "Duo", "1X", "Guest - Beginner"]);
 
     h.ok("launcher_delete", json!({ "name": "Duo" }));
     h.fails("launcher_delete", json!({ "name": "Duo" }));
@@ -443,6 +443,8 @@ fn profile_tools() {
                 song: "Pack/Song".into(),
                 style: "dance-single".into(),
                 difficulty: "Hard".into(),
+                rate_mod: false,
+                speed: stepcraft_config::SpeedTier::Any,
             },
             stepcraft_config::Score {
                 percent: 93.2,
@@ -892,4 +894,43 @@ fn coinops_export_arguments() {
     let mut h = Harness::new();
     let e = h.fails("coinops_export", json!({}));
     assert!(e.contains("out"), "{e}");
+}
+
+#[test]
+fn clip_arguments() {
+    use stepcraft_mcp::tools::clip_args;
+    let dir = std::path::Path::new("cfg");
+    let out = std::path::Path::new("out.mp4");
+    let a = clip_args(
+        dir,
+        out,
+        &json!({ "song": "chop", "mode": "4P", "at": 12.5, "speeds": ["1X", "3X", "C450", "M500"],
+                 "chart": "9", "background": "none", "mute": true }),
+    )
+    .unwrap();
+    let j = a.join(" ");
+    assert!(
+        j.starts_with("--config-dir cfg --mode 4P clip --json --out out.mp4 --song chop"),
+        "{j}"
+    );
+    assert!(
+        j.contains("--at 12.5") && j.contains("--speed M500") && j.contains("--chart 9"),
+        "{j}"
+    );
+    assert!(
+        j.contains("--background none") && j.ends_with("--mute"),
+        "{j}"
+    );
+    assert!(clip_args(dir, out, &json!({ "song": "x", "speeds": ["fast"] })).is_err());
+    assert!(clip_args(dir, out, &json!({ "song": "x", "background": "video" })).is_err());
+    let m = clip_args(
+        dir,
+        out,
+        &json!({ "song": "x", "mods": ["boost,drunk", "reverse"] }),
+    )
+    .unwrap()
+    .join(" ");
+    assert!(m.contains("--mods boost,drunk --mods reverse"), "{m}");
+    assert!(clip_args(dir, out, &json!({ "song": "x", "mods": ["wobble"] })).is_err());
+    assert!(clip_args(dir, out, &json!({ "out": "x" })).is_err());
 }

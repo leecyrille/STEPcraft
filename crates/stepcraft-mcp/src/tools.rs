@@ -447,6 +447,32 @@ pub const TOOLS: &[ToolDef] = &[
             )
         },
     ),
+    tool(
+        "clip_record",
+        "Record a song clip",
+        "Record a video of one song from any point, offline on autoplay: any play mode, a speed mod and modifiers per player, one chart for everyone, with or without the song background and music. Frames are exact (the song clock is stepped by hand), so clips of the same song and start time line up frame for frame. Intended for agents to rapidly make song previews for chart authors and promo or training material, e.g. a speed mod comparison: mode 4P with speeds [\"1X\", \"3X\", \"C450\", \"M500\"], one chart, background none, mute, then crop the four fields. Needs FFmpeg (next to STEPcraft, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer. Runs `stepcraft clip` and waits (about as long as the clip plays, or less). Replaces an existing file.",
+        WRITE_IDEM,
+        || {
+            obj(
+                json!({
+                    "out": { "type": "string", "description": "Output .mp4 (absolute, or relative to the config dir)." },
+                    "song": { "type": "string", "description": "Song id \"Pack/Song\" or part of an id or title." },
+                    "at": { "type": "number", "minimum": 0, "description": "Song time to start at, seconds (default: the song's preview point)." },
+                    "seconds": { "type": "number", "minimum": 0.5, "maximum": 600, "description": "Clip length (default 8)." },
+                    "fps": { "type": "integer", "enum": [30, 60], "description": "Frame rate (default 30)." },
+                    "size": { "type": "string", "enum": ["1920x1080", "1280x720"], "description": "Video size (default 1920x1080)." },
+                    "mode": { "type": "string", "enum": ["SOLO", "DOUBLES", "2P", "3P", "4P", "2P DOUBLE"], "description": "Play mode (default SOLO)." },
+                    "profiles": { "type": "array", "items": { "type": "string" }, "description": "Launcher preset per player, P1 first (missing players use P1's)." },
+                    "speeds": { "type": "array", "items": { "type": "string" }, "description": "Speed mod per player, P1 first: \"1.5X\", \"C450\" or \"M500\" (one speed: every player). Replaces the presets' speeds." },
+                    "mods": { "type": "array", "items": { "type": "string" }, "description": "Modifiers per player, P1 first, as comma lists like \"boost,drunk,reverse,mini=35\" (one list: every player). Replaces the presets' modifiers; a 4P clip with four lists compares them side by side." },
+                    "chart": { "type": "string", "description": "Chart for every player: a meter (\"9\") or a difficulty (\"Hard\"). Default: each preset's own pick." },
+                    "background": { "type": "string", "enum": ["song", "none"], "description": "Song background (video, image or visualizer stand-in) or none (black). Default song." },
+                    "mute": { "type": "boolean", "description": "Leave the music out (default false)." }
+                }),
+                &["out", "song"],
+            )
+        },
+    ),
     game(
         "game_launch_profile",
         "Launch game with profile",
@@ -737,6 +763,7 @@ pub fn call(
             Ok(json!({ "manifest": stepcraft_config::bundle::read_manifest(&path).map_err(err)? }))
         }
         "coinops_export" => coinops_export(store, args),
+        "clip_record" => clip_record(store, args),
         "bundle_import" => {
             let path = resolve(store, s(args, "path")?);
             let opts = ImportOptions {
@@ -1079,6 +1106,116 @@ fn coinops_export(store: &ConfigStore, args: &Value) -> R {
         .find_map(|l| serde_json::from_str(l).ok())
         .ok_or("coinops export printed no report")?;
     Ok(json!({ "out": out.display().to_string(), "exported": report["exported"] }))
+}
+
+/// `stepcraft` arguments for a `clip_record` call.
+pub fn clip_args(config_dir: &Path, out: &Path, args: &Value) -> Result<Vec<String>, String> {
+    let mut a = vec!["--config-dir".to_string(), config_dir.display().to_string()];
+    if let Some(m) = opt_s(args, "mode") {
+        a.extend(["--mode".into(), m.to_string()]);
+    }
+    let list = |key: &str| -> Result<Vec<String>, String> {
+        match args.get(key) {
+            None => Ok(Vec::new()),
+            Some(v) => v
+                .as_array()
+                .ok_or(format!("{key} must be a list of strings"))?
+                .iter()
+                .map(|x| {
+                    x.as_str()
+                        .map(str::to_string)
+                        .ok_or(format!("{key} must be a list of strings"))
+                })
+                .collect(),
+        }
+    };
+    for p in list("profiles")? {
+        a.extend(["--profile".into(), p]);
+    }
+    a.extend([
+        "clip".into(),
+        "--json".into(),
+        "--out".into(),
+        out.display().to_string(),
+        "--song".into(),
+        s(args, "song")?.to_string(),
+    ]);
+    if let Some(v) = args.get("at") {
+        let v = v
+            .as_f64()
+            .filter(|v| *v >= 0.0)
+            .ok_or("at must be a song time in seconds")?;
+        a.extend(["--at".into(), v.to_string()]);
+    }
+    if let Some(v) = args.get("seconds") {
+        let v = v
+            .as_f64()
+            .filter(|v| (0.5..=600.0).contains(v))
+            .ok_or("seconds must be 0.5 to 600")?;
+        a.extend(["--seconds".into(), v.to_string()]);
+    }
+    if let Some(v) = args.get("fps") {
+        let v = v
+            .as_u64()
+            .filter(|v| [30, 60].contains(v))
+            .ok_or("fps must be 30 or 60")?;
+        a.extend(["--fps".into(), v.to_string()]);
+    }
+    if let Some(v) = opt_s(args, "size") {
+        if !["1920x1080", "1280x720"].contains(&v) {
+            return Err("size must be 1920x1080 or 1280x720".into());
+        }
+        a.extend(["--size".into(), v.to_string()]);
+    }
+    for sp in list("speeds")? {
+        sp.parse::<stepcraft_config::SpeedMod>().map_err(err)?;
+        a.extend(["--speed".into(), sp]);
+    }
+    for m in list("mods")? {
+        stepcraft_config::Modifiers::parse_list(&m)?;
+        a.extend(["--mods".into(), m]);
+    }
+    if let Some(v) = opt_s(args, "chart") {
+        a.extend(["--chart".into(), v.to_string()]);
+    }
+    if let Some(v) = opt_s(args, "background") {
+        if !["song", "none"].contains(&v) {
+            return Err("background must be song or none".into());
+        }
+        a.extend(["--background".into(), v.to_string()]);
+    }
+    if opt_b(args, "mute") == Some(true) {
+        a.push("--mute".into());
+    }
+    Ok(a)
+}
+
+fn clip_record(store: &ConfigStore, args: &Value) -> R {
+    let out = resolve(store, s(args, "out")?);
+    let cmd = clip_args(store.dir(), &out, args)?;
+    let exe = game_exe();
+    let o = std::process::Command::new(&exe)
+        .args(&cmd)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("couldn't run {}: {e}", exe.display()))?;
+    if !o.status.success() {
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        let tail: Vec<&str> = stderr.lines().rev().take(8).collect();
+        let tail: Vec<&str> = tail.into_iter().rev().collect();
+        return Err(format!("clip failed: {}", tail.join("\n")));
+    }
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    let report: Value = stdout
+        .lines()
+        .rev()
+        .find_map(|l| {
+            serde_json::from_str::<Value>(l)
+                .ok()
+                .filter(|v| v.get("clip").is_some())
+        })
+        .ok_or("clip printed no report")?;
+    Ok(report)
 }
 
 fn launcher_json(l: &Launcher) -> Value {

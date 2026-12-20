@@ -9,16 +9,18 @@
 //! MIN / NOMINAL / MAX range by one; PrevGroup/NextGroup (LB/RB) change
 //! group; Random (R3) jumps to a random song; ToggleFilter (Tab / L3) shows
 //! every song (out-of-range ones dimmed); Start plays; Back returns to the
-//! launcher (quits when started with `--profile`); Back + Start quits. Mouse: scroll / spinner moves the wheel,
+//! launcher (holding it 1 s quits when started with `--profile`); Back + Start quits. Mouse: scroll / spinner moves the wheel,
 //! horizontal scroll changes group, click a row to select it and again to
 //! play, click the group tabs, chart rows and the filter button; right
 //! click goes back.
 //!
+//! Start pressed twice within `gameplay.double_tap_ms` opens the Modifiers
+//! screen instead of starting the song (one press starts it once that time
+//! is up).
+//!
 //! Traditional menu (`settings.launcher.menu_style = "traditional"`): no
-//! range filter (every song shows, the range shift is off), Up/Down set the
-//! meter later songs start on for that player, and Start pressed twice
-//! within `gameplay.double_tap_ms` opens the player options instead of
-//! starting the song (one press starts it once that time is up).
+//! range filter (every song shows, the range shift is off) and Up/Down set
+//! the meter later songs start on for that player.
 //!
 //! Multiplayer: player 1 drives the wheel (song, group, range, filter) and
 //! starts the song; the wheel filters by the easiest player's range and every
@@ -30,7 +32,7 @@ use std::path::PathBuf;
 
 use stepcraft_audio::{LoadHandle, PreviewConfig};
 use stepcraft_config::bindings::Action;
-use stepcraft_config::{Launcher, ScoreKey};
+use stepcraft_config::{Launcher, ScoreKey, SpeedTier};
 use stepcraft_gameplay::{
     charts_by_meter, nearest_chart, pick_chart, ChartStyle, DifficultyRange, FlowCommand,
     FlowConfig, FlowController, Screen as FlowScreen, Wheel, WheelConfig, WheelEntry,
@@ -190,17 +192,15 @@ pub struct WheelScreen {
     textures: TextureCache<ImgKey>,
     backdrop: Backdrop,
     now: f64,
-    /// Player 1's Start is down (Back then means quit, not "to the launcher").
-    start_held: bool,
     hits: RefCell<Hits>,
     /// Songs per group, keyed by the range and filter they were counted for.
     counts: RefCell<Option<GroupCounts>>,
     /// Songs per group with the filter off.
     totals: RefCell<Vec<Option<usize>>>,
-    /// Traditional menu: when Start was tapped once on a song; a second
-    /// press within `double_tap` opens the player options, else it plays.
+    /// When Start was tapped once on a song; a second press within
+    /// `double_tap` opens the Modifiers screen, else it plays.
     pending: Option<f64>,
-    /// Traditional menu: the double-tap window, seconds.
+    /// The double-tap window, seconds (0 = Start always plays at once).
     double_tap: f64,
     /// Traditional menu: a player's difficulty changed (copy the meters
     /// back to the session and the player options).
@@ -234,6 +234,7 @@ impl WheelScreen {
         };
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(g.hold_start_exit_ms) / 1000.0,
+            ..FlowConfig::default()
         });
         let lib = ctx.library.wheel_library(ctx.store.profile());
         let mut wheel = Wheel::new(lib, style, range, cfg);
@@ -263,7 +264,6 @@ impl WheelScreen {
             textures: TextureCache::new(BANNER_CACHE),
             backdrop: Backdrop::default(),
             now: ctx.now,
-            start_held: false,
             hits: RefCell::default(),
             counts: RefCell::default(),
             totals: RefCell::default(),
@@ -520,7 +520,7 @@ impl WheelScreen {
         }
     }
 
-    /// Traditional menu: the second Start press of a double tap.
+    /// The second Start press of a double tap: Modifiers.
     fn options(&mut self, ctx: &mut Ctx) -> Next {
         self.pending = None;
         if !self.check_selected(ctx, true, true) {
@@ -649,7 +649,7 @@ impl WheelScreen {
         for i in inputs {
             if let Some(t) = self.pending {
                 // Between the two taps of a double tap: a second Start opens
-                // the player options, Back cancels, the rest waits.
+                // the Modifiers screen, Back cancels, the rest waits.
                 if i.player == 1 && i.pressed {
                     match i.action {
                         Action::Start if i.time - t <= self.double_tap => {
@@ -668,25 +668,20 @@ impl WheelScreen {
             }
             // Player 1 starts the song and quits; in SOLO any device is P1.
             if i.player == 1 {
-                if i.action == Action::Start {
-                    self.start_held = i.pressed;
-                }
                 if let Some(cmd) =
                     self.flow
                         .input(FlowScreen::Wheel, i.player, i.action, i.pressed, i.time)
                 {
                     match cmd {
-                        FlowCommand::QuitGame => {
-                            // Back alone goes back to the launcher when
-                            // there is one; Back + Start always quits.
-                            if i.action == Action::Back && !self.start_held && ctx.has_launcher {
-                                self.remember(ctx);
-                                return Next::Menu;
-                            }
-                            return Next::Quit;
+                        // Back alone goes back to the launcher when there
+                        // is one; holding it (or Back + Start) quits.
+                        FlowCommand::Back if ctx.has_launcher => {
+                            self.remember(ctx);
+                            return Next::Menu;
                         }
-                        FlowCommand::PlaySong if traditional && self.double_tap > 0.0 => {
-                            // Wait for a possible second tap (options).
+                        FlowCommand::QuitGame => return Next::Quit,
+                        FlowCommand::PlaySong if self.double_tap > 0.0 => {
+                            // Wait for a possible second tap (modifiers).
                             if self.wheel.selected() == WheelEntry::Random {
                                 self.select_random(ctx);
                             }
@@ -732,6 +727,9 @@ impl WheelScreen {
                 }
                 _ => {}
             }
+        }
+        if let Some(FlowCommand::QuitGame) = self.flow.update(FlowScreen::Wheel, ctx.now) {
+            return Next::Quit;
         }
         if self.pending.is_some_and(|t| ctx.now - t > self.double_tap) {
             let n = self.play(ctx);
@@ -1008,10 +1006,11 @@ impl WheelScreen {
         self.draw_footer(ctx, frame);
         self.draw_notice(ctx, frame);
         self.draw_double_tap(ctx, frame);
+        ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
         *self.hits.borrow_mut() = hits;
     }
 
-    /// Traditional menu: between the two taps of a double tap.
+    /// Between the two taps of a double tap.
     fn draw_double_tap(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         if self.pending.is_none() {
             return;
@@ -1030,7 +1029,7 @@ impl WheelScreen {
         ui::label(
             frame,
             f.bold,
-            "Press START again for player options",
+            "Press START again for modifiers",
             W * 0.5,
             r.y + r.h * 0.5,
             26.0,
@@ -1090,7 +1089,7 @@ impl WheelScreen {
                 (Cap::LeftRight, false, "Song"),
                 (Cap::UpDown, false, "Your difficulty"),
                 (Cap::Text("START"), true, "Play"),
-                (Cap::Text("START \u{d7}2"), true, "Player options"),
+                (Cap::Text("START \u{d7}2"), true, "Modifiers"),
             ]
         } else {
             vec![
@@ -1098,6 +1097,7 @@ impl WheelScreen {
                 (Cap::UpDown, false, "Your difficulty"),
                 (Cap::Text("PGUP/PGDN \u{b7} LT/RT"), false, "Range"),
                 (Cap::Text("START"), true, "Play"),
+                (Cap::Text("START \u{d7}2"), true, "Modifiers"),
                 (
                     Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
                     false,
@@ -1655,8 +1655,16 @@ impl WheelScreen {
             2 => (17.0, 28.0),
             _ => (15.0, 24.0),
         };
-        // 12 padding, label + value, 8 + 1 + 8 rule, BEST, RECORD, 12.
-        let ch = 12.0 + ls * 1.25 + vs * 1.2 + 17.0 + vs * 1.25 + ls * 1.4 + 12.0;
+        // 1P shows its three speed-tier bests side by side (label over
+        // value); 2-4P, with less room, only their own tier's on one line.
+        let tiers_row = n == 1;
+        let best_h = if tiers_row {
+            ls * 0.8 * 1.3 + vs * 1.15 + 6.0
+        } else {
+            vs * 1.25
+        };
+        // 12 padding, label + value, 8 + 1 + 8 rule, BEST(s), RECORD, 12.
+        let ch = 12.0 + ls * 1.25 + vs * 1.2 + 17.0 + best_h + ls * 1.5 + 12.0;
         let cw = (w - 14.0 * (cols as f32 - 1.0)) / cols as f32;
         let s = &self.wheel.library().songs[song];
         let profile = ctx.store.profile();
@@ -1704,68 +1712,114 @@ impl WheelScreen {
                 song: s.id.clone(),
                 style: style_name(self.style).into(),
                 difficulty: k.difficulty.as_str().into(),
+                rate_mod: false,
+                speed: SpeedTier::Any,
             });
             let preset = &self.session.presets[p].name;
-            let best = key.as_ref().and_then(|k| profile.best_for(preset, k));
-            let record = key.as_ref().and_then(|k| profile.record(k));
-            let by = 8.0 + rule_y + vs * 0.62;
-            let mut bx = cr.x + 18.0;
-            bx += ui::spaced(
-                frame,
-                f.bold,
-                "BEST",
-                bx,
-                by,
-                ls,
-                2.0,
-                pal().text,
-                Align::Left,
-            ) + 10.0;
-            match best {
-                Some(b) => {
-                    let grade = if b.failed { "F" } else { b.grade.as_str() };
-                    if !grade.is_empty() {
-                        bx += ui::gradient_label(
-                            frame,
-                            f.heavy,
-                            grade,
-                            bx,
-                            by,
-                            vs,
-                            0.0,
-                            &ui::ring_hot(),
-                        ) + 10.0;
+            // The tier this player's speed counts in most narrowly is
+            // outlined; RECORD follows it.
+            let speed_mod = self.session.presets[p].speed_mod.to_string();
+            let mine = SpeedTier::for_speed_mod(&speed_mod)[0];
+            let at = |t: SpeedTier, rate_mod: bool| {
+                key.as_ref().map(|k| ScoreKey {
+                    speed: t,
+                    rate_mod,
+                    ..k.clone()
+                })
+            };
+            // Three bests side by side (1X, X, ANY) in 1P, else this
+            // player's tier only, inline.
+            let top = rule_y + 8.0;
+            let colw = (cr.w - 36.0) / 3.0;
+            let lpx = ls * 0.8;
+            let shown: Vec<SpeedTier> = if tiers_row {
+                SpeedTier::ALL.to_vec()
+            } else {
+                vec![mine]
+            };
+            for (i, t) in shown.iter().enumerate() {
+                let bx = cr.x + 18.0 + i as f32 * colw;
+                let label = format!("{} BEST", t.label());
+                let best = at(*t, false).and_then(|k| profile.best_for(preset, &k).cloned());
+                let (mut x, vy, gpx, right) = if tiers_row {
+                    if *t == mine {
+                        let box_ = Rect::new(bx - 8.0, top - 2.0, colw - 6.0, best_h);
+                        ui::card(frame, box_, 8.0, pc.with_alpha(0.14), pc, 1.5);
                     }
-                    ui::label(
+                    let ly = top + lpx * 0.7;
+                    ui::spaced(
                         frame,
                         f.bold,
-                        &pct(b.percent),
+                        &label,
+                        bx,
+                        ly,
+                        lpx,
+                        2.0,
+                        if *t == mine { pal().text } else { pal().label },
+                        Align::Left,
+                    );
+                    (bx, ly + lpx * 0.6 + vs * 0.55, vs * 0.8, bx + colw - 14.0)
+                } else {
+                    let by = top + vs * 0.55;
+                    let w = ui::spaced(
+                        frame,
+                        f.bold,
+                        &label,
                         bx,
                         by,
-                        vs,
+                        ls,
+                        2.0,
                         pal().text,
                         Align::Left,
                     );
-                }
-                None => {
-                    ui::label(
-                        frame,
-                        f.bold,
-                        "\u{2014}",
-                        bx,
-                        by,
-                        vs,
-                        pal().muted,
-                        Align::Left,
-                    );
+                    (bx + w + 10.0, by, vs, cr.x + cr.w - 18.0)
+                };
+                match best {
+                    Some(b) => {
+                        let grade = if b.failed { "F" } else { b.grade.as_str() };
+                        if !grade.is_empty() {
+                            x += ui::gradient_label(
+                                frame,
+                                f.heavy,
+                                grade,
+                                x,
+                                vy,
+                                gpx,
+                                0.0,
+                                &ui::ring_hot(),
+                            ) + 8.0;
+                        }
+                        let v = pct(b.percent);
+                        let v = theme::fit_text(frame, f.bold, &v, gpx, right - x);
+                        ui::label(frame, f.bold, &v, x, vy, gpx, pal().text, Align::Left);
+                    }
+                    None => {
+                        ui::label(
+                            frame,
+                            f.bold,
+                            "\u{2014}",
+                            x,
+                            vy,
+                            gpx,
+                            pal().muted,
+                            Align::Left,
+                        );
+                    }
                 }
             }
-            let ry = by + vs * 0.62 + ls * 0.75;
+            // RECORD for this player's tier, then the rate-mod best (one
+            // slot for any rate but 1.0x) at the right.
+            let ry = top + best_h + ls * 0.75;
             let mut rx = cr.x + 18.0;
+            let label = if mine.is_any() {
+                "RECORD".to_string()
+            } else {
+                format!("{} RECORD", mine.label())
+            };
             rx += ui::spaced(
                 frame,
                 f.bold,
-                "RECORD",
+                &label,
                 rx,
                 ry,
                 ls,
@@ -1773,6 +1827,8 @@ impl WheelScreen {
                 pal().text,
                 Align::Left,
             ) + 10.0;
+            let record = at(mine, false)
+                .and_then(|k| profile.record(&k).map(|(w, s)| (w.to_string(), s.clone())));
             match record {
                 Some((who, r)) => {
                     let v = pct(r.percent);
@@ -1780,13 +1836,12 @@ impl WheelScreen {
                     rx += frame.measure_text(f.bold, &v, ls)[0] + 10.0;
                     let who = if who == preset.as_str() {
                         "(you)".to_string()
-                    } else if who.is_empty() {
-                        String::new()
                     } else {
-                        who.to_string()
+                        who
                     };
                     let who = theme::fit_text(frame, f.body, &who, ls, cr.x + cr.w - 18.0 - rx);
                     ui::label(frame, f.body, &who, rx, ry, ls, pal().text, Align::Left);
+                    rx += frame.measure_text(f.body, &who, ls)[0] + 16.0;
                 }
                 None => {
                     ui::label(
@@ -1798,6 +1853,38 @@ impl WheelScreen {
                         ls,
                         pal().muted,
                         Align::Left,
+                    );
+                    rx += 30.0;
+                }
+            }
+            let rate_best = at(mine, true).and_then(|k| profile.best_for(preset, &k).cloned());
+            if let Some(rb) = rate_best {
+                let rate = rb
+                    .music_rate
+                    .map(|r| format!(" @{r:.1}\u{d7}"))
+                    .unwrap_or_default();
+                // Longest wording that fits; none fits: left out.
+                let px = ls * 0.85;
+                let room = cr.x + cr.w - 18.0 - rx;
+                let v = pct(rb.percent);
+                let options = [
+                    format!("BEST (RATE MOD) {v}{rate}"),
+                    format!("RATE MOD {v}{rate}"),
+                    format!("RATE {v}"),
+                ];
+                if let Some(t) = options
+                    .iter()
+                    .find(|t| frame.measure_text(f.body, t, px)[0] <= room)
+                {
+                    ui::label(
+                        frame,
+                        f.body,
+                        t,
+                        cr.x + cr.w - 18.0,
+                        ry,
+                        px,
+                        pal().muted,
+                        Align::Right,
                     );
                 }
             }

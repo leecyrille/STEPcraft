@@ -20,6 +20,10 @@ pub enum SpeedMod {
     /// Constant speed: notes scroll as if the song were always this many BPM
     /// at 1X (`C450`). Time-based; ignores BPM changes and stops.
     C(f32),
+    /// Max speed (`M500`): an X multiplier picked per song so its fastest
+    /// BPM scrolls at this many BPM. Turn it into that X with
+    /// [`SpeedMod::for_song`] before placing notes.
+    M(f32),
 }
 
 impl Default for SpeedMod {
@@ -59,6 +63,9 @@ impl FromStr for SpeedMod {
         if let Some(rest) = t.strip_prefix('c') {
             return Ok(SpeedMod::C(num(rest)?));
         }
+        if let Some(rest) = t.strip_prefix('m') {
+            return Ok(SpeedMod::M(num(rest)?));
+        }
         let rest = t
             .strip_suffix('x')
             .or_else(|| t.strip_prefix('x'))
@@ -78,6 +85,7 @@ impl fmt::Display for SpeedMod {
         match *self {
             SpeedMod::X(x) => write!(f, "{x}X"),
             SpeedMod::C(c) => write!(f, "C{c}"),
+            SpeedMod::M(m) => write!(f, "M{m}"),
         }
     }
 }
@@ -96,6 +104,41 @@ impl From<SpeedMod> for String {
 }
 
 impl SpeedMod {
+    /// The mod to place notes with in a song whose timing is `timing`: an
+    /// M mod becomes the X that puts the fastest BPM at M (SM5's MMod; not
+    /// rounded to 0.25). X and C are unchanged.
+    pub fn for_song(self, timing: &TimingData) -> SpeedMod {
+        match self {
+            SpeedMod::M(m) => {
+                let (_, hi) = timing.bpm_range();
+                if hi.is_finite() && hi > 0.0 {
+                    SpeedMod::X((f64::from(m) / hi) as f32)
+                } else {
+                    SpeedMod::X(1.0)
+                }
+            }
+            s => s,
+        }
+    }
+
+    /// [`for_song`](Self::for_song) at a music rate, so the arrows move as
+    /// fast on screen as the mod says in real time (as in StepMania): a C mod
+    /// becomes C / rate in song seconds, an M mod puts the fastest BPM
+    /// heard (top BPM x rate) at M. X mods are unchanged (they follow the
+    /// faster music).
+    pub fn for_song_at_rate(self, timing: &TimingData, music_rate: f64) -> SpeedMod {
+        let r = if music_rate.is_finite() && music_rate > 0.0 {
+            music_rate
+        } else {
+            1.0
+        };
+        match self {
+            SpeedMod::C(c) => SpeedMod::C((f64::from(c) / r) as f32),
+            SpeedMod::M(m) => SpeedMod::M((f64::from(m) / r) as f32).for_song(timing),
+            x => x,
+        }
+    }
+
     /// Scroll offset of a note from the receptor, given the song position
     /// computed once per frame ([`TimingData::position_at`]).
     ///
@@ -106,6 +149,8 @@ impl SpeedMod {
         match self {
             SpeedMod::X(x) => (note_beat - now.beat) * f64::from(x),
             SpeedMod::C(c) => (note_time - now.time) * f64::from(c) / 60.0,
+            // Not resolved with `for_song`: read as if the top BPM were 150.
+            SpeedMod::M(m) => (note_beat - now.beat) * f64::from(m) / 150.0,
         }
     }
 
@@ -114,6 +159,7 @@ impl SpeedMod {
         match self {
             SpeedMod::X(x) => song_bpm * f64::from(x),
             SpeedMod::C(c) => f64::from(c),
+            SpeedMod::M(m) => song_bpm * f64::from(m) / 150.0,
         }
     }
 }
@@ -125,7 +171,7 @@ pub fn scroll_offset(speed: SpeedMod, note_beat: f64, now_time: f64, timing: &Ti
     let now = timing.position_at(now_time);
     let note_time = match speed {
         SpeedMod::C(_) => timing.time_at_beat(note_beat),
-        SpeedMod::X(_) => 0.0,
+        SpeedMod::X(_) | SpeedMod::M(_) => 0.0,
     };
     speed.scroll_offset(note_beat, note_time, &now)
 }
@@ -180,6 +226,37 @@ mod tests {
             stops: vec![BeatValue::new(8.0, 1.0)],
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn m_mod_puts_the_top_bpm_at_m() {
+        let t = timing();
+        assert_eq!("m500".parse(), Ok(SpeedMod::M(500.0)));
+        assert_eq!(SpeedMod::M(500.0).to_string(), "M500");
+        // Top BPM 240: M480 is 2X; X and C pass through.
+        assert_eq!(SpeedMod::M(480.0).for_song(&t), SpeedMod::X(2.0));
+        assert_eq!(SpeedMod::C(450.0).for_song(&t), SpeedMod::C(450.0));
+        assert_eq!(SpeedMod::X(1.5).for_song(&t), SpeedMod::X(1.5));
+    }
+
+    #[test]
+    fn mods_at_a_music_rate_keep_real_time_speed() {
+        let t = timing();
+        // 2x: C450 scrolls 225 per song second (450 per real second).
+        assert_eq!(
+            SpeedMod::C(450.0).for_song_at_rate(&t, 2.0),
+            SpeedMod::C(225.0)
+        );
+        // Top BPM 240 heard as 480 at 2x: M480 is 1X.
+        assert_eq!(
+            SpeedMod::M(480.0).for_song_at_rate(&t, 2.0),
+            SpeedMod::X(1.0)
+        );
+        assert_eq!(SpeedMod::X(1.5).for_song_at_rate(&t, 2.0), SpeedMod::X(1.5));
+        assert_eq!(
+            SpeedMod::C(450.0).for_song_at_rate(&t, 1.0),
+            SpeedMod::C(450.0)
+        );
     }
 
     #[test]

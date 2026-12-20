@@ -44,7 +44,8 @@ pub use flat::FLAT_ARROW_POLYGON;
 pub use math::{ortho, transform_point, Letterbox, Rect, UvRect};
 pub use notefield::{
     build_notefield, build_skinned, dance_rotation, layout_fields, Explosion, FieldLayout,
-    HoldState, LaneView, NoteKind, NoteView, NotefieldView, DROPPED_COLOR, HOLD_COLOR, ROLL_COLOR,
+    HoldState, LaneView, NoteKind, NoteView, NotefieldView, PathPoint, PathRange, DROPPED_COLOR,
+    HOLD_COLOR, ROLL_COLOR,
 };
 pub use renderer::{mip_count, mip_size, BackendChoice, Frame, FrameStats, RenderConfig, Renderer};
 pub use shapes::{

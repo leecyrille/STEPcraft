@@ -389,7 +389,7 @@ pub fn export(
         })?
         .to_string();
 
-    let mut capture = Capture::open(store, opts)?;
+    let mut capture = Capture::open(store, opts, false)?;
     for (l, item) in list.iter().zip(done.iter_mut()) {
         let Some(req) = pick_song(&capture.ctx.library, l, opts.song.as_deref()) else {
             bail!(
@@ -465,6 +465,271 @@ impl Background {
     }
 }
 
+/// How one recording is framed.
+#[derive(Debug, Clone, Copy)]
+struct Shot {
+    /// Song time of the first frame (`None`: the preview point).
+    start: Option<f64>,
+    seconds: f64,
+    fps: u32,
+    size: [u32; 2],
+    /// Mux in the song's music.
+    audio: bool,
+}
+
+/// A clip (`stepcraft clip`, MCP `clip_record`): one song from any point,
+/// in any play mode, with per-player speed mods, recorded offline on
+/// autoplay. Meant for agents: song previews for chart authors, promo and
+/// training material (speed mod comparisons, modifier demos). Every frame
+/// is exact (the song clock is stepped by hand), so clips of the same song
+/// and start line up frame for frame.
+#[derive(Debug, Clone)]
+pub struct ClipOptions {
+    /// Output video (`.mp4`).
+    pub out: PathBuf,
+    /// Song id (`Pack/Song`) or part of an id or title.
+    pub song: String,
+    /// Song time to start at, seconds (`None`: the song's preview point).
+    pub at: Option<f64>,
+    pub seconds: f64,
+    pub fps: u32,
+    pub size: [u32; 2],
+    pub mode: PlayMode,
+    /// Presets per player, P1 first (missing players use P1's; none: the
+    /// default preset).
+    pub profiles: Vec<String>,
+    /// Speed mods per player, P1 first, replacing the presets' (one speed:
+    /// every player). A player with a speed and no preset of their own is
+    /// labelled with the speed.
+    pub speeds: Vec<stepcraft_config::SpeedMod>,
+    /// Modifiers per player, P1 first (one list: every player), replacing
+    /// the presets'.
+    pub mods: Vec<stepcraft_config::Modifiers>,
+    /// Chart for every player: a meter (`9`) or a difficulty name
+    /// (`Hard`); `None`: each preset's own pick.
+    pub chart: Option<String>,
+    /// Draw the song's background (video, image or visualizer stand-in);
+    /// false = plain black.
+    pub background: bool,
+    /// Mux in the song's music.
+    pub audio: bool,
+    pub song_dirs: Vec<PathBuf>,
+}
+
+/// What [`clip`] recorded.
+#[derive(Debug, Clone, Serialize)]
+pub struct ClipReport {
+    pub video: PathBuf,
+    pub song: String,
+    pub title: String,
+    /// Display BPM range.
+    pub bpm: (f64, f64),
+    pub start: f64,
+    pub seconds: f64,
+    pub mode: String,
+    pub players: Vec<ClipPlayer>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClipPlayer {
+    pub preset: String,
+    pub speed: String,
+    pub chart: String,
+}
+
+/// The presets for a clip's players.
+pub fn clip_presets(
+    store: &ConfigStore,
+    mode: PlayMode,
+    profiles: &[String],
+    speeds: &[stepcraft_config::SpeedMod],
+) -> Result<Vec<Launcher>> {
+    let all = store.launchers();
+    let find = |name: &str| {
+        all.launchers
+            .iter()
+            .find(|l| l.name.eq_ignore_ascii_case(name))
+            .cloned()
+            .ok_or_else(|| anyhow!("no launcher preset {name:?}"))
+    };
+    let n = usize::from(mode.players());
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let named = profiles.get(i).or(profiles.first());
+        let mut l = match named {
+            Some(name) => find(name)?,
+            None => stepcraft_config::Launchers::fallback_default(),
+        };
+        let speed = speeds.get(i).or(if speeds.len() == 1 {
+            speeds.first()
+        } else {
+            None
+        });
+        if let Some(sp) = speed {
+            l.speed_mod = *sp;
+            if profiles.get(i).is_none() {
+                l.name = sp.to_string();
+            }
+        }
+        out.push(l);
+    }
+    Ok(out)
+}
+
+/// The chart index for `want` (a meter or a difficulty name) in `style`.
+pub fn clip_chart(
+    charts: &[stepcraft_gameplay::ChartSummary],
+    style: ChartStyle,
+    want: &str,
+) -> Option<usize> {
+    let want = want.trim();
+    if let Ok(meter) = want.parse::<i32>() {
+        return stepcraft_gameplay::nearest_chart(charts, style, meter).map(|c| c.index);
+    }
+    charts
+        .iter()
+        .find(|c| c.style == style && c.difficulty.as_str().eq_ignore_ascii_case(want))
+        .map(|c| c.index)
+}
+
+/// Records a clip; `progress` gets a line per step.
+pub fn clip(
+    store: ConfigStore,
+    opts: &ClipOptions,
+    mut progress: impl FnMut(&str),
+) -> Result<ClipReport> {
+    if opts.fps == 0 || opts.fps > 120 {
+        bail!("fps {}: use 30 or 60", opts.fps);
+    }
+    if !(0.5..=600.0).contains(&opts.seconds) {
+        bail!("seconds {}: use 0.5 to 600", opts.seconds);
+    }
+    if opts.at.is_some_and(|t| !(0.0..=3600.0).contains(&t)) {
+        bail!("at: use a song time from 0 s");
+    }
+    let mut presets = clip_presets(&store, opts.mode, &opts.profiles, &opts.speeds)?;
+    for (i, p) in presets.iter_mut().enumerate() {
+        let m = opts.mods.get(i).or(if opts.mods.len() == 1 {
+            opts.mods.first()
+        } else {
+            None
+        });
+        if let Some(m) = m {
+            p.mods = m.clone();
+        }
+    }
+    let ffmpeg = stepcraft_pack_optimizer::ffmpeg::find_ffmpeg(None)?;
+    let encoders = stepcraft_pack_optimizer::ffmpeg::list_encoders(&ffmpeg)?;
+    let encoder = H264_ENCODERS
+        .iter()
+        .find(|e| encoders.contains(**e))
+        .ok_or_else(|| anyhow!("{} has no H.264 encoder", ffmpeg.display()))?
+        .to_string();
+    let base = Options {
+        out: opts.out.parent().map(Path::to_path_buf).unwrap_or_default(),
+        seconds: opts.seconds,
+        fps: opts.fps,
+        size: opts.size,
+        song_dirs: opts.song_dirs.clone(),
+        ..Options::default()
+    };
+    if !base.out.as_os_str().is_empty() {
+        std::fs::create_dir_all(&base.out)
+            .with_context(|| format!("creating {}", base.out.display()))?;
+    }
+    let mut capture = Capture::open(store, &base, !opts.background)?;
+    let lib = &capture.ctx.library;
+    let style = ChartStyle::for_mode(opts.mode);
+    let q = opts.song.to_lowercase();
+    let playable = |m: &SongMeta| m.music.is_some() && m.summary.has_style(style);
+    let song = lib
+        .songs
+        .iter()
+        .position(|m| playable(m) && m.summary.id.to_lowercase() == q)
+        .or_else(|| {
+            lib.songs.iter().position(|m| {
+                playable(m)
+                    && (m.summary.id.to_lowercase().contains(&q)
+                        || m.summary.title.to_lowercase().contains(&q))
+            })
+        })
+        .ok_or_else(|| {
+            anyhow!(
+                "no playable {} song matching {:?}",
+                style_label(style),
+                opts.song
+            )
+        })?;
+    let meta = lib.songs[song].clone();
+    let mut charts = Vec::with_capacity(presets.len());
+    for l in &presets {
+        let range = crate::screens::wheel::preset_range(l);
+        let c = match &opts.chart {
+            Some(want) => clip_chart(&meta.summary.charts, style, want).ok_or_else(|| {
+                anyhow!(
+                    "{}: no {} chart {want:?}",
+                    meta.summary.title,
+                    style_label(style)
+                )
+            })?,
+            None => pick_chart(&meta.summary.charts, style, range)
+                .or_else(|| {
+                    stepcraft_gameplay::nearest_chart(&meta.summary.charts, style, range.nominal())
+                })
+                .map(|c| c.index)
+                .ok_or_else(|| {
+                    anyhow!("{}: no {} chart", meta.summary.title, style_label(style))
+                })?,
+        };
+        charts.push(c);
+    }
+    progress(&format!(
+        "recording {} ({}) from {} for {:.1} s ...",
+        meta.summary.title,
+        opts.mode.label(),
+        opts.at
+            .map_or("the preview point".to_string(), |t| format!("{t:.2} s")),
+        opts.seconds
+    ));
+    let shot = Shot {
+        start: opts.at,
+        seconds: opts.seconds,
+        fps: opts.fps,
+        size: opts.size,
+        audio: opts.audio,
+    };
+    let session = Session::new(opts.mode, presets.clone());
+    let req = PlayRequest { song, charts };
+    let (start, labels) =
+        capture.record_session(&ffmpeg, &encoder, session, req, shot, &opts.out)?;
+    progress(&format!("wrote {}", opts.out.display()));
+    Ok(ClipReport {
+        video: opts.out.clone(),
+        song: meta.summary.id.clone(),
+        title: meta.summary.title.clone(),
+        bpm: meta.bpm,
+        start,
+        seconds: opts.seconds,
+        mode: opts.mode.label().to_string(),
+        players: presets
+            .iter()
+            .zip(labels)
+            .map(|(l, chart)| ClipPlayer {
+                preset: l.name.clone(),
+                speed: l.speed_mod.to_string(),
+                chart,
+            })
+            .collect(),
+    })
+}
+
+fn style_label(style: ChartStyle) -> &'static str {
+    match style {
+        ChartStyle::Single => "single",
+        ChartStyle::Double => "double",
+    }
+}
+
 /// The offscreen game used for recording.
 struct Capture {
     ctx: Ctx,
@@ -473,7 +738,7 @@ struct Capture {
 }
 
 impl Capture {
-    fn open(store: ConfigStore, opts: &Options) -> Result<Self> {
+    fn open(store: ConfigStore, opts: &Options, no_background: bool) -> Result<Self> {
         let mut renderer = Renderer::new_headless(RenderConfig {
             canvas: CANVAS,
             vsync: false,
@@ -492,6 +757,7 @@ impl Capture {
         let args = PlayArgs {
             autoplay: true,
             capture: true,
+            no_background,
             songs: opts.song_dirs.clone(),
             ..PlayArgs::default()
         };
@@ -512,9 +778,32 @@ impl Capture {
         req: PlayRequest,
         out: &Path,
     ) -> Result<(f64, String)> {
+        let shot = Shot {
+            start: None,
+            seconds: self.opts.seconds,
+            fps: self.opts.fps,
+            size: self.opts.size,
+            audio: true,
+        };
+        let session = Session::new(PlayMode::Solo, vec![preset.clone()]);
+        let (start, mut charts) = self.record_session(ffmpeg, encoder, session, req, shot, out)?;
+        Ok((start, charts.swap_remove(0)))
+    }
+
+    /// Records `session` playing `req`; returns the start time and each
+    /// player's chart label ("Hard 9").
+    fn record_session(
+        &mut self,
+        ffmpeg: &Path,
+        encoder: &str,
+        session: Session,
+        req: PlayRequest,
+        shot: Shot,
+        out: &Path,
+    ) -> Result<(f64, Vec<String>)> {
         let ctx = &mut self.ctx;
         let r = &mut self.renderer;
-        ctx.session = Some(Session::new(PlayMode::Solo, vec![preset.clone()]));
+        ctx.session = Some(session);
         // Textured note skins bake on worker threads: wait for them.
         let skin = ctx.store.settings().gameplay.noteskin_for(1).to_string();
         let t = Instant::now();
@@ -530,7 +819,7 @@ impl Capture {
             std::thread::sleep(Duration::from_millis(20));
         }
         let meta = ctx.library.songs[req.song].clone();
-        let chart = req.charts[0];
+        let charts = req.charts.clone();
         let mut screen = GameplayScreen::new(ctx, r, req)?;
         screen.clear_visual_offset();
         // Decode the song.
@@ -552,9 +841,11 @@ impl Capture {
             std::thread::sleep(Duration::from_millis(10));
         }
         let timing = Timing {
-            start: capture_start(meta.sample_start, meta.length, self.opts.seconds),
-            fps: self.opts.fps,
-            seconds: self.opts.seconds,
+            start: shot
+                .start
+                .unwrap_or_else(|| capture_start(meta.sample_start, meta.length, shot.seconds)),
+            fps: shot.fps,
+            seconds: shot.seconds,
         };
         screen.capture_from(ctx, timing.song_time(0), r);
 
@@ -562,8 +853,12 @@ impl Capture {
             encoder: encoder.to_string(),
             fps: timing.fps,
             seconds: timing.seconds,
-            size: self.opts.size,
-            audio: meta.music.clone().map(|m| (m, timing.start)),
+            size: shot.size,
+            audio: if shot.audio {
+                meta.music.clone().map(|m| (m, timing.start))
+            } else {
+                None
+            },
             out: out.to_path_buf(),
         };
         let mut child = stepcraft_pack_optimizer::ffmpeg::command(ffmpeg)
@@ -617,14 +912,18 @@ impl Capture {
             timing.total_frames(),
             t.elapsed().as_secs_f64()
         );
-        let label = meta
-            .summary
-            .charts
+        let labels = charts
             .iter()
-            .find(|c| c.index == chart)
-            .map(|c| format!("{} {}", c.difficulty.as_str(), c.meter))
-            .unwrap_or_default();
-        Ok((timing.start, label))
+            .map(|&chart| {
+                meta.summary
+                    .charts
+                    .iter()
+                    .find(|c| c.index == chart)
+                    .map(|c| format!("{} {}", c.difficulty.as_str(), c.meter))
+                    .unwrap_or_default()
+            })
+            .collect();
+        Ok((timing.start, labels))
     }
 }
 

@@ -53,6 +53,10 @@ pub struct PlayerResult {
     pub life: Vec<f32>,
     /// New best / new record, when the score was saved.
     pub outcome: Option<ScoreOutcome>,
+    /// The speed tier `outcome` is for (1X, X or ANY).
+    pub tier: stepcraft_config::SpeedTier,
+    /// Not saved: the player's mods changed the chart (Remove, Insert...).
+    pub unsaved: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +70,9 @@ pub struct ResultsData {
     pub song: Option<Arc<Sound>>,
     /// P1's preset background brightness (darkens the visualizer).
     pub bg_brightness: f32,
+    /// Music rate the song was played at (off 1.0, bests and records are
+    /// the rate-mod ones).
+    pub music_rate: f64,
 }
 
 /// The projectM visualizer behind the results (before the preset's
@@ -273,10 +280,18 @@ impl ResultsScreen {
         }
         ui::gradient_border(frame, br, 12.0, 1.5, &ui::ring_quiet());
         let x = br.x + br.w + 28.0;
+        let rate = if (d.music_rate - 1.0).abs() > 1e-6 {
+            format!(
+                " \u{b7} {:.1}\u{d7} RATE \u{b7} SCORES NOT SAVED",
+                d.music_rate
+            )
+        } else {
+            String::new()
+        };
         ui::spaced(
             frame,
             f.bold,
-            &format!("RESULTS \u{b7} STAGE {}", self.stage),
+            &format!("RESULTS \u{b7} STAGE {}{rate}", self.stage),
             x,
             51.0,
             16.0,
@@ -444,11 +459,23 @@ impl ResultsScreen {
         if top {
             tags.push(("TOP SCORE".into(), true));
         }
+        if p.unsaved {
+            tags.push(("NOT SAVED \u{b7} MODS".into(), false));
+        }
         if p.failed {
             tags.push(("FAILED".into(), false));
         } else if let Some(o) = &p.outcome {
+            // Plays off 1.0x have their own best and record ("RATE MOD").
+            let rated = (self.data.music_rate - 1.0).abs() > 1e-6;
+            let tail = if rated { " (RATE MOD)" } else { "" };
+            // "NEW 1X RECORD", "NEW X BEST"; ANY reads as plain "NEW RECORD".
+            let t = if p.tier.is_any() {
+                String::new()
+            } else {
+                format!("{} ", p.tier.label())
+            };
             if o.new_record {
-                tags.push(("NEW RECORD".into(), false));
+                tags.push((format!("NEW {t}RECORD{tail}"), false));
             } else if o.new_best {
                 let gain = o
                     .previous_best
@@ -456,8 +483,8 @@ impl ResultsScreen {
                     .map(|b| p.percent * 100.0 - b.percent);
                 tags.push((
                     match gain {
-                        Some(g) => format!("NEW BEST +{g:.2}%"),
-                        None => "NEW BEST".into(),
+                        Some(g) => format!("NEW {t}BEST{tail} +{g:.2}%"),
+                        None => format!("NEW {t}BEST{tail}"),
                     },
                     false,
                 ));

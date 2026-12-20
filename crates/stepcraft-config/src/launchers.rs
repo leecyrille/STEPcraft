@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
+use crate::mods::Modifiers;
 use crate::speed::SpeedMod;
 
 /// Allowed difficulty meters for min / nominal / max.
@@ -14,6 +15,9 @@ pub const METER_RANGE: std::ops::RangeInclusive<u8> = 1..=99;
 /// preset put back when the last one is gone. It can be edited and deleted
 /// like any other.
 pub const FALLBACK_LAUNCHER: &str = "1X";
+/// Name of the built-in beginner preset (C150, 1 / 2 / 3) for anyone who
+/// walks up to the machine.
+pub const GUEST_LAUNCHER: &str = "Guest - Beginner";
 /// Longest allowed preset name.
 pub const MAX_NAME_LEN: usize = 32;
 
@@ -41,6 +45,13 @@ pub struct Launcher {
     /// darkening of song backgrounds on the wheel and in gameplay.
     #[serde(default = "default_brightness")]
     pub background_brightness: f32,
+    /// Modifiers kept with the preset (accel, effects, turn, ...).
+    #[serde(default, skip_serializing_if = "Modifiers::is_default")]
+    pub mods: Modifiers,
+    /// Note skin for whoever plays this preset (`None` = the player's skin
+    /// from Settings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noteskin: Option<String>,
 }
 
 /// What a preset looks like on disk: [`Launcher`] plus legacy fields that are
@@ -57,6 +68,10 @@ struct LauncherFile {
     fail: bool,
     #[serde(default = "default_brightness")]
     background_brightness: f32,
+    #[serde(default)]
+    mods: Modifiers,
+    #[serde(default)]
+    noteskin: Option<String>,
     /// Presets used to carry their play mode; it now lives on the menu tile.
     #[serde(default, rename = "play_mode", alias = "mode")]
     _play_mode: Option<IgnoredAny>,
@@ -72,6 +87,8 @@ impl From<LauncherFile> for Launcher {
             max: f.max,
             fail: f.fail,
             background_brightness: f.background_brightness,
+            mods: f.mods,
+            noteskin: f.noteskin,
         }
     }
 }
@@ -97,6 +114,8 @@ impl Launcher {
             max,
             fail: true,
             background_brightness: DEFAULT_BRIGHTNESS,
+            mods: Modifiers::default(),
+            noteskin: None,
         }
     }
 
@@ -114,12 +133,12 @@ impl Launcher {
         }
     }
 
-    /// Speed as a comparable number: CN counts as N, xN as N x 150 (a
+    /// Speed as a comparable number: CN and MN count as N, xN as N x 150 (a
     /// multiplier read at 150 BPM, so 3X = 450 = C450).
     pub fn speed_value(&self) -> f32 {
         match self.speed_mod {
             SpeedMod::X(x) => x * 150.0,
-            SpeedMod::C(c) => c as f32,
+            SpeedMod::C(c) | SpeedMod::M(c) => c as f32,
         }
     }
 
@@ -151,7 +170,7 @@ impl Launcher {
                 self.background_brightness
             ));
         }
-        Ok(())
+        self.mods.validate()
     }
 }
 
@@ -210,12 +229,12 @@ impl Default for Launchers {
 
 impl Launchers {
     /// Built-in presets (min / nominal / max): C450 (7/9/11), 1X (3/4/5)
-    /// and C150 (1/2/3).
+    /// and "Guest - Beginner" at C150 (1/2/3).
     pub fn builtins() -> Vec<Launcher> {
         vec![
             Launcher::new("C450", SpeedMod::C(450), 7, 9, 11),
             Self::fallback_default(),
-            Launcher::new("C150", SpeedMod::C(150), 1, 2, 3),
+            Launcher::new(GUEST_LAUNCHER, SpeedMod::C(150), 1, 2, 3),
         ]
     }
 
@@ -285,7 +304,7 @@ mod tests {
         assert_eq!(l.get("C450").unwrap().nominal, 9);
         assert_eq!(l.get("1X").unwrap().range(), (3, 5));
         assert_eq!(l.get("1X").unwrap().nominal, 4);
-        assert_eq!(l.get("C150").unwrap().range(), (1, 3));
+        assert_eq!(l.get(GUEST_LAUNCHER).unwrap().range(), (1, 3));
         assert_eq!(l.get("C450").unwrap().range_label(), "7-11");
         l.validate().unwrap();
     }
@@ -345,7 +364,7 @@ mod tests {
 
         let d = Launchers::default();
         let names: Vec<_> = d.sorted().iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, ["C150", "1X", "C450"]);
+        assert_eq!(names, [GUEST_LAUNCHER, "1X", "C450"]);
     }
 
     #[test]

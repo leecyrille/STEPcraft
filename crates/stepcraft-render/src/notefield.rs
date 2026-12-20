@@ -52,6 +52,39 @@ pub struct NoteView {
     pub hold_state: HoldState,
     /// Opacity 0..1.
     pub alpha: f32,
+    /// Sideways shift from the lane, canvas pixels (modifier effects).
+    pub dx: f32,
+    /// Size multiplier (Mini, Tiny, perspective).
+    pub zoom: f32,
+    /// Extra spin, radians clockwise (Dizzy, Confusion).
+    pub spin: f32,
+    /// White glow 0..1 over the arrow (Hidden / Sudden fades).
+    pub glow: f32,
+    /// A bent hold body: these points of [`NotefieldView::hold_path`], head
+    /// first. Empty = a straight body down the lane.
+    pub path: PathRange,
+}
+
+/// A run of [`NotefieldView::hold_path`] points.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PathRange {
+    /// First point.
+    pub start: u32,
+    /// Number of points (0 = none).
+    pub len: u32,
+}
+
+/// One point along a bent hold body, canvas pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PathPoint {
+    /// Centre x.
+    pub x: f32,
+    /// Centre y.
+    pub y: f32,
+    /// Width multiplier.
+    pub zoom: f32,
+    /// Opacity 0..1.
+    pub alpha: f32,
 }
 
 impl NoteView {
@@ -65,7 +98,17 @@ impl NoteView {
             hold_length: 0.0,
             hold_state: HoldState::Pending,
             alpha: 1.0,
+            dx: 0.0,
+            zoom: 1.0,
+            spin: 0.0,
+            glow: 0.0,
+            path: PathRange::default(),
         }
+    }
+
+    /// Centre of the head on the canvas, in lane `lane`.
+    pub fn pos(&self, lane: &LaneView) -> [f32; 2] {
+        [lane.x + self.dx, self.y]
     }
 }
 
@@ -87,6 +130,15 @@ pub struct LaneView {
     pub explosion: Option<Explosion>,
     /// A hold or roll in this column is being held (hold explosion).
     pub holding: bool,
+    /// Receptor shift down from [`NotefieldView::receptor_y`] (reverse,
+    /// modifier effects).
+    pub dy: f32,
+    /// Receptor opacity 0..1 (Dark hides them).
+    pub alpha: f32,
+    /// Receptor size multiplier.
+    pub zoom: f32,
+    /// Extra receptor spin, radians clockwise (Confusion).
+    pub spin: f32,
 }
 
 /// A tap explosion: which judgment, how long ago.
@@ -111,7 +163,16 @@ impl LaneView {
             flash_color: Color::WHITE,
             explosion: None,
             holding: false,
+            dy: 0.0,
+            alpha: 1.0,
+            zoom: 1.0,
+            spin: 0.0,
         }
+    }
+
+    /// Receptor centre, given the field's receptor row.
+    pub fn receptor(&self, receptor_y: f32) -> [f32; 2] {
+        [self.x, receptor_y + self.dy]
     }
 }
 
@@ -137,6 +198,8 @@ pub struct NotefieldView<'a> {
     /// Player colour: tints the receptors and their press glow
     /// ([`Color::WHITE`] = untinted).
     pub accent: Color,
+    /// Points of bent hold bodies (see [`NoteView::path`]).
+    pub hold_path: &'a [PathPoint],
 }
 
 /// Hold body tint.
@@ -222,34 +285,44 @@ pub fn build_notefield(
     let tex = TextureId::ATLAS;
     let size = view.note_size;
     let fa = view.alpha.clamp(0.0, 1.0);
-    let sq = [size, size];
     let skin = view.skin;
     let uv = |s: Shape| shapes.skin_uv(skin, s);
 
     // Receptors.
     let rc = Color::WHITE
         .lerp(view.accent, 0.45)
-        .scale_rgb(0.85 + 0.15 * view.beat_pulse.clamp(0.0, 1.0))
-        .with_alpha(fa);
+        .scale_rgb(0.85 + 0.15 * view.beat_pulse.clamp(0.0, 1.0));
     for lane in view.lanes {
-        let c = [lane.x, view.receptor_y];
+        let a = fa * lane.alpha;
+        if a <= 0.0 {
+            continue;
+        }
+        let z = size * lane.zoom;
         out.push(
             tex,
-            Instance::new(c, sq, lane.rotation, uv(Shape::Receptor), rc, Blend::Alpha),
+            Instance::new(
+                lane.receptor(view.receptor_y),
+                [z, z],
+                lane.rotation + lane.spin,
+                uv(Shape::Receptor),
+                rc.with_alpha(a),
+                Blend::Alpha,
+            ),
         );
     }
     for lane in view.lanes {
-        if lane.glow > 0.0 {
-            let c = [lane.x, view.receptor_y];
+        let a = fa * lane.alpha;
+        if lane.glow > 0.0 && a > 0.0 {
             let col = Color::WHITE
                 .lerp(view.accent, 0.3)
-                .with_alpha(lane.glow.clamp(0.0, 1.0) * 0.8 * fa);
+                .with_alpha(lane.glow.clamp(0.0, 1.0) * 0.8 * a);
+            let z = size * lane.zoom;
             out.push(
                 tex,
                 Instance::new(
-                    c,
-                    sq,
-                    lane.rotation,
+                    lane.receptor(view.receptor_y),
+                    [z, z],
+                    lane.rotation + lane.spin,
                     uv(Shape::ReceptorGlow),
                     col,
                     Blend::Additive,
@@ -281,18 +354,35 @@ pub fn build_notefield(
         } else {
             (Shape::HoldBody, Shape::HoldCap)
         };
+        let points = path_of(view, note);
+        if !points.is_empty() {
+            let body = BodyArt {
+                uv: uv(body),
+                width: body_w,
+                // Rolls tile (stripes must not stretch); holds stretch.
+                tile: if roll { tile_h } else { 0.0 },
+                cap_uv: uv(cap),
+                cap_w: body_w,
+                cap_h: body_w * 0.5,
+            };
+            draw_bent_body(out, tex, points, &body, tint);
+            continue;
+        }
+        let w = body_w * note.zoom;
+        let x = lane.x + note.dx;
         let dir = note.hold_length.signum();
         let len = note.hold_length.abs();
-        let cap_h = body_w * 0.5;
+        let cap_h = w * 0.5;
         let body_len = (len - cap_h).max(0.0);
         // Body: tiled for rolls (stripes must not stretch), stretched for plain holds.
         let start = note.y;
         if roll {
             let uv = uv(body);
+            let th = tile_h * note.zoom;
             let mut done = 0.0;
             while done < body_len {
-                let seg = (body_len - done).min(tile_h);
-                let t = seg / tile_h;
+                let seg = (body_len - done).min(th);
+                let t = seg / th;
                 let cy = start + dir * (done + seg * 0.5);
                 let seg_uv = if dir > 0.0 {
                     uv.sub_v(0.0, t)
@@ -301,7 +391,7 @@ pub fn build_notefield(
                 };
                 out.push(
                     tex,
-                    Instance::new([lane.x, cy], [body_w, seg], 0.0, seg_uv, tint, Blend::Alpha),
+                    Instance::new([x, cy], [w, seg], 0.0, seg_uv, tint, Blend::Alpha),
                 );
                 done += seg;
             }
@@ -309,14 +399,7 @@ pub fn build_notefield(
             let cy = start + dir * body_len * 0.5;
             out.push(
                 tex,
-                Instance::new(
-                    [lane.x, cy],
-                    [body_w, body_len],
-                    0.0,
-                    uv(body),
-                    tint,
-                    Blend::Alpha,
-                ),
+                Instance::new([x, cy], [w, body_len], 0.0, uv(body), tint, Blend::Alpha),
             );
         }
         // Tail cap; flipped for upward tails.
@@ -333,14 +416,7 @@ pub fn build_notefield(
         };
         out.push(
             tex,
-            Instance::new(
-                [lane.x, cy],
-                [body_w, cap_h],
-                0.0,
-                cap_uv,
-                tint,
-                Blend::Alpha,
-            ),
+            Instance::new([x, cy], [w, cap_h], 0.0, cap_uv, tint, Blend::Alpha),
         );
     }
 
@@ -350,55 +426,193 @@ pub fn build_notefield(
             continue;
         };
         let a = note.alpha * fa;
-        let c = [lane.x, note.y];
-        match note.kind {
-            NoteKind::Mine => out.push(
-                tex,
-                Instance::new(
-                    c,
-                    sq,
-                    0.0,
-                    uv(Shape::Mine),
-                    Color::WHITE.with_alpha(a),
-                    Blend::Alpha,
-                ),
-            ),
-            _ => {
-                let tint = if note.hold_state == HoldState::Dropped {
+        let c = note.pos(lane);
+        let z = size * note.zoom;
+        let (shape, rot, tint) = match note.kind {
+            NoteKind::Mine => (Shape::Mine, note.spin, Color::WHITE),
+            _ => (
+                Shape::Arrow(note.quant),
+                lane.rotation + note.spin,
+                if note.hold_state == HoldState::Dropped {
                     Color::rgb(0.6, 0.6, 0.6)
                 } else {
                     Color::WHITE
-                };
-                out.push(
-                    tex,
-                    Instance::new(
-                        c,
-                        sq,
-                        lane.rotation,
-                        uv(Shape::Arrow(note.quant)),
-                        tint.with_alpha(a),
-                        Blend::Alpha,
-                    ),
-                );
-            }
+                },
+            ),
+        };
+        if a > 0.0 {
+            out.push(
+                tex,
+                Instance::new(c, [z, z], rot, uv(shape), tint.with_alpha(a), Blend::Alpha),
+            );
         }
+        push_glow(out, tex, c, [z, z], rot, uv(shape), note.glow * fa);
     }
 
     // Judgment flashes over the receptors.
     for lane in view.lanes {
         if lane.flash > 0.0 {
             let f = lane.flash.clamp(0.0, 1.0);
-            let grow = size * (1.0 + 0.5 * (1.0 - f));
+            let grow = size * lane.zoom * (1.0 + 0.5 * (1.0 - f));
             let col = lane.flash_color.with_alpha(f * fa);
             out.push(
                 tex,
                 Instance::new(
-                    [lane.x, view.receptor_y],
+                    lane.receptor(view.receptor_y),
                     [grow, grow],
                     0.0,
                     shapes.uv(Shape::Flash),
                     col,
                     Blend::Additive,
+                ),
+            );
+        }
+    }
+}
+
+/// White additive copy of a sprite (Hidden / Sudden glow).
+fn push_glow(
+    out: &mut DrawList,
+    tex: TextureId,
+    c: [f32; 2],
+    size: [f32; 2],
+    rot: f32,
+    uv: UvRect,
+    glow: f32,
+) {
+    if glow > 0.0 {
+        out.push(
+            tex,
+            Instance::new(
+                c,
+                size,
+                rot,
+                uv,
+                Color::WHITE.with_alpha(glow.min(1.0)),
+                Blend::Additive,
+            ),
+        );
+    }
+}
+
+/// The path points of a bent hold body (empty = straight).
+fn path_of<'a>(view: &NotefieldView<'a>, note: &NoteView) -> &'a [PathPoint] {
+    let s = note.path.start as usize;
+    let e = s + note.path.len as usize;
+    if note.path.len < 2 || e > view.hold_path.len() {
+        return &[];
+    }
+    &view.hold_path[s..e]
+}
+
+/// Hold body art for [`draw_bent_body`].
+struct BodyArt {
+    uv: UvRect,
+    width: f32,
+    /// Tile height (0 = stretch over the whole body).
+    tile: f32,
+    cap_uv: UvRect,
+    cap_w: f32,
+    cap_h: f32,
+}
+
+/// Draw a hold body along `points` (head first) as short straight
+/// segments, each turned to follow the path, then the tail cap.
+fn draw_bent_body(
+    out: &mut DrawList,
+    tex: TextureId,
+    points: &[PathPoint],
+    art: &BodyArt,
+    tint: Color,
+) {
+    let seg_len = |a: &PathPoint, b: &PathPoint| ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+    // Drop points closer than 1.5 px to the last kept one: tiny pieces
+    // would spin to odd angles where a path folds back on itself.
+    let mut kept: Vec<PathPoint> = Vec::with_capacity(points.len());
+    for (i, p) in points.iter().enumerate() {
+        match kept.last() {
+            Some(l) if seg_len(l, p) < 1.5 && i + 1 < points.len() => {}
+            _ => kept.push(*p),
+        }
+    }
+    if kept.len() < 2 {
+        return;
+    }
+    let points = &kept[..];
+    let total: f32 = points.windows(2).map(|w| seg_len(&w[0], &w[1])).sum();
+    let last = points[points.len() - 1];
+    let cap_h = art.cap_h * last.zoom;
+    let body_len = (total - cap_h).max(0.0);
+    let ta = tint.a;
+    let mut at = 0.0;
+    let mut cap_at: Option<([f32; 2], f32, f32)> = None;
+    for w in points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let len = seg_len(&a, &b);
+        if len <= 1e-4 {
+            continue;
+        }
+        let rot = (-(b.x - a.x)).atan2(b.y - a.y);
+        let lerp = |t: f32| [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t];
+        // Body pieces of this segment: up to `body_len`, cut at tile edges.
+        let mut s0 = at;
+        let end = (at + len).min(body_len);
+        while s0 < end {
+            let mut s1 = end;
+            if art.tile > 0.0 {
+                let next_edge = ((s0 / art.tile).floor() + 1.0) * art.tile;
+                s1 = s1.min(next_edge);
+            }
+            let (t0, t1) = ((s0 - at) / len, (s1 - at) / len);
+            let (p0, p1) = (lerp(t0), lerp(t1));
+            let zoom = a.zoom + (b.zoom - a.zoom) * (t0 + t1) * 0.5;
+            let uv = if art.tile > 0.0 {
+                let base = (s0 / art.tile).floor() * art.tile;
+                art.uv.sub_v((s0 - base) / art.tile, (s1 - base) / art.tile)
+            } else {
+                art.uv
+                    .sub_v(s0 / body_len.max(1e-3), s1 / body_len.max(1e-3))
+            };
+            let alpha = ta * a.alpha.min(b.alpha);
+            if alpha > 0.0 {
+                out.push(
+                    tex,
+                    Instance::new(
+                        [(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5],
+                        // A little longer so neighbouring pieces meet
+                        // on the outside of a bend.
+                        [
+                            art.width * zoom,
+                            (s1 - s0) + (art.width * zoom * 0.06).max(0.5),
+                        ],
+                        rot,
+                        uv,
+                        tint.with_alpha(alpha),
+                        Blend::Alpha,
+                    ),
+                );
+            }
+            s0 = s1;
+        }
+        let mid = body_len + cap_h * 0.5;
+        if cap_at.is_none() && at + len >= mid {
+            let p = lerp(((mid - at) / len).clamp(0.0, 1.0));
+            cap_at = Some((p, rot, b.alpha));
+        }
+        at += len;
+    }
+    if let Some((p, rot, alpha)) = cap_at {
+        let alpha = ta * alpha;
+        if alpha > 0.0 {
+            out.push(
+                tex,
+                Instance::new(
+                    p,
+                    [art.cap_w * last.zoom, cap_h],
+                    rot,
+                    art.cap_uv,
+                    tint.with_alpha(alpha),
+                    Blend::Alpha,
                 ),
             );
         }
@@ -413,36 +627,46 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
     let beat = view.beat;
     // The art points down; lanes rotate clockwise from up.
     let rot = |lane: &LaneView| lane.rotation + PI;
-    let sz = |p: Part| [p.size[0] * size, p.size[1] * size];
+    let sz = |p: Part, z: f32| [p.size[0] * size * z, p.size[1] * size * z];
 
     // Receptors: the beat frame with its brightness ramp, untinted (a
     // StepMania skin's receptors never take the player colour). While
     // pressed: the skin's press overlay, or an additive copy at 20 %.
     let (rp, bright, _) = t.receptor_at(beat);
-    let rc = Color::WHITE.scale_rgb(bright).with_alpha(fa);
-    let rrot = |lane: &LaneView| if t.receptor_rotates { rot(lane) } else { 0.0 };
+    let rrot = |lane: &LaneView| lane.spin + if t.receptor_rotates { rot(lane) } else { 0.0 };
     for lane in view.lanes {
-        let c = [lane.x, view.receptor_y];
+        let a = fa * lane.alpha;
+        if a <= 0.0 {
+            continue;
+        }
+        let rc = Color::WHITE.scale_rgb(bright).with_alpha(a);
         out.push(
             parts,
-            Instance::new(c, sz(rp), rrot(lane), rp.uv, rc, Blend::Alpha),
+            Instance::new(
+                lane.receptor(view.receptor_y),
+                sz(rp, lane.zoom),
+                rrot(lane),
+                rp.uv,
+                rc,
+                Blend::Alpha,
+            ),
         );
     }
     for lane in view.lanes {
-        if lane.glow > 0.0 {
-            let c = [lane.x, view.receptor_y];
-            let g = lane.glow.clamp(0.0, 1.0) * fa;
+        let la = fa * lane.alpha;
+        if lane.glow > 0.0 && la > 0.0 {
+            let g = lane.glow.clamp(0.0, 1.0) * la;
             // A skin without a press texture glows with its receptor,
             // added over itself and swelling a little with the flash.
             let (p, a, grow) = match t.receptor_press {
                 Some(p) => (p, 0.8 * g, 1.0),
                 None => (rp, 0.7 * g, 1.0 + 0.12 * g),
             };
-            let [w, h] = sz(p);
+            let [w, h] = sz(p, lane.zoom);
             out.push(
                 parts,
                 Instance::new(
-                    c,
+                    lane.receptor(view.receptor_y),
                     [w * grow, h * grow],
                     rrot(lane),
                     p.uv,
@@ -474,11 +698,26 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
         } else {
             (t.hold_body[active].at(beat), t.hold_cap[active].at(beat))
         };
-        let tile_h = (size * body.size[1]).max(1.0);
-        let body_w = size * body.size[0];
+        let points = path_of(view, note);
+        if !points.is_empty() {
+            let art = BodyArt {
+                uv: body.uv,
+                width: size * body.size[0],
+                tile: (size * body.size[1]).max(1.0),
+                cap_uv: cap.uv,
+                cap_w: size * cap.size[0],
+                cap_h: size * cap.size[1],
+            };
+            draw_bent_body(out, parts, points, &art, tint);
+            continue;
+        }
+        let z = note.zoom;
+        let x = lane.x + note.dx;
+        let tile_h = (size * body.size[1] * z).max(1.0);
+        let body_w = size * body.size[0] * z;
         let dir = note.hold_length.signum();
         let len = note.hold_length.abs();
-        let cap_h = size * cap.size[1];
+        let cap_h = size * cap.size[1] * z;
         let body_len = (len - cap_h).max(0.0);
         let mut done = 0.0;
         while done < body_len {
@@ -497,7 +736,7 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
             };
             out.push(
                 parts,
-                Instance::new([lane.x, cy], [body_w, seg], 0.0, uv, tint, Blend::Alpha),
+                Instance::new([x, cy], [body_w, seg], 0.0, uv, tint, Blend::Alpha),
             );
             done += seg;
         }
@@ -514,8 +753,8 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
         out.push(
             parts,
             Instance::new(
-                [lane.x, cy],
-                [size * cap.size[0], cap_h],
+                [x, cy],
+                [size * cap.size[0] * z, cap_h],
                 0.0,
                 cuv,
                 tint,
@@ -526,50 +765,45 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
 
     // Heads, taps and mines: later notes first so earlier ones are on top.
     let (mine_uv, mine_rot) = t.mine_uv(beat);
-    let tap_sq = [size * t.tap_size, size * t.tap_size];
-    let mine_sq = [size * t.mine_size, size * t.mine_size];
     for note in view.notes.iter().rev() {
         let Some(lane) = view.lanes.get(note.column as usize) else {
             continue;
         };
         let a = note.alpha * fa;
-        let c = [lane.x, note.y];
-        match note.kind {
-            NoteKind::Mine => out.push(
-                parts,
-                Instance::new(
-                    c,
-                    mine_sq,
-                    mine_rot,
-                    mine_uv,
-                    Color::WHITE.with_alpha(a),
-                    Blend::Alpha,
-                ),
-            ),
+        let c = note.pos(lane);
+        let (texture, sq, r, uv, tint) = match note.kind {
+            NoteKind::Mine => {
+                let m = size * t.mine_size * note.zoom;
+                (parts, [m, m], mine_rot + note.spin, mine_uv, Color::WHITE)
+            }
             _ => {
+                let s = size * t.tap_size * note.zoom;
                 let tint = if note.hold_state == HoldState::Dropped {
                     Color::rgb(0.6, 0.6, 0.6)
                 } else {
                     Color::WHITE
                 };
-                out.push(
+                (
                     t.taps_texture,
-                    Instance::new(
-                        c,
-                        tap_sq,
-                        rot(lane),
-                        t.tap_uv(note.quant, beat),
-                        tint.with_alpha(a),
-                        Blend::Alpha,
-                    ),
-                );
+                    [s, s],
+                    rot(lane) + note.spin,
+                    t.tap_uv(note.quant, beat),
+                    tint,
+                )
             }
+        };
+        if a > 0.0 {
+            out.push(
+                texture,
+                Instance::new(c, sq, r, uv, tint.with_alpha(a), Blend::Alpha),
+            );
         }
+        push_glow(out, texture, c, sq, r, uv, note.glow * fa);
     }
 
     // Explosions over the receptors.
     for lane in view.lanes {
-        let c = [lane.x, view.receptor_y];
+        let c = lane.receptor(view.receptor_y);
         if let (true, Some(hp)) = (lane.holding, t.hold_explosion) {
             // Held: steady, with a quick glow shimmer (glowshift).
             let shimmer = 0.85 + 0.15 * (beat * 40.0).sin().abs();
@@ -579,7 +813,10 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
             } else {
                 0.0
             };
-            out.push(parts, Instance::new(c, sz(hp), r, hp.uv, col, Blend::Alpha));
+            out.push(
+                parts,
+                Instance::new(c, sz(hp, lane.zoom), r, hp.uv, col, Blend::Alpha),
+            );
         }
         if let Some(e) = lane.explosion {
             if (0.0..skin::EXPLOSION_SECONDS).contains(&e.age) {
@@ -589,7 +826,7 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
                     let ease = k * k;
                     let z = 1.1 - 0.1 * ease;
                     let col = tint.with_alpha((1.0 - ease) * fa);
-                    let [w, h] = sz(p);
+                    let [w, h] = sz(p, lane.zoom);
                     let r = if t.explosion_rotates { rot(lane) } else { 0.0 };
                     out.push(
                         parts,
@@ -690,6 +927,7 @@ mod tests {
             alpha: 1.0,
             skin: NoteSkin::Flat,
             accent: Color::WHITE,
+            hold_path: &[],
         };
         let mut dl = DrawList::default();
         build_notefield(&view, &shapes, None, &mut dl);
@@ -715,6 +953,60 @@ mod tests {
     }
 
     #[test]
+    fn bent_hold_bodies_follow_their_path() {
+        let shapes = table();
+        let lanes = layout_fields(1920.0, 1, 4, 128.0, 0.0).lanes(0, 4);
+        // A hold whose body swings right as it goes down.
+        let path = [
+            PathPoint {
+                x: lanes[0].x,
+                y: 200.0,
+                zoom: 1.0,
+                alpha: 1.0,
+            },
+            PathPoint {
+                x: lanes[0].x + 60.0,
+                y: 300.0,
+                zoom: 1.0,
+                alpha: 1.0,
+            },
+            PathPoint {
+                x: lanes[0].x + 60.0,
+                y: 400.0,
+                zoom: 1.0,
+                alpha: 1.0,
+            },
+        ];
+        let notes = [NoteView {
+            kind: NoteKind::Hold,
+            hold_length: 200.0,
+            path: PathRange { start: 0, len: 3 },
+            ..NoteView::tap(0, 200.0, Quant::Q4)
+        }];
+        let view = NotefieldView {
+            lanes: &lanes,
+            receptor_y: 100.0,
+            note_size: 128.0,
+            notes: &notes,
+            beat_pulse: 0.0,
+            beat: 0.0,
+            alpha: 1.0,
+            skin: NoteSkin::Flat,
+            accent: Color::WHITE,
+            hold_path: &path,
+        };
+        let mut dl = DrawList::default();
+        build_notefield(&view, &shapes, None, &mut dl);
+        // 4 receptors, 2 body pieces + cap, 1 head.
+        assert_eq!(dl.instances.len(), 4 + 3 + 1);
+        let first_piece = dl.instances[4];
+        // Turned toward the lower right (clockwise from straight down).
+        assert!(first_piece.pos[0] > lanes[0].x && first_piece.pos[1] > 200.0);
+        let straight = dl.instances[5];
+        assert!((straight.pos[0] - (lanes[0].x + 60.0)).abs() < 1e-3);
+    }
+
+    #[test]
     fn out_of_range_columns_are_ignored() {
         let shapes = table();
         let lanes = layout_fields(1920.0, 1, 4, 128.0, 0.0).lanes(0, 4);
@@ -729,6 +1021,7 @@ mod tests {
             alpha: 1.0,
             skin: NoteSkin::Classic,
             accent: Color::hex(0xEC008C),
+            hold_path: &[],
         };
         let mut dl = DrawList::default();
         build_notefield(&view, &shapes, None, &mut dl);

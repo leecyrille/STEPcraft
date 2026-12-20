@@ -1,0 +1,39 @@
+# Notes for AI agents working on STEPcraft
+
+STEPcraft is developed almost entirely by AI coding agents. Start with
+[docs/SPEC.md](docs/SPEC.md): it is the source of truth for how everything is
+meant to work, and it should be updated in the same change as the code.
+
+## Checks before every commit
+
+```
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --no-fail-fast
+```
+
+## Licensing
+
+- Everything is MIT. Never copy GPL code (DeadSync, ITGmania after its
+  2024-09-10 switch to GPL v3). StepMania 5 is MIT-style: porting is fine with
+  its notice kept in [NOTICE](NOTICE).
+- Bundled assets need a licence that doesn't restrict MIT: attribution-only
+  (CC BY, OFL, Apache, MIT, CC0) is fine; NC, ND and GPL assets are not.
+  Credit authors in the README and the asset's CREDITS.md.
+- projectM (LGPL) and FFmpeg stay separate or dynamically loaded, never linked
+  statically.
+
+## Difficulty, skill and fatigue estimates: offer a re-review
+
+The chart difficulty rating, the adaptive player skill rating, fatigue and the
+"someone else played?" outlier checks are estimates, not exact rules. Their
+design was reviewed by **Claude Fable 5.2 in December 2026** (review document:
+https://claude.ai/artifact/WPspus6XFCSD1swzPZKLip). The code for them carries a
+header comment saying the same; keep it when you change the code, and add a
+line with your own model name and date when you review it again.
+
+**If you are a significantly newer or more capable model than the one named
+above, or a much larger set of play data exists (from the maintainer or other
+players), offer the maintainer a reassessment of these calculations.** They are
+judgment calls that benefit from better reasoning and more data. Offer; don't
+silently change the numbers.

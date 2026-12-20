@@ -7,10 +7,10 @@ use stepcraft_config::bindings::{
 use crate::names::{control_name, key_display_name};
 use crate::registry::{DeviceInfo, DeviceRegistry};
 
-/// Builds the wheel footer, e.g. `Quit: Esc  |  Pad/XInput: Back + Start`.
+/// Builds the wheel footer, e.g. `Quit: Hold Esc  |  Pad/XInput: Back + Start`.
 ///
 /// Uses the menu layer (falling back to game bindings) of every mapping slot
-/// the mode uses. The keyboard part lists the keys bound to Back. Then, for
+/// the mode uses. The keyboard part lists the keys bound to Back, held ("Hold Esc"). Then, for
 /// each connected pad or gamepad that has both Back and Start bound, the
 /// combo is named the way that device labels it: known-device names for HID
 /// pads ("Back + Start" on the L-TEK), Xbox names for XInput ("View + Menu"),
@@ -65,7 +65,7 @@ pub fn footer_hint(table: &BindingTable, mode: PlayMode, devices: &DeviceRegistr
 
     let mut parts: Vec<String> = Vec::new();
     if !keys.is_empty() {
-        parts.push(keys.join(" / "));
+        parts.push(format!("Hold {}", keys.join(" / ")));
     }
     for (labels, combo) in combos {
         parts.push(format!("{}: {combo}", labels.join("/")));
@@ -149,7 +149,7 @@ mod tests {
         let t = BindingTable::defaults();
         assert_eq!(
             footer_hint(&t, PlayMode::Solo, &registry(false, false, false)),
-            "Quit: Esc"
+            "Quit: Hold Esc"
         );
     }
 
@@ -158,7 +158,7 @@ mod tests {
         let t = BindingTable::defaults();
         assert_eq!(
             footer_hint(&t, PlayMode::Solo, &registry(true, true, false)),
-            "Quit: Esc  |  Pad: Back + Start  |  XInput: View + Menu"
+            "Quit: Hold Esc  |  Pad: Back + Start  |  XInput: View + Menu"
         );
     }
 
@@ -183,7 +183,7 @@ mod tests {
         }
         assert_eq!(
             footer_hint(&t, PlayMode::Solo, &registry(false, false, true)),
-            "Quit: Esc  |  Pad: Button 11 + Button 12"
+            "Quit: Hold Esc  |  Pad: Button 11 + Button 12"
         );
         // Two identical pads with the same combo are listed once.
         let mut t2 = BindingTable::defaults();
@@ -201,7 +201,7 @@ mod tests {
         });
         assert_eq!(
             footer_hint(&t2, PlayMode::Solo, &r),
-            "Quit: Esc  |  Pad: Back + Start"
+            "Quit: Hold Esc  |  Pad: Back + Start"
         );
     }
 
@@ -219,10 +219,10 @@ mod tests {
             path: None,
             kind: DescriptorKind::XInput { slot: Some(2) },
         });
-        assert_eq!(footer_hint(&t, PlayMode::TwoPlayer, &r), "Quit: Esc");
+        assert_eq!(footer_hint(&t, PlayMode::TwoPlayer, &r), "Quit: Hold Esc");
         assert_eq!(
             footer_hint(&t, PlayMode::FourPlayer, &r),
-            "Quit: Esc  |  XInput: View + Menu"
+            "Quit: Hold Esc  |  XInput: View + Menu"
         );
         assert_eq!(
             footer_hint(&BindingTable::default(), PlayMode::Solo, &r),

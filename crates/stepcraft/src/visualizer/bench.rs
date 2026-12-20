@@ -346,40 +346,42 @@ pub fn calibrate(
             .take(CALIBRATION_PRESETS)
             .collect()
     };
+    let path = config_dir.join("visualizer-costs.json");
+    // One window and instance, resized per size, as the game's own worker
+    // does. Sizes are measured back to back for each preset so a GPU that
+    // is still changing clocks skews every size alike (measured one size
+    // after another, Lee's RTX 2080 Ti read 540p dearer than 1080p).
     let g = Gl::open(video, Res::P1080.size())?;
     let _glew = projectm::init_glew(&lib).map_err(|e| anyhow!(e))?;
-    let path = config_dir.join("visualizer-costs.json");
     let mut measured = quality::Measured::load(&path, &g.renderer);
-    let pm = projectm::Instance::new(&api, g.fit(Res::P540.size()), 60)
+    let pm = projectm::Instance::new(&api, g.fit(Res::P1080.size()), 60)
         .ok_or_else(|| anyhow!("projectm_create failed"))?;
     pm.set_texture_paths(&presets::texture_dirs(dirs));
     // SAFETY: plain GL call on the current context.
     let query = unsafe { g.gl.create_query() }.map_err(|e| anyhow!(e))?;
     let mut t_audio = 0u64;
-    // Wake the GPU first: an idle card sits in a low-clock power state for a
-    // second or two, and the first presets measured cold came out about 3x
-    // slower than the reference table taken on the same card (Lee's RTX 2080
-    // Ti, Dec 2026). In a song the card is already busy, so calibrate warm.
-    warm_up(&pm, &picks, &mut t_audio, &g, WARM_UP_S);
-    let sizes = [Res::P540, Res::P720, Res::P1080];
+    warm_up(&g, &pm, &picks, &mut t_audio);
+    let sizes = [Res::P1080, Res::P720, Res::P540];
     let total = sizes.len() * picks.len();
     let mut done = 0;
-    for res in sizes {
-        pm.set_size(g.fit(res.size()));
-        let mut ratios = Vec::new();
-        for p in &picks {
-            let (_, _, gpu) = measure(&g.gl, &pm, query, &p.path, 5, 20, &mut t_audio);
+    let mut ratios: Vec<Vec<f32>> = vec![Vec::new(); sizes.len()];
+    for p in &picks {
+        for (k, res) in sizes.iter().enumerate() {
+            pm.set_size(g.fit(res.size()));
+            let (_, _, gpu) = measure(&g.gl, &pm, query, &p.path, 10, 30, &mut t_audio);
             let ms = mean(&gpu) as f32;
-            measured.record(&p.rel, res, ms);
+            measured.record(&p.rel, *res, ms);
             if let Some(r) = reference.get(&p.rel.to_lowercase()).filter(|r| **r > 0.05) {
-                ratios.push(ms / r);
+                ratios[k].push(ms / r);
             }
             done += 1;
             progress(done, total);
         }
-        if ratios.len() >= 5 {
-            ratios.sort_by(f32::total_cmp);
-            measured.factor.insert(res, ratios[ratios.len() / 2]);
+    }
+    for (res, mut r) in sizes.into_iter().zip(ratios) {
+        if r.len() >= 5 {
+            r.sort_by(f32::total_cmp);
+            measured.factor.insert(res, r[r.len() / 2]);
         }
     }
     // SAFETY: plain GL call.
@@ -395,23 +397,18 @@ pub fn calibrate(
 }
 
 /// How long [`calibrate`] renders flat out before measuring.
-const WARM_UP_S: f64 = 3.0;
+const WARM_UP_S: f64 = 4.0;
 
-/// Render the dearest calibration presets at 1080p, without timing, for
-/// `secs` so the GPU leaves its idle clocks.
-fn warm_up(
-    pm: &projectm::Instance<'_>,
-    picks: &[&presets::Preset],
-    t_audio: &mut u64,
-    g: &Gl,
-    secs: f64,
-) {
+/// Render the dearest calibration presets at 1080p flat out (no waiting on
+/// timer queries) for [`WARM_UP_S`], so the GPU leaves its idle clocks
+/// before anything is measured. In a song the card is busy anyway.
+fn warm_up(g: &Gl, pm: &projectm::Instance<'_>, picks: &[&presets::Preset], t_audio: &mut u64) {
     pm.set_size(g.fit(Res::P1080.size()));
     let mut pcm = Vec::new();
     let t = Instant::now();
-    for p in picks.iter().rev().cycle() {
+    for p in picks.iter().rev().take(4).cycle() {
         pm.load_preset(&p.path, false);
-        for _ in 0..30 {
+        for _ in 0..20 {
             beat(*t_audio, 735, &mut pcm);
             *t_audio += 735;
             pm.add_pcm(&pcm);
@@ -419,7 +416,7 @@ fn warm_up(
         }
         // SAFETY: plain GL call on the current context.
         unsafe { g.gl.finish() };
-        if t.elapsed().as_secs_f64() >= secs {
+        if t.elapsed().as_secs_f64() >= WARM_UP_S {
             break;
         }
     }

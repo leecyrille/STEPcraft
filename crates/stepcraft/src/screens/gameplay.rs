@@ -11,6 +11,7 @@ use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::settings::JudgeWindows;
 use stepcraft_config::{AccuracyPosition, Quality, SongBackground};
 use stepcraft_config::{Launcher, Score, ScoreKey};
+use stepcraft_gameplay::mods::{self, ArrowEffects, Hide, Modifiers};
 use stepcraft_gameplay::{
     ChartStyle, FailMode, FlowCommand, FlowConfig, FlowController, GameplayConfig, HoldResult,
     JudgeEvent, PlayerSession, Screen as FlowScreen, SpeedMod, TapJudgment, TimingWindows,
@@ -19,7 +20,7 @@ use stepcraft_input::column;
 use stepcraft_lights::pgs::{self, Event as Signal};
 use stepcraft_render::{
     layout_fields, Align, Color, Explosion, Frame, HoldState, LaneView, NoteView, NotefieldView,
-    Rect, Renderer, Sprite, TextureId, UvRect,
+    PathPoint, Rect, Renderer, Sprite, TextureId, UvRect,
 };
 
 use super::results::{PlayerResult, ResultsData};
@@ -64,6 +65,10 @@ enum State {
 
 struct Player {
     preset: Launcher,
+    /// The preset's modifiers (the chart already has its transforms).
+    mods: Modifiers,
+    /// Arrow effects (clock set while drawing).
+    fx: std::cell::RefCell<ArrowEffects>,
     chart: Chart,
     timing: TimingData,
     notes: Vec<FieldNote>,
@@ -126,11 +131,16 @@ pub struct GameplayScreen {
     /// A mine went off this frame (its explosion plays once).
     mine_sound: bool,
     song_time: f64,
+    /// Music rate (1.0 = normal): song time runs this much faster than real
+    /// time.
+    music_rate: f64,
     /// Earliest time the song starts (lead-in before the first note).
     start: f64,
     visual_offset: f64,
     last_time: f64,
     views: std::cell::RefCell<Vec<NoteView>>,
+    /// Bent hold bodies for `views` (modifier effects).
+    paths: std::cell::RefCell<Vec<PathPoint>>,
     autoplay: bool,
     /// Pacto Game Signals events waiting to go out (end of update).
     signals: Vec<Signal>,
@@ -139,6 +149,19 @@ pub struct GameplayScreen {
     /// `song_start` sent, and `song_end` sent.
     song_started: bool,
     song_ended: bool,
+}
+
+/// Seed for the shuffle turns: new each song, different per player.
+fn shuffle_seed(meta: &SongMeta, player: usize) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    meta.summary.id.hash(&mut h);
+    player.hash(&mut h);
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+        .hash(&mut h);
+    h.finish()
 }
 
 /// A file's name for messages.
@@ -229,6 +252,17 @@ impl GameplayScreen {
         let style = ChartStyle::for_mode(mode);
         let profile = ctx.store.profile();
         let autoplay = ctx.args.autoplay;
+        // Music rate: one for everyone (the Modifiers screen sets it on all
+        // players), so P1's. The song is time-stretched with its pitch kept;
+        // song time runs this many times as fast as the wall clock.
+        let music_rate = f64::from(
+            ctx.args
+                .mods
+                .as_ref()
+                .unwrap_or(&session.presets[0].mods)
+                .music_rate,
+        )
+        .clamp(0.5, 2.0);
         let mut players = Vec::with_capacity(fields);
         for f in 0..fields {
             let preset = session.presets[f].clone();
@@ -238,14 +272,18 @@ impl GameplayScreen {
                 .or(request.charts.first())
                 .copied()
                 .context("no chart picked")?;
-            let chart = song
+            let mut chart = song
                 .charts
                 .get(index)
                 .cloned()
                 .context("chart index out of range")?;
+            // Turn / Remove / Insert reshape the chart before anything
+            // reads it (judge, autoplay, totals, drawing).
+            let mods = ctx.args.mods.clone().unwrap_or_else(|| preset.mods.clone());
+            mods::transform_notes(&mut chart.notes, columns, &mods, shuffle_seed(&meta, f));
             let timing = chart.timing(&song).clone();
             let config = GameplayConfig {
-                windows: windows_from(&s.gameplay.judge_windows),
+                windows: windows_from(&s.gameplay.judge_windows).scaled(music_rate),
                 fail: if preset.fail {
                     FailMode::On
                 } else {
@@ -261,10 +299,17 @@ impl GameplayScreen {
                         song: meta.summary.id.clone(),
                         style: style_name(style).into(),
                         difficulty: chart.difficulty.as_str().into(),
+                        rate_mod: (music_rate - 1.0).abs() > 1e-6,
+                        // Pace against the best in this speed's narrowest tier.
+                        speed: stepcraft_config::SpeedTier::for_speed_mod(
+                            &preset.speed_mod.to_string(),
+                        )[0],
                     },
                 )
                 .map(|b| b.percent);
             players.push(Player {
+                fx: std::cell::RefCell::new(ArrowEffects::new(&mods, usize::from(columns))),
+                mods,
                 session: PlayerSession::new(&chart.notes, &timing, columns, &config),
                 auto: autoplay
                     .then(|| AutoPlayer::new(autoplay::script(&chart.notes, &timing, columns))),
@@ -274,7 +319,7 @@ impl GameplayScreen {
                 hold: None,
                 life_trace: Vec::new(),
                 best,
-                speed: speed_mod(&preset),
+                speed: speed_mod(&preset).for_song_at_rate(&timing, music_rate),
                 preset,
                 chart,
                 timing,
@@ -350,10 +395,11 @@ impl GameplayScreen {
                     }
                 });
 
-        let state = State::Loading(ctx.audio.load_song(&music));
+        let state = State::Loading(ctx.audio.load_song_at_rate(&music, music_rate));
         ctx.audio.stop_preview(0.1);
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(s.gameplay.hold_start_exit_ms) / 1000.0,
+            ..FlowConfig::default()
         });
         for (i, p) in players.iter().enumerate() {
             log::info!(
@@ -374,7 +420,8 @@ impl GameplayScreen {
         Ok(GameplayScreen {
             song: None,
             judge_sheet,
-            visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0,
+            // Wall-clock seconds, so song seconds at a music rate.
+            visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0 * music_rate,
             meta,
             pending_seek: None,
             request,
@@ -391,9 +438,11 @@ impl GameplayScreen {
             banner,
             mine_sound: false,
             song_time: start,
+            music_rate,
             start,
             last_time,
             views: std::cell::RefCell::new(Vec::new()),
+            paths: std::cell::RefCell::new(Vec::new()),
             autoplay,
             signals: Vec::new(),
             beat_index: None,
@@ -538,6 +587,8 @@ impl GameplayScreen {
                     preset: p.preset.name.clone(),
                     life,
                     outcome: None,
+                    tier: stepcraft_config::SpeedTier::Any,
+                    unsaved: false,
                 }
             })
             .collect();
@@ -550,7 +601,16 @@ impl GameplayScreen {
             // Every player's score is saved under their preset's name (their
             // profile for now). Players go in order, so a record set by P1
             // counts as "the record" for P2.
+            // Plays at another music rate keep their own bests and records
+            // (Lee, Dec 20); a player whose mods make the chart easier or
+            // harder (Remove, Insert, holds to rolls) saves nothing.
+            let rate_mod = (self.music_rate - 1.0).abs() > 1e-6;
             for (r, p) in players.iter_mut().zip(&self.players) {
+                if p.mods.changes_difficulty() {
+                    log::info!("{}: chart-changing mods, score not saved", p.preset.name);
+                    r.unsaved = true;
+                    continue;
+                }
                 let c = &r.counts;
                 let score = Score {
                     percent: (r.percent * 100.0).clamp(0.0, 100.0),
@@ -566,19 +626,35 @@ impl GameplayScreen {
                     failed: r.failed,
                     grade: r.grade.label().to_string(),
                     speed_mod: Some(p.preset.speed_mod.to_string()),
+                    music_rate: rate_mod.then_some(self.music_rate as f32),
                     achieved: stepcraft_config::now_unix(),
                 };
                 let key = ScoreKey {
                     song: id.clone(),
                     style: style_name(style).into(),
                     difficulty: p.chart.difficulty.as_str().into(),
+                    rate_mod,
+                    speed: stepcraft_config::SpeedTier::Any,
                 };
-                match ctx.store.record_score(&p.preset.name, key, score) {
-                    Ok(o) => {
-                        if o.new_best {
-                            log::info!("{}: new best", p.preset.name);
+                // Saved in every speed tier it counts in (1X, X, ANY); the
+                // results tag names the widest tier with a record, else the
+                // widest with a best.
+                match ctx.store.record_score_tiers(&p.preset.name, key, score) {
+                    Ok(tiers) => {
+                        let pick = tiers
+                            .iter()
+                            .rev()
+                            .find(|(_, o)| o.new_record)
+                            .or_else(|| tiers.iter().rev().find(|(_, o)| o.new_best))
+                            .or(tiers.last())
+                            .cloned();
+                        if let Some((t, o)) = pick {
+                            if o.new_best {
+                                log::info!("{}: new {} best", p.preset.name, t.label());
+                            }
+                            r.tier = t;
+                            r.outcome = Some(o);
                         }
-                        r.outcome = Some(o);
                     }
                     Err(e) => log::warn!("record score: {e}"),
                 }
@@ -592,6 +668,7 @@ impl GameplayScreen {
             request: self.request.clone(),
             song: self.song.clone(),
             bg_brightness: self.bg_brightness,
+            music_rate: self.music_rate,
         }))
     }
 
@@ -803,7 +880,7 @@ impl GameplayScreen {
                     Ok(sound) => {
                         let sound = sound as Arc<Sound>;
                         self.song = Some(Arc::clone(&sound));
-                        ctx.audio.play(Some(sound), start);
+                        ctx.audio.play_at_rate(Some(sound), start, self.music_rate);
                         if ctx.args.from_sample {
                             self.pending_seek = Some(showcase_start(&self.meta));
                         }
@@ -871,7 +948,8 @@ impl GameplayScreen {
             if p >= self.players.len() || col >= self.columns {
                 continue;
             }
-            let t = self.song_time - i.age;
+            // `age` is wall-clock seconds.
+            let t = self.song_time - i.age * self.music_rate;
             let ev = if i.pressed {
                 self.players[p].step_glow(col);
                 self.players[p].session.press(col, t)
@@ -997,7 +1075,7 @@ impl GameplayScreen {
                 }
                 Next::Stay
             }
-            FlowCommand::PlaySong => Next::Stay,
+            FlowCommand::PlaySong | FlowCommand::Back => Next::Stay,
         }
     }
 
@@ -1091,6 +1169,8 @@ impl GameplayScreen {
             .map_or(0.0, |p| p.timing.beat_at_time(draw_time));
         let video = self.video.as_ref().and_then(|v| v.texture());
         match (video.or(self.bg), ctx.visualizer.texture(ctx.now)) {
+            // Clips with `--background none`: plain black.
+            _ if ctx.args.no_background => {}
             // Brightness is already baked in by the tone map.
             (Some(t), _) => frame.background(t, 1.0),
             (None, Some((tex, size))) => {
@@ -1118,22 +1198,63 @@ impl GameplayScreen {
                 0.0
             };
             let x0 = hud.x0(fi);
-            // Lane dim behind the arrows (12 px past each side).
-            frame.rect(
-                Rect::new(x0 - 12.0, 0.0, hud.field_w() + 24.0, H),
-                Color::rgba(0.0, 0.0, 0.0, 0.55),
-            );
+            // Lane dim behind the arrows (12 px past each side); Cover
+            // blacks the background out behind this player's field.
+            let dim = if pl.mods.hide.contains(&Hide::Cover) {
+                1.0
+            } else {
+                f32::from(pl.mods.lane_dim) / 100.0
+            };
+            if dim > 0.0 {
+                frame.rect(
+                    Rect::new(x0 - 12.0, 0.0, hud.field_w() + 24.0, H),
+                    Color::rgba(0.0, 0.0, 0.0, dim),
+                );
+            }
             self.draw_life(frame, fi, pl);
-            notes::visible_notes(
-                &pl.notes,
-                &pl.session.judge,
-                &pl.timing,
-                draw_time,
-                &scroll,
-                &mut views,
-            );
-            // Hold explosions where a hold or roll is being held.
             let mut lanes = pl.lanes.clone();
+            let mut paths = self.paths.borrow_mut();
+            let mut fx = pl.fx.borrow_mut();
+            if fx.active() {
+                fx.set_clock(draw_time as f32, beat as f32);
+                let geom = hud.geom(fi);
+                let cam = geom.camera(&mut fx);
+                notes::place_lanes(
+                    &fx,
+                    &cam,
+                    hud.receptor_y,
+                    pl.mods.hide.contains(&Hide::Dark),
+                    &mut lanes,
+                );
+                notes::visible_notes_fx(
+                    &pl.notes,
+                    &pl.session.judge,
+                    &pl.timing,
+                    draw_time,
+                    pl.speed,
+                    &fx,
+                    &cam,
+                    &lanes,
+                    &mut views,
+                    &mut paths,
+                );
+            } else {
+                paths.clear();
+                if pl.mods.hide.contains(&Hide::Dark) {
+                    for l in &mut lanes {
+                        l.alpha = 0.0;
+                    }
+                }
+                notes::visible_notes(
+                    &pl.notes,
+                    &pl.session.judge,
+                    &pl.timing,
+                    draw_time,
+                    &scroll,
+                    &mut views,
+                );
+            }
+            // Hold explosions where a hold or roll is being held.
             for v in views.iter() {
                 if v.hold_state == HoldState::Held {
                     if let Some(l) = lanes.get_mut(usize::from(v.column)) {
@@ -1153,10 +1274,13 @@ impl GameplayScreen {
                     ctx.session
                         .as_ref()
                         .and_then(|s| s.noteskin(fi))
+                        .or(pl.preset.noteskin.as_deref())
                         .unwrap_or_else(|| settings.gameplay.noteskin_for(fi as u8 + 1)),
                 ),
                 accent: player_color(fi + 1),
+                hold_path: &paths,
             });
+            drop((paths, fx));
             self.draw_field_hud(ctx, frame, fi, pl, accuracy);
         }
         if hud.solo_panel {
@@ -1336,7 +1460,9 @@ impl GameplayScreen {
             (1.0, pal().highlight_end),
         ];
         gradient_fill(frame, Rect::new(0.0, 0.0, W * p, BAR), &stops, W);
-        let left = (self.last_time - self.song_time.max(0.0)).max(0.0).ceil() as u64;
+        // Real time left (song seconds go by faster at a music rate).
+        let left =
+            ((self.last_time - self.song_time.max(0.0)).max(0.0) / self.music_rate).ceil() as u64;
         let text = format!("{}:{:02}", left / 60, left % 60);
         ui::outlined(
             frame,
@@ -1463,7 +1589,8 @@ impl GameplayScreen {
         let t = self.song_time;
         let (jpx, cpx) = if big { (52.0, 76.0) } else { (40.0, 56.0) };
         let top = 440.0;
-        if let Some((j, at, late)) = pl.judgment {
+        let blind = pl.mods.hide.contains(&Hide::Blind);
+        if let Some((j, at, late)) = pl.judgment.filter(|_| !blind) {
             let age = t - at;
             if (0.0..JUDGMENT_SECONDS).contains(&age) {
                 // Solid, then a quick fade at the end.
@@ -1490,7 +1617,7 @@ impl GameplayScreen {
             }
         }
         let combo = s.score.combo();
-        if combo >= 4 {
+        if combo >= 4 && !blind {
             let ctop = top + jpx + 4.0;
             ui::outlined(
                 frame,
@@ -1519,7 +1646,7 @@ impl GameplayScreen {
                 Align::Center,
             );
         }
-        if let Some((ok, at)) = pl.hold {
+        if let Some((ok, at)) = pl.hold.filter(|_| !blind) {
             if (0.0..0.5).contains(&(t - at)) {
                 let (txt, col) = if ok {
                     ("OK", pal().hold_ok)
@@ -2058,6 +2185,18 @@ impl Hud {
             self.x0(fi) + self.field_w() + self.life_gap
         } else {
             self.x0(fi) - self.life_gap - 14.0
+        }
+    }
+
+    /// Where field `fi` sits, for the modifier effects. The reverse
+    /// receptor row sits just above the bottom bar.
+    fn geom(&self, fi: usize) -> notes::FieldGeom {
+        notes::FieldGeom {
+            center_x: self.centers[fi],
+            receptor_y: self.receptor_y,
+            reverse_y: H - self.bar_h - 12.0 - self.lane * 0.5,
+            note_size: self.lane,
+            canvas: [W, H],
         }
     }
 

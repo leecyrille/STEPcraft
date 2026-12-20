@@ -980,7 +980,40 @@ impl Renderer {
         pass.set_bind_group(0, &self.globals_bg, &[]);
         pass.set_vertex_buffer(0, self.instance_buf.slice(..));
         let mut calls = 0;
+        // Batch clip rectangles are in canvas pixels: map them into the
+        // viewport (letterboxed window or the canvas itself).
+        let sx = viewport.w / self.config.canvas[0] as f32;
+        let sy = viewport.h / self.config.canvas[1] as f32;
+        let full = [
+            viewport.x as u32,
+            viewport.y as u32,
+            viewport.w as u32,
+            viewport.h as u32,
+        ];
+        let mut scissor = full;
         for b in &self.draw.batches {
+            let want = match b.clip {
+                None => full,
+                Some([x, y, w, h]) => {
+                    let x0 = (viewport.x + x as f32 * sx).max(viewport.x);
+                    let y0 = (viewport.y + y as f32 * sy).max(viewport.y);
+                    let x1 = (viewport.x + (x + w) as f32 * sx).min(viewport.x + viewport.w);
+                    let y1 = (viewport.y + (y + h) as f32 * sy).min(viewport.y + viewport.h);
+                    if x1 <= x0 || y1 <= y0 {
+                        continue; // clipped away entirely
+                    }
+                    [
+                        x0.floor() as u32,
+                        y0.floor() as u32,
+                        (x1.ceil() - x0.floor()) as u32,
+                        (y1.ceil() - y0.floor()) as u32,
+                    ]
+                }
+            };
+            if want != scissor {
+                pass.set_scissor_rect(want[0], want[1], want[2], want[3]);
+                scissor = want;
+            }
             if b.kind == BatchKind::Composite && pass_kind == BatchKind::Main {
                 let (Some(tp), Some(layer)) = (tone_pipeline, self.layer.as_ref()) else {
                     continue;
@@ -1248,6 +1281,13 @@ pub struct Frame<'a> {
 }
 
 impl Frame<'_> {
+    /// Clip what is drawn next to `rect` (canvas pixels), or stop clipping
+    /// with `None`. Remember to reset it: the clip stays until changed (or
+    /// the next frame).
+    pub fn set_clip(&mut self, rect: Option<Rect>) {
+        self.r.draw.set_clip(rect);
+    }
+
     /// Draw a sprite.
     #[inline]
     pub fn sprite(&mut self, sprite: &Sprite) {

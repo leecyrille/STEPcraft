@@ -334,7 +334,7 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "gameplay.double_tap_ms",
         || ValueKind::Integer { min: 50, max: 1000 },
-        "Traditional menu: a second Start press on a song within this many ms opens the player options instead of starting the song (default 300).",
+        "A second Start press on a song within this many ms opens the Modifiers screen instead of starting the song (default 300).",
     ),
     d(
         "gameplay.hold_start_exit_ms",
@@ -417,27 +417,27 @@ pub(crate) const SHARED: &[Desc] = &[
         || ValueKind::Choice {
             values: vec!["modern".into(), "traditional".into()],
         },
-        "Menu style: \"modern\" (the preset launcher, default) or \"traditional\" (pick SOLO / DOUBLES / 2P / 3P / 4P, go straight to the song wheel, Up/Down picks the difficulty, double-tap Start on a song for per-player options that last until the game restarts).",
+        "Menu style: \"modern\" (the preset launcher, default) or \"traditional\" (pick SOLO / DOUBLES / 2P / 3P / 4P, go straight to the song wheel, Up/Down picks the difficulty, double-tap Start on a song for modifiers that last until the game restarts).",
     ),
     d(
         "launcher.default_speed_p1",
         speed_k,
-        "Traditional menu: player 1's speed mod until changed in the player options (default 1X).",
+        "Traditional menu: player 1's speed mod until changed in the Modifiers screen (default 1X).",
     ),
     d(
         "launcher.default_speed_p2",
         speed_k,
-        "Traditional menu: player 2's speed mod until changed in the player options (default 1X).",
+        "Traditional menu: player 2's speed mod until changed in the Modifiers screen (default 1X).",
     ),
     d(
         "launcher.default_speed_p3",
         speed_k,
-        "Traditional menu: player 3's speed mod until changed in the player options (default 1X).",
+        "Traditional menu: player 3's speed mod until changed in the Modifiers screen (default 1X).",
     ),
     d(
         "launcher.default_speed_p4",
         speed_k,
-        "Traditional menu: player 4's speed mod until changed in the player options (default 1X).",
+        "Traditional menu: player 4's speed mod until changed in the Modifiers screen (default 1X).",
     ),
     d(
         "input.spin_devices",
@@ -632,6 +632,19 @@ pub(crate) const LAUNCHER: &[Desc] = &[
             nullable: false,
         },
         "Background brightness, 0 (black) to 1.",
+    ),
+    d(
+        "noteskin",
+        || ValueKind::Text {
+            format: Some("a note skin name, e.g. \"cyber\" (null = the player's skin from Settings)"),
+            nullable: true,
+        },
+        "Note skin for whoever plays this preset.",
+    ),
+    d(
+        "mods",
+        || ValueKind::TextList,
+        "Modifiers by menu name, e.g. [\"Reverse\", \"Drunk\", \"Mirror\", \"Mini 35%\", \"No Mines\"] (empty = none).",
     ),
 ];
 
