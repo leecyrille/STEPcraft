@@ -3,8 +3,7 @@
 </p>
 
 <p align="center">
-  <b>A clean, arcade-friendly 4-panel dance game for home pads and cabinets.</b><br>
-  Built from scratch in Rust. Free, open source and MIT licensed.
+  <b>Free, open-source</b> dance game that <b>rates every chart</b> and <b>learns each player's skill</b>, so the right songs come to you.
 </p>
 
 <p align="center">
@@ -17,6 +16,10 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-3aa0ff"></a>
   <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/leecyrille/STEPcraft?color=ff2d95"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20(Linux%20builds%20from%20source)-555">
+</p>
+
+<p align="center">
+  Built from scratch in <b>performant Rust</b> · <b>MIT licensed</b>
 </p>
 
 <p align="center">
