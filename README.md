@@ -88,6 +88,17 @@ single dance pad, three friends can play along on controllers while everyone tak
 pad. STEPcraft plays up to four players on one screen, singles or doubles, each with their own
 speed, difficulty and colour.
 
+## Pick a speed that suits you
+
+<p align="center">
+  <img src="docs/screenshots/home/speed-mods.gif" alt="The same chart at 1X, 3X, C450 and M500, on a 122 BPM song and then a 180 BPM song" width="100%">
+</p>
+
+The same chart at four speed mods, side by side, on a 122 BPM song and then a 180 BPM one.
+**X** multiplies the song's tempo, so faster songs scroll faster. **C** (constant) scrolls at
+the same speed whatever the song, which makes it the easiest to read. **M** (max) works like X
+but is set per song so that its fastest part scrolls at that speed.
+
 ## Why STEPcraft
 
 - **Opens instantly, even with a huge song library.** The wheel opens with the songs from the last run straight away while the song folders are checked in the background. New songs pop in as they're found, a small "Scanning songs" tag shows in the corner until it's done, and the scan pauses while you play so it can't cause a stutter. Measured with 1,000 songs on our test PC (Windows, RTX 2080 Ti): the song list is ready 20 ms after launch and the game is on screen in about 1.3 seconds; reading 1,000 new songs the first time takes 1.5 seconds, and it now happens in the background instead of holding up the start.
