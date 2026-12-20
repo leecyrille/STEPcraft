@@ -1063,3 +1063,30 @@ pub fn heart(frame: &mut Frame<'_>, c: [f32; 2], size: f32, color: Color, filled
         draw(frame, size * 0.62, crate::theme::pal().background);
     }
 }
+
+/// A banner in `r`: the whole image fitted and centred (logos are never cut
+/// off), or, with `crop`, cropped to fill `r` (for a background standing in
+/// for a banner).
+pub fn banner_sprite(
+    frame: &mut Frame<'_>,
+    tex: stepcraft_render::TextureId,
+    size: [u32; 2],
+    r: Rect,
+    alpha: f32,
+    crop: bool,
+) {
+    let mut s = if crop {
+        let mut s = Sprite::new(tex, [r.x + r.w * 0.5, r.y + r.h * 0.5], [r.w, r.h]);
+        s.uv = stepcraft_render::UvRect::cover(size, [r.w, r.h]);
+        s
+    } else {
+        let k = (r.w / size[0].max(1) as f32).min(r.h / size[1].max(1) as f32);
+        Sprite::new(
+            tex,
+            [r.x + r.w * 0.5, r.y + r.h * 0.5],
+            [size[0] as f32 * k, size[1] as f32 * k],
+        )
+    };
+    s.color = Color::WHITE.with_alpha(alpha);
+    frame.sprite(&s);
+}

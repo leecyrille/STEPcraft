@@ -36,7 +36,7 @@ use stepcraft_config::mods::{
 };
 use stepcraft_config::SpeedMod;
 use stepcraft_gameplay::{ChartStyle, SpeedMod as PlaySpeed};
-use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
+use stepcraft_render::{Align, Color, Frame, Rect, Renderer, TextureId};
 
 use super::{Next, PlayRequest};
 use crate::app::{Ctx, Input};
@@ -1245,9 +1245,7 @@ impl ModifiersScreen {
         let meta = ctx.library.songs.get(self.request.song);
         frame.round_rect(br, 12.0, pal().card);
         if let Some((t, size)) = self.banner {
-            let mut s = Sprite::new(t, br.center(), [br.w, br.h]);
-            s.uv = UvRect::cover(size, [br.w, br.h]);
-            frame.sprite(&s);
+            ui::banner_sprite(frame, t, size, br, 1.0, false);
         } else if let Some(m) = meta {
             let t = theme::fit_text(frame, f.heavy, &m.summary.title, 24.0, br.w - 24.0);
             ui::label(

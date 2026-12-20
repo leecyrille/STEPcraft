@@ -980,11 +980,7 @@ impl ResultsScreen {
         let br = Rect::new(hx, 24.0, 230.0, 72.0);
         frame.round_rect(br, 10.0, d.meta.row_color.map_or(pal().card, theme::rgb8));
         match self.banner {
-            Some((t, size)) => {
-                let mut s = Sprite::new(t, [br.x + br.w * 0.5, br.y + br.h * 0.5], [br.w, br.h]);
-                s.uv = UvRect::cover(size, [br.w, br.h]);
-                frame.sprite(&s);
-            }
+            Some((t, size)) => ui::banner_sprite(frame, t, size, br, 1.0, d.meta.banner.is_none()),
             None => {
                 let t = theme::fit_text(frame, f.heavy, &d.meta.summary.title, 22.0, br.w - 20.0);
                 let fg = d.meta.text_color.map_or(pal().text, theme::rgb8);
@@ -2065,13 +2061,8 @@ impl ResultsScreen {
         let thumb = Rect::new(c[0] - 60.0, c[1] - 66.0, 120.0, 38.0);
         frame.round_rect(thumb, 6.0, Color::BLACK);
         if let Some((t, size)) = self.banner {
-            let mut s = Sprite::new(
-                t,
-                [thumb.x + thumb.w * 0.5, thumb.y + thumb.h * 0.5],
-                [thumb.w, thumb.h],
-            );
-            s.uv = UvRect::cover(size, [thumb.w, thumb.h]);
-            frame.sprite(&s);
+            let crop = self.data.meta.banner.is_none();
+            ui::banner_sprite(frame, t, size, thumb, 1.0, crop);
         }
         frame.round_border(thumb, 6.0, 1.5, LAVENDER);
         let bc = [c[0], c[1] + 28.0];

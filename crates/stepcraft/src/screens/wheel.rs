@@ -1730,13 +1730,23 @@ impl WheelScreen {
             return;
         };
         let m = &ctx.library.songs[song];
-        // Banner (cover-fitted) on the row colour.
+        // Banner on the row colour: the whole banner (or jacket), fitted and
+        // centred, never cropped (Lee, Dec 20: logos were cut off); a
+        // background standing in for one fills the box.
         let br = Rect::new(x, y, w, bh);
         frame.round_rect(br, 20.0, m.row_color.map_or(pal().card, rgb8));
-        match ImgKey::row_art(ctx, song).and_then(|k| self.textures.peek(&k)) {
-            Some((tex, size)) => {
+        let art = ImgKey::row_art(ctx, song);
+        let fill = matches!(art, Some(ImgKey::Art(_)));
+        match art.and_then(|k| self.textures.peek(&k)) {
+            Some((tex, size)) if fill => {
                 let mut s = Sprite::new(tex, [x + w * 0.5, y + bh * 0.5], [w, bh]);
                 s.uv = UvRect::cover(size, [w, bh]);
+                frame.sprite(&s);
+            }
+            Some((tex, size)) => {
+                let k = (w / size[0].max(1) as f32).min(bh / size[1].max(1) as f32);
+                let (sw, sh) = (size[0] as f32 * k, size[1] as f32 * k);
+                let s = Sprite::new(tex, [x + w * 0.5, y + bh * 0.5], [sw, sh]);
                 frame.sprite(&s);
             }
             None => {

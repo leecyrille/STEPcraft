@@ -20,7 +20,7 @@ use stepcraft_input::column;
 use stepcraft_lights::pgs::{self, Event as Signal};
 use stepcraft_render::{
     layout_fields, Align, Color, Explosion, Frame, HoldState, LaneView, NoteView, NotefieldView,
-    PathPoint, Rect, Renderer, Sprite, TextureId, UvRect,
+    PathPoint, Rect, Renderer, TextureId,
 };
 
 use super::results::{PlayerResult, ResultsData};
@@ -1946,11 +1946,7 @@ impl GameplayScreen {
             self.meta.row_color.map_or(pal().card, theme::rgb8),
         );
         match self.banner {
-            Some((t, size)) => {
-                let mut sp = Sprite::new(t, br.center(), [br.w, br.h]);
-                sp.uv = UvRect::cover(size, [br.w, br.h]);
-                frame.sprite(&sp);
-            }
+            Some((t, size)) => ui::banner_sprite(frame, t, size, br, 1.0, false),
             None => {
                 let t =
                     theme::fit_text(frame, f.heavy, &self.meta.summary.title, 26.0, br.w - 24.0);
