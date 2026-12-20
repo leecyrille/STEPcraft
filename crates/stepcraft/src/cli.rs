@@ -101,6 +101,19 @@ pub struct PlayArgs {
     pub no_background: bool,
 }
 
+impl PlayArgs {
+    /// Runs that drive themselves (autoplay, captures, injected input,
+    /// timed quits): no update checks or installs.
+    pub fn unattended(&self) -> bool {
+        self.autoplay
+            || self.record.is_some()
+            || !self.inject.is_empty()
+            || !self.pointer.is_empty()
+            || !self.screenshot_after.is_empty()
+            || self.quit_after.is_some()
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Write a portable .stepcraft bundle (settings, launchers, bindings, scores).
@@ -280,20 +293,37 @@ pub fn run() -> Result<()> {
     match cli.command {
         None => {
             // The game logs to <config>/logs/stepcraft.log too.
-            let log_dir = cli
+            let config_dir = cli
                 .play
                 .config_dir
                 .clone()
-                .or_else(|| stepcraft_config::default_config_dir().ok())
-                .map(|d| d.join("logs"));
+                .or_else(|| stepcraft_config::default_config_dir().ok());
+            let log_dir = config_dir.as_ref().map(|d| d.join("logs"));
             let log = crate::console::init_logging(log_dir.as_deref());
             if cli.play.screenshot_path.len() < cli.play.screenshot_after.len() {
                 bail!("give one --screenshot-path per --screenshot-after");
             }
+            // A downloaded update installs now, before anything loads, and
+            // the new game takes over (scripted runs never update).
+            let updates = config_dir.filter(|_| !cli.play.unattended());
+            if let Some(dir) = &updates {
+                match crate::update::apply_staged(dir) {
+                    Ok(true) => return Ok(()),
+                    Ok(false) => {}
+                    Err(e) => log::warn!("update: {e:#}"),
+                }
+            }
             crate::app::run(cli.play).inspect_err(|e| {
                 log::error!("{e:#}");
                 crate::console::fatal_dialog(e, log.as_deref());
-            })
+            })?;
+            // Settings > Updates "Restart to install".
+            if let Some(dir) = updates.filter(|_| crate::update::restart_requested()) {
+                if let Err(e) = crate::update::apply_staged(dir.as_path()) {
+                    log::error!("update: {e:#}");
+                }
+            }
+            Ok(())
         }
         Some(Command::Export { file, songs }) => {
             let store = open_store(cli.play.config_dir.as_ref())?;

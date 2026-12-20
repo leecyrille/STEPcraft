@@ -1,0 +1,43 @@
+STEPcraft @VERSION@ for Linux (@ARCH@)
+======================================
+
+A clean, arcade-friendly 4-panel dance game. Free and MIT licensed.
+Home page, help and source: https://github.com/leecyrille/STEPcraft
+
+The arm64 build is for a Raspberry Pi 4 or 5 running a 64-bit OS (Raspberry Pi
+OS Bookworm or newer) and other 64-bit ARM boards.
+
+Getting started
+---------------
+1. Keep this folder together (the game needs assets/, fonts/ and images/ next
+   to it). Put it somewhere you own, e.g. ~/STEPcraft, so it can update itself.
+2. Songs: unzip STEPcraft-Starter-Songs.zip (from the release page) into
+   ~/.config/stepcraft/Songs, or add your StepMania / ITGmania / OutFox Songs
+   folder in Settings > Songs.
+3. Run "./stepcraft --unlocked" the first time to reach Settings.
+4. Run "./stepcraft shortcuts" to add "STEPcraft Locked" (kiosk) and
+   "STEPcraft Unlocked" to the applications menu and the desktop.
+
+Keyboard: arrows or WASD to step, Enter = Start, Esc = Back. F11 = fullscreen.
+In a song: tap Start to pause, hold Start for 3 s to leave the song.
+
+Updates
+-------
+STEPcraft checks GitHub for a new release when it starts and every 12 hours,
+downloads it in the background with curl, checks it against the release's
+checksums and installs it the next time it starts. Your settings, scores and
+songs are never touched. Settings > Updates turns this into "Tell me only" or
+"Off".
+
+Optional extras
+---------------
+- Visualizer: install projectM 4 (libprojectM-4.so) and put MilkDrop presets
+  (.milk) in ~/.config/stepcraft/Visualizer; without it the built-in
+  visualizer runs.
+- Song videos and the pack optimizer (stepcraft-pack-optimizer) need FFmpeg
+  (e.g. "sudo apt install ffmpeg").
+
+Licences
+--------
+STEPcraft is MIT licensed (LICENSE). Bundled third-party parts and their
+licences are listed in NOTICE.

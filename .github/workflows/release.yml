@@ -1,0 +1,119 @@
+# Builds the release zips for every platform the in-game updater serves and
+# publishes them with SHA256SUMS.txt (docs/SPEC.md "Updates").
+#
+# To release: bump `version` in the root Cargo.toml, merge, then push a tag
+# `v<that version>` (e.g. `git tag v0.2.0 && git push origin v0.2.0`). The
+# tag must match the crate version: the updater compares the two.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to build (must already exist)
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  version:
+    name: Tag matches the crate version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - run: |
+          crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [[ "$TAG" != "v$crate" ]]; then
+            echo "::error::tag $TAG doesn't match the crate version $crate (bump Cargo.toml first)"
+            exit 1
+          fi
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: ubuntu-24.04
+            target: x86_64-pc-windows-gnu
+            deps: windows
+          # Ubuntu 22.04's glibc 2.35 keeps the Linux builds running on
+          # older distributions and Raspberry Pi OS Bookworm (glibc 2.36).
+          - platform: linux-x64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - platform: linux-arm64
+            runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - run: scripts/ci-deps.sh ${{ matrix.deps }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p stepcraft -p stepcraft-pack-optimizer
+      - name: projectM and GLEW DLLs (unchanged since v0.1.0)
+        if: matrix.platform == 'windows-x64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/pm /tmp/extras
+          gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" -p STEPcraft-windows-x64.zip -D /tmp/pm
+          unzip -q /tmp/pm/STEPcraft-windows-x64.zip -d /tmp/pm
+          for f in projectM-4.dll glew32.dll LICENSE-projectM.txt LICENSE-GLEW.txt; do
+            cp "/tmp/pm/STEPcraft/$f" /tmp/extras/
+          done
+          echo "EXTRAS=/tmp/extras" >> "$GITHUB_ENV"
+      - run: scripts/package.sh ${{ matrix.platform }} target/${{ matrix.target }}/release "${EXTRAS:-}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: STEPcraft-${{ matrix.platform }}
+          path: dist/STEPcraft-${{ matrix.platform }}.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum STEPcraft-*.zip > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=()
+          if [[ -f "docs/releases/$TAG.md" ]]; then
+            notes=(--notes-file "docs/releases/$TAG.md")
+          else
+            notes=(--generate-notes)
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "STEPcraft ${TAG#v}" "${notes[@]}"
+          fi

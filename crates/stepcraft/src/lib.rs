@@ -22,6 +22,7 @@
 //! - [`console`]: the log file and, on Windows, the console window.
 //! - [`scan`]: song scanning in the background at start-up.
 //! - [`shortcuts`]: `stepcraft shortcuts` (Locked / Unlocked launchers).
+//! - [`update`]: automatic updates from the GitHub releases.
 //! - [`ui`]: shared drawing helpers (cards, buttons, keycaps, difficulty strips).
 
 pub mod app;
@@ -52,6 +53,7 @@ pub mod testsong;
 pub mod theme;
 pub mod ui;
 pub mod uisound;
+pub mod update;
 pub mod video;
 pub mod visualizer;
 

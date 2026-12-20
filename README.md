@@ -73,6 +73,13 @@ For the music visualizer, add MilkDrop presets (`.milk` files, for example proje
 `%APPDATA%\STEPcraft\config\Visualizer`. The projectM library ships in the zip; the presets don't.
 For the song pack optimizer, put FFmpeg (`ffmpeg.exe` and `ffprobe.exe`) next to the game or on `PATH`.
 
+STEPcraft updates itself: it checks the releases here when it starts and every 12 hours,
+downloads a new version in the background, verifies its checksum and installs it the next
+time it starts. Your settings, scores and songs are never touched. Settings > Updates can
+switch this to "Tell me only" or "Off". Keep the game in a folder you own (not Program Files)
+so it can update. From the next release there are Linux builds too: `STEPcraft-linux-x64.zip`
+and `STEPcraft-linux-arm64.zip` (Raspberry Pi 4/5 with a 64-bit OS).
+
 ## Major objectives
 
 - **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the Pacto Tech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
