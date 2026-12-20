@@ -38,7 +38,7 @@ use stepcraft_gameplay::{Collection, Library, SongSummary};
 use crate::songart::{self, StepStats};
 
 /// Bump when [`SongMeta`] changes shape.
-const CACHE_VERSION: u32 = 4;
+const CACHE_VERSION: u32 = 5;
 /// Cache file name inside the config directory.
 pub const CACHE_FILE: &str = "song-cache.json";
 
@@ -58,7 +58,8 @@ pub struct SongMeta {
     #[serde(default)]
     pub music_name: Option<String>,
     pub background: Option<PathBuf>,
-    /// The simfile's `#BANNER`, else an image named like a banner.
+    /// The simfile's `#BANNER`, else an image named or shaped like a banner,
+    /// else the jacket, else the background image.
     pub banner: Option<PathBuf>,
     /// Wheel row colour: average of the banner's left edge (sRGB).
     pub row_color: Option<[u8; 3]>,
@@ -94,6 +95,10 @@ impl SongMeta {
         let background = asset(&song.background)
             .filter(|p| !crate::video::is_video(p))
             .or_else(|| songart::find_background(dir, banner.as_deref()));
+        // No banner: show the jacket, else the background, on the wheel.
+        let banner = banner
+            .or_else(|| songart::find_jacket(dir))
+            .or_else(|| background.clone());
         let colors = banner.as_deref().and_then(songart::banner_colors);
         let length = song
             .charts
