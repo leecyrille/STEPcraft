@@ -563,6 +563,7 @@ impl GameplayScreen {
             autoplay: self.autoplay,
             request: self.request.clone(),
             song: self.song.clone(),
+            bg_brightness: self.bg_brightness,
         }))
     }
 

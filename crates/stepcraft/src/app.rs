@@ -1045,6 +1045,10 @@ pub fn run(args: PlayArgs) -> Result<()> {
         for event in events.poll_iter() {
             match &event {
                 Event::Quit { .. } => break 'main,
+                // Only the game window's own events: the hidden projectM
+                // window reports its size too, and must not resize the
+                // game's surface (it shrank the picture into a corner).
+                Event::Window { window_id, .. } if *window_id != window.id() => {}
                 Event::Window {
                     win_event: WindowEvent::PixelSizeChanged(w, h),
                     ..

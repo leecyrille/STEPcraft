@@ -149,7 +149,7 @@ impl Screen {
             Screen::Menu(s) => s.update(ctx, inputs),
             Screen::Wheel(s) => s.update(ctx, inputs, renderer),
             Screen::Gameplay(s) => s.update(ctx, inputs, renderer),
-            Screen::Results(s) => s.update(ctx, inputs),
+            Screen::Results(s) => s.update(ctx, inputs, renderer),
             Screen::Preset(s) => s.update(ctx, inputs),
             Screen::Settings(s) => s.update(ctx, inputs),
             Screen::Offset(s) => s.update(ctx, inputs),
