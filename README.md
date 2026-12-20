@@ -31,6 +31,14 @@
 
 <sub>Songs shown are from the free STEPcraft Starter pack (OutFox Serenity songs, see [Credits](#credits-and-thanks)). Backgrounds are projectM running MilkDrop presets.</sub>
 
+## See it in motion
+
+<p align="center">
+  <a href="https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-showcase.mp4"><img src="docs/screenshots/home/showcase.webp" alt="Ten songs from the starter pack, played by 1 to 4 players, each over a different MilkDrop preset" width="100%"></a>
+</p>
+
+<sub>Ten songs, 1 to 4 players, each over a different visualizer preset (recorded on autoplay). Click for the full 100-second video (no sound).</sub>
+
 ## A light show for every song
 
 Remember Winamp and its legendary MilkDrop visualizer? It lives on today as
@@ -64,8 +72,21 @@ For the song pack optimizer, put FFmpeg (`ffmpeg.exe` and `ffprobe.exe`) next to
 - **Difficulty estimates you can trust.** Packs rate their charts inconsistently, so STEPcraft will compute its own estimate for every chart and show it beside the pack's number. *(In development.)*
 - **Continuous play.** A nonstop mode that picks the next song for you from your skill and estimated fatigue, so you can just keep dancing. *(In development.)*
 
+## Four players, one dance pad
+
+<p align="center">
+  <img src="docs/screenshots/home/pad-and-controllers.jpg" alt="One dance pad as P1 plus three Xbox controllers as P2 to P4" width="100%">
+</p>
+
+Dance pads and Xbox (XInput) controllers work together out of the box, with no setup. With a
+single dance pad, three friends can play along on controllers while everyone takes turns on the
+pad. STEPcraft plays up to four players on one screen, singles or doubles, each with their own
+speed, difficulty and colour.
+
 ## Why STEPcraft
 
+- **Opens instantly, even with a huge song library.** The wheel opens with the songs from the last run straight away while the song folders are checked in the background. New songs pop in as they're found, a small "Scanning songs" tag shows in the corner until it's done, and the scan pauses while you play so it can't cause a stutter. Measured with 1,000 songs on our test PC (Windows, RTX 2080 Ti): the song list is ready 20 ms after launch and the game is on screen in about 1.3 seconds; reading 1,000 new songs the first time takes 1.5 seconds, and it now happens in the background instead of holding up the start.
+- **Clean launch for front ends.** No console window, so it starts cleanly from CoinOps, LaunchBox or a desktop shortcut. The log goes to `%APPDATA%\STEPcraft\config\logs\stepcraft.log`.
 - **Boots straight to playing.** Pick a launcher preset (for example C450, 1X or a kids' C150) and you're on the song wheel. The Locked mode hides every setting, so it suits a cabinet or a kids' setup.
 - **Songs at your level.** Each preset has a min / favourite / max difficulty. The wheel shows the songs in your range and picks your chart for you.
 - **Pads that stay put.** Dance pads are tied to their USB VID/PID, Xbox controllers keep their own slots, and the keyboard always works. Unplugging something never shuffles the players.
@@ -190,6 +211,7 @@ stepcraft --autoplay --profile C450 --screenshot-after 10 --screenshot-path shot
 stepcraft export backup.stepcraft [--songs]
 stepcraft import backup.stepcraft [--override-machine]
 stepcraft mcp                      # MCP server on stdio (config tools)
+stepcraft --console                # Windows: show the log in a console window
 stepcraft coinops --out DIR [--profile C450 ...] [--seconds 30] [--fps 30|60]
                   [--size 1920x1080|1280x720] [--song "Pack/Song"] [--logos-only]
 ```
@@ -207,6 +229,11 @@ VideoToolbox or OpenH264. Each preset plays a song from its range picked by its 
 ("CoinOps logos and 30 s videos", into `<config>/CoinOps`) and as the MCP tool
 `coinops_export`.
 
+On Windows the release `stepcraft.exe` opens no console window. The log is always
+written to `<config>/logs/stepcraft.log` (the run before is kept as
+`stepcraft.prev.log`); started from a terminal it prints there too, and `--console`
+opens a console window for it.
+
 `stepcraft shortcuts` makes two launchers with the STEPcraft icon that run the game
 with `--locked` or `--unlocked` (plus `--config-dir` if you gave one): `.lnk` files on
 the desktop and in the Start menu on Windows (via PowerShell), `.desktop` files in
@@ -223,8 +250,11 @@ files) are left off the wheel and counted in the Settings > Songs header ("N mis
 audio"), with a warning per song in the log. Turn that off with
 `settings.library.hide_songs_without_audio = false` (Settings > Songs, "Songs without
 audio"). A song whose audio can't be decoded is never played silently: the game says
-"Couldn't play this song's audio" and goes back to the wheel. The first scan is cached in `song-cache.json` in the config folder, so
-later boots open the wheel instantly. Config changes (from the MCP server, the
+"Couldn't play this song's audio" and goes back to the wheel. Song folders are scanned in the
+background: each start shows the songs from `song-cache.json` (in the config folder) at once,
+then new or changed songs pop in as the scan reads them (a "Scanning songs" tag shows in the
+corner of the menus meanwhile; the scan pauses during a song). A song deleted since the last
+scan drops off the wheel with a "Song removed" note when you reach it. Config changes (from the MCP server, the
 Settings screen or by hand) are picked up within a second. F11 toggles fullscreen.
 
 ### Controls
