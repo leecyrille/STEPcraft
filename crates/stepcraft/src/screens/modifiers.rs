@@ -1005,11 +1005,15 @@ impl ModifiersScreen {
                 }
             }
         }
-        let Some(pt) = ctx.pointer.take_click() else {
+        let Some((pt, held)) = ctx.pointer.take_press() else {
             return Next::Stay;
         };
         let h = hit_at(&self.hits.borrow(), pt);
         let rows = self.rows();
+        // A held click repeats only on the ◀ ▶ steppers.
+        if held && !matches!(h, Some(Hit::Step { .. })) {
+            return Next::Stay;
+        }
         match h {
             Some(Hit::Chip { row, opt }) | Some(Hit::Card { row, opt }) => {
                 self.focus(ctx, 0, row);

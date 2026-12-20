@@ -292,6 +292,8 @@ pub struct WheelConfig {
     pub most_played: usize,
     /// Songs in RECENTLY PLAYED (counting only songs inside MIN..MAX).
     pub recently_played: usize,
+    /// One group per pack series (see [`pack_series`]).
+    pub merge_volumes: bool,
 }
 
 impl Default for WheelConfig {
@@ -299,8 +301,48 @@ impl Default for WheelConfig {
         Self {
             most_played: 30,
             recently_played: 30,
+            merge_volumes: true,
         }
     }
+}
+
+/// The series a pack belongs to: its name without a trailing volume
+/// marker ("Volume 2", "Vol. 1.5", "Season 1", "Part 3", "Pt 2"), so the
+/// volumes share one wheel group. Names without one are their own series;
+/// plain trailing numbers or years ("Summer Contest 2019", "Immortals 4")
+/// are left alone.
+pub fn pack_series(name: &str) -> &str {
+    let t = name.trim_end();
+    // The number: digits with at most one decimal point.
+    let num_start = t
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| c.is_ascii_digit() || *c == '.')
+        .last()
+        .map(|(i, _)| i);
+    let Some(n) = num_start else {
+        return name;
+    };
+    let num = &t[n..];
+    if num.starts_with('.') || num.ends_with('.') || num.matches('.').count() > 1 {
+        return name;
+    }
+    let before = t[..n].trim_end();
+    let lower = before.to_ascii_lowercase();
+    for word in ["volume", "vol.", "vol", "season", "part", "pt.", "pt"] {
+        let Some(head) = lower.strip_suffix(word) else {
+            continue;
+        };
+        // A whole word: "Vol" but not "Arrival".
+        if !head.is_empty() && !head.ends_with(|c: char| !c.is_alphanumeric()) {
+            continue;
+        }
+        let series = before[..head.len()].trim_end_matches(|c: char| {
+            c.is_whitespace() || matches!(c, '-' | '\u{2013}' | '\u{2014}' | ':' | ',' | '(' | '[')
+        });
+        return if series.is_empty() { name } else { series };
+    }
+    name
 }
 
 /// A wheel group.
@@ -378,11 +420,13 @@ impl Wheel {
         ];
         groups.extend((0..lib.collections.len()).map(GroupKind::Collection));
         // Packs, A-Z (case-insensitive), after the built-in groups.
+        let merge = config.merge_volumes;
         let mut packs: Vec<&str> = lib
             .songs
             .iter()
             .map(|s| s.pack.as_str())
             .filter(|p| !p.is_empty())
+            .map(|p| if merge { pack_series(p) } else { p })
             .collect();
         packs.sort_by_cached_key(|p| (p.to_lowercase(), p.to_string()));
         packs.dedup();
@@ -745,9 +789,18 @@ impl Wheel {
                 .by_title
                 .iter()
                 .copied()
-                .filter(|&i| self.lib.songs[i].pack == *p)
+                .filter(|&i| self.pack_group(&self.lib.songs[i].pack) == p)
                 .filter(has_style)
                 .collect(),
+        }
+    }
+
+    /// The group name a song's pack shows under.
+    pub fn pack_group<'a>(&self, pack: &'a str) -> &'a str {
+        if self.config.merge_volumes {
+            pack_series(pack)
+        } else {
+            pack
         }
     }
 
@@ -828,6 +881,29 @@ impl DoubleTap {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pack_volumes_share_a_series() {
+        assert_eq!(pack_series("OutFox Serenity Volume 1"), "OutFox Serenity");
+        assert_eq!(pack_series("OutFox Serenity Volume 2.5"), "OutFox Serenity");
+        assert_eq!(pack_series("Club Fantastic Season 2"), "Club Fantastic");
+        assert_eq!(pack_series("Some Pack - Vol. 3"), "Some Pack");
+        assert_eq!(pack_series("Some Pack (Vol 3"), "Some Pack");
+        assert_eq!(pack_series("Pack Pt2"), "Pack");
+        // Years, plain numbers and words ending in "vol" stay as they are.
+        assert_eq!(
+            pack_series("ZIv - Z-I-v Summer Contest 2019"),
+            "ZIv - Z-I-v Summer Contest 2019"
+        );
+        assert_eq!(
+            pack_series("Tournament of Immortals 4"),
+            "Tournament of Immortals 4"
+        );
+        assert_eq!(pack_series("Arrival 2"), "Arrival 2");
+        assert_eq!(pack_series("Volume 1"), "Volume 1");
+        assert_eq!(pack_series("Plain Pack"), "Plain Pack");
+        assert_eq!(pack_series("Pack Volume 1.2.3"), "Pack Volume 1.2.3");
+    }
+
     use super::*;
 
     fn chart(index: usize, meter: i32) -> ChartSummary {
@@ -1099,6 +1175,7 @@ mod tests {
         let cfg = WheelConfig {
             most_played: 2,
             recently_played: 30,
+            ..WheelConfig::default()
         };
         let mut w = Wheel::new(library(), ChartStyle::Single, sym(8), cfg);
         assert_eq!(w.group(), &GroupKind::All);

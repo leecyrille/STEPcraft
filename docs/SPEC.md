@@ -127,11 +127,22 @@ files load but is unused. Pads have no range gesture: use the preset editor, the
 keyboard, an XInput trigger or MCP.)
 Re-filters instantly and tries to stay on the same song.
 Display: big NOMINAL with small MIN and MAX either side, e.g. `5  9  11`.
+Launcher PactoTech note (Lee, Dec 20): the left column's free space between the hint
+and the key hints shows "BROUGHT TO YOU BY", the PactoTech logo
+(`brand/out/pactotech-logo.png`, a trademark used with permission, not MIT) and "Check
+out arcade encoders and LED controllers at store.pactotech.com"; it is left out when it
+doesn't fit. The README carries the same line under the tagline.
 Launcher logo range text shows MIN-MAX (e.g. `5-11` plus the foot icon).
 Defaults: C450 = 7/9/11, 1X = 3/4/5, "Guest - Beginner" (C150) = 1/2/3, the preset for anyone who walks up to the machine. Once profiles land it is the Guest profile: it learns during a session and resets afterwards.
 Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
 (last N, default 30), user collections, then every song pack (folder) A-Z. The N lists
 count only songs inside MIN..MAX.
+Pack volumes (Lee, Dec 20: "put all outfox serenity songs together"): packs whose
+names differ only by a trailing Volume/Vol./Season/Part/Pt number ("OutFox Serenity
+Volume 1", "... Volume 2.5", "Club Fantastic Season 2") share one group named after the
+series; plain numbers and years ("Summer Contest 2019") stay separate. Settings > Songs
+"Pack volumes" (`library.merge_pack_volumes`, default on) turns it off. A series uses
+the first volume's banner, else one in the folder that holds the volumes.
 Group list (Lee, Dec 20: folder rows): a fresh session opens on a list of group rows
 drawn like song rows: ALL, then the Nonstop modes CRUISE, REDLINE and INTERVALS
 ("coming soon" until Nonstop is built), then the other groups above that have songs in
@@ -185,11 +196,11 @@ It follows the lowest player who hasn't already failed and played on.
 | Hold Start 3 s | - | Exit to wheel | Exit to wheel |
 | Tap Back (Esc) | Back to the launcher (nothing when started with `--profile`, i.e. no launcher shown) | - | Exit to wheel |
 | Hold Back (Esc) 1 s | Quit game (also on the launcher) | - | - |
-| Hold Back (Esc) 5 s | - | Exit to wheel | - |
+| Hold Back (Esc) 3 s | - | Exit to wheel | - |
 | Back + Start | Quit game | Quit game | Quit game |
 
 Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
-Mid-song Back must be held (Lee, Dec 20: 5 s, `gameplay.hold_back_exit_ms`) so a stray
+Mid-song Back must be held (Lee, Dec 20: 3 s, `gameplay.hold_back_exit_ms`) so a stray
 press can't end a song; after a moment a "KEEP HOLDING TO EXIT SONG" bar fills.
 The wheel shows a footer built from live bindings, e.g.
 `Quit: Hold Esc  |  Pad/XInput: Back + Start` (Xbox names View + Menu).
@@ -833,6 +844,15 @@ all settings screens are mouse-friendly. The scroll wheel rips through the song 
 (raw HID) to song-wheel spin, with an adjustable speed, so a trackball spins the wheel
 like an arcade spinner. Other mice keep normal behaviour. In Locked mode the mouse can
 still pick presets and songs but can't reach settings.
+Click and hold (Lee, Dec 20) repeats like a held key: after 0.4 s every 0.15 s,
+speeding up to every 0.03 s. Only things that step take repeats: ◀ ▶ steppers in
+Modifiers, the preset editor and Settings (where long holds jump in bigger steps), the
+wheel's group arrows, and wheel rows above or below the selection (which keep
+scrolling that way). Buttons that open, start or confirm never repeat.
+The song wheel's selection grows and shrinks smoothly: the scroll eases with a
+critically damped spring, the row size is eased, glow and ring cross-fade, and text
+at in-between sizes is drawn scaled from the next whole pixel size instead of stepping
+a pixel at a time.
 
 ## Launchers
 Preset: name, speed mod (xN/CN/MN), min / nominal / max difficulty, when you fail,
