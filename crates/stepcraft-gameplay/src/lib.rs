@@ -5,6 +5,7 @@
 //! - [`score`]: SM5 percent score, grades, combo and judgment counts.
 //! - [`life`]: SM5 "Normal" life bar with fail on/off.
 //! - [`session`]: one player's judge + score + life wired together.
+//! - [`mods`]: modifiers: chart transforms and arrow effects.
 //! - [`speed`]: xN / CN speed mods and note scroll positions.
 //! - [`wheel`]: difficulty range (min / nominal / max), chart pick, groups and the song wheel.
 //! - [`flow`]: pause / exit / quit state machine.
@@ -14,6 +15,7 @@
 pub mod flow;
 pub mod judge;
 pub mod life;
+pub mod mods;
 pub mod score;
 pub mod session;
 pub mod speed;

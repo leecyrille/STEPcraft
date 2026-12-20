@@ -127,7 +127,7 @@ keyboard, an XInput trigger or MCP.)
 Re-filters instantly and tries to stay on the same song.
 Display: big NOMINAL with small MIN and MAX either side, e.g. `5  9  11`.
 Launcher logo range text shows MIN-MAX (e.g. `5-11` plus the foot icon).
-Defaults: C450 = 7/9/11, 1X = 3/4/5, C150 = 1/2/3.
+Defaults: C450 = 7/9/11, 1X = 3/4/5, "Guest - Beginner" (C150) = 1/2/3, the preset for anyone who walks up to the machine. Once profiles land it is the Guest profile: it learns during a session and resets afterwards.
 Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
 (last N, default 30), then user collections. The N lists count only songs inside MIN..MAX.
 Wheel controls are the same on pads, keyboard and XInput: Left/Right change song

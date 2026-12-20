@@ -34,6 +34,7 @@ pub mod catalog;
 mod fsutil;
 pub mod launchers;
 pub mod lights;
+pub mod mods;
 pub mod profile;
 pub mod settings;
 pub mod speed;
@@ -50,6 +51,7 @@ pub use launchers::{preset_order, Launcher, Launchers};
 pub use lights::{
     LedRange, LightsDriver, LightsSettings, WledProtocol, LIGHT_NAMES, PACTO_HOST, PACTO_PORT,
 };
+pub use mods::Modifiers;
 pub use profile::{Profile, Score, ScoreEntry, ScoreKey, ScoreOutcome, SongStats};
 pub use settings::{
     AccuracyPosition, HeavyPresets, InputSettings, LauncherSettings, MachineSettings,

@@ -237,7 +237,7 @@ fn launcher_crud() {
         .iter()
         .map(|l| l.name.as_str())
         .collect();
-    assert_eq!(order, ["C150", "1X", "Doubles 8", "C450", "D9"]);
+    assert_eq!(order, ["Guest - Beginner", "1X", "Doubles 8", "C450", "D9"]);
 
     store.launcher_delete("D9").unwrap();
     assert!(matches!(
@@ -260,10 +260,10 @@ fn built_in_presets_can_be_deleted() {
     store.launcher_delete("One").unwrap();
     store.launcher_delete("C450").unwrap();
     assert!(matches!(
-        store.launcher_delete("C150"),
+        store.launcher_delete("Guest - Beginner"),
         Err(ConfigError::Protected(_))
     ));
-    assert_eq!(store.default_launcher().name, "C150");
+    assert_eq!(store.default_launcher().name, "Guest - Beginner");
     let again = open(dir.path());
     let names: Vec<_> = again
         .launchers()
@@ -271,7 +271,11 @@ fn built_in_presets_can_be_deleted() {
         .iter()
         .map(|l| l.name.as_str())
         .collect();
-    assert_eq!(names, ["C150"], "deleted built-ins stay deleted");
+    assert_eq!(
+        names,
+        ["Guest - Beginner"],
+        "deleted built-ins stay deleted"
+    );
 
     // A hand-edited file without 1X keeps it out.
     std::fs::write(
@@ -420,14 +424,16 @@ fn notifications_and_external_reload() {
 
     // Another process (e.g. the MCP server) edits the files.
     let mut other = open(dir.path());
-    other.set("launchers.C150.max", json!(4)).unwrap();
+    other
+        .set("launchers.Guest - Beginner.max", json!(4))
+        .unwrap();
     // Ensure a different stamp even on coarse-mtime filesystems.
     let p = dir.path().join("launchers.toml");
     let text = std::fs::read_to_string(&p).unwrap();
     std::fs::write(&p, format!("{text}\n")).unwrap();
 
     assert_eq!(store.reload_if_changed().unwrap(), [ConfigFile::Launchers]);
-    assert_eq!(store.launchers().get("C150").unwrap().max, 4);
+    assert_eq!(store.launchers().get("Guest - Beginner").unwrap().max, 4);
     assert_eq!(
         rx.try_recv().unwrap(),
         ConfigChange {
