@@ -18,13 +18,24 @@ use stepcraft_gameplay::{HoldResult, TapJudgment};
 /// Format version of a [`PlayRecord`] line.
 /// v2: `setup.fail` is the "When you fail" setting by name; results add
 /// `dropped_to` (the meter finished on after a Drop level fail).
-pub const VERSION: u32 = 2;
+/// v3 (Lee, Dec 20: "include the early and late stats per note ... help
+/// you recognize patterns which people fail more often"): every event adds
+/// its chart row `r` (so its quantization and the pattern around it can be
+/// rebuilt), and the record adds `rating` (STEPcraft's chart rating with
+/// the rater's model inputs), `skill` (the prediction before the song and
+/// whether it counted), `nonstop` (run and fatigue) and `setup.play_style`.
+pub const VERSION: u32 = 3;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct StepLog {
     /// Song time (chart seconds) of the note.
     pub t: f32,
+    /// The note's row in the chart, 48 per beat (StepMania rows): beat is
+    /// `r / 48`, quantization is `r % 48` (0 = 4th, 24 = 8th, 16/32 =
+    /// 12th, 12/36 = 16th...), and the pattern around it can be rebuilt
+    /// from the chart (`chart.hash`).
+    pub r: i32,
     /// Column (0-based; 4-7 is the right pad in doubles).
     pub c: u8,
     /// `W1`..`W5` (Marvelous..Boo), `Miss`, `OK` / `NG` / `HoldMiss` for
@@ -37,7 +48,7 @@ pub struct StepLog {
 }
 
 impl StepLog {
-    pub fn tap(t: f64, c: u8, j: TapJudgment, offset_ms: Option<f32>) -> Self {
+    pub fn tap(t: f64, r: i32, c: u8, j: TapJudgment, offset_ms: Option<f32>) -> Self {
         let k = match j {
             TapJudgment::Marvelous => "W1",
             TapJudgment::Perfect => "W2",
@@ -48,14 +59,16 @@ impl StepLog {
         };
         StepLog {
             t: t as f32,
+            r,
             c,
             k,
             o: offset_ms.map(|o| (o * 10.0).round() / 10.0),
         }
     }
 
-    pub fn hold(t: f64, c: u8, roll: bool, r: HoldResult) -> Self {
-        let k = match (roll, r) {
+    /// A hold or roll's result.
+    pub fn hold(t: f64, r: i32, c: u8, roll: bool, result: HoldResult) -> Self {
+        let k = match (roll, result) {
             (false, HoldResult::Held) => "OK",
             (false, HoldResult::LetGo) => "NG",
             (false, HoldResult::Missed) => "HoldMiss",
@@ -65,20 +78,95 @@ impl StepLog {
         };
         StepLog {
             t: t as f32,
+            r,
             c,
             k,
             o: None,
         }
     }
 
-    pub fn mine(t: f64, c: u8) -> Self {
+    pub fn mine(t: f64, r: i32, c: u8) -> Self {
         StepLog {
             t: t as f32,
+            r,
             c,
             k: "Mine",
             o: None,
         }
     }
+}
+
+/// STEPcraft's rating of the chart as written (before mods).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RatingLog {
+    /// `stepcraft_chart::rating::ALGORITHM_VERSION`.
+    pub algorithm: u32,
+    pub overall: f64,
+    pub fitness: f64,
+    pub technical: f64,
+    /// The rater's model inputs by name (`rating::FEATURE_NAMES`, already
+    /// transformed), so the rating can be refit from play results alone.
+    pub features: serde_json::Map<String, serde_json::Value>,
+}
+
+impl RatingLog {
+    pub fn new(rating: (f64, f64, f64), features: Option<&[f64]>) -> Self {
+        let r2 = |x: f64| (x * 100.0).round() / 100.0;
+        let features = features
+            .map(|f| {
+                stepcraft_chart::rating::FEATURE_NAMES
+                    .iter()
+                    .zip(f)
+                    .map(|(k, v)| {
+                        let v = (v * 10_000.0).round() / 10_000.0;
+                        (k.to_string(), serde_json::json!(v))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        RatingLog {
+            algorithm: stepcraft_chart::rating::ALGORITHM_VERSION,
+            overall: r2(rating.0),
+            fitness: r2(rating.1),
+            technical: r2(rating.2),
+            features,
+        }
+    }
+}
+
+/// The skill prediction for this play.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SkillLog {
+    /// The profile's learned skill before the song.
+    pub overall: f64,
+    pub fitness: f64,
+    pub technical: f64,
+    /// Plays it had learned from.
+    pub songs: u32,
+    /// Predicted accuracy (0-1) on this chart and the fit label shown.
+    pub expected: f64,
+    pub fit: String,
+    /// Whether the play taught the skill rating (not: tired in Nonstop,
+    /// chart-changing mods, autoplay).
+    pub counted: bool,
+    /// Held as "someone else played?".
+    pub held: bool,
+}
+
+/// The Nonstop run the song was part of.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct NonstopLog {
+    /// `Cruise`, `Redline` or `Intervals`.
+    pub mode: String,
+    /// Song number in the run (1 = first).
+    pub song: u32,
+    /// The group the run plays in, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Fatigue after the song (0-1): all of it, and the part from minutes
+    /// and intensity alone.
+    pub fatigue: f64,
+    pub fatigue_load: f64,
 }
 
 /// The song and chart played.
@@ -118,6 +206,8 @@ pub struct SetupLog {
     pub fail: String,
     pub global_offset_ms: f64,
     pub visual_offset_ms: f64,
+    /// The profile's play style: `pad` or `keyboard`.
+    pub play_style: String,
 }
 
 /// The outcome.
@@ -160,6 +250,12 @@ pub struct PlayRecord {
     pub chart: ChartLog,
     pub setup: SetupLog,
     pub result: ResultLog,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<RatingLog>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill: Option<SkillLog>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nonstop: Option<NonstopLog>,
     /// Life (0-1) every half second of song time.
     pub life: Vec<f32>,
     /// Every judged step, hold and mine hit, in order.
@@ -232,6 +328,7 @@ mod tests {
                 fail: "drop_level".into(),
                 global_offset_ms: 0.0,
                 visual_offset_ms: 0.0,
+                play_style: "pad".into(),
             },
             result: ResultLog {
                 percent: 95.5,
@@ -248,12 +345,15 @@ mod tests {
                 median_abs_offset_ms: 9.0,
                 unsaved: false,
             },
+            rating: Some(RatingLog::new((9.123, 8.5, 9.0), Some(&[0.5; 31]))),
+            skill: None,
+            nonstop: None,
             life: vec![0.5, 0.51234],
             events: vec![
-                StepLog::tap(1.0, 0, TapJudgment::Perfect, Some(12.345)),
-                StepLog::tap(1.5, 1, TapJudgment::Miss, None),
-                StepLog::hold(2.0, 2, false, HoldResult::Held),
-                StepLog::mine(3.0, 3),
+                StepLog::tap(1.0, 96, 0, TapJudgment::Perfect, Some(12.345)),
+                StepLog::tap(1.5, 108, 1, TapJudgment::Miss, None),
+                StepLog::hold(2.0, 144, 2, false, HoldResult::Held),
+                StepLog::mine(3.0, 208, 3),
             ],
         };
         let path = append(dir.path(), "2026-12-20", std::slice::from_ref(&rec)).unwrap();
@@ -268,5 +368,9 @@ mod tests {
         assert!(v["events"][1].get("o").is_none());
         assert_eq!(v["life"][1], 0.512);
         assert_eq!(v["chart"]["meter"], 9);
+        assert_eq!(v["events"][1]["r"], 108);
+        assert_eq!(v["rating"]["overall"], 9.12);
+        assert_eq!(v["rating"]["features"]["peak1"], 0.5);
+        assert_eq!(v["setup"]["play_style"], "pad");
     }
 }

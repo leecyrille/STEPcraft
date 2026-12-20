@@ -334,6 +334,12 @@ algorithm version; a new version re-reads every simfile in the background scan (
 wheel shows the old ratings meanwhile). Labels show whatever the filter; adaptive
 profiles' range (round(Overall) - 1 to + 2) is about Solid + Spicy.
 
+Under the chart cards each player has a profile strip (Lee, Dec 20): the profile name
+in the player colour, SKILL (learned Overall), FITNESS (a dash for keyboard
+profiles), TECHNICAL and the songs learned from (LEARNING n/5 while new); shorter
+wording when the room is small, left out when it doesn't fit above the footer (3-4
+players) and in traditional mode.
+
 ## Sequential join
 In a multiplayer mode players pick presets one after another on the launcher list:
 P1, then P2, then P3 / P4 as the mode needs.
@@ -683,15 +689,21 @@ the banner, and one level chip per player.
 
 Every play by every player (not autoplay) is also appended, in full, to
 `<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
-1), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+3), as raw material for tuning the chart rating, skill, fatigue and outlier checks
 later (Lee, Dec 20): time, local day, profile and session number; the chart (song
 id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
 index, step counts); the setup (mode, player, players, speed mod, modifiers, music
 rate, fail, global and visual offsets); the result (percent, grade, fail and when,
 judgments, holds, max combo, steps hit, mean and median offsets, unsaved); life
-every 0.5 s; and every judged event: `{t, c, k, o}` = note time, column, `W1`-`W5` /
-`Miss` / `OK` / `NG` / `HoldMiss` / `Roll*` / `Mine`, and the real offset in ms for
-hits. Lines are only ever appended.
+every 0.5 s; and every judged event: `{t, r, c, k, o}` = note time, chart row (48 per
+beat, so `r % 48` is the quantization: 0 = 4th, 24 = 8th, 12/36 = 16th, 16/32 = 12th),
+column, `W1`-`W5` / `Miss` / `OK` / `NG` / `HoldMiss` / `Roll*` / `Mine`, and the real
+offset in ms for hits (negative = early). Since v3 (Lee, Dec 20: per-note early/late
+to find which patterns people fail) a line also has `rating` (algorithm version,
+Overall / Fitness / Technical and the rater's 31 model inputs by name), `skill` (the
+profile's skill before the song, expected accuracy, fit label, whether it counted or
+was held), `nonstop` (mode, song number, group, fatigue and its load-only part) and
+`setup.play_style`. Lines are only ever appended.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve.
@@ -955,8 +967,10 @@ and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fit
   expected accuracy is a logistic of (skill - level) (88% at your level, 95.5% two
   below, 72% two above); each play gives a performance level; Fitness and Technical are
   recency-weighted means (Fitness ~40 songs, Technical ~30), starting from the preset's
-  nominal as a prior that fades over 10 songs. Repeat plays of a chart count less,
-  near-perfect plays (98%+) at half weight, fails at 0.6, plays at a music rate or away
+  nominal as a prior worth 1 song that fades over 10 songs (it was 2, and fails
+  counted 0.6: Lee's profile stayed ~2 levels high through two fails, Dec 20). Repeat
+  plays of a chart count less, near-perfect plays (98%+) at half weight, fails in full
+  (accuracy up to the fail point), plays at a music rate or away
   from the usual speed at half weight (rates also re-rate the chart by +6·log2(rate)).
   Fitness learns from at most ~3 songs' worth per local day (4 AM roll) and, after 2+
   weeks away, older plays count less and Fitness drifts down (up to 2 levels). Keyboard
@@ -993,10 +1007,13 @@ session; other players get their own closest chart.
   the expected accuracy on Solid or harder songs (the first song of a run doesn't
   count). Roughly 28% after one 4-minute song at your level, 60% after four. Below 15%
   is FRESH. Over 60% the next song is an extra Comfy +REST song, never two in a row.
-- Skill: songs count normally while fresh. Once tired, a song only counts if it clearly
-  beats the profile's expectation (a performance 0.75+ levels above what its Overall
-  predicts), so a tired
-  dip never lowers the profile; Results says so in the profile panel.
+- Skill: songs count normally while fresh. Once tired (fatigue from minutes and
+  intensity alone, not from scores, at 15%+), a song only counts if it clearly beats
+  the profile's expectation (a performance 0.75+ levels above what its Overall
+  predicts) or falls short by more than fatigue explains (1.5 levels x that fatigue,
+  plus 1). So a small tired dip never lowers the profile, but a run that started too
+  high still comes down; Results says so in the profile panel. After each song that
+  counts, the run aims its next picks at the updated skill.
 - Results in a run shows "CRUISE · SONG n", one Up Next tile (the next song) and
   Browse. The next song starts by itself after 8 s; the footer shows the mode, song
   number, each player's FRESH / TIRED n% · fresh ~m min, and the countdown. BACK

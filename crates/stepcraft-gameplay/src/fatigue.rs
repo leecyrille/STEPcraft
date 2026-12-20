@@ -96,6 +96,16 @@ impl Fatigue {
         self.songs += 1;
     }
 
+    /// Fatigue from load alone (minutes and intensity, not scores), 0-1.
+    /// Deciding whether a low score counts uses this: a shortfall can't be
+    /// its own excuse.
+    pub fn load_level(&self, now: f64) -> f64 {
+        let mut f = self.clone();
+        f.decay(now);
+        let load = f.fast / 40.0 + f.medium / 25.0 + f.slow / 60.0;
+        (1.0 - (-load).exp()).clamp(0.0, 1.0)
+    }
+
     /// Fatigue 0 (fresh) to 1 at `now`.
     pub fn level(&self, now: f64) -> f64 {
         let mut f = self.clone();

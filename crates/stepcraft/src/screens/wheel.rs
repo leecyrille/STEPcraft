@@ -37,7 +37,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use stepcraft_gameplay::skill::Fit;
+use stepcraft_gameplay::skill::{self, Fit, Skill};
 
 use stepcraft_audio::{PreviewConfig, PreviewLoad, PreviewStatus};
 use stepcraft_config::bindings::Action;
@@ -326,6 +326,9 @@ pub struct WheelScreen {
     /// Each player's learned Overall skill (their nominal until they have
     /// played): the fit faces compare chart levels with it.
     skill_levels: Vec<f64>,
+    /// Each player's learned skill for the profile strip (`None` in
+    /// traditional mode, which has no profiles).
+    skills: Vec<Option<(Skill, bool)>>,
     style: ChartStyle,
     /// Player charts changed with Left/Right for the selected song (simfile
     /// chart index per player; `None` = default pick).
@@ -434,12 +437,12 @@ impl WheelScreen {
                 s.presets.clone_from(&session.presets);
             }
         }
-        let skill_levels: Vec<f64> = session
+        let skills: Vec<Option<(Skill, bool)>> = session
             .presets
             .iter()
             .map(|p| {
                 if session.traditional {
-                    return f64::from(p.nominal);
+                    return None;
                 }
                 let base = ctx
                     .store
@@ -447,8 +450,15 @@ impl WheelScreen {
                     .get(&p.name)
                     .cloned()
                     .unwrap_or_else(|| p.clone());
-                crate::skill::skill_of(ctx.store.profile(), &base).overall
+                let keyboard = base.play_style == stepcraft_config::PlayStyle::Keyboard;
+                Some((crate::skill::skill_of(ctx.store.profile(), &base), keyboard))
             })
+            .collect();
+        let skill_levels: Vec<f64> = session
+            .presets
+            .iter()
+            .zip(&skills)
+            .map(|(p, s)| s.map_or(f64::from(p.nominal), |(s, _)| s.overall))
             .collect();
         let style = ChartStyle::for_mode(session.mode);
         let range = ctx
@@ -494,6 +504,7 @@ impl WheelScreen {
             wheel,
             session,
             skill_levels,
+            skills,
             style,
             overrides: vec![None; players],
             overrides_song: None,
@@ -2411,7 +2422,103 @@ impl WheelScreen {
             .map(|p| self.player_chart(p, song))
             .collect();
         let ty = self.draw_difficulties(ctx, frame, hits, song, &picks, ty);
-        self.draw_stats(ctx, frame, song, m, &picks, ty + 18.0 - 6.0);
+        let bottom = self.draw_stats(ctx, frame, song, m, &picks, ty + 18.0 - 6.0);
+        self.draw_profile_strip(ctx, frame, bottom + 14.0);
+    }
+
+    /// Each player's learned skill under the chart cards (Lee, Dec 20: "show
+    /// your profile's most basic stats in the song wheel"): name, SKILL
+    /// (Overall), Fitness, Technical and songs learned from. Left out when
+    /// there's no room (3-4 players) or no profiles (traditional mode).
+    fn draw_profile_strip(&self, ctx: &Ctx, frame: &mut Frame<'_>, y: f32) {
+        const STRIP_H: f32 = 46.0;
+        const FOOTER_TOP: f32 = 1000.0;
+        if y + STRIP_H > FOOTER_TOP || self.skills.iter().all(Option::is_none) {
+            return;
+        }
+        let f = &ctx.fonts;
+        let n = self.skills.len().max(1);
+        let gap = 14.0;
+        let cw = (PANEL_W - gap * (n as f32 - 1.0)) / n as f32;
+        let cy = y + STRIP_H * 0.5;
+        for (p, s) in self.skills.iter().enumerate() {
+            let Some((sk, keyboard)) = s else { continue };
+            let r = Rect::new(PANEL_X + p as f32 * (cw + gap), y, cw, STRIP_H);
+            let pc = player_color(p + 1);
+            frame.round_rect(r, 12.0, pal().tile.with_alpha(0.92));
+            frame.round_border(r, 12.0, 1.5, pc.with_alpha(0.7));
+            let right = r.x + r.w - 16.0;
+            let mut x = r.x + 16.0;
+            let fit = |v: f64| format!("{v:.1}");
+            let songs = if sk.learning() {
+                format!("LEARNING {}/{}", sk.songs, skill::LEARNING_SONGS)
+            } else {
+                format!("{} SONGS", sk.songs)
+            };
+            let fitness = if *keyboard {
+                "\u{2014}".to_string()
+            } else {
+                fit(sk.fitness)
+            };
+            // Widest layout that fits: full words, then short.
+            let parts_full = [
+                ("SKILL", fit(sk.overall)),
+                ("FITNESS", fitness.clone()),
+                ("TECHNICAL", fit(sk.technical)),
+            ];
+            let parts_short = [
+                ("SKILL", fit(sk.overall)),
+                ("F", fitness),
+                ("T", fit(sk.technical)),
+            ];
+            let name = self.session.presets[p].name.to_uppercase();
+            let measure = |frame: &mut Frame<'_>, parts: &[(&str, String)], with_songs: bool| {
+                let mut w = 0.0;
+                for (k, v) in parts {
+                    w += ui::spaced_width(frame, f.bold, k, 15.0, 2.0)
+                        + 8.0
+                        + frame.measure_text(f.xbold, v, 22.0)[0]
+                        + 18.0;
+                }
+                if with_songs {
+                    w += ui::spaced_width(frame, f.bold, &songs, 15.0, 2.0);
+                }
+                w
+            };
+            let name_room = |frame: &mut Frame<'_>, parts: &[(&str, String)], with_songs: bool| {
+                right - x - measure(frame, parts, with_songs) - 18.0
+            };
+            let (parts, with_songs) = [
+                (&parts_full[..], true),
+                (&parts_short[..], true),
+                (&parts_short[..], false),
+                (&parts_short[..1], false),
+            ]
+            .into_iter()
+            .find(|(parts, ws)| name_room(frame, parts, *ws) >= 80.0)
+            .unwrap_or((&parts_short[..1], false));
+            let room = name_room(frame, parts, with_songs);
+            let name = theme::fit_text(frame, f.xbold, &name, 17.0, room);
+            x += ui::spaced(frame, f.xbold, &name, x, cy, 17.0, 2.0, pc, Align::Left) + 18.0;
+            for (k, v) in parts {
+                x += ui::spaced(frame, f.bold, k, x, cy, 15.0, 2.0, pal().label, Align::Left) + 8.0;
+                ui::label(frame, f.xbold, v, x, cy, 22.0, pal().text, Align::Left);
+                x += frame.measure_text(f.xbold, v, 22.0)[0] + 18.0;
+            }
+            if with_songs {
+                ui::spaced(
+                    frame,
+                    f.bold,
+                    &songs,
+                    right,
+                    cy,
+                    15.0,
+                    2.0,
+                    pal().muted,
+                    Align::Right,
+                );
+            }
+        }
     }
 
     /// Every chart of the style, easiest first, with each player's tag.
@@ -2557,7 +2664,7 @@ impl WheelScreen {
         m: &SongMeta,
         picks: &[Option<usize>],
         y: f32,
-    ) {
+    ) -> f32 {
         let f = &ctx.fonts;
         let (x, w) = (PANEL_X, PANEL_W);
         let n = picks.len();
@@ -2801,6 +2908,8 @@ impl WheelScreen {
                 }
             }
         }
+        let rows = picks.len().div_ceil(cols);
+        y + rows as f32 * (ch + 14.0) - 14.0
     }
 
     /// Where row `t` (rows from the selection; fractional while animating)

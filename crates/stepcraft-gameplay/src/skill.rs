@@ -18,8 +18,10 @@
 //!   28 days for Technical).
 //! - Fitness evidence is capped at about 3 songs a day.
 //! - After 2+ weeks away Fitness drifts down (up to 2 levels).
-//! - Near-100% scores and fails are weak evidence; a fail uses the accuracy
-//!   up to the fail point (the caller records it).
+//! - Near-100% scores are weak evidence; a fail uses the accuracy up to the
+//!   fail point (the caller records it) and counts in full (Dec 20 change:
+//!   it was weighted 0.6, which let a profile's starting level outvote
+//!   clear fails).
 //! - Keyboard plays teach Technical only; the caller leaves out Guest plays,
 //!   autoplay and note-changing mods, and passes a lower weight for plays
 //!   away from the usual speed.
@@ -36,6 +38,9 @@
 //!   <https://claude.ai/artifact/WPspus6XFCSD1swzPZKLip>
 //! - Implemented by Claude Opus 5.5, December 2026 (expected-accuracy curve:
 //!   88% at your level, 95% two levels below, 72% two above, 47% four above).
+//! - Claude Opus 5.5, Dec 20, 2026, after Lee's profile stayed ~2 levels too
+//!   high through two fails: the starting level's weight 2 -> 1 song and fails
+//!   no longer down-weighted (offered to Lee to keep or revert).
 //!
 //! These numbers are estimates, not exact rules. A significantly newer or more
 //! capable model, or anyone with a much larger set of play data, should offer
@@ -51,7 +56,7 @@ const FITNESS_TAU: f64 = 40.0;
 const TECHNICAL_TAU: f64 = 30.0;
 /// The starting level's weight, in songs, while new; it fades over
 /// [`NEW_SONGS`].
-const PRIOR_WEIGHT: f64 = 2.0;
+const PRIOR_WEIGHT: f64 = 1.0;
 /// Songs until a profile is no longer new (bigger steps until then).
 pub const NEW_SONGS: u32 = 10;
 /// Songs before an adaptive profile's range follows its skill (it uses the
@@ -311,9 +316,6 @@ fn fit_skill(plays: &[SkillPlay], verdicts: &[Verdict], o: &Options) -> Skill {
         let mut w = f64::from(p.weight).clamp(0.0, 1.0) * repeat;
         if acc >= 0.98 {
             w *= 0.5;
-        }
-        if p.failed {
-            w *= 0.6;
         }
         let d = performance_offset(acc);
         let (sf, st) = shares(p);

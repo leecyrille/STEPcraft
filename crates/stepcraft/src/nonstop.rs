@@ -32,8 +32,14 @@ use stepcraft_gameplay::{ChartStyle, ChartSummary, SongSummary};
 /// Seconds Results waits before the next song.
 pub const COUNTDOWN: f64 = 8.0;
 
-/// Only results this far above expectation count while tired (levels).
+/// Only results this far above expectation count while tired (levels)...
 pub const TIRED_COUNTS_ABOVE: f64 = 0.75;
+/// ...or so far below it that fatigue can't explain it: more than the
+/// fatigue offset (1.5 levels at 100%, from minutes and intensity only)
+/// plus this margin. Added Dec 20, 2026 (Claude Opus 5.5) after a run that
+/// started too high: its fails made the player "tired", so nothing after
+/// them could lower the estimate.
+pub const TIRED_EXPLAINS_MARGIN: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -67,7 +73,8 @@ const REST: f64 = -2.5;
 #[derive(Debug, Clone)]
 pub struct RunPlayer {
     pub name: String,
-    /// Learned Overall and Fitness at the start of the run.
+    /// Learned Overall and Fitness (from the start of the run, updated
+    /// after each song that counts).
     pub overall: f64,
     pub fitness: f64,
     pub keyboard: bool,
@@ -337,7 +344,12 @@ impl Run {
         let Some(pl) = self.players.get_mut(p) else {
             return true;
         };
-        let tired = pl.tired(now - seconds) >= FRESH;
+        let load = if pl.keyboard {
+            0.0
+        } else {
+            pl.fatigue.load_level(now - seconds)
+        };
+        let tired = load >= FRESH;
         let off = stepcraft_gameplay::skill::performance_offset(accuracy);
         let expected = stepcraft_gameplay::skill::performance_offset(
             stepcraft_gameplay::skill::expected_accuracy(pl.overall, chart.0),
@@ -356,7 +368,16 @@ impl Run {
                 solid_up.then_some(residual),
             );
         }
-        !tired || residual > TIRED_COUNTS_ABOVE
+        !tired || residual > TIRED_COUNTS_ABOVE || residual < -(1.5 * load + TIRED_EXPLAINS_MARGIN)
+    }
+
+    /// Player `p`'s profile skill after a counted song: later picks aim at
+    /// it (a run that started too high comes down at once).
+    pub fn relearn(&mut self, p: usize, overall: f64, fitness: f64) {
+        if let Some(pl) = self.players.get_mut(p) {
+            pl.overall = overall;
+            pl.fitness = fitness;
+        }
     }
 
     /// Run header text: mode, song number and each pad player's fatigue.
@@ -549,5 +570,16 @@ mod tests {
         let now = 480.0 + 240.0 * 4.0 + 240.0;
         assert!(!r.finish(0, now, 240.0, (9.0, 9.0), 0.80));
         assert!(r.finish(0, now + 240.0, 240.0, (9.0, 9.0), 0.985));
+    }
+
+    #[test]
+    fn a_tired_miss_too_big_for_fatigue_counts() {
+        let mut r = run(Mode::Cruise, vec![player(11.0)]);
+        assert!(r.finish(0, 240.0, 240.0, (10.5, 10.5), 0.50));
+        // Two big misses: the second is tired by load, but the shortfall
+        // (about 4 levels) is far more than fatigue explains.
+        assert!(r.finish(0, 488.0, 240.0, (10.5, 10.5), 0.50));
+        // A small dip while tired still doesn't count.
+        assert!(!r.finish(0, 736.0, 240.0, (10.5, 10.5), 0.85));
     }
 }
