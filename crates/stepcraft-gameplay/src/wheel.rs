@@ -170,6 +170,19 @@ pub struct ChartSummary {
     pub style: ChartStyle,
     pub difficulty: Difficulty,
     pub meter: i32,
+    /// STEPcraft's Overall rating in tenths of a level (ITG scale), if the
+    /// chart could be rated ([`stepcraft_chart::rating`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating_x10: Option<i32>,
+}
+
+impl ChartSummary {
+    /// The level fit labels use: STEPcraft's Overall rating, else the pack
+    /// meter.
+    pub fn level(&self) -> f64 {
+        self.rating_x10
+            .map_or(f64::from(self.meter), |r| f64::from(r) / 10.0)
+    }
 }
 
 /// A song as the wheel sees it (what a song cache would store).
@@ -216,6 +229,8 @@ impl SongSummary {
                         style: ChartStyle::from_steps_type(&c.steps_type)?,
                         difficulty: c.difficulty,
                         meter: c.meter,
+                        rating_x10: stepcraft_chart::rating::rate(song, c)
+                            .map(|r| (r.overall * 10.0).round() as i32),
                     })
                 })
                 .collect(),
@@ -912,6 +927,7 @@ mod tests {
             style: ChartStyle::Single,
             difficulty: Difficulty::Medium,
             meter,
+            rating_x10: None,
         }
     }
 
@@ -1016,18 +1032,21 @@ mod tests {
                 style: ChartStyle::Double,
                 difficulty: Difficulty::Hard,
                 meter: 8,
+                rating_x10: None,
             },
             ChartSummary {
                 index: 1,
                 style: ChartStyle::Single,
                 difficulty: Difficulty::Edit,
                 meter: 8,
+                rating_x10: None,
             },
             ChartSummary {
                 index: 2,
                 style: ChartStyle::Single,
                 difficulty: Difficulty::Hard,
                 meter: 8,
+                rating_x10: None,
             },
         ];
         assert_eq!(
@@ -1059,6 +1078,7 @@ mod tests {
             style: ChartStyle::Double,
             difficulty: Difficulty::Hard,
             meter: 8,
+            rating_x10: None,
         });
         Library {
             songs: vec![

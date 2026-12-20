@@ -81,6 +81,11 @@ pub struct SongMeta {
     /// [`simfile_hash`] of the simfile (finds duplicates across song roots).
     #[serde(default)]
     pub hash: String,
+    /// [`stepcraft_chart::rating::ALGORITHM_VERSION`] the charts' ratings
+    /// were made with; a different one re-reads the simfile on the next scan
+    /// (the wheel keeps the old ratings until then).
+    #[serde(default)]
+    pub rating_version: u32,
 }
 
 impl SongMeta {
@@ -142,6 +147,7 @@ impl SongMeta {
                 .map(|c| StepStats::from_notes(&c.notes))
                 .collect(),
             hash: simfile_hash(file).unwrap_or_default(),
+            rating_version: stepcraft_chart::rating::ALGORITHM_VERSION,
         }
     }
 
@@ -630,7 +636,11 @@ impl SongLibrary {
                 ctl.found.fetch_add(1, Ordering::Relaxed);
                 slot_root.push(ri);
                 if let Some(mut e) = old.remove(&file) {
-                    if e.size == size && e.mtime_ns == mtime_ns && !e.meta.hash.is_empty() {
+                    if e.size == size
+                        && e.mtime_ns == mtime_ns
+                        && !e.meta.hash.is_empty()
+                        && e.meta.rating_version == stepcraft_chart::rating::ALGORITHM_VERSION
+                    {
                         stats.cached += 1;
                         // Audio may have been added or removed since the
                         // cache was written (the simfile didn't change):

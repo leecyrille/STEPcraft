@@ -277,6 +277,19 @@ next random song when it ends, each capped at 5 minutes. Any input stops the juk
 A "show all songs" toggle turns the range filter off and on (keyboard Tab, XInput L3,
 Left+Right together on any device). Songs outside the range are dimmed.
 
+### Fit faces
+Every player's level chip on every row starts with a face saying how the chart fits
+them: 🥱 Snooze, 😌 Comfy, 😀 Solid, 🥵 Spicy, 💀 Long Shot (Twemoji, CC BY 4.0,
+`assets/fit`, built into the binary). The fit is the chart's level minus the player's
+learned Overall skill (their nominal until they have played): Snooze below -3.5,
+Comfy to -1.5, Solid to +0.5, Spicy to +2.5, Long Shot above. The chart's level is
+STEPcraft's Overall rating (`ChartSummary::rating_x10`), else its pack meter. The chart
+list on the left shows STEPcraft's rating and P1's face beside each pack meter.
+Ratings are made when a simfile is read and kept in `song-cache.json` with the rating
+algorithm version; a new version re-reads every simfile in the background scan (the
+wheel shows the old ratings meanwhile). Labels show whatever the filter; adaptive
+profiles' range (round(Overall) - 1 to + 2) is about Solid + Spicy.
+
 ## Sequential join
 In a multiplayer mode players pick presets one after another on the launcher list:
 P1, then P2, then P3 / P4 as the mode needs.

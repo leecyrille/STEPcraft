@@ -37,6 +37,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use stepcraft_gameplay::skill::Fit;
 
 use stepcraft_audio::{LoadHandle, PreviewConfig};
 use stepcraft_config::bindings::Action;
@@ -265,6 +266,9 @@ struct Backdrop {
 pub struct WheelScreen {
     wheel: Wheel,
     session: Session,
+    /// Each player's learned Overall skill (their nominal until they have
+    /// played): the fit faces compare chart levels with it.
+    skill_levels: Vec<f64>,
     style: ChartStyle,
     /// Player charts changed with Left/Right for the selected song (simfile
     /// chart index per player; `None` = default pick).
@@ -360,6 +364,22 @@ impl WheelScreen {
                 s.presets.clone_from(&session.presets);
             }
         }
+        let skill_levels: Vec<f64> = session
+            .presets
+            .iter()
+            .map(|p| {
+                if session.traditional {
+                    return f64::from(p.nominal);
+                }
+                let base = ctx
+                    .store
+                    .launchers()
+                    .get(&p.name)
+                    .cloned()
+                    .unwrap_or_else(|| p.clone());
+                crate::skill::skill_of(ctx.store.profile(), &base).overall
+            })
+            .collect();
         let style = ChartStyle::for_mode(session.mode);
         let range = ctx
             .wheel_memory
@@ -403,6 +423,7 @@ impl WheelScreen {
         WheelScreen {
             wheel,
             session,
+            skill_levels,
             style,
             overrides: vec![None; players],
             overrides_song: None,
@@ -506,6 +527,17 @@ impl WheelScreen {
             WheelEntry::Song { song, .. } => Some(song),
             WheelEntry::Random => None,
         }
+    }
+
+    /// How chart `c` fits player `p` (from STEPcraft's rating, else the
+    /// pack meter, against their learned Overall).
+    fn fit(&self, p: usize, c: &stepcraft_gameplay::ChartSummary) -> Fit {
+        let skill = self
+            .skill_levels
+            .get(p)
+            .copied()
+            .unwrap_or_else(|| f64::from(c.meter));
+        Fit::of(c.level() - skill)
     }
 
     /// Player `p`'s chart for library song `song`: their Up/Down choice,
@@ -1959,6 +1991,28 @@ impl WheelScreen {
                 text,
                 Align::Center,
             );
+            // STEPcraft's own rating and how it fits the first player.
+            if let Some(r10) = c.rating_x10 {
+                ui::label(
+                    frame,
+                    f.body,
+                    &format!("{:.1}", f64::from(r10) / 10.0),
+                    level_r - 104.0,
+                    cy,
+                    17.0,
+                    pal().label,
+                    Align::Right,
+                );
+            }
+            ui::fit_face(
+                frame,
+                &ctx.fit_faces,
+                self.fit(0, c),
+                level_r - 76.0,
+                cy,
+                30.0,
+                if on { 1.0 } else { 0.55 },
+            );
             for (p, pick) in picks.iter().enumerate() {
                 if *pick != Some(c.index) {
                     continue;
@@ -2407,8 +2461,15 @@ impl WheelScreen {
                 w
             }
         };
-        // Level chips, one per player, left of the banner.
-        let cw = 60.0 + 14.0 * s;
+        // Level chips, one per player, left of the banner: the player's
+        // fit face over a dark strip, then the level on their colour.
+        let face = if ctx.fit_faces.is_empty() {
+            0.0
+        } else {
+            (inner * 0.52).min(30.0 + 8.0 * s)
+        };
+        let face_w = if face > 0.0 { face + 12.0 } else { 0.0 };
+        let cw = 60.0 + 14.0 * s + face_w;
         let cfs = 28.0 + 6.0 * s;
         let n = self.session.players();
         let chips_x = right - banner_w - cw * n as f32;
@@ -2416,17 +2477,32 @@ impl WheelScreen {
             let Some(c) = self.player_chart(p, song) else {
                 continue;
             };
-            let Some(meter) = sum.charts.iter().find(|k| k.index == c).map(|k| k.meter) else {
+            let Some(chart) = sum.charts.iter().find(|k| k.index == c) else {
                 continue;
             };
             let pc = player_color(p + 1);
             let cr = Rect::new(chips_x + p as f32 * cw, r.y + bw, cw, inner);
             frame.rect(cr, pc.with_alpha(al));
+            if face > 0.0 {
+                frame.rect(
+                    Rect::new(cr.x, cr.y, face_w, cr.h),
+                    Color::BLACK.with_alpha(0.55 * al),
+                );
+                ui::fit_face(
+                    frame,
+                    &ctx.fit_faces,
+                    self.fit(p, chart),
+                    cr.x + face_w * 0.5,
+                    r.y + r.h * 0.5,
+                    face,
+                    al,
+                );
+            }
             ui::label(
                 frame,
                 f.heavy,
-                &meter.to_string(),
-                cr.x + cw * 0.5,
+                &chart.meter.to_string(),
+                cr.x + face_w + (cw - face_w) * 0.5,
                 r.y + r.h * 0.5,
                 cfs,
                 ui::text_on(pc, 0.5).with_alpha(al),

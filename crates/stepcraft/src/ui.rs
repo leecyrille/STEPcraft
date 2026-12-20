@@ -541,6 +541,30 @@ pub fn wrap(frame: &Frame<'_>, font: FontId, text: &str, px: f32, max_w: f32) ->
 }
 
 /// A square icon button (◀ / ▶ in form rows), `hot` when hovered/focused.
+/// A fit face (Snooze, Comfy, Solid, Spicy, Long Shot) `size` px square
+/// centred on `(cx, cy)`. Draws nothing if the faces aren't loaded.
+#[allow(clippy::too_many_arguments)]
+pub fn fit_face(
+    frame: &mut Frame<'_>,
+    faces: &[crate::logo::Logo],
+    fit: stepcraft_gameplay::skill::Fit,
+    cx: f32,
+    cy: f32,
+    size: f32,
+    alpha: f32,
+) {
+    let i = stepcraft_gameplay::skill::Fit::ALL
+        .iter()
+        .position(|f| *f == fit)
+        .unwrap_or(2);
+    let Some(face) = faces.get(i) else {
+        return;
+    };
+    let mut s = Sprite::new(face.texture, [cx, cy], [size, size]);
+    s.color = Color::WHITE.with_alpha(alpha);
+    frame.sprite(&s);
+}
+
 pub fn arrow_button(frame: &mut Frame<'_>, r: Rect, dir: Dir, enabled: bool, hot: bool) {
     let bg = if hot && enabled {
         pal().keycap

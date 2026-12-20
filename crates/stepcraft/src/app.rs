@@ -365,6 +365,9 @@ pub struct Ctx {
     pub logo: Option<crate::logo::Logo>,
     /// The PactoTech logo for the launcher's "Brought to you by" note, if found.
     pub sponsor_logo: Option<crate::logo::Logo>,
+    /// Snooze / Comfy / Solid / Spicy / Long Shot faces, in `Fit::ALL`
+    /// order (empty if they couldn't be decoded).
+    pub fit_faces: Vec<crate::logo::Logo>,
     /// Unlocked launcher (`--unlocked`): new / edit / delete presets and
     /// Settings. Locked (the default) only picks presets.
     pub unlocked: bool,
@@ -454,6 +457,7 @@ impl Ctx {
             launchers_changed: false,
             logo: None,
             sponsor_logo: None,
+            fit_faces: Vec::new(),
             unlocked: false,
             has_launcher: false,
             pointer: Pointer::default(),
@@ -1279,6 +1283,14 @@ pub fn run(args: PlayArgs) -> Result<()> {
     ctx.sponsor_logo = crate::assets::find_image(crate::assets::PACTO_LOGO)
         .and_then(|p| crate::logo::read(&p).map_err(|e| log::warn!("{e:#}")).ok())
         .map(|l| crate::logo::upload(&mut renderer, &l));
+    ctx.fit_faces = crate::assets::FIT_FACES
+        .iter()
+        .filter_map(|b| image::load_from_memory(b).ok())
+        .map(|i| crate::logo::upload(&mut renderer, &i.to_rgba8()))
+        .collect();
+    if ctx.fit_faces.len() != 5 {
+        ctx.fit_faces.clear();
+    }
     let mut mice_source = stepcraft_input::open_mouse_source();
     let mut mouse = MouseTracker::new();
     let mouse_util = sdl.mouse();
