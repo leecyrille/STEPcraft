@@ -33,9 +33,10 @@
 
 ## A light show for every song
 
-STEPcraft runs [projectM](https://github.com/projectM-visualizer/projectm), the open-source
-successor to Winamp's MilkDrop, live behind the song wheel, the songs themselves and the
-results. It reacts to the music in real time, is toned down automatically so the arrows always
+Remember Winamp and its legendary MilkDrop visualizer? It lives on today as
+[projectM](https://github.com/projectM-visualizer/projectm), an open-source reimplementation that
+runs MilkDrop presets, and STEPcraft uses it live behind the song wheel, the songs themselves and
+the results. It reacts to the music in real time, is toned down automatically so the arrows always
 stay readable, and shuffles through the thousands of free MilkDrop presets the community has
 made. Songs with their own video or background art can show those instead (Settings > Display >
 Song background), and slower machines get a lighter built-in visualizer.
