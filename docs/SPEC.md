@@ -627,8 +627,8 @@ on the pause screen or in the offset tester. Volume:
 Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
 the shipped ones.
 
-Mines: a hit mine plays an explosion (`mine.ogg`, Kenney's Sci-Fi Sounds
-`explosionCrunch_000`, CC0; at most one per frame, full volume, not tied to the
+Mines: a hit mine plays an explosion (`mine.ogg`, qubodup's Synthesized
+Explosion `synthetic_explosion_1` cut to 0.32 s, CC0; at most one per frame, full volume, not tied to the
 menu sound volume) and flashes its lane in the Miss colour. A `mine` file in
 `<config>/Sounds` replaces it. Mines are parsed, drawn (the skin's mine),
 judged (hit when the panel is held as the mine passes) and scored (life -0.16,

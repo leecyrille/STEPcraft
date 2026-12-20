@@ -7,7 +7,7 @@
 //! Menus only: the song and the pause screen never make these sounds (the
 //! app routes no menu input there, see [`menu_sound_for`]). The one sound
 //! a song makes is [`UiSound::Mine`], the explosion when a mine is hit
-//! (`mine.ogg`, Kenney's Sci-Fi Sounds).
+//! (`mine.ogg`, qubodup's Synthesized Explosion, CC0).
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -149,7 +149,7 @@ in the `CREDITS.md` inside that zip.
 
 **Also bundled or used:**
 - [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate, unmodified DLL with its source) and [GLEW](https://github.com/nigels-com/glew), and the MilkDrop preset format by Ryan Geiss.
-- Menu and mine sounds from [Kenney](https://kenney.nl)'s Interface Sounds and Sci-Fi Sounds (CC0).
+- Menu sounds from [Kenney](https://kenney.nl)'s Interface Sounds (CC0); the mine explosion is qubodup's [Synthesized Explosion](https://opengameart.org/content/synthesized-explosion) (CC0).
 - Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
 - Rust libraries including [wgpu](https://wgpu.rs), [SDL3](https://libsdl.org) (zlib), [cpal](https://github.com/RustAudio/cpal), [Symphonia](https://github.com/pdeljanov/Symphonia), libopus and [tiny-skia](https://github.com/RazrFalcon/tiny-skia); the full list is in `Cargo.lock`.
 
