@@ -31,6 +31,12 @@
 </p>
 
 <p align="center">
+  <a href="https://youtu.be/h73UT2_DwZQ"><img src="docs/screenshots/home/trailer.jpg" alt="Watch the STEPcraft trailer on YouTube" width="100%"></a>
+</p>
+
+<p align="center"><sub><a href="https://youtu.be/h73UT2_DwZQ">Watch the 90-second trailer on YouTube</a> (with sound): song ratings, your challenge level, up to four players, Nonstop and the results analysis.</sub></p>
+
+<p align="center">
   <img src="docs/screenshots/home/song-wheel.jpg" alt="The song wheel over a projectM visualizer" width="100%">
 </p>
 
