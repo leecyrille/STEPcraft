@@ -34,7 +34,7 @@
   <img src="docs/screenshots/home/song-wheel.jpg" alt="The song wheel over a projectM visualizer" width="100%">
 </p>
 
-| Pick a preset and a play mode | Play (1 player, Cyber note skin) | Up to 4 players on one screen |
+| Pick who's playing and a play mode | Play (1 player, Cyber note skin) | Up to 4 players on one screen |
 |:---:|:---:|:---:|
 | ![Launcher](docs/screenshots/home/launcher.jpg) | ![Gameplay](docs/screenshots/home/gameplay.jpg) | ![Two players](docs/screenshots/home/gameplay-2p.jpg) |
 | **Results** | **Every chart at a glance** | **The visualizer follows the music** |
@@ -235,9 +235,9 @@ are not covered by the MIT licence.
 ## More screenshots
 
 <details>
-<summary>Launchers, settings, every player count, results and note skins (captured on the generated test songs)</summary>
+<summary>Launchers, settings, every player count, results and note skins (captured on the free Starter songs)</summary>
 
-| Launcher (Locked) | Launcher (Unlocked) | New preset |
+| Launcher (Locked) | Launcher (Unlocked) | New profile |
 |---|---|---|
 | ![launcher-locked](docs/screenshots/launcher-locked.png) | ![launcher-unlocked](docs/screenshots/launcher-unlocked.png) | ![new-preset](docs/screenshots/new-preset.png) |
 
@@ -245,24 +245,24 @@ are not covered by the MIT licence.
 |---|---|---|
 | ![settings](docs/screenshots/settings.png) | ![controls](docs/screenshots/controls.png) | ![settings-display](docs/screenshots/settings-display.png) |
 
-| Song wheel | Song wheel, 2 players (P2 picked HARD with Down) | 2 players joining |
+| Song wheel: groups | Song wheel, 2 players (P2 picked HARD with Down) | 2 players joining |
 |---|---|---|
-| ![wheel](docs/screenshots/wheel.png) | ![wheel-2p](docs/screenshots/wheel-2p.png) | ![launcher-2p-join](docs/screenshots/launcher-2p-join.png) |
+| ![wheel](docs/screenshots/wheel.jpg) | ![wheel-2p](docs/screenshots/wheel-2p.jpg) | ![launcher-2p-join](docs/screenshots/launcher-2p-join.png) |
 
 | Gameplay, 1 player (Cyber) | Gameplay, 2 players | Gameplay, 3 players |
 |---|---|---|
-| ![gameplay-1p](docs/screenshots/gameplay-1p.png) | ![gameplay-2p](docs/screenshots/gameplay-2p.png) | ![gameplay-3p](docs/screenshots/gameplay-3p.png) |
+| ![gameplay-1p](docs/screenshots/gameplay-1p.jpg) | ![gameplay-2p](docs/screenshots/gameplay-2p.jpg) | ![gameplay-3p](docs/screenshots/gameplay-3p.jpg) |
 
 | Gameplay, 4 players | Note skins (cyber, flat, classic; every quantization) | Settings: theme & colours |
 |---|---|---|
-| ![gameplay-4p](docs/screenshots/gameplay-4p.png) | ![noteskin](docs/screenshots/noteskin.png) | ![settings-theme](docs/screenshots/settings-theme.png) |
+| ![gameplay-4p](docs/screenshots/gameplay-4p.jpg) | ![noteskin](docs/screenshots/noteskin.png) | ![settings-theme](docs/screenshots/settings-theme.png) |
 
 | Results | Results, 2 players | Settings: lights |
 |---|---|---|
-| ![results](docs/screenshots/results.png) | ![results-2p](docs/screenshots/results-2p.png) | ![settings-lights](docs/screenshots/settings-lights.png) |
+| ![results](docs/screenshots/results.jpg) | ![results-2p](docs/screenshots/results-2p.jpg) | ![settings-lights](docs/screenshots/settings-lights.png) |
 
-(Captured on the generated test songs, `stepcraft gen-test-song DIR`, with
-`--autoplay` and the hidden `--inject` / `--pointer` input scripts.)
+(Captured on the free Starter songs with `--autoplay` and the hidden `--inject` /
+`--pointer` input scripts; the note skin sheet is drawn by the `noteskin_sheet` example.)
 
 </details>
 
