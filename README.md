@@ -109,8 +109,32 @@ without the launchers: run `./stepcraft --unlocked` there.)
 
 - **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the PactoTech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
 - **Song selection that knows each player.** Every player keeps their own speed and difficulty range, and the wheel only shows songs they can play. Learning profiles keep a skill rating per person that updates after every song and keeps the filter matched to how they actually play. *(Built.)*
-- **Difficulty estimates you can trust.** Packs rate their charts inconsistently, so STEPcraft computes its own estimate for every chart and shows it beside the pack's number. *(Built.)*
+- **One difficulty scale for every song.** Packs rate their charts on different scales, so STEPcraft computes its own rating for every chart, on the In The Groove scale, and shows it beside the pack's number. *(Built; see [below](#one-difficulty-scale-for-every-pack).)*
 - **Continuous play.** Nonstop runs (Cruise, Redline, Intervals) pick the next song for you from your skill and estimated fatigue, so you can just keep dancing. *(Built.)*
+
+## One difficulty scale for every pack
+
+Song packs online are all over the map. Each charter picks their own numbers, and the
+games themselves don't agree: an In The Groove 10 is about a 15 in today's DDR, and DDR
+changed its own scale in 2008 (DDR X went from 1-10 to 1-20 and re-rated every song),
+so an old DDR "9" and a DDR A "9" are very different charts. If you already know every
+song in your collection that's fine, but a player who is still progressing can't tell
+which song is their next step up.
+
+So STEPcraft rates every chart itself, blind, from its steps alone, on the In The Groove
+1-20 scale. It was trained only on officially rated charts (In The Groove 1 and 2, DDR A
+era songs and DDR SuperNOVA), never on community packs. Every row of steps gets a cost
+learned from those charts: a plain step costs 1, a jump a bit more and a jump right after
+another jump more again, and crossovers, steps while holding, off-beat rhythms and
+hands add their own extra. A short formula turns the busiest parts, the average and the
+fastest steps into a level. Plain streams stay moderate; dense jumps raise the level a
+lot, spaced-out ones barely.
+
+On the official charts it rates, the rounded number is within one level of the official
+rating 98.8% of the time for In The Groove singles and 96.8% for DDR A (cross-validated),
+and 95.4% on community contest charts it never saw. The wheel shows it next to the
+pack's own number, and the fit faces, skill profiles and Nonstop all use it.
+How it's built and tested: [docs/RATING.md](docs/RATING.md).
 
 ## Four players, one dance pad
 

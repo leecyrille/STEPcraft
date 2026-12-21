@@ -1,16 +1,27 @@
 //! Blind chart difficulty rating on the ITG 1-20 scale.
 //!
-//! The rating ignores the charter's meter. It measures the chart in real time
-//! (seconds, after BPM changes, stops, delays and warps) and maps the
-//! measurements through linear models fitted to charter-assigned meters from
-//! the Zenius-I-vanisher simfile contests (see `docs/RATING.md`).
+//! The rating ignores the charter's meter. It is fitted only to officially
+//! rated charts (In The Groove 1 and 2, DDR A era songs on the modern DDR
+//! scale and DDR SuperNOVA; see `docs/RATING.md`) and works in three layers:
+//!
+//! 1. Every row of steps gets a cost. A plain step costs 1; jumps cost more
+//!    the closer they come after the previous jump, and hands, crossovers,
+//!    jacks, steps while a hold is down and off-beat rhythms add their own
+//!    learned extra.
+//! 2. The cost per second is measured like step density, in real time after
+//!    BPM changes, stops and warps: the busiest 2 seconds, the 90th
+//!    percentile of 4-second windows, and the average.
+//! 3. A six-term formula gives the level: a curve in `x = ln(busy density)`
+//!    (90th percentile), plus how the average and the busiest 2 seconds
+//!    compare with it, the fastest gaps and mines.
 //!
 //! Three numbers come out, all on the same scale:
-//! - **Fitness**: what the chart would rate on step density, stream and length
-//!   alone.
-//! - **Technical**: what it would rate on burst speed and patterns (crossovers,
-//!   jacks, jumps, steps during holds, off-beat rhythms, BPM changes, mines).
-//! - **Overall**: all measurements together. This is the number to show.
+//! - **Overall**: the formula above. This is the number to show.
+//! - **Fitness**: the same formula with every step costing 1 (plain step
+//!   density), plus a length bonus.
+//! - **Technical**: the busiest 2 seconds of plain steps, the fastest gaps,
+//!   and the share of the chart's load that comes from patterns and off-beat
+//!   rhythms.
 //!
 //! Ratings are cached by chart hash and [`ALGORITHM_VERSION`]; bump the
 //! version whenever features or weights change.
@@ -20,6 +31,8 @@
 //!   <https://claude.ai/artifact/WPspus6XFCSD1swzPZKLip>
 //! - Features, fitting and calibration on ZIv contest charts by Claude Opus 5.5,
 //!   December 2026 (docs/RATING.md).
+//! - Rebuilt by Claude Opus 5.5 on 21 December 2026: trained on official packs
+//!   only, with learned per-step pattern costs (docs/RATING.md).
 //!
 //! These numbers are estimates, not exact rules. A significantly newer or more
 //! capable model, or anyone with a much larger set of play data, should offer
@@ -30,7 +43,7 @@
 use crate::{row_to_beat, Chart, NoteKind, Song};
 
 /// Bump when features or weights change so cached ratings are recomputed.
-pub const ALGORITHM_VERSION: u32 = 1;
+pub const ALGORITHM_VERSION: u32 = 2;
 
 /// Notes closer than this (seconds) form one row.
 const SAME_ROW: f64 = 0.004;
@@ -46,63 +59,75 @@ pub struct Rating {
     pub uncertain: bool,
 }
 
+/// Densities of one per-row weighting, per second of play.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Density {
+    /// 90th percentile over 4-second windows (1 s steps).
+    pub p90: f64,
+    /// Whole chart.
+    pub avg: f64,
+    /// Busiest 2 seconds.
+    pub peak2: f64,
+}
+
 /// Measurements of one chart. Rates are per second of play.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Features {
     pub rows: usize,
     /// Seconds from the first to the last step (at least 1).
     pub duration: f64,
-    pub nps_avg: f64,
-    /// Most rows in any window of 1, 2, 4, 8, 16 and 32 seconds, per second.
-    pub peak: [f64; 6],
-    /// Percentiles (50, 75, 90, 95) of rows per second, smoothed over 4 s.
-    pub pct: [f64; 4],
-    pub jump_rate: f64,
-    pub jump_frac: f64,
-    pub hand_rate: f64,
-    pub mine_rate: f64,
-    pub hold_rate: f64,
-    pub holdstep_rate: f64,
-    pub fast_150: f64,
-    pub fast_100: f64,
+    /// Weighted by the learned per-row costs ([`model::Costs`]).
+    pub load: Density,
+    /// Every row costing 1: plain step density.
+    pub steps: Density,
     /// 5th percentile of the gap between rows, seconds.
-    pub min_gap_p5: f64,
-    pub longest_stream: f64,
-    pub stream_time: f64,
-    pub q_odd: f64,
-    pub q_32: f64,
-    pub q_16: f64,
+    pub gap_p5: f64,
+    pub mine_rate: f64,
+    /// How often the gap between rows changes by more than about 35%.
+    pub gap_change: f64,
+    /// Share of the load that comes from patterns rather than plain steps.
+    pub pattern_share: f64,
+    /// Share of rows on 12th, 24th, 32nd or finer beats.
+    pub off_beat_share: f64,
+    /// Rates of the patterns the costs price, per second (for logs and tools).
+    pub jump_rate: f64,
+    pub hand_rate: f64,
     pub cross_rate: f64,
     pub jack_rate: f64,
+    pub hold_step_rate: f64,
     pub bpm_changes: usize,
     pub stops: usize,
     pub warps: usize,
-    pub gap_change: f64,
 }
 
-struct Row {
-    time: f64,
-    beat: f64,
+/// One row of a chart in real time: every step within [`SAME_ROW`] seconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// Seconds from the chart's beat 0.
+    pub time: f64,
+    pub beat: f64,
     /// Bit per column.
-    cols: u32,
+    pub cols: u32,
     /// (column, tail time) of holds and rolls starting here.
-    holds: Vec<(u8, f64)>,
+    pub holds: Vec<(u8, f64)>,
 }
 
-/// Measures a chart. Returns `None` for charts with fewer than 8 rows.
-pub fn features(song: &Song, chart: &Chart) -> Option<Features> {
+/// A chart's judgable steps in real time, as the rating sees them: rows in
+/// time order and the times of mines. Notes inside warps and fakes are left
+/// out.
+pub fn steps(song: &Song, chart: &Chart) -> (Vec<Row>, Vec<f64>) {
     let timing = chart.timing(song);
     let mut rows: Vec<Row> = Vec::new();
-    let mut mines = 0usize;
+    let mut mines = Vec::new();
     for n in &chart.notes {
         if !timing.is_judgable_row(n.row) || n.kind == NoteKind::Fake {
             continue;
         }
+        let t = timing.time_at_row(n.row);
         if n.kind == NoteKind::Mine {
-            mines += 1;
+            mines.push(t);
             continue;
         }
-        let t = timing.time_at_row(n.row);
         let tail = if n.kind.has_tail() {
             n.end_row.map(|r| timing.time_at_row(r))
         } else {
@@ -124,109 +149,127 @@ pub fn features(song: &Song, chart: &Chart) -> Option<Features> {
         }
     }
     rows.sort_by(|a, b| a.time.total_cmp(&b.time));
+    mines.sort_by(f64::total_cmp);
+    (rows, mines)
+}
+
+/// Measures a chart. Returns `None` for charts with fewer than 8 rows.
+pub fn features(song: &Song, chart: &Chart) -> Option<Features> {
+    let (rows, mines) = steps(song, chart);
     if rows.len() < 8 {
         return None;
     }
+    let costs = &model::for_columns(chart.columns).costs;
     let times: Vec<f64> = rows.iter().map(|r| r.time).collect();
     let n = rows.len();
     let dur = (times[n - 1] - times[0]).max(1.0);
-    let mut f = Features {
-        rows: n,
-        duration: dur,
-        nps_avg: n as f64 / dur,
-        ..Default::default()
-    };
-    for (i, w) in [1.0, 2.0, 4.0, 8.0, 16.0, 32.0].iter().enumerate() {
-        f.peak[i] = window_max(&times, *w) as f64 / w;
-    }
-    // Rows per 1 s bin, smoothed over 4 s.
-    let nb = dur.ceil() as usize + 1;
-    let mut bins = vec![0.0f64; nb];
-    for t in &times {
-        bins[((t - times[0]) as usize).min(nb - 1)] += 1.0;
-    }
-    let sm: Vec<f64> = if nb >= 4 {
-        bins.windows(4)
-            .map(|w| w.iter().sum::<f64>() / 4.0)
-            .collect()
-    } else {
-        bins
-    };
-    for (i, p) in [50.0, 75.0, 90.0, 95.0].iter().enumerate() {
-        f.pct[i] = percentile(&sm, *p);
-    }
-    let jumps = rows.iter().filter(|r| r.cols.count_ones() == 2).count();
-    let hands = rows.iter().filter(|r| r.cols.count_ones() >= 3).count();
-    let holds: usize = rows.iter().map(|r| r.holds.len()).sum();
-    f.jump_rate = jumps as f64 / dur;
-    f.jump_frac = jumps as f64 / n as f64;
-    f.hand_rate = hands as f64 / dur;
-    f.mine_rate = mines as f64 / dur;
-    f.hold_rate = holds as f64 / dur;
 
-    // Steps on another panel while a hold is down.
-    let mut active: Vec<(u8, f64)> = Vec::new();
-    let mut holdsteps = 0usize;
-    for r in &rows {
-        active.retain(|&(_, te)| te > r.time + SAME_ROW);
-        let held: u32 = active.iter().fold(0, |m, &(c, _)| m | 1 << c);
-        if !active.is_empty() && r.cols & !held != 0 {
-            holdsteps += 1;
+    let (cross, jack) = feet(&rows, chart.columns);
+    let hold_step = hold_steps(&rows);
+    let mut cost = Vec::with_capacity(n);
+    let mut last_jump: Option<f64> = None;
+    let (mut jumps, mut hands, mut off_beat) = (0usize, 0usize, 0usize);
+    for (i, r) in rows.iter().enumerate() {
+        let panels = r.cols.count_ones();
+        let mut c = 1.0;
+        if panels == 2 {
+            jumps += 1;
+            let since = last_jump.map_or(99.0, |t| r.time - t);
+            c += costs.jump + costs.jump_dense * (-since / costs.jump_tau).exp();
+        } else if panels >= 3 {
+            hands += 1;
+            c += costs.hand;
         }
-        active.extend(r.holds.iter().copied());
+        if panels >= 2 {
+            last_jump = Some(r.time);
+        }
+        if cross[i] {
+            c += costs.crossover;
+        }
+        if jack[i] {
+            c += costs.jack;
+        }
+        if hold_step[i] {
+            c += costs.hold_step;
+        }
+        if matches!(quantization(r.beat), 12 | 24 | 32 | 64) {
+            off_beat += 1;
+            c += costs.off_beat;
+        }
+        cost.push(c);
     }
-    f.holdstep_rate = holdsteps as f64 / dur;
+    let ones = vec![1.0; n];
+    let total: f64 = cost.iter().sum();
 
     let gaps: Vec<f64> = times
         .windows(2)
         .map(|w| w[1] - w[0])
         .filter(|g| *g > 0.0)
         .collect();
-    if !gaps.is_empty() {
-        let g = gaps.len() as f64;
-        f.fast_150 = gaps.iter().filter(|x| **x < 0.150).count() as f64 / g;
-        f.fast_100 = gaps.iter().filter(|x| **x < 0.100).count() as f64 / g;
-        f.min_gap_p5 = percentile(&gaps, 5.0);
-        let (mut run, mut best, mut total) = (0.0f64, 0.0f64, 0.0f64);
-        for &x in &gaps {
-            if x < 0.2 {
-                run += x;
-                total += x;
-                best = best.max(run);
-            } else {
-                run = 0.0;
-            }
-        }
-        f.longest_stream = best;
-        f.stream_time = total / dur;
-    } else {
-        f.min_gap_p5 = 1.0;
-    }
+    let mut gap_change = 0.0;
     if gaps.len() > 2 {
         let lg: Vec<f64> = gaps.iter().map(|x| x.clamp(0.03, 2.0).ln()).collect();
         let changes = lg.windows(2).filter(|w| (w[1] - w[0]).abs() > 0.3).count();
-        f.gap_change = changes as f64 / (lg.len() - 1) as f64;
+        gap_change = changes as f64 / (lg.len() - 1) as f64;
     }
-    let (mut odd, mut q32, mut q16) = (0usize, 0usize, 0usize);
-    for r in &rows {
-        match quantization(r.beat) {
-            12 | 24 => odd += 1,
-            16 => q16 += 1,
-            q if q >= 32 => q32 += 1,
-            _ => {}
+    let seg = chart.timing(song).segments();
+    let count = |v: &[bool]| v.iter().filter(|x| **x).count() as f64 / dur;
+    Some(Features {
+        rows: n,
+        duration: dur,
+        load: density(&times, &cost, dur),
+        steps: density(&times, &ones, dur),
+        gap_p5: if gaps.is_empty() {
+            1.0
+        } else {
+            percentile(&gaps, 5.0)
+        },
+        mine_rate: mines.len() as f64 / dur,
+        gap_change,
+        pattern_share: 1.0 - n as f64 / total,
+        off_beat_share: off_beat as f64 / n as f64,
+        jump_rate: jumps as f64 / dur,
+        hand_rate: hands as f64 / dur,
+        cross_rate: count(&cross),
+        jack_rate: count(&jack),
+        hold_step_rate: count(&hold_step),
+        bpm_changes: seg.bpms.len().saturating_sub(1),
+        stops: seg.stops.len() + seg.delays.len(),
+        warps: seg.warps.len(),
+    })
+}
+
+/// Busiest 2 seconds, 90th percentile of 4-second windows and average of
+/// `w` (one weight per row at `times`), per second.
+fn density(times: &[f64], w: &[f64], dur: f64) -> Density {
+    // Busiest window: rows within 2 s of each row, inclusive.
+    let (mut best, mut sum, mut j) = (0.0f64, 0.0f64, 0usize);
+    for i in 0..times.len() {
+        sum += w[i];
+        while times[i] - times[j] > 2.0 + 1e-9 {
+            sum -= w[j];
+            j += 1;
         }
+        best = best.max(sum);
     }
-    f.q_odd = odd as f64 / n as f64;
-    f.q_32 = q32 as f64 / n as f64;
-    f.q_16 = q16 as f64 / n as f64;
-    let (cross, jacks) = feet(&rows, chart.columns);
-    f.cross_rate = cross as f64 / dur;
-    f.jack_rate = jacks as f64 / dur;
-    let seg = timing.segments();
-    f.bpm_changes = seg.bpms.len().saturating_sub(1);
-    f.stops = seg.stops.len() + seg.delays.len();
-    f.warps = seg.warps.len();
-    Some(f)
+    // 1 s bins, smoothed over 4 s.
+    let nb = dur.ceil() as usize + 1;
+    let mut bins = vec![0.0f64; nb];
+    for (t, x) in times.iter().zip(w) {
+        bins[((t - times[0]) as usize).min(nb - 1)] += x;
+    }
+    let sm: Vec<f64> = if nb >= 4 {
+        bins.windows(4)
+            .map(|b| b.iter().sum::<f64>() / 4.0)
+            .collect()
+    } else {
+        bins
+    };
+    Density {
+        p90: percentile(&sm, 90.0),
+        avg: w.iter().sum::<f64>() / dur,
+        peak2: best / 2.0,
+    }
 }
 
 /// Rates a chart. `None` for charts too short to rate.
@@ -235,14 +278,10 @@ pub fn rate(song: &Song, chart: &Chart) -> Option<Rating> {
     Some(rate_features(&f, chart.columns))
 }
 
-/// Applies the fitted models to measured features.
+/// Applies the fitted formulas to measured features.
 pub fn rate_features(f: &Features, columns: u8) -> Rating {
     let x = transformed(f);
-    let m = if columns >= 8 {
-        &model::DOUBLE
-    } else {
-        &model::SINGLE
-    };
+    let m = model::for_columns(columns);
     let apply = |w: &[f64; N_FEATURES], c: f64| {
         let v = c + w.iter().zip(x.iter()).map(|(a, b)| a * b).sum::<f64>();
         v.clamp(1.0, 25.0)
@@ -256,85 +295,61 @@ pub fn rate_features(f: &Features, columns: u8) -> Rating {
     }
 }
 
-/// Number of model inputs.
-pub const N_FEATURES: usize = 31;
+/// Number of formula inputs.
+pub const N_FEATURES: usize = 17;
 
-/// Feature names in model order (for tools and docs).
+/// Formula inputs in order (for tools, play logs and docs).
 pub const FEATURE_NAMES: [&str; N_FEATURES] = [
-    "peak1",
-    "peak2",
-    "peak4",
-    "peak8",
-    "peak16",
-    "peak32",
-    "p50",
-    "p75",
-    "p90",
-    "p95",
-    "nps_avg",
-    "dur",
-    "jump_rate",
-    "jump_frac",
-    "hand_rate",
-    "mine_rate",
-    "hold_rate",
-    "holdstep_rate",
-    "fast_150",
-    "fast_100",
-    "min_iv_p5",
-    "longest_stream",
-    "stream_time",
-    "q_odd",
-    "q_32",
-    "q_16",
-    "cross_rate",
-    "jack_rate",
-    "bpm_changes",
-    "stops",
-    "iv_change",
+    "ln_load_p90",
+    "ln_load_p90_sq",
+    "ln_load_avg_rel",
+    "ln_load_peak2_rel",
+    "ln_gap_p5",
+    "mines",
+    "ln_steps_p90",
+    "ln_steps_p90_sq",
+    "ln_steps_avg_rel",
+    "ln_steps_peak2_rel",
+    "ln_steps_peak2",
+    "ln_steps_peak2_sq",
+    "gap_change",
+    "ln_bpm_changes",
+    "ln_stops",
+    "pattern_share",
+    "off_beat_share",
 ];
 
-/// Model inputs: densities as logs, rates as log(1 + 10 x).
+/// Formula inputs. `x = ln(busy density)` (90th percentile of 4-second
+/// windows) and its square; how the average and the busiest 2 seconds compare
+/// with it (`ln(avg) - x`, `ln(peak2) - x`); the 5th percentile gap as a log;
+/// mines as ln(1 + 10 per second); counts as ln(1 + n).
 pub fn transformed(f: &Features) -> [f64; N_FEATURES] {
     let lg = |x: f64| x.max(0.05).ln();
-    let lr = |x: f64| (x * 10.0).ln_1p();
+    let (lp, la, lk) = (lg(f.load.p90), lg(f.load.avg), lg(f.load.peak2));
+    let (sp, sa, sk) = (lg(f.steps.p90), lg(f.steps.avg), lg(f.steps.peak2));
     [
-        lg(f.peak[0]),
-        lg(f.peak[1]),
-        lg(f.peak[2]),
-        lg(f.peak[3]),
-        lg(f.peak[4]),
-        lg(f.peak[5]),
-        lg(f.pct[0]),
-        lg(f.pct[1]),
-        lg(f.pct[2]),
-        lg(f.pct[3]),
-        lg(f.nps_avg),
-        f.duration.max(1.0).ln(),
-        lr(f.jump_rate),
-        f.jump_frac,
-        lr(f.hand_rate),
-        lr(f.mine_rate),
-        lr(f.hold_rate),
-        lr(f.holdstep_rate),
-        f.fast_150,
-        f.fast_100,
-        f.min_gap_p5,
-        f.longest_stream.max(1.0).ln(),
-        f.stream_time,
-        f.q_odd,
-        f.q_32,
-        f.q_16,
-        lr(f.cross_rate),
-        lr(f.jack_rate),
-        f.bpm_changes as f64,
-        f.stops as f64,
+        lp,
+        lp * lp,
+        la - lp,
+        lk - lp,
+        f.gap_p5.max(0.02).ln(),
+        (f.mine_rate * 10.0).ln_1p(),
+        sp,
+        sp * sp,
+        sa - sp,
+        sk - sp,
+        sk,
+        sk * sk,
         f.gap_change,
+        (f.bpm_changes as f64).ln_1p(),
+        (f.stops as f64).ln_1p(),
+        f.pattern_share,
+        f.off_beat_share,
     ]
 }
 
-/// Extra Fitness for long songs. Not fitted: the contest charts used for fitting
-/// are capped at 2:30, so length barely shows in their meters. Adds 0.75 per
+/// Extra Fitness for long songs. Not fitted: official charts are mostly
+/// under 2:30, so length barely shows in their meters. Adds 0.75 per
 /// doubling of play time past 2 minutes, phased in between Fitness 4 and 10 so
 /// a long easy song stays easy.
 fn length_bonus(duration: f64, fitness: f64) -> f64 {
@@ -342,17 +357,6 @@ fn length_bonus(duration: f64, fitness: f64) -> f64 {
         return 0.0;
     }
     0.75 * (duration / 120.0).log2() * ((fitness - 4.0) / 6.0).clamp(0.0, 1.0)
-}
-
-fn window_max(times: &[f64], w: f64) -> usize {
-    let (mut best, mut j) = (0usize, 0usize);
-    for i in 0..times.len() {
-        while times[i] - times[j] > w {
-            j += 1;
-        }
-        best = best.max(i - j + 1);
-    }
-    best
 }
 
 /// Linear-interpolated percentile (numpy's default).
@@ -387,16 +391,31 @@ fn quantization(beat: f64) -> u32 {
     64
 }
 
-/// A small alternating-feet model: counts crossovers and jacks.
-fn feet(rows: &[Row], columns: u8) -> (usize, usize) {
+/// Rows with a step on another panel while a hold is down.
+fn hold_steps(rows: &[Row]) -> Vec<bool> {
+    let mut active: Vec<(u8, f64)> = Vec::new();
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        active.retain(|&(_, te)| te > r.time + SAME_ROW);
+        let held: u32 = active.iter().fold(0, |m, &(c, _)| m | 1 << c);
+        out.push(!active.is_empty() && r.cols & !held != 0);
+        active.extend(r.holds.iter().copied());
+    }
+    out
+}
+
+/// A small alternating-feet model: which single-panel rows are crossovers
+/// and which are jacks.
+fn feet(rows: &[Row], columns: u8) -> (Vec<bool>, Vec<bool>) {
     let cols = i32::from(columns.max(1));
-    let (mut cross, mut jacks) = (0usize, 0usize);
+    let mut cross = vec![false; rows.len()];
+    let mut jacks = vec![false; rows.len()];
     let mut last_foot: Option<bool> = None; // true = left
     let mut last_col: Option<i32> = None;
     let mut last_t = -10.0;
     let mut pos_l = 0i32;
     let mut pos_r = cols - 1;
-    for r in rows {
+    for (i, r) in rows.iter().enumerate() {
         let gap = r.time - last_t;
         if r.cols.count_ones() >= 2 {
             last_foot = None;
@@ -411,7 +430,7 @@ fn feet(rows: &[Row], columns: u8) -> (usize, usize) {
         let left = match last_foot {
             Some(lf) if gap <= 0.6 => {
                 if Some(c) == last_col {
-                    jacks += 1;
+                    jacks[i] = true;
                     lf
                 } else {
                     let left = !lf;
@@ -419,14 +438,14 @@ fn feet(rows: &[Row], columns: u8) -> (usize, usize) {
                     if ((left && c > other) || (!left && c < other))
                         && (cols != 4 || c == 0 || c == 3)
                     {
-                        cross += 1;
+                        cross[i] = true;
                     }
                     left
                 }
             }
             _ => {
                 if Some(c) == last_col && gap <= 0.6 {
-                    jacks += 1;
+                    jacks[i] = true;
                 }
                 if f64::from(c) < half - 0.5 {
                     true
@@ -459,6 +478,17 @@ mod tests {
     /// A single chart of `measures` measures, each `per` evenly spaced steps
     /// cycling through `pattern` columns, at `bpm`.
     fn song(bpm: f64, measures: usize, per: usize, pattern: &[u8]) -> Song {
+        rows_song(
+            bpm,
+            measures,
+            per,
+            &pattern.iter().map(|c| 1u8 << c).collect::<Vec<_>>(),
+        )
+    }
+
+    /// Like [`song`], but each pattern entry is a bit per column (3 = a
+    /// Left+Down jump).
+    fn rows_song(bpm: f64, measures: usize, per: usize, pattern: &[u8]) -> Song {
         let mut data = String::new();
         let mut k = 0;
         for m in 0..measures {
@@ -467,7 +497,11 @@ mod tests {
             }
             for _ in 0..per {
                 let mut row = *b"0000";
-                row[usize::from(pattern[k % pattern.len()])] = b'1';
+                for (c, x) in row.iter_mut().enumerate() {
+                    if pattern[k % pattern.len()] & (1 << c) != 0 {
+                        *x = b'1';
+                    }
+                }
                 k += 1;
                 data.push_str(std::str::from_utf8(&row).unwrap());
                 data.push('\n');
@@ -518,6 +552,23 @@ mod tests {
         let jack = song(120.0, 20, 8, &[0, 0, 3, 3]);
         let f = features(&jack, &jack.charts[0]).unwrap();
         assert!(f.jack_rate > 1.0, "{}", f.jack_rate);
+    }
+
+    #[test]
+    fn jumps_cost_more_when_close_together() {
+        // 8th notes at 150 BPM: plain steps, a jump every 4 measures, and a
+        // jump every beat (8 times as many jumps, each right after another).
+        let plain = song(150.0, 60, 8, &[0, 3, 1, 2]);
+        let mut sparse: Vec<u8> = [1u8, 8, 2, 4].iter().copied().cycle().take(32).collect();
+        sparse[0] = 9;
+        let sparse = rows_song(150.0, 60, 8, &sparse);
+        let dense = rows_song(150.0, 60, 8, &[9, 2, 6, 1]);
+        let (p, s, d) = (overall(&plain), overall(&sparse), overall(&dense));
+        assert!(p < s && s < d, "{p:.2} {s:.2} {d:.2}");
+        assert!(
+            d - p > 4.0 * (s - p),
+            "spaced-out jumps add little: {p:.2} {s:.2} {d:.2}"
+        );
     }
 
     #[test]
