@@ -2277,6 +2277,7 @@ impl WheelScreen {
 
     /// Left column: banner, song facts, the chart list and step counts.
     fn draw_info(&self, ctx: &Ctx, frame: &mut Frame<'_>, hits: &mut Hits) {
+        self.draw_profile_strip(ctx, frame);
         let f = &ctx.fonts;
         let (x, w) = (PANEL_X, PANEL_W);
         let y = 136.0;
@@ -2422,18 +2423,18 @@ impl WheelScreen {
             .map(|p| self.player_chart(p, song))
             .collect();
         let ty = self.draw_difficulties(ctx, frame, hits, song, &picks, ty);
-        let bottom = self.draw_stats(ctx, frame, song, m, &picks, ty + 18.0 - 6.0);
-        self.draw_profile_strip(ctx, frame, bottom + 14.0);
+        self.draw_stats(ctx, frame, song, m, &picks, ty + 18.0 - 6.0);
     }
 
-    /// Each player's learned skill under the chart cards (Lee, Dec 20: "show
-    /// your profile's most basic stats in the song wheel"): name, SKILL
-    /// (Overall), Fitness, Technical and songs learned from. Left out when
-    /// there's no room (3-4 players) or no profiles (traditional mode).
-    fn draw_profile_strip(&self, ctx: &Ctx, frame: &mut Frame<'_>, y: f32) {
-        const STRIP_H: f32 = 46.0;
-        const FOOTER_TOP: f32 = 1000.0;
-        if y + STRIP_H > FOOTER_TOP || self.skills.iter().all(Option::is_none) {
+    /// Each player's learned skill in a slim strip between the header and
+    /// the banner (Lee, Dec 20: "show your profile's most basic stats in the
+    /// song wheel"): name, SKILL (Overall), Fitness, Technical and songs
+    /// learned from, shorter wording as players share the width. Not in
+    /// traditional mode (no profiles).
+    fn draw_profile_strip(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        const STRIP_H: f32 = 30.0;
+        let y = 101.0;
+        if self.skills.iter().all(Option::is_none) {
             return;
         }
         let f = &ctx.fonts;
@@ -2445,10 +2446,10 @@ impl WheelScreen {
             let Some((sk, keyboard)) = s else { continue };
             let r = Rect::new(PANEL_X + p as f32 * (cw + gap), y, cw, STRIP_H);
             let pc = player_color(p + 1);
-            frame.round_rect(r, 12.0, pal().tile.with_alpha(0.92));
-            frame.round_border(r, 12.0, 1.5, pc.with_alpha(0.7));
-            let right = r.x + r.w - 16.0;
-            let mut x = r.x + 16.0;
+            frame.round_rect(r, 9.0, pal().tile.with_alpha(0.85));
+            frame.round_border(r, 9.0, 1.5, pc.with_alpha(0.7));
+            let right = r.x + r.w - 12.0;
+            let mut x = r.x + 12.0;
             let fit = |v: f64| format!("{v:.1}");
             let songs = if sk.learning() {
                 format!("LEARNING {}/{}", sk.songs, skill::LEARNING_SONGS)
@@ -2475,13 +2476,13 @@ impl WheelScreen {
             let measure = |frame: &mut Frame<'_>, parts: &[(&str, String)], with_songs: bool| {
                 let mut w = 0.0;
                 for (k, v) in parts {
-                    w += ui::spaced_width(frame, f.bold, k, 15.0, 2.0)
+                    w += ui::spaced_width(frame, f.bold, k, 12.0, 2.0)
                         + 8.0
-                        + frame.measure_text(f.xbold, v, 22.0)[0]
+                        + frame.measure_text(f.xbold, v, 18.0)[0]
                         + 18.0;
                 }
                 if with_songs {
-                    w += ui::spaced_width(frame, f.bold, &songs, 15.0, 2.0);
+                    w += ui::spaced_width(frame, f.bold, &songs, 12.0, 2.0);
                 }
                 w
             };
@@ -2499,11 +2500,11 @@ impl WheelScreen {
             .unwrap_or((&parts_short[..1], false));
             let room = name_room(frame, parts, with_songs);
             let name = theme::fit_text(frame, f.xbold, &name, 17.0, room);
-            x += ui::spaced(frame, f.xbold, &name, x, cy, 17.0, 2.0, pc, Align::Left) + 18.0;
+            x += ui::spaced(frame, f.xbold, &name, x, cy, 14.0, 2.0, pc, Align::Left) + 18.0;
             for (k, v) in parts {
-                x += ui::spaced(frame, f.bold, k, x, cy, 15.0, 2.0, pal().label, Align::Left) + 8.0;
-                ui::label(frame, f.xbold, v, x, cy, 22.0, pal().text, Align::Left);
-                x += frame.measure_text(f.xbold, v, 22.0)[0] + 18.0;
+                x += ui::spaced(frame, f.bold, k, x, cy, 12.0, 2.0, pal().label, Align::Left) + 8.0;
+                ui::label(frame, f.xbold, v, x, cy, 18.0, pal().text, Align::Left);
+                x += frame.measure_text(f.xbold, v, 18.0)[0] + 18.0;
             }
             if with_songs {
                 ui::spaced(

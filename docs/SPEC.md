@@ -335,11 +335,11 @@ algorithm version; a new version re-reads every simfile in the background scan (
 wheel shows the old ratings meanwhile). Labels show whatever the filter; adaptive
 profiles' range (round(Overall) - 1 to + 2) is about Solid + Spicy.
 
-Under the chart cards each player has a profile strip (Lee, Dec 20): the profile name
-in the player colour, SKILL (learned Overall), FITNESS (a dash for keyboard
-profiles), TECHNICAL and the songs learned from (LEARNING n/5 while new); shorter
-wording when the room is small, left out when it doesn't fit above the footer (3-4
-players) and in traditional mode.
+Between the header and the banner each player has a slim profile strip (Lee, Dec 20):
+the profile name in the player colour, SKILL (learned Overall), FITNESS (a dash for
+keyboard profiles), TECHNICAL and the songs learned from (LEARNING n/5 while new);
+players share the width, with shorter wording (F / T, no song count) as room runs
+out. Not in traditional mode.
 
 ## Sequential join
 In a multiplayer mode players pick presets one after another on the launcher list:
