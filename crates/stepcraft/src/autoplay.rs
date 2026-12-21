@@ -25,6 +25,13 @@ pub fn script(notes: &[Note], timing: &TimingData, columns: u8) -> Vec<AutoInput
 /// Sloppy autoplay for screenshots and tests of the results screen:
 /// `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` moves every step by a
 /// repeatable bell-curve error (negative bias = early). `None` when unset.
+/// `STEPCRAFT_AUTOPLAY_COUNTS=1` (hidden, for showcase recordings in a
+/// throwaway config): autoplay plays count like a player's (scores, skill,
+/// play log, the Results analysis) and the AUTOPLAY tag is hidden.
+pub fn counts_as_player() -> bool {
+    std::env::var("STEPCRAFT_AUTOPLAY_COUNTS").is_ok_and(|v| v == "1")
+}
+
 pub fn slop_from_env() -> Option<(f64, f64)> {
     let v = std::env::var("STEPCRAFT_AUTOPLAY_SLOP").ok()?;
     let mut it = v.split(',').map(|s| s.trim().parse::<f64>().ok());

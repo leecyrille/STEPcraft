@@ -1000,7 +1000,7 @@ impl GameplayScreen {
             run.songs += 1;
             log::info!("nonstop: {}", run.header(now));
         }
-        if !self.autoplay {
+        if !self.autoplay || autoplay::counts_as_player() {
             let id = &self.meta.summary.id;
             if let Err(e) = ctx.store.record_play(id) {
                 log::warn!("record play: {e}");
@@ -1143,7 +1143,7 @@ impl GameplayScreen {
             meta: self.meta.clone(),
             mode: self.mode,
             players,
-            autoplay: self.autoplay,
+            autoplay: self.autoplay && !autoplay::counts_as_player(),
             request: self.request.clone(),
             song: self.song.clone(),
             bg_brightness: self.bg_brightness,
@@ -1942,7 +1942,7 @@ impl GameplayScreen {
             self.draw_song_box(ctx, frame);
         }
         self.draw_progress(ctx, frame);
-        if self.autoplay {
+        if self.autoplay && !autoplay::counts_as_player() {
             // Inside the progress bar, right end.
             ui::outlined(
                 frame,

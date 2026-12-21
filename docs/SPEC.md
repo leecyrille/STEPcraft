@@ -707,7 +707,11 @@ was held), `nonstop` (mode, song number, group, fatigue and its load-only part) 
 `setup.play_style`. Lines are only ever appended.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
-autoplay miss its timing on a repeatable bell curve.
+autoplay miss its timing on a repeatable bell curve. Showcase recordings in a
+throwaway config can set `STEPCRAFT_AUTOPLAY_COUNTS=1`: autoplay plays then count like
+a player's (scores, skill, play log, the Results analysis) and the AUTOPLAY tag is
+hidden. The hidden `--record PATH` writes the window at 30 fps with the game's own
+sound (the mix before the master volume, delayed by the output latency) muxed in.
 
 ## Song folder layout
 Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,

@@ -1365,7 +1365,13 @@ pub fn run(args: PlayArgs) -> Result<()> {
         .collect();
     shots.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut shot_pending: Option<PathBuf> = None;
-    let mut recorder = ctx.args.record.clone().map(crate::record::Recorder::new);
+    let mut recorder = ctx.args.record.clone().map(|path| {
+        let audio = crate::record::AudioSource {
+            tap: ctx.audio.pcm_tap(),
+            sample_rate: ctx.audio.sample_rate(),
+        };
+        crate::record::Recorder::new(path, Some(audio))
+    });
     let mut first_frame_logged = false;
     // Synthetic presses and releases: (time after start, player, action, pressed).
     let mut injected: Vec<(f64, u8, stepcraft_config::bindings::Action, bool)> = Vec::new();
@@ -1922,7 +1928,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         }
     }
     if let Some(rec) = recorder {
-        rec.finish();
+        rec.finish(ctx.audio.output_latency());
     }
     screen.leave(&mut ctx, &mut renderer);
     ctx.audio.stop();
