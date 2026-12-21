@@ -327,7 +327,8 @@ them: 🥱 Snooze, 😌 Comfy, 😀 Solid, 🥵 Spicy, 💀 Long Shot (Twemoji, 
 `assets/fit`, built into the binary). The fit is the chart's level minus the player's
 learned Overall skill (their nominal until they have played): Snooze below -3.5,
 Comfy to -1.5, Solid to +0.5, Spicy to +2.5, Long Shot above. The chart's level is
-STEPcraft's Overall rating (`ChartSummary::rating_x10`), else its pack meter. The chart
+STEPcraft's Overall rating (`ChartSummary::rating_x10`; on the ITG scale, fitted to
+official ITG and DDR charts, see docs/RATING.md), else its pack meter. The chart
 list on the left shows STEPcraft's rating and P1's face beside each pack meter.
 Ratings are made when a simfile is read and kept in `song-cache.json` with the rating
 algorithm version; a new version re-reads every simfile in the background scan (the
@@ -700,7 +701,7 @@ beat, so `r % 48` is the quantization: 0 = 4th, 24 = 8th, 12/36 = 16th, 16/32 = 
 column, `W1`-`W5` / `Miss` / `OK` / `NG` / `HoldMiss` / `Roll*` / `Mine`, and the real
 offset in ms for hits (negative = early). Since v3 (Lee, Dec 20: per-note early/late
 to find which patterns people fail) a line also has `rating` (algorithm version,
-Overall / Fitness / Technical and the rater's 31 model inputs by name), `skill` (the
+Overall / Fitness / Technical and the rater's formula inputs by name, 17 since algorithm version 2), `skill` (the
 profile's skill before the song, expected accuracy, fit label, whether it counted or
 was held), `nonstop` (mode, song number, group, fatigue and its load-only part) and
 `setup.play_style`. Lines are only ever appended.

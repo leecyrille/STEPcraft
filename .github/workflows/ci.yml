@@ -46,3 +46,12 @@ jobs:
         with:
           key: windows-gnu
       - run: cargo build --release --target x86_64-pc-windows-gnu -p stepcraft -p stepcraft-pack-optimizer -p stepcraft-visualizer
+      # The exes, for trying a branch on a Windows PC without a release.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stepcraft-windows-x64
+          path: |
+            target/x86_64-pc-windows-gnu/release/stepcraft.exe
+            target/x86_64-pc-windows-gnu/release/stepcraft-pack-optimizer.exe
+            target/x86_64-pc-windows-gnu/release/stepcraft-visualizer.exe
+          retention-days: 7

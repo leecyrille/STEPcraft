@@ -345,7 +345,10 @@ mod tests {
                 median_abs_offset_ms: 9.0,
                 unsaved: false,
             },
-            rating: Some(RatingLog::new((9.123, 8.5, 9.0), Some(&[0.5; 31]))),
+            rating: Some(RatingLog::new(
+                (9.123, 8.5, 9.0),
+                Some(&[0.5; stepcraft_chart::rating::N_FEATURES]),
+            )),
             skill: None,
             nonstop: None,
             life: vec![0.5, 0.51234],
@@ -370,7 +373,7 @@ mod tests {
         assert_eq!(v["chart"]["meter"], 9);
         assert_eq!(v["events"][1]["r"], 108);
         assert_eq!(v["rating"]["overall"], 9.12);
-        assert_eq!(v["rating"]["features"]["peak1"], 0.5);
+        assert_eq!(v["rating"]["features"]["ln_load_p90"], 0.5);
         assert_eq!(v["setup"]["play_style"], "pad");
     }
 }
