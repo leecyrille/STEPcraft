@@ -30,11 +30,9 @@
   Check out <a href="https://store.pactotech.com">arcade encoders and LED controllers from PactoTech</a>.
 </p>
 
-<p align="center">
-  <a href="https://youtu.be/h73UT2_DwZQ"><img src="docs/screenshots/home/trailer.jpg" alt="Watch the STEPcraft trailer on YouTube" width="100%"></a>
-</p>
+https://github.com/user-attachments/assets/777e310e-2f03-48c7-8af4-66986d71416b
 
-<p align="center"><sub><a href="https://youtu.be/h73UT2_DwZQ">Watch the 90-second trailer on YouTube</a> (with sound): song ratings, your challenge level, up to four players, Nonstop and the results analysis.</sub></p>
+<p align="center"><sub>The 90-second trailer, with sound: song ratings, your challenge level, the visualizer, up to four players, Nonstop and the results analysis. Also <a href="https://youtu.be/h73UT2_DwZQ">on YouTube</a>.</sub></p>
 
 <p align="center">
   <img src="docs/screenshots/home/song-wheel.jpg" alt="The song wheel over a projectM visualizer" width="100%">
@@ -56,7 +54,7 @@
 
 <sub>Ten songs, 1 to 4 players, each over a different visualizer preset (recorded on autoplay). Click for the full 100-second video (no sound).</sub>
 
-## A light show for every song
+## The visualizer: projectM, the open-source MilkDrop
 
 Remember Winamp and its legendary MilkDrop visualizer? It lives on today as
 [projectM](https://github.com/projectM-visualizer/projectm), an open-source reimplementation that
@@ -69,7 +67,7 @@ Song background), and slower machines get a lighter built-in visualizer.
 It never costs you frames: the game measures how heavy each preset is on your graphics card
 (a 30-second test it offers on first run) and quietly lightens or skips the few heavy ones,
 aiming at your display's refresh rate. And the release includes **STEPcraft Visualizer**, the
-same light show on its own, full screen, reacting to whatever your PC is playing or hearing.
+same projectM visualizer on its own, full screen, reacting to whatever your PC is playing or hearing.
 
 <p align="center">
   <img src="docs/screenshots/home/visualizer.jpg" alt="projectM visualizer on the song wheel, in a 2-player song, on the results screen and in a 1-player song" width="100%">
@@ -173,7 +171,7 @@ the fastest part) really differ. Choices are saved to your profile.
 - **Pads that stay put.** Dance pads are tied to their USB VID/PID, Xbox controllers keep their own slots, and the keyboard always works. Unplugging something never shuffles the players.
 - **1 to 4 players**, singles and doubles, each with their own speed, difficulty and colour.
 - **Reads what you already have:** StepMania 5, ITGmania and OutFox song folders (`.sm` and `.ssc`), note skins, judgment graphics, fonts and backgrounds.
-- **Looks good:** a live projectM (MilkDrop) light show behind everything, song videos, whole-song previews and an idle jukebox, and a clean neon theme where every colour can be changed.
+- **Looks good:** a live projectM visualizer (MilkDrop, the classic from Winamp) behind everything, song videos, whole-song previews and an idle jukebox, and a clean neon theme where every colour can be changed.
 - **Cabinet lights:** StepMania's SextetStream (file, pipe or serial), WLED and E1.31 / sACN.
 - **Scriptable:** a built-in MCP server lets a local AI agent change any setting, and `.stepcraft` files move all settings (and songs) between machines.
 - **Fast:** written in Rust on wgpu and SDL3, aimed at low-end PCs and a Raspberry Pi 4 later.
