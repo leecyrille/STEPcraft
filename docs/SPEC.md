@@ -248,10 +248,18 @@ to 45% and the picture punches in and wobbles back (6 Hz), then snaps back. Stre
 grows with the lost combo (0.4 at 21, full at 200). No red, so it never reads as the
 low-life warning.
 Combo milestones (Lee, Dec 20: 50, 100, then every 100; "gold for a moment"; vary 50 vs
-100): 50 is a soft 0.45 s gold shimmer (warm tint plus a gold wash, a little brighter, no
-zoom). 100 is a full gold flash with a zoom-in pulse and a switch to the next visualizer
-preset. Each hundred after is the same, a little brighter and longer, topping out at
-500 (1.0 s). Bursts are held back while the low-life warning is on.
+100; Dec 23: "more prominent, I could not notice them for 100 combo"): 50 is a 0.8 s gold
+shimmer (warm tint plus a gold wash, brighter, no zoom). 100 is a full 1.2 s gold flash
+with a zoom-in pulse and a switch to the next visualizer preset. Each hundred after is the
+same, a little brighter and longer, topping out at 500 (1.8 s). The visualizer's bursts are
+held back while the low-life warning is on.
+The player's own field celebrates too, where they are looking (0.9 s at 50, 1.5 s from
+100): the combo number jumps to 1.7x in gold, light runs down both sides of the lanes, the
+lanes turn gold, and rings and sparks (more from 100) fly out of the number. All but the
+number is drawn behind the arrows. Blind hides it.
+Combo break on the field (Lee, Dec 23: "a small effect for breaking a combo"): losing a
+combo of 10 or more makes its digits turn grey, tumble apart and fall away over 0.7 s, and
+the lanes dim for 0.35 s.
 
 | Input | Song wheel | During a song | Paused |
 |---|---|---|---|
@@ -871,9 +879,11 @@ Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
 the shipped ones.
 
 Mines: a hit mine plays an explosion (`mine.ogg`, qubodup's Synthesized
-Explosion `synthetic_explosion_1` cut to 0.32 s, CC0; at most one per frame, full volume, not tied to the
+Explosion `synthetic_explosion_1` at its full 1.2 s, CC0; at most one per frame, full volume, not tied to the
 menu sound volume) and flashes its lane in the Miss colour. A `mine` file in
-`<config>/Sounds` replaces it. Mines are parsed, drawn (the skin's mine),
+`<config>/Sounds` replaces it. The mixer's output limiter turns the mix down for a moment
+when an effect and a loud song together pass full scale (80 ms release) instead of
+clipping it. Mines are parsed, drawn (the skin's mine),
 judged (hit when the panel is held as the mine passes) and scored (life -0.16,
 dance points -8 ITG / -2 DDR, EX -2), with "mines hit / avoided" counted.
 
@@ -1034,8 +1044,11 @@ session; other players get their own closest chart.
   high still comes down; Results says so in the profile panel. After each song that
   counts, the run aims its next picks at the updated skill.
 - Results in a run shows "CRUISE · SONG n", one Up Next tile (the next song) and
-  Browse. The next song starts by itself after 8 s; the footer shows the mode, song
-  number, each player's FRESH / TIRED n% · fresh ~m min, and the countdown. BACK
+  Browse. The next song starts by itself after 8 s: NEXT SONG IN and a big neon
+  countdown in an emptying ring stand right of the tiles, jumping on each second, harder
+  in the last three (Lee, Dec 23: "should be prominent"). Multiplayer's 10 s level pick
+  shows the same dial over the picked song's banner. The footer's right end shows each
+  player's FRESH / TIRED n% · fresh ~m min, shrunk then cut to stay clear of the hints. BACK
   ("End run") or Browse ends the run and goes to the wheel.
 - The constants are first estimates (Claude Opus 5.5, Dec 2026) on the reviewed
   Fable 5.2 design; see AGENTS.md about offering a re-review.

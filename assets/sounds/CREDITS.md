@@ -14,8 +14,8 @@ anyway. The pack's licence file is `LICENSE-Kenney.txt`.
 The mine explosion is **synthetic_explosion_1** from **Synthesized Explosion**
 by qubodup, released under Creative Commons Zero (CC0 1.0, public domain):
 https://opengameart.org/content/synthesized-explosion. Credit isn't required;
-we give it anyway. Cut to its first 0.32 s with a short fade and loudness
-matched, so a mine never muddies the next steps.
+we give it anyway. Full length (1.2 s), with rumble below 25 Hz removed and the
+peak set just under full scale.
 
 | File here    | Original file                 | Used for             |
 |--------------|-------------------------------|----------------------|
