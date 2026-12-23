@@ -1645,6 +1645,20 @@ impl Frame<'_> {
         self.text_pass(font, text, pos, [0.0, 0.0], style, style.color, angle);
     }
 
+    /// Rasterize `text`'s glyphs now, drawing nothing, so their first real
+    /// use costs no time (blurred ones take a while).
+    pub fn warm_text(&mut self, font: FontId, text: &str, style: &TextStyle) {
+        let Renderer {
+            text: ts, packer, ..
+        } = &mut *self.r;
+        if let Some(f) = ts.fonts.get(font.0 as usize) {
+            for c in text.chars() {
+                let g = f.lookup_glyph_index(c);
+                ts.glyphs.get(packer, font, f, g, style.px, style.soft);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn text_pass(
         &mut self,
@@ -1692,10 +1706,11 @@ impl Frame<'_> {
             |fi, g, x, baseline, k| {
                 let f = &fonts[fi as usize];
                 if let Some(gl) = glyphs.get(packer, FontId(fi), f, g, style.px, style.soft) {
-                    let (gw, gh) = (gl.w * k, gl.h * k);
+                    let z = style.zoom;
+                    let (gw, gh) = (gl.w * k * z, gl.h * k * z);
                     let local = [
-                        x + (gl.xmin + gl.w * 0.5) * k - pos[0],
-                        baseline + (gl.h * 0.5 - gl.top) * k - pos[1],
+                        (x + (gl.xmin + gl.w * 0.5) * k - pos[0]) * z,
+                        (baseline + (gl.h * 0.5 - gl.top) * k - pos[1]) * z,
                     ];
                     let center = [
                         pos[0] + offset[0] + local[0] * c - local[1] * s,

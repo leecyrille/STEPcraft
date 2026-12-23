@@ -1022,33 +1022,77 @@ pub fn outlined(
     w
 }
 
-/// Text in the clean neon look: crisp letters lit from behind by a smooth
-/// halo of `glow`, over a faint dark one so it reads on any background.
-/// Centred on `cx`, `cy` (the middle of its capitals).
-pub fn neon(
-    frame: &mut Frame<'_>,
-    font: FontId,
-    s: &str,
-    [cx, cy]: [f32; 2],
-    px: f32,
-    color: Color,
-    glow: Color,
-) {
-    let pos = [cx, cy - frame.cap_middle(font, px)];
-    let k = px / 60.0;
-    let r = |v: f32| (v * k).round().max(1.0) as u8;
-    let base = ts(px, color, Align::Center);
-    let dark = Color::BLACK;
-    // Whole string per layer, so no letter's halo lands on its neighbour.
-    for st in [
-        base.color(dark.with_alpha(0.55)).soft(r(4.0), r(14.0)),
-        base.color(glow.with_alpha(0.55))
-            .soft(r(3.0), r(26.0))
-            .additive(),
-        base.color(glow.with_alpha(0.8)).soft(r(2.0), r(8.0)),
-        base,
-    ] {
-        frame.text(font, s, pos, &st);
+/// The clean neon text look: crisp letters lit from behind by a smooth halo.
+#[derive(Clone, Copy, Debug)]
+pub struct Neon {
+    pub px: f32,
+    /// Extra space between letters.
+    pub spacing: f32,
+    /// The letters. Its alpha fades the whole thing.
+    pub color: Color,
+    /// The light behind them; its alpha is the strength.
+    pub glow: Color,
+    /// How far the glow reaches (1 = as on the accuracy %).
+    pub reach: f32,
+    /// Drawn this many times bigger about its centre, for a pop.
+    pub zoom: f32,
+}
+
+impl Neon {
+    pub fn new(px: f32, color: Color, glow: Color) -> Self {
+        Self {
+            px,
+            spacing: 0.0,
+            color,
+            glow,
+            reach: 1.0,
+            zoom: 1.0,
+        }
+    }
+
+    /// The layers, back to front: a faint dark halo so it reads on any
+    /// background, a wide and a tight one in `glow`, then the letters.
+    fn layers(&self) -> [TextStyle; 4] {
+        let k = self.px / 60.0;
+        let r = |v: f32| (v * k).round().max(1.0) as u8;
+        let base = ts(self.px, self.color, Align::Left).zoom(self.zoom);
+        let a = self.color.a;
+        let light = |v: f32| self.glow.with_alpha(v * a * self.glow.a);
+        let n = self.reach;
+        [
+            base.color(Color::BLACK.with_alpha(0.55 * a))
+                .soft(r(4.0 * n), r(14.0)),
+            base.color(light(0.55)).soft(r(3.0 * n), r(26.0)).additive(),
+            base.color(light(0.8)).soft(r(2.0 * n), r(8.0 * n)),
+            base,
+        ]
+    }
+
+    /// Draw `s` centred on `cx`, `cy` (the middle of its capitals).
+    pub fn draw(&self, frame: &mut Frame<'_>, font: FontId, s: &str, [cx, cy]: [f32; 2]) {
+        let w = spaced_width(frame, font, s, self.px, self.spacing);
+        let x0 = cx - w * 0.5 * self.zoom;
+        let y = cy - frame.cap_middle(font, self.px) * self.zoom;
+        // Whole string per layer, so no halo lands on a neighbouring letter.
+        for st in self.layers() {
+            if self.spacing == 0.0 {
+                frame.text(font, s, [x0, y], &st);
+                continue;
+            }
+            let (mut x, mut buf) = (x0, [0u8; 4]);
+            for ch in s.chars() {
+                let g = ch.encode_utf8(&mut buf);
+                frame.text(font, g, [x, y], &st);
+                x += (frame.measure_text(font, g, self.px)[0] + self.spacing) * self.zoom;
+            }
+        }
+    }
+
+    /// Get the letters of `s` ready ahead of time (blurring takes a moment).
+    pub fn warm(&self, frame: &mut Frame<'_>, font: FontId, s: &str) {
+        for st in self.layers() {
+            frame.warm_text(font, s, &st);
+        }
     }
 }
 

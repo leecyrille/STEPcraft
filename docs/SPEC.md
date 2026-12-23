@@ -275,9 +275,10 @@ accident; on the launcher a tap shows "Hold BACK to quit".
   (`0:52`), whatever the player count.
 - Each player's accuracy % (dance points so far over the whole chart, so it grows like
   ITG) floats big over their field: crisp white digits lit by a smooth neon halo in the
-  player colour (a real blur of the letters, `ui::neon`), no hard outline;
+  player colour (a real blur of the letters, `ui::Neon`), no hard outline;
   `video.accuracy_position` = `above` (default) / `below` the arrows / `hidden`.
-- Judgment and combo: outlined text, no plate, mid-field.
+- Judgment, combo and OK / NG: the same neon look (white letters lit in the judgment's
+  colour), no plate, mid-field. The letters are blurred once, while the song loads.
 - Life bars are vertical: on the outside edge of each field in 2P, on the left of each
   field in 3P / 4P (and 1P).
 - 2P-4P: a bottom bar per player: P tag in the player colour, small score, "preset ·

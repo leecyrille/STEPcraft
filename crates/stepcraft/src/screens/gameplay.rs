@@ -1961,6 +1961,7 @@ impl GameplayScreen {
 
         match self.state {
             State::Loading(_) => {
+                warm_hud_text(frame, f.heavy, hud.big);
                 frame.rect(Rect::new(0.0, 0.0, W, H), Color::rgba(0.0, 0.0, 0.0, 0.6));
                 frame.text(
                     f.heading,
@@ -2281,7 +2282,7 @@ impl GameplayScreen {
 
         // Accuracy %.
         if accuracy != AccuracyPosition::Hidden {
-            let px = if big { 60.0 } else { 44.0 };
+            let px = accuracy_px(big);
             let top = match accuracy {
                 AccuracyPosition::Below => {
                     H - 24.0
@@ -2291,15 +2292,7 @@ impl GameplayScreen {
                 _ => 48.0 - 6.0,
             };
             let text = super::wheel::pct(s.score.percent() * 100.0);
-            ui::neon(
-                frame,
-                f.heavy,
-                &text,
-                [cx, top + px * 0.5],
-                px,
-                pal().text,
-                pc,
-            );
+            ui::Neon::new(px, pal().text, pc).draw(frame, f.heavy, &text, [cx, top + px * 0.5]);
             if s.life.is_failed() && pl.fail_note.is_none() {
                 ui::outlined(
                     frame,
@@ -2321,7 +2314,7 @@ impl GameplayScreen {
 
         // Judgment and combo, mid-field.
         let t = self.song_time;
-        let (jpx, cpx) = if big { (52.0, 76.0) } else { (40.0, 56.0) };
+        let (jpx, cpx) = word_sizes(big);
         let top = 440.0;
         let blind = pl.mods.hide.contains(&Hide::Blind);
         if let Some((j, at, late)) = pl.judgment.filter(|_| !blind) {
@@ -2330,54 +2323,28 @@ impl GameplayScreen {
                 // Solid, then a quick fade at the end.
                 let a = ((JUDGMENT_SECONDS - age) / 0.2).clamp(0.0, 1.0) as f32;
                 let pop = 1.0 + 0.12 * (1.0 - (age / 0.08).min(1.0) as f32);
-                let jc = judgment_color(j);
                 if let Some(sheet) = &self.judge_sheet {
                     sheet.draw(frame, j, late, [cx, top + jpx * 0.5], jpx * 1.5 * pop, a);
                 } else {
-                    ui::outlined(
-                        frame,
-                        f.heavy,
-                        &j.label().to_uppercase(),
-                        cx,
-                        top + jpx * 0.5,
-                        jpx * pop,
-                        3.0,
-                        jc.with_alpha(a),
-                        4.0,
-                        Some(jc.with_alpha(0.35)),
-                        Align::Center,
-                    );
+                    let style = ui::Neon {
+                        zoom: pop,
+                        ..word_neon(jpx, 3.0, judgment_color(j), a)
+                    };
+                    let word = j.label().to_uppercase();
+                    style.draw(frame, f.heavy, &word, [cx, top + jpx * 0.5]);
                 }
             }
         }
         let combo = s.score.combo();
         if combo >= 4 && !blind {
             let ctop = top + jpx + 4.0;
-            ui::outlined(
-                frame,
-                f.heavy,
-                &combo.to_string(),
-                cx,
-                ctop + cpx * 0.5,
-                cpx,
-                0.0,
-                pal().text,
-                5.0,
-                None,
-                Align::Center,
-            );
-            ui::outlined(
+            let n = combo.to_string();
+            word_neon(cpx, 0.0, pal().text, 1.0).draw(frame, f.heavy, &n, [cx, ctop + cpx * 0.5]);
+            word_neon(18.0, 4.0, pal().text, 1.0).draw(
                 frame,
                 f.heavy,
                 "COMBO",
-                cx,
-                ctop + cpx + 4.0 + 9.0,
-                18.0,
-                4.0,
-                pal().text,
-                2.5,
-                None,
-                Align::Center,
+                [cx, ctop + cpx + 4.0 + 9.0],
             );
         }
         if let Some((ok, at)) = pl.hold.filter(|_| !blind) {
@@ -2387,19 +2354,7 @@ impl GameplayScreen {
                 } else {
                     ("NG", pal().hold_ng)
                 };
-                ui::outlined(
-                    frame,
-                    f.heavy,
-                    txt,
-                    cx,
-                    top - 34.0,
-                    34.0,
-                    2.0,
-                    col,
-                    3.0,
-                    None,
-                    Align::Center,
-                );
+                word_neon(34.0, 2.0, col, 1.0).draw(frame, f.heavy, txt, [cx, top - 34.0]);
             }
         }
 
@@ -3007,6 +2962,55 @@ impl JudgeSheet {
     }
 }
 
+/// The neon style of the mid-field words (judgments, combo, OK / NG): white
+/// letters lit in `glow`. A glow close to white is turned down, or the
+/// letters would lose their edge in it.
+fn word_neon(px: f32, spacing: f32, glow: Color, alpha: f32) -> ui::Neon {
+    let pale = glow.r.min(glow.g).min(glow.b);
+    ui::Neon {
+        spacing,
+        reach: 1.6,
+        ..ui::Neon::new(
+            px,
+            pal().text.with_alpha(alpha),
+            glow.with_alpha(1.0 - 0.55 * pale),
+        )
+    }
+}
+
+/// Mid-field judgment and combo sizes.
+fn word_sizes(big: bool) -> (f32, f32) {
+    if big {
+        (52.0, 76.0)
+    } else {
+        (40.0, 56.0)
+    }
+}
+
+/// The accuracy % size.
+fn accuracy_px(big: bool) -> f32 {
+    if big {
+        60.0
+    } else {
+        44.0
+    }
+}
+
+/// The letters of MARVELOUS PERFECT GREAT GOOD BOO MISS.
+const JUDGMENT_LETTERS: &str = "MARVELOUSPFCTGDBI";
+
+/// Get every letter the field HUD draws in neon ready while the song loads,
+/// so the first MARVELOUS doesn't cost a frame.
+fn warm_hud_text(frame: &mut Frame<'_>, font: stepcraft_render::FontId, big: bool) {
+    let white = Color::WHITE;
+    let (jpx, cpx) = word_sizes(big);
+    ui::Neon::new(accuracy_px(big), white, white).warm(frame, font, "0123456789.%");
+    word_neon(jpx, 0.0, white, 1.0).warm(frame, font, JUDGMENT_LETTERS);
+    word_neon(cpx, 0.0, white, 1.0).warm(frame, font, "0123456789");
+    word_neon(18.0, 0.0, white, 1.0).warm(frame, font, "COMB");
+    word_neon(34.0, 0.0, white, 1.0).warm(frame, font, "OKNG");
+}
+
 /// A stable pick from `list` for `name` (the same song always gets the
 /// same fallback background).
 fn pick_by_name<'a, T>(list: &'a [T], name: &str) -> Option<&'a T> {
@@ -3168,6 +3172,21 @@ fn showcase_start(meta: &SongMeta) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_judgment_letter_is_warmed() {
+        for j in [
+            TapJudgment::Marvelous,
+            TapJudgment::Perfect,
+            TapJudgment::Great,
+            TapJudgment::Good,
+            TapJudgment::Boo,
+            TapJudgment::Miss,
+        ] {
+            for c in j.label().to_uppercase().chars() {
+                assert!(JUDGMENT_LETTERS.contains(c), "{c}");
+            }
+        }
+    }
 
     #[test]
     fn combo_milestones_at_50_100_then_every_100() {

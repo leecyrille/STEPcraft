@@ -44,6 +44,10 @@ pub struct TextStyle {
     pub soft: Option<Soft>,
     /// Add the colour to what is behind instead of covering it (light).
     pub additive: bool,
+    /// Drawn this many times bigger about the anchor, with the glyphs still
+    /// rasterized at `px`: for text that pops, so an animation doesn't
+    /// rasterize (and blur) every size on the way.
+    pub zoom: f32,
 }
 
 /// A softened glyph: grown by `grow` pixels all round, then blurred to fade
@@ -66,6 +70,7 @@ impl Default for TextStyle {
             shadow: None,
             soft: None,
             additive: false,
+            zoom: 1.0,
         }
     }
 }
@@ -100,6 +105,12 @@ impl TextStyle {
     /// Builder: draw the letters' blurred shape (see [`Soft`]).
     pub fn soft(mut self, grow: u8, blur: u8) -> Self {
         self.soft = Some(Soft { grow, blur });
+        self
+    }
+
+    /// Builder: draw `zoom` times bigger about the anchor.
+    pub fn zoom(mut self, zoom: f32) -> Self {
+        self.zoom = zoom;
         self
     }
 
