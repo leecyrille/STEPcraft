@@ -1260,17 +1260,18 @@ impl ResultsScreen {
             top_word = "TOP";
         }
         let top_w = if top { pill(top_word) } else { 0.0 };
-        let name = theme::fit_text(
-            frame,
-            f.semi,
-            &p.preset,
-            24.0,
-            (right - x - speed_w - 14.0 - top_w).max(40.0),
-        );
-        ui::label(frame, f.semi, &name, x, cy, 24.0, pal().text, Align::Left);
-        x += frame.measure_text(f.semi, &name, 24.0)[0] + 14.0;
-        ui::label(frame, f.heading, &p.speed_mod, x, cy, 28.0, pc, Align::Left);
-        x += speed_w + 14.0;
+        // Four boards: the name goes when only a letter or two of it would
+        // fit, then the speed, so nothing runs into the difficulty.
+        let name_w = right - x - speed_w - 14.0 - top_w;
+        if name_w >= 40.0 {
+            let name = theme::fit_text(frame, f.semi, &p.preset, 24.0, name_w);
+            ui::label(frame, f.semi, &name, x, cy, 24.0, pal().text, Align::Left);
+            x += frame.measure_text(f.semi, &name, 24.0)[0] + 14.0;
+        }
+        if x + speed_w + top_w <= right {
+            ui::label(frame, f.heading, &p.speed_mod, x, cy, 28.0, pc, Align::Left);
+            x += speed_w + 14.0;
+        }
         if top {
             let tw = top_w - 14.0;
             gradient_pill(frame, Rect::new(x, cy - 12.0, tw, 24.0));
