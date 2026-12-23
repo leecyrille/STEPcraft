@@ -187,7 +187,13 @@ mod tests {
         };
         for s in UiSound::ALL {
             let sound = Sound::decode_file(dir.join(s.file()), 48_000).expect("decodes");
-            assert!(sound.duration() < 1.0, "{:?} is short", s);
+            // Menu clicks stay short; the explosion rings out (Lee, Dec 23:
+            // "too short" when cut at 0.32 s).
+            let ok = match s {
+                UiSound::Mine => 1.0..1.5,
+                _ => 0.0..1.0,
+            };
+            assert!(ok.contains(&sound.duration()), "{s:?}");
         }
     }
 }
