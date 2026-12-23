@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  Built from scratch in <b>performant Rust</b> · <b>MIT licensed</b>
+  Built from scratch in <b>Rust</b> · <b>MIT licensed</b>
 </p>
 
 <p align="center">
@@ -174,7 +174,25 @@ the fastest part) really differ. Choices are saved to your profile.
 - **Looks good:** a live projectM visualizer (MilkDrop, the classic from Winamp) behind everything, song videos, whole-song previews and an idle jukebox, and a clean neon theme where every colour can be changed.
 - **Cabinet lights:** StepMania's SextetStream (file, pipe or serial), WLED and E1.31 / sACN.
 - **Scriptable:** a built-in MCP server lets a local AI agent change any setting, and `.stepcraft` files move all settings (and songs) between machines.
+- **Light on memory, and it stays that way.** About 200 MB of RAM on the song wheel and in a song, or about 300 MB with the visualizer on ([numbers](#memory-use)). It doesn't creep up while you play.
 - **Fast:** written in Rust on wgpu and SDL3, aimed at low-end PCs and a Raspberry Pi 4 later.
+
+### Memory use
+
+RAM as Task Manager shows it, at 1080p with the free starter songs on our test PC (Windows 11, RTX 2080 Ti):
+
+| | Visualizer off | Visualizer on |
+|---|---|---|
+| Song wheel | 197 MB | 311 MB |
+| Playing a song | 196 MB | 291 MB |
+| Video memory | 230 to 240 MB | 310 to 330 MB |
+
+Song titles in Japanese add about 200 MB once the first one is on screen, because the system's Japanese font is loaded then.
+
+We also left it running to look for leaks, watching all the memory the game had reserved:
+
+- **Songs:** 93 plays in a row over 50 minutes, visualizer off, stayed between 395 and 428 MB and ended at 408 MB.
+- **Visualizer:** all 9,795 Cream of the Crop presets, one after another, stayed between 200 and 255 MB from start to finish. Getting there took [fixes for memory leaks in projectM](packaging/projectm/leaks.patch), which ship with STEPcraft.
 
 ## Brought to you by PactoTech
 
@@ -226,7 +244,7 @@ charts are under free licences (CC BY / CC BY-SA). Their artists and chart autho
 in the `CREDITS.md` inside that zip.
 
 **Also bundled or used:**
-- [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate, unmodified DLL with its source) and [GLEW](https://github.com/nigels-com/glew), and the MilkDrop preset format by Ryan Geiss.
+- [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate library with its source and [our memory leak fixes](packaging/projectm/leaks.patch)) and [GLEW](https://github.com/nigels-com/glew), and the MilkDrop preset format by Ryan Geiss.
 - Menu sounds from [Kenney](https://kenney.nl)'s Interface Sounds (CC0); the mine explosion is qubodup's [Synthesized Explosion](https://opengameart.org/content/synthesized-explosion) (CC0).
 - The fit faces (Snooze, Comfy, Solid, Spicy, Long Shot) are [Twemoji](https://github.com/jdecked/twemoji) graphics by Twitter, Inc and other contributors (CC BY 4.0; [credits](assets/fit/CREDITS.md)).
 - Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).

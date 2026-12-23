@@ -40,6 +40,5 @@ Licences
 --------
 STEPcraft is MIT licensed (LICENSE). Bundled third-party parts and their
 licences are listed in NOTICE. projectM is LGPL 2.1 and is a separate,
-unmodified DLL; its source is attached to the v0.1.0 release
-(projectm-4.1.8-src.tar.gz) and at
-https://github.com/projectM-visualizer/projectm/tree/v4.1.8
+DLL with small memory leak fixes: README-projectM.txt lists them and says where
+its source is.

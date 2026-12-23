@@ -82,7 +82,8 @@ Optional libraries shipped as separate files (not part of the MIT-licensed
 program, never linked into it; loaded at run time if present):
 
 6. projectM (projectM-4.dll / libprojectM-4.so), the music visualizer
-   https://github.com/projectM-visualizer/projectm, tag v4.1.8, unmodified.
+   https://github.com/projectM-visualizer/projectm, tag v4.1.8, with small
+   memory leak fixes (packaging/projectm/leaks.patch in the STEPcraft source).
    GNU Lesser General Public License 2.1 (shipped beside it as
    LICENSE-projectM.txt). STEPcraft uses only its public C API, so it can be
    replaced with any compatible projectM 4 build. Deleting it gives the
