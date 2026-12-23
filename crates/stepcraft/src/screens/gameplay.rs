@@ -2477,14 +2477,15 @@ impl GameplayScreen {
         let out = 1.0 - (1.0 - k) * (1.0 - k);
         let rings = if m < 100 { 1 } else { 3 };
         for i in 0..rings {
-            let r = w * (0.12 + (0.62 - 0.14 * i as f32) * out);
+            let r = w * (0.2 + (0.56 - 0.14 * i as f32) * out);
             ring(frame, c, r, 7.0, 1.0, GOLD.with_alpha(0.7 * e), additive);
         }
         let sparks = if m < 100 { 14 } else { 32 };
         for i in 0..sparks {
             // Golden-angle spread, three speeds: even, but not a pattern.
             let a = i as f32 * 2.399_963;
-            let reach = w * (0.42 + 0.14 * (i % 3) as f32) * out;
+            // From just outside the number, so it stays readable.
+            let reach = w * (0.2 + (0.3 + 0.14 * (i % 3) as f32) * out);
             let p = [
                 c[0] + a.cos() * reach,
                 c[1] + a.sin() * reach + 170.0 * k * k,

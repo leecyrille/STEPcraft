@@ -1252,11 +1252,14 @@ impl ResultsScreen {
         let mut x = tag.x + tag.w + 18.0;
         let right = lv.x - 14.0 - dw - 14.0;
         let speed_w = frame.measure_text(f.heading, &p.speed_mod, 28.0)[0];
-        let top_w = if top {
-            ui::spaced_width(frame, f.xbold, "TOP SCORE", 14.0, 2.0) + 20.0 + 14.0
-        } else {
-            0.0
-        };
+        // Just "TOP" on narrow boards, where the full words would run into
+        // the difficulty.
+        let pill = |word: &str| ui::spaced_width(frame, f.xbold, word, 14.0, 2.0) + 20.0 + 14.0;
+        let mut top_word = "TOP SCORE";
+        if right - x - speed_w - 14.0 - pill(top_word) < 60.0 {
+            top_word = "TOP";
+        }
+        let top_w = if top { pill(top_word) } else { 0.0 };
         let name = theme::fit_text(
             frame,
             f.semi,
@@ -1274,7 +1277,7 @@ impl ResultsScreen {
             ui::spaced(
                 frame,
                 f.xbold,
-                "TOP SCORE",
+                top_word,
                 x + 10.0,
                 cy,
                 14.0,
@@ -2540,8 +2543,16 @@ fn countdown_dial(
     let hot = n <= 3.0;
     let accent = pal().accent;
     let disc = Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r);
-    let glow = if hot { 0.45 + 0.5 * beat } else { 0.4 };
-    ui::glow(frame, disc, r, [0.0, 0.0], 0.3 * r, accent, glow);
+    let glow = if hot { 0.5 + 0.5 * beat } else { 0.5 };
+    // A round glow (a soft rectangle's corners show around a circle).
+    frame.shape(
+        stepcraft_render::Shape::Flash,
+        c,
+        [3.6 * r, 3.6 * r],
+        0.0,
+        accent.with_alpha(glow),
+        stepcraft_render::Blend::Additive,
+    );
     frame.round_rect(disc, r, Color::hex(0x101014));
     let t = r * 0.13;
     let blend = stepcraft_render::Blend::Alpha;
