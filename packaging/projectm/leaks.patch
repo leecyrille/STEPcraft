@@ -1,6 +1,7 @@
 Fixes for memory projectM 4.1.8 never frees when it changes presets
-(measured in STEPcraft: about 0.045 MB of RAM and 0.018 MB of video memory
-per preset, without end). Applied by build.sh; LGPL-2.1 like projectM.
+(measured in STEPcraft over 3,000 presets: about 0.045 MB of RAM and 0.018 MB
+of video memory each; with these fixes both stay level over 9,795 presets).
+Applied by build.sh; LGPL-2.1 like projectM.
 
 - PerPixelMesh made its vertex array and buffer a second time, losing the
   first pair (RenderItem::Init() had already made them).
