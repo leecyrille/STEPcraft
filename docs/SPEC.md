@@ -849,7 +849,8 @@ mingw-w64, libgcc / libstdc++ / winpthread linked statically, so it needs only
 (GLEW 2.2.0, Modified BSD / MIT) go next to `stepcraft.exe` as separate files,
 with `LICENSE-projectM.txt` (the LGPL-2.1 text), the GLEW licence and a note on
 where the projectM source is (https://github.com/projectM-visualizer/projectm, tag
-v4.1.8, unmodified). Users may replace the DLL with their own projectM 4 build
+v4.1.8, plus our memory leak fixes in `packaging/projectm/leaks.patch`; that folder's
+`build.sh` builds it for Windows and Linux). Users may replace the DLL with their own projectM 4 build
 (the LGPL's relinking right: STEPcraft only uses the public C API). The exe never
 links it, so STEPcraft stays MIT; leaving the DLLs out just gives the built-in
 visualizer. See `NOTICE`.
@@ -1232,8 +1233,7 @@ Releasing: bump `version` in the root `Cargo.toml`, merge, push the tag
 `v<version>`. `.github/workflows/release.yml` checks the tag matches the crate
 version (else the updated game would think it is still old and update forever),
 builds the three updater zips (`scripts/package.sh`; Windows is cross-built with
-mingw-w64 and takes the projectM / GLEW DLLs from v0.1.0, Linux builds
-`libprojectM-4.so`) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
+mingw-w64; projectM comes from `packaging/projectm/build.sh`) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
 publishes them, with `docs/releases/<tag>.md` as the notes when it exists. Other
 assets (starter songs, videos) are added to the release by hand.
 `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux and the Windows

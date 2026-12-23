@@ -74,43 +74,12 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }} -p stepcraft -p stepcraft-pack-optimizer -p stepcraft-visualizer
-      - name: projectM (Linux; same build as linux.yml)
-        if: startsWith(matrix.platform, 'linux-')
-        env:
-          PROJECTM_TAG: v4.1.8
+      # The projectM library from its release tag plus our leak fixes.
+      - name: projectM
         run: |
-          git clone --depth 1 --branch "$PROJECTM_TAG" --recurse-submodules --shallow-submodules \
-            https://github.com/projectM-visualizer/projectm.git pm-src
-          cmake -G Ninja -S pm-src -B pm-build -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_SHARED_LIBS=ON -DENABLE_PLAYLIST=OFF -DENABLE_SDL_UI=OFF -DBUILD_TESTING=OFF \
-            "-DCMAKE_SHARED_LINKER_FLAGS=-static-libgcc -static-libstdc++" \
-            -DCMAKE_INSTALL_PREFIX="$PWD/pm-install"
-          ninja -C pm-build install
-          mkdir -p pm-out /tmp/extras
-          cp -a pm-install/lib/libprojectM-4.so* pm-out/ 2>/dev/null || cp -a pm-install/lib*/libprojectM-4.so* pm-out/
-          strip --strip-unneeded pm-out/libprojectM-4.so.*.* 2>/dev/null || true
-          cp pm-src/LICENSE.txt pm-out/LICENSE-projectM.txt
-          printf '%s\n' \
-            "libprojectM-4.so: projectM $PROJECTM_TAG (LGPL-2.1, LICENSE-projectM.txt), unmodified," \
-            "built from https://github.com/projectM-visualizer/projectm tag $PROJECTM_TAG" \
-            "(commit $(git -C pm-src rev-parse HEAD)) by .github/workflows/release.yml." \
-            "STEPcraft loads it at run time and never links it; replace it with your own" \
-            "projectM 4 build (same file name) if you like. Source: projectm-4.1.8-src.tar.gz" \
-            "on the STEPcraft v0.1.0 release, or the tag above." > pm-out/README-projectM.txt
-          cp -L pm-out/libprojectM-4.so pm-out/LICENSE-projectM.txt pm-out/README-projectM.txt /tmp/extras/
-          echo "EXTRAS=/tmp/extras" >> "$GITHUB_ENV"
-      - name: projectM and GLEW DLLs (unchanged since v0.1.0)
-        if: matrix.platform == 'windows-x64'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p /tmp/pm /tmp/extras
-          gh release download v0.1.0 --repo "$GITHUB_REPOSITORY" -p STEPcraft-windows-x64.zip -D /tmp/pm
-          unzip -q /tmp/pm/STEPcraft-windows-x64.zip -d /tmp/pm
-          for f in projectM-4.dll glew32.dll LICENSE-projectM.txt LICENSE-GLEW.txt; do
-            cp "/tmp/pm/STEPcraft/$f" /tmp/extras/
-          done
-          echo "EXTRAS=/tmp/extras" >> "$GITHUB_ENV"
+          case "${{ matrix.platform }}" in windows-*) os=windows ;; *) os=linux ;; esac
+          packaging/projectm/build.sh "$os" pm-out
+          echo "EXTRAS=$PWD/pm-out" >> "$GITHUB_ENV"
       - run: scripts/package.sh ${{ matrix.platform }} target/${{ matrix.target }}/release "${EXTRAS:-}"
       - name: Batocera zip
         if: startsWith(matrix.platform, 'linux-')

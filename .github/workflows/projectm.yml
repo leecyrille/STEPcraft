@@ -1,0 +1,23 @@
+# Builds the Windows projectM DLL (packaging/projectm) when its patch or
+# script changes, for trying it before a release. Linux builds it in linux.yml.
+name: projectM
+
+on:
+  pull_request:
+    paths:
+      - packaging/projectm/**
+      - .github/workflows/projectm.yml
+
+jobs:
+  windows:
+    name: projectM DLL (Windows)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci-deps.sh windows
+      - run: packaging/projectm/build.sh windows pm-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: projectm-windows-x64
+          path: pm-out/*
+          retention-days: 7
