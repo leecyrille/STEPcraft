@@ -2291,18 +2291,14 @@ impl GameplayScreen {
                 _ => 48.0 - 6.0,
             };
             let text = super::wheel::pct(s.score.percent() * 100.0);
-            ui::outlined(
+            ui::neon(
                 frame,
                 f.heavy,
                 &text,
-                cx,
-                top + px * 0.5,
+                [cx, top + px * 0.5],
                 px,
-                0.0,
                 pal().text,
-                4.0,
-                Some(pc),
-                Align::Center,
+                pc,
             );
             if s.life.is_failed() && pl.fail_note.is_none() {
                 ui::outlined(

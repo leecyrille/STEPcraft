@@ -274,7 +274,8 @@ accident; on the launcher a tap shows "Hold BACK to quit".
 - One full-width progress bar flush with the top edge, the time left centred in it
   (`0:52`), whatever the player count.
 - Each player's accuracy % (dance points so far over the whole chart, so it grows like
-  ITG) floats big and outlined over their field, in the player colour's glow;
+  ITG) floats big over their field: crisp white digits lit by a smooth neon halo in the
+  player colour (a real blur of the letters, `ui::neon`), no hard outline;
   `video.accuracy_position` = `above` (default) / `below` the arrows / `hidden`.
 - Judgment and combo: outlined text, no plate, mid-field.
 - Life bars are vertical: on the outside edge of each field in 2P, on the left of each

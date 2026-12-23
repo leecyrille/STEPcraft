@@ -1678,6 +1678,11 @@ impl Frame<'_> {
             fallbacks,
         };
         let (s, c) = angle.sin_cos();
+        let blend = if style.additive {
+            Blend::Additive
+        } else {
+            Blend::Alpha
+        };
         text::layout(
             chain,
             text,
@@ -1686,7 +1691,7 @@ impl Frame<'_> {
             style.align,
             |fi, g, x, baseline, k| {
                 let f = &fonts[fi as usize];
-                if let Some(gl) = glyphs.get(packer, FontId(fi), f, g, style.px) {
+                if let Some(gl) = glyphs.get(packer, FontId(fi), f, g, style.px, style.soft) {
                     let (gw, gh) = (gl.w * k, gl.h * k);
                     let local = [
                         x + (gl.xmin + gl.w * 0.5) * k - pos[0],
@@ -1698,7 +1703,7 @@ impl Frame<'_> {
                     ];
                     draw.push(
                         TextureId::ATLAS,
-                        Instance::new(center, [gw, gh], angle, gl.uv, color, Blend::Alpha),
+                        Instance::new(center, [gw, gh], angle, gl.uv, color, blend),
                     );
                 }
             },

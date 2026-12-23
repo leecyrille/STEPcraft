@@ -39,6 +39,21 @@ pub struct TextStyle {
     pub outline: Option<(Color, f32)>,
     /// Drop shadow colour and offset.
     pub shadow: Option<(Color, [f32; 2])>,
+    /// Draw the letters' soft shape instead of the letters: a real blur of
+    /// each glyph, for halos with no steps or edges.
+    pub soft: Option<Soft>,
+    /// Add the colour to what is behind instead of covering it (light).
+    pub additive: bool,
+}
+
+/// A softened glyph: grown by `grow` pixels all round, then blurred to fade
+/// out over about `blur` pixels. Whole pixels at the drawn size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Soft {
+    /// Pixels the letter is thickened by, with round corners.
+    pub grow: u8,
+    /// Pixels the edge fades over (0: a clean, anti-aliased outline shape).
+    pub blur: u8,
 }
 
 impl Default for TextStyle {
@@ -49,6 +64,8 @@ impl Default for TextStyle {
             align: Align::Left,
             outline: None,
             shadow: None,
+            soft: None,
+            additive: false,
         }
     }
 }
@@ -77,6 +94,18 @@ impl TextStyle {
     /// Builder: outline.
     pub fn outline(mut self, color: Color, width: f32) -> Self {
         self.outline = Some((color, width));
+        self
+    }
+
+    /// Builder: draw the letters' blurred shape (see [`Soft`]).
+    pub fn soft(mut self, grow: u8, blur: u8) -> Self {
+        self.soft = Some(Soft { grow, blur });
+        self
+    }
+
+    /// Builder: add light instead of covering.
+    pub fn additive(mut self) -> Self {
+        self.additive = true;
         self
     }
 
@@ -110,7 +139,7 @@ pub(crate) struct PendingUpload {
 
 /// Glyph bitmaps cached in the shared atlas.
 pub(crate) struct GlyphCache {
-    map: HashMap<(u16, u16, u16), Option<Glyph>>,
+    map: HashMap<(u16, u16, u16, Option<Soft>), Option<Glyph>>,
     pub pending: Vec<PendingUpload>,
     mark: Option<PackerMark>,
 }
@@ -356,8 +385,9 @@ impl GlyphCache {
         font: &Font,
         index: u16,
         px: f32,
+        soft: Option<Soft>,
     ) -> Option<Glyph> {
-        let key = (font_id.0, index, size_key(px));
+        let key = (font_id.0, index, size_key(px), soft);
         if let Some(g) = self.map.get(&key) {
             return *g;
         }
@@ -366,7 +396,11 @@ impl GlyphCache {
             self.map.insert(key, None);
             return None;
         }
-        let (w, h) = (m.width as u32, m.height as u32);
+        let (coverage, w, h, pad) = match soft {
+            Some(s) => soften(&coverage, m.width, m.height, s),
+            None => (coverage, m.width, m.height, 0),
+        };
+        let (w, h, pad) = (w as u32, h as u32, pad as f32);
         let rect = match packer.pack(w, h) {
             Some(r) => r,
             None => {
@@ -391,12 +425,93 @@ impl GlyphCache {
             uv: UvRect::from_pixels(rect.x, rect.y, w, h, packer.size()),
             w: w as f32,
             h: h as f32,
-            xmin: m.xmin as f32,
-            top: m.ymin as f32 + h as f32,
+            xmin: m.xmin as f32 - pad,
+            top: m.ymin as f32 + h as f32 - pad,
         };
         self.map.insert(key, Some(g));
         Some(g)
     }
+}
+
+/// `coverage` (`w` x `h`) grown and blurred by `s`. Returns the new bitmap,
+/// its size, and the margin added on every side.
+fn soften(coverage: &[u8], w: usize, h: usize, s: Soft) -> (Vec<u8>, usize, usize, usize) {
+    let (grow, blur) = (usize::from(s.grow), usize::from(s.blur));
+    let pad = grow + blur + 1;
+    let (nw, nh) = (w + 2 * pad, h + 2 * pad);
+    let mut img = vec![0.0f32; nw * nh];
+    for y in 0..h {
+        for x in 0..w {
+            img[(y + pad) * nw + x + pad] = f32::from(coverage[y * w + x]) / 255.0;
+        }
+    }
+    if grow > 0 {
+        // The brightest pixel within a round brush whose rim is
+        // anti-aliased, so the grown edge stays as smooth as the letter's.
+        let g = grow as isize;
+        let mut brush = Vec::new();
+        for dy in -g..=g {
+            for dx in -g..=g {
+                let d = ((dx * dx + dy * dy) as f32).sqrt();
+                let k = (grow as f32 + 0.5 - d).clamp(0.0, 1.0);
+                if k > 0.0 {
+                    brush.push((dx, dy, k));
+                }
+            }
+        }
+        let src = img.clone();
+        for y in 0..h {
+            for x in 0..w {
+                let (sx, sy) = (x + pad, y + pad);
+                let v = src[sy * nw + sx];
+                if v <= 0.0 {
+                    continue;
+                }
+                for &(dx, dy, k) in &brush {
+                    let i = (sy as isize + dy) as usize * nw + (sx as isize + dx) as usize;
+                    img[i] = img[i].max(v * k);
+                }
+            }
+        }
+    }
+    if blur > 0 {
+        // Gaussian, cut off at `blur` (2.5 sigma, so the cut never shows).
+        let sigma = blur as f32 / 2.5;
+        let mut kernel: Vec<f32> = (0..=2 * blur)
+            .map(|i| {
+                let d = i as f32 - blur as f32;
+                (-d * d / (2.0 * sigma * sigma)).exp()
+            })
+            .collect();
+        let sum: f32 = kernel.iter().sum();
+        kernel.iter_mut().for_each(|k| *k /= sum);
+        let pass = |src: &[f32], step: usize, len: usize, at: &dyn Fn(usize) -> usize| {
+            let mut out = vec![0.0f32; src.len()];
+            for line in 0..src.len() / len {
+                let base = at(line);
+                for i in 0..len {
+                    let v = src[base + i * step];
+                    if v <= 0.0 {
+                        continue;
+                    }
+                    for (k, w) in kernel.iter().enumerate() {
+                        let j = (i + k).wrapping_sub(blur);
+                        if j < len {
+                            out[base + j * step] += v * w;
+                        }
+                    }
+                }
+            }
+            out
+        };
+        img = pass(&img, 1, nw, &|y| y * nw);
+        img = pass(&img, nw, nh, &|x| x);
+    }
+    let out = img
+        .iter()
+        .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+        .collect();
+    (out, nw, nh, pad)
 }
 
 /// Line height for a font at `px`.
@@ -518,6 +633,29 @@ mod tests {
     }
 
     #[test]
+    fn soft_glyphs_grow_and_fade_smoothly() {
+        // One solid 6x6 block, grown 2 and blurred over 8.
+        let (img, w, h, pad) = soften(&[255; 36], 6, 6, Soft { grow: 2, blur: 8 });
+        assert_eq!((w, h, pad), (28, 28, 11));
+        let row = &img[14 * w..15 * w];
+        // Brightest in the middle, nothing at the border, never a jump.
+        assert!(row[13] > 150, "{row:?}");
+        assert!(row[0] <= 2 && row[w - 1] <= 2, "{row:?}");
+        assert!(
+            row.windows(2).all(|p| p[0].abs_diff(p[1]) < 40),
+            "a step in the halo: {row:?}"
+        );
+        // Symmetric, so it sits centred under the letter.
+        assert!((0..w).all(|x| row[x].abs_diff(row[w - 1 - x]) <= 1));
+        // No blur: just the grown shape, with a clean edge.
+        let (img, w, _, pad) = soften(&[255; 36], 6, 6, Soft { grow: 2, blur: 0 });
+        assert_eq!(pad, 3);
+        assert_eq!(img[6 * w + 1], 128);
+        assert_eq!(img[6 * w + 2], 255);
+        assert_eq!(img[6 * w], 0);
+    }
+
+    #[test]
     fn measure_grows_with_text_and_size() {
         let f = titan();
         let a = measure(&f, "7", 100.0);
@@ -592,17 +730,21 @@ mod tests {
         let idx = ts.font(id).lookup_glyph_index('S');
         let TextSystem { fonts, glyphs, .. } = &mut ts;
         let font = &fonts[0];
-        let g1 = glyphs.get(&mut packer, id, font, idx, 48.0).unwrap();
+        let g1 = glyphs.get(&mut packer, id, font, idx, 48.0, None).unwrap();
         // 47.8 px draws the 48 px glyph scaled down.
-        let g2 = glyphs.get(&mut packer, id, font, idx, 47.8).unwrap();
+        let g2 = glyphs.get(&mut packer, id, font, idx, 47.8, None).unwrap();
         assert_eq!(g1, g2);
         assert_eq!(glyphs.pending.len(), 1);
         let space = font.lookup_glyph_index(' ');
-        assert!(glyphs.get(&mut packer, id, font, space, 48.0).is_none());
+        assert!(glyphs
+            .get(&mut packer, id, font, space, 48.0, None)
+            .is_none());
         // Fill the tiny atlas until it flushes; it must keep working.
         for px in 20..120 {
             assert!(
-                glyphs.get(&mut packer, id, font, idx, px as f32).is_some(),
+                glyphs
+                    .get(&mut packer, id, font, idx, px as f32, None)
+                    .is_some(),
                 "px {px}"
             );
         }

@@ -1022,6 +1022,36 @@ pub fn outlined(
     w
 }
 
+/// Text in the clean neon look: crisp letters lit from behind by a smooth
+/// halo of `glow`, over a faint dark one so it reads on any background.
+/// Centred on `cx`, `cy` (the middle of its capitals).
+pub fn neon(
+    frame: &mut Frame<'_>,
+    font: FontId,
+    s: &str,
+    [cx, cy]: [f32; 2],
+    px: f32,
+    color: Color,
+    glow: Color,
+) {
+    let pos = [cx, cy - frame.cap_middle(font, px)];
+    let k = px / 60.0;
+    let r = |v: f32| (v * k).round().max(1.0) as u8;
+    let base = ts(px, color, Align::Center);
+    let dark = Color::BLACK;
+    // Whole string per layer, so no letter's halo lands on its neighbour.
+    for st in [
+        base.color(dark.with_alpha(0.55)).soft(r(4.0), r(14.0)),
+        base.color(glow.with_alpha(0.55))
+            .soft(r(3.0), r(26.0))
+            .additive(),
+        base.color(glow.with_alpha(0.8)).soft(r(2.0), r(8.0)),
+        base,
+    ] {
+        frame.text(font, s, pos, &st);
+    }
+}
+
 /// The "Keep holding to quit" pill shown while Back is held on a menu,
 /// filling over the hold (`progress` `0..=1`). Nothing below a short delay,
 /// so a tap of Back doesn't flash it.
