@@ -44,6 +44,7 @@ stepcraft-render = { path = "crates/stepcraft-render" }
 stepcraft-mcp = { path = "crates/stepcraft-mcp" }
 stepcraft-lights = { path = "crates/stepcraft-lights" }
 stepcraft-pack-optimizer = { path = "crates/stepcraft-pack-optimizer" }
+stepcraft-sync = { path = "crates/stepcraft-sync" }
 
 [profile.release]
 lto = "thin"

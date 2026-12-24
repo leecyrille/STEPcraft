@@ -469,6 +469,20 @@ pub const TOOLS: &[ToolDef] = &[
         },
     ),
     tool(
+        "song_timing",
+        "Check and fix song timing",
+        "Find songs whose steps are early or late against the music, or whose tempo is slightly off, by listening to the audio, and correct them. action \"check\" checks the songs that weren't checked yet (a few seconds per ten songs; the first run on a large library takes minutes); \"fix\" also uses the corrections whenever a song is played; \"undo\" stops using them; \"report\" only reads the results. Song files are never changed: corrections are kept in song-timing.json in the config folder. Returns counts and every song that isn't on time: verdict (offset, tempo, varies, unclear), lag_ms (positive: steps early), drift_ms and, when the play log has a say, hits (how much later players hit it than their other songs of the same session on the same input). Runs `stepcraft check-timing`.",
+        WRITE_IDEM,
+        || {
+            obj(
+                json!({
+                    "action": { "type": "string", "enum": ["check", "fix", "undo", "report"], "description": "What to do (default check)." }
+                }),
+                &[],
+            )
+        },
+    ),
+    tool(
         "clip_record",
         "Record a song clip",
         "Record a video of one song from any point, offline on autoplay: any play mode, a speed mod and modifiers per player, one chart for everyone, with or without the song background and music. Frames are exact (the song clock is stepped by hand), so clips of the same song and start time line up frame for frame. Intended for agents to rapidly make song previews for chart authors and promo or training material, e.g. a speed mod comparison: mode 4P with speeds [\"1X\", \"3X\", \"C450\", \"M500\"], one chart, background none, mute, then crop the four fields. Needs FFmpeg (next to STEPcraft, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer. Runs `stepcraft clip` and waits (about as long as the clip plays, or less). Replaces an existing file.",
@@ -818,6 +832,7 @@ pub fn call(
         }
         "coinops_export" => coinops_export(store, args),
         "clip_record" => clip_record(store, args),
+        "song_timing" => song_timing(store, args),
         "bundle_import" => {
             let path = resolve(store, s(args, "path")?);
             let opts = ImportOptions {
@@ -1136,6 +1151,45 @@ pub fn coinops_args(config_dir: &Path, out: &Path, args: &Value) -> Result<Vec<S
         a.push("--logos-only".into());
     }
     Ok(a)
+}
+
+/// `stepcraft` arguments for a `song_timing` call.
+pub fn song_timing_args(config_dir: &Path, args: &Value) -> Result<Vec<String>, String> {
+    let mut a = vec![
+        "--config-dir".to_string(),
+        config_dir.display().to_string(),
+        "check-timing".into(),
+        "--json".into(),
+    ];
+    match opt_s(args, "action").unwrap_or("check") {
+        "check" => {}
+        "fix" => a.push("--fix".into()),
+        "undo" => a.extend(["--undo".into(), "--no-check".into()]),
+        "report" => a.push("--no-check".into()),
+        _ => return Err("action must be check, fix, undo or report".into()),
+    }
+    Ok(a)
+}
+
+fn song_timing(store: &ConfigStore, args: &Value) -> R {
+    let cmd = song_timing_args(store.dir(), args)?;
+    let exe = game_exe();
+    let o = std::process::Command::new(&exe)
+        .args(&cmd)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("couldn't run {}: {e}", exe.display()))?;
+    if !o.status.success() {
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        let tail = stderr.lines().last().unwrap_or_default();
+        return Err(format!("song timing check failed: {tail}"));
+    }
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    stdout
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str(l).ok())
+        .ok_or_else(|| "song timing check printed no report".to_string())
 }
 
 fn coinops_export(store: &ConfigStore, args: &Value) -> R {

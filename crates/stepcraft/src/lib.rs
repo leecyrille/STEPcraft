@@ -53,6 +53,7 @@ pub mod songart;
 pub mod standalone;
 pub mod testsong;
 pub mod theme;
+pub mod timing;
 pub mod ui;
 pub mod uisound;
 pub mod update;

@@ -897,6 +897,22 @@ fn coinops_export_arguments() {
 }
 
 #[test]
+fn song_timing_arguments() {
+    use stepcraft_mcp::tools::song_timing_args;
+    let dir = std::path::Path::new("/cfg");
+    let of = |action: &str| song_timing_args(dir, &json!({ "action": action }));
+    let base = "--config-dir /cfg check-timing --json";
+    let plain = song_timing_args(dir, &json!({})).unwrap();
+    assert_eq!(plain.join(" "), base);
+    assert_eq!(of("fix").unwrap().join(" "), format!("{base} --fix"));
+    assert_eq!(
+        of("undo").unwrap().join(" "),
+        format!("{base} --undo --no-check")
+    );
+    assert!(of("repair").is_err());
+}
+
+#[test]
 fn clip_arguments() {
     use stepcraft_mcp::tools::clip_args;
     let dir = std::path::Path::new("cfg");

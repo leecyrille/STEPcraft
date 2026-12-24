@@ -233,6 +233,27 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Find songs whose steps are early or late against the music, and
+    /// correct them when they are played (song files are never changed).
+    /// Checks the songs that weren't checked yet, then prints the ones that
+    /// aren't on time.
+    CheckTiming {
+        /// Use the corrections when songs are played.
+        #[arg(long, conflicts_with = "undo")]
+        fix: bool,
+        /// Play every song with its own timing again.
+        #[arg(long)]
+        undo: bool,
+        /// Only report what is already known; check nothing.
+        #[arg(long)]
+        no_check: bool,
+        /// Extra song folder (repeatable), scanned after the configured ones.
+        #[arg(long = "songs", value_name = "PATH")]
+        song_dirs: Vec<PathBuf>,
+        /// Print the result as JSON (for the MCP tool).
+        #[arg(long)]
+        json: bool,
+    },
     /// Write the generated test songs (self-authored audio, charts and banners) into DIR/<Pack>/.
     #[command(hide = true)]
     GenTestSong { dir: PathBuf },
@@ -561,6 +582,64 @@ pub fn run() -> Result<()> {
                 "measured {} presets into {}",
                 rows.len(),
                 opts.out.display()
+            );
+            Ok(())
+        }
+        Some(Command::CheckTiming {
+            fix,
+            undo,
+            no_check,
+            song_dirs,
+            json,
+        }) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            let library = crate::app::load_library(&store, &song_dirs);
+            let checker = crate::timing::open(store.dir());
+            if !no_check {
+                let n = crate::timing::start(&checker, &library);
+                eprintln!("{n} songs to check");
+                let mut shown = 0;
+                checker.wait(|s| {
+                    if s.done >= shown + 50 {
+                        shown = s.done;
+                        eprintln!("{} of {}", s.done, s.total);
+                    }
+                });
+                let failed = checker.status().failed;
+                if failed > 0 {
+                    eprintln!("{failed} songs couldn't be read");
+                }
+            }
+            if fix || undo {
+                checker.set_enabled(fix).map_err(anyhow::Error::msg)?;
+            }
+            let hits = stepcraft_sync::hits::read(store.dir());
+            let report = crate::timing::report(&checker.timing(), &library, &hits);
+            if json {
+                println!("{}", serde_json::to_string(&report)?);
+                return Ok(());
+            }
+            for f in &report.flagged {
+                println!("{}: {}", f.song, f.describe());
+            }
+            let c = report.counts;
+            println!(
+                "{} songs: {} on time, {} off by a fixed amount, {} with the tempo slightly off, {} that change part way, {} with no clear beat, {} not checked",
+                c.total() + report.unchecked,
+                c.on_time,
+                c.offset,
+                c.tempo,
+                c.varies,
+                c.unclear,
+                report.unchecked
+            );
+            println!(
+                "corrections are {}",
+                if report.fixing {
+                    "used when songs are played"
+                } else {
+                    "off (--fix uses them)"
+                }
             );
             Ok(())
         }

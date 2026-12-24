@@ -7,6 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-stepcraft-chart = { path = "../stepcraft-chart" }
+stepcraft-chart.workspace = true
 serde.workspace = true
 serde_json.workspace = true

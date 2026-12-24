@@ -2545,6 +2545,7 @@ dependencies = [
  "stepcraft-mcp",
  "stepcraft-pack-optimizer",
  "stepcraft-render",
+ "stepcraft-sync",
  "tempfile",
  "windows-sys 0.61.2",
  "zip",

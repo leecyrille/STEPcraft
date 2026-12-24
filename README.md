@@ -333,6 +333,11 @@ VideoToolbox or OpenH264. Each preset plays a song from its range picked by its 
 ("CoinOps logos and 30 s videos", into `<config>/CoinOps`) and as the MCP tool
 `coinops_export`.
 
+`stepcraft check-timing` listens to every song and lists the ones whose steps are early,
+late or slightly off tempo; `--fix` lines them up when they are played (song files are
+never changed) and `--undo` goes back. Also in Settings > Song timing and as the MCP tool
+`song_timing`.
+
 On Windows the release `stepcraft.exe` opens no console window. The log is always
 written to `<config>/logs/stepcraft.log` (the run before is kept as
 `stepcraft.prev.log`); started from a terminal it prints there too, and `--console`

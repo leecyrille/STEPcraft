@@ -49,6 +49,7 @@ backgrounds and effects), Low (720p, still backgrounds; never plays video).
 | stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
 | stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
 | stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
+| stepcraft-sync | song timing check: finds steps that are early or late against the audio, corrections, results file |
 | stepcraft-lights | cabinet / pad lights: one light state, SextetStream (file, pipe, serial), WLED UDP, E1.31 / sACN and Pacto Game Signals outputs |
 | stepcraft | the game binary: screens/flow, wiring |
 
@@ -557,6 +558,44 @@ Opus is the recommended format for exported bundles and optimized packs.
   frames (about 23 ms) of encoder priming. The optimizer's Opus conversion removes it;
   otherwise fix with #OFFSET.
 
+## Song timing check
+Lee, Dec 24: "find and fix song timing in batch as part of the program". Settings >
+**Song timing** (Unlocked), `stepcraft check-timing [--fix | --undo] [--no-check]
+[--json]` and the MCP tool `song_timing {action}` listen to every song and compare the
+music with the steps. Code: `crates/stepcraft-sync`, wired up in `timing.rs`.
+
+How a song is judged:
+1. The audio (decoded by the game's own decoder) becomes an onset envelope at 1 ms: how
+   strongly a new sound starts at each moment.
+2. The beats and steps of the chart are laid over it and slid from -120 to +120 ms. The
+   best fit is the song's **lag**: positive means the music comes after the steps (steps
+   early), negative that the steps are late.
+3. The same is done for up to 12 parts of the song. A lag that stays put is a wrong
+   `#OFFSET`; one that grows steadily is a tempo that is slightly off (**drift**).
+- **On time**: within 8 ms everywhere. Left alone.
+- **Offset**: a fixed lag of 8 ms or more. Correction: a shift.
+- **Tempo**: the lag moves in a straight line by 8 ms or more. Correction: a shift and a
+  stretch of every BPM, stop and delay.
+- **Varies**: the lag jumps or wanders. No single correction fits, so none is made.
+- **Unclear**: a weak beat, parts that disagree, or a second fit almost as good (an
+  off-beat). Not corrected.
+A correction only counts if measuring again with it lands within 3 ms.
+
+Corrections never touch song files. They are kept in `<config>/song-timing.json` by
+simfile hash, with the audio file's size (other audio is another check) and the
+version of the check. "Fix" turns them on: the steps, BPMs and stops are moved as the
+song loads, new finds included, and "Undo" turns them all off. Charts with split timing
+of their own are not checked and keep it. The check uses half the processor's threads
+(at most 6), waits while a song is played, saves every 50 songs, and picks up where it
+stopped.
+
+The play log gives a second opinion (`hits.rs`): how much later than usual a song is
+hit. It never decides, because lateness also comes from the player, the speakers and
+the input; keyboard and dance pad are "quite different" (Lee, Dec 24). A play is only
+compared with at least two other songs of the same player in the same session on the
+same kind of input, and hits made with a correction in use are taken back to the
+song's own timing first.
+
 ## Song pack optimizer (launcher GUI)
 Runs a bundled LGPL FFmpeg build as a separate process (never linked).
 - Audio → Opus, with an automatic #OFFSET correction for the encoder delay so sync holds.
@@ -720,7 +759,7 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
 
 Every play by every player (not autoplay) is also appended, in full, to
 `<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
-4), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+5), as raw material for tuning the chart rating, skill, fatigue and outlier checks
 later (Lee, Dec 20): time, local day, profile and session number; the chart (song
 id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
 index, step counts); the setup (mode, player, players, speed mod, modifiers, music
@@ -735,7 +774,9 @@ Overall / Fitness / Technical and the rater's formula inputs by name, 17 since a
 profile's skill before the song, expected accuracy, fit label, whether it counted or
 was held), `nonstop` (mode, song number, group, fatigue and its load-only part) and
 `setup.play_style`. Since v4 the result has `away` (share of steps in long stretches with
-no arrow pressed) and `abandoned`. Lines are only ever appended.
+no arrow pressed) and `abandoned`. Since v5 the setup has `input` (what the arrows were
+really pressed on: `keyboard`, `pad`, `encoder`, `gamepad` or `mixed`), `song_fix_ms` (the
+song timing correction in use), `audio_device` and `audio_latency_ms`. Lines are only ever appended.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve. Showcase recordings in a
@@ -1217,7 +1258,8 @@ theme_parts_list for drop-in skins, judgments, fonts and backgrounds), lights
 (lights_status, lights_test), launchers (CRUD,
 duplicate, render logo; coinops_export writes logos and attract videos),
 input (list devices, live presses, add/remove bindings),
-songs (list/search, import, rescan, charts), calibration, game control (launch
+songs (list/search, import, rescan, charts; song_timing finds and fixes songs that
+are off the music), calibration, game control (launch
 profile, quit, screenshot, read screen state), portability (export/import).
 Transport: stdio, optional localhost HTTP (off by default). Tools tagged read-only/write.
 

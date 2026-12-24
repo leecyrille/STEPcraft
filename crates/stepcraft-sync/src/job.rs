@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use stepcraft_chart::load_song_file;
 
@@ -45,6 +45,8 @@ struct Progress {
 pub struct Checker {
     dir: PathBuf,
     timing: Arc<Mutex<SongTiming>>,
+    /// The file's time when it was last read or written here.
+    seen: Arc<Mutex<Option<SystemTime>>>,
     progress: Arc<Progress>,
 }
 
@@ -69,6 +71,7 @@ impl Checker {
         let checker = Self {
             dir: config_dir.to_path_buf(),
             timing: Arc::new(Mutex::new(timing)),
+            seen: Arc::new(Mutex::new(modified(config_dir))),
             progress: Arc::default(),
         };
         (checker, problem)
@@ -77,6 +80,32 @@ impl Checker {
     /// The results (hold it briefly: the workers add to it).
     pub fn timing(&self) -> MutexGuard<'_, SongTiming> {
         self.timing.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Reads the file again if something else changed it (`stepcraft
+    /// check-timing` or an agent, while the game runs).
+    pub fn refresh(&self) {
+        if self.status().running {
+            return;
+        }
+        let now = modified(&self.dir);
+        let mut seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        if *seen != now {
+            if let Ok(t) = SongTiming::load(&self.dir) {
+                *self.timing() = t;
+                *seen = now;
+            }
+        }
+    }
+
+    /// Saves a copy (one save at a time), so the results aren't held while
+    /// the disk works.
+    fn save(&self) -> Result<(), String> {
+        let mut seen = self.seen.lock().unwrap_or_else(|p| p.into_inner());
+        let copy = self.timing().clone();
+        copy.save(&self.dir)?;
+        *seen = modified(&self.dir);
+        Ok(())
     }
 
     pub fn status(&self) -> Status {
@@ -91,9 +120,9 @@ impl Checker {
 
     /// Turns the corrections on or off, and saves.
     pub fn set_enabled(&self, on: bool) -> Result<(), String> {
-        let mut t = self.timing();
-        t.enabled = on;
-        t.save(&self.dir)
+        self.refresh();
+        let was = std::mem::replace(&mut self.timing().enabled, on);
+        self.save().inspect_err(|_| self.timing().enabled = was)
     }
 
     /// Holds the check between songs (while one is being played).
@@ -113,6 +142,7 @@ impl Checker {
         if self.status().running {
             return 0;
         }
+        self.refresh();
         let todo: Vec<(Item, u64)> = {
             let t = self.timing();
             items
@@ -196,10 +226,16 @@ impl Checker {
                 }
             }
             if (p.done.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(SAVE_EVERY) {
-                let _ = self.timing().save(&self.dir);
+                let _ = self.save();
             }
         }
     }
+}
+
+fn modified(config_dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(SongTiming::path(config_dir))
+        .and_then(|m| m.modified())
+        .ok()
 }
 
 /// Marks a worker as finished when dropped; the last one saves.
@@ -207,7 +243,7 @@ struct CountOut(Checker);
 
 impl Drop for CountOut {
     fn drop(&mut self) {
-        let _ = self.0.timing().save(&self.0.dir);
+        let _ = self.0.save();
         self.0.progress.running.fetch_sub(1, Ordering::AcqRel);
     }
 }

@@ -414,6 +414,9 @@ pub struct Ctx {
     /// Song pack optimizer jobs (Settings > Optimize packs), running on a
     /// worker thread.
     pub optimizer: stepcraft_pack_optimizer::job::Manager,
+    /// Song timing check: results, corrections and the running check
+    /// (Settings > Song timing).
+    pub timing: stepcraft_sync::Checker,
     /// The projectM visualizer (or None from `texture()`: the stand-in).
     pub visualizer: crate::visualizer::Visualizer,
     /// Automatic updates (checks and downloads in the background).
@@ -439,6 +442,7 @@ impl Ctx {
         let sounds_dir = store.dir().join("Sounds");
         let scanned_roots = song_roots(&store, &args.songs);
         let scanned_options = scan_options(&store);
+        let timing = crate::timing::open(store.dir());
         Ctx {
             store,
             audio,
@@ -489,6 +493,7 @@ impl Ctx {
             ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
             player_options: Default::default(),
             optimizer: stepcraft_pack_optimizer::job::Manager::new(),
+            timing,
             visualizer: crate::visualizer::Visualizer::new(None),
             updater: crate::update::Updater::disabled(),
             update_seen: crate::update::Status::Idle,
@@ -1743,6 +1748,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         if let Some(scan) = &ctx.scan {
             scan.set_paused(playing);
         }
+        ctx.timing.set_paused(playing);
         if screen.takes_library() {
             ctx.poll_scan();
         }
@@ -1969,6 +1975,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
     ctx.audio.stop();
     // Stop FFmpeg; a finished optimized copy stays for next time.
     ctx.optimizer.shutdown(Duration::from_secs(5));
+    // The songs checked so far are kept.
+    ctx.timing.cancel();
     drop(renderer);
     drop(window);
     Ok(())

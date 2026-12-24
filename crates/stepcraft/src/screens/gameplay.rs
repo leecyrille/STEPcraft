@@ -232,6 +232,10 @@ pub struct GameplayScreen {
     state: State,
     flow: FlowController,
     idle: IdleWatch,
+    /// ms the song timing correction moved the steps, mid-song (0: none).
+    song_fix_ms: f64,
+    /// What the arrows were pressed on (play log).
+    pressed_on: crate::timing::PressedOn,
     /// The pause is one the game made because nobody was stepping.
     idle_pause: bool,
     /// Song background image (tone-mapped), when the setting allows images.
@@ -552,8 +556,9 @@ impl GameplayScreen {
                 anyhow::bail!("{}: {why}", meta.file.display());
             }
         };
-        let song: Song = load_song_file(&meta.file)
+        let mut song: Song = load_song_file(&meta.file)
             .with_context(|| format!("loading {}", meta.file.display()))?;
+        let song_fix_ms = crate::timing::correct(&ctx.timing, &meta, &mut song);
         let session = ctx.session.clone().unwrap_or_else(|| {
             crate::app::Session::new(
                 PlayMode::Solo,
@@ -810,6 +815,8 @@ impl GameplayScreen {
             meta,
             pending_seek: None,
             idle: IdleWatch::default(),
+            song_fix_ms,
+            pressed_on: Default::default(),
             idle_pause: false,
             request,
             mode,
@@ -1352,6 +1359,10 @@ impl GameplayScreen {
                             _ => "pad",
                         }
                         .into(),
+                        input: self.pressed_on.name().into(),
+                        song_fix_ms: self.song_fix_ms,
+                        audio_device: ctx.audio.device_name().to_string(),
+                        audio_latency_ms: r2(ctx.audio.output_latency() * 1000.0),
                     },
                     result: ResultLog {
                         percent: (r.percent * 10000.0).round() / 100.0,
@@ -1660,6 +1671,10 @@ impl GameplayScreen {
         self.update_video(r);
         if matches!(self.state, State::Playing) {
             self.beat_signals();
+        }
+
+        if matches!(self.state, State::Playing) && !self.autoplay {
+            self.pressed_on.count(&ctx.raw, &ctx.devices);
         }
 
         // Start / Back (pause, exits, quit) and arrows.

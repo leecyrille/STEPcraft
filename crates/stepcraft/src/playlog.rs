@@ -25,7 +25,10 @@ use stepcraft_gameplay::{HoldResult, TapJudgment};
 /// the rater's model inputs), `skill` (the prediction before the song and
 /// whether it counted), `nonstop` (run and fatigue) and `setup.play_style`.
 /// v4 (Lee, Dec 24: abandoned songs): results add `away` and `abandoned`.
-pub const VERSION: u32 = 4;
+/// v5 (Lee, Dec 24: keyboard and dance pad timing are "quite different"):
+/// `setup` adds `input` (what the arrows were really pressed on),
+/// `song_fix_ms`, `audio_device` and `audio_latency_ms`.
+pub const VERSION: u32 = 5;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -209,6 +212,16 @@ pub struct SetupLog {
     pub visual_offset_ms: f64,
     /// The profile's play style: `pad` or `keyboard`.
     pub play_style: String,
+    /// What the arrows were pressed on: `keyboard`, `pad`, `encoder`,
+    /// `gamepad`, `mixed`, or empty when unknown. The profile's
+    /// `play_style` is only what someone chose.
+    pub input: String,
+    /// ms the song timing correction moved the steps, mid-song (0: none).
+    pub song_fix_ms: f64,
+    /// Where the sound went, and the latency it reported: another output
+    /// can shift every hit of a session.
+    pub audio_device: String,
+    pub audio_latency_ms: f64,
 }
 
 /// The outcome.
@@ -335,6 +348,10 @@ mod tests {
                 global_offset_ms: 0.0,
                 visual_offset_ms: 0.0,
                 play_style: "pad".into(),
+                input: "keyboard".into(),
+                song_fix_ms: 0.0,
+                audio_device: "Speakers".into(),
+                audio_latency_ms: 20.0,
             },
             result: ResultLog {
                 percent: 95.5,

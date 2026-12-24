@@ -85,11 +85,13 @@ pub enum Tab {
     Menus,
     /// The song pack optimizer.
     Optimize,
+    /// Songs whose steps are off the music.
+    Timing,
     /// Automatic updates.
     Updates,
 }
 
-const TABS: [Tab; 11] = [
+const TABS: [Tab; 12] = [
     Tab::Controls,
     Tab::Offset,
     Tab::Video,
@@ -97,6 +99,7 @@ const TABS: [Tab; 11] = [
     Tab::Audio,
     Tab::Library,
     Tab::Optimize,
+    Tab::Timing,
     Tab::Theme,
     Tab::Lights,
     Tab::Mice,
@@ -116,6 +119,7 @@ impl Tab {
             Tab::Offset => "Timing offset",
             Tab::Menus => "Game menus",
             Tab::Optimize => "Optimize packs",
+            Tab::Timing => "Song timing",
             Tab::Updates => "Updates",
         }
     }
@@ -213,6 +217,11 @@ enum RowId {
     OptAdopt,
     /// Forget a job that is over.
     OptClear,
+    /// Song timing: check the songs, stop, use the corrections or not.
+    TimingCheck,
+    TimingStop,
+    TimingFix,
+    TimingUndo,
     Info,
 }
 
@@ -295,6 +304,18 @@ struct OptState {
     live: bool,
 }
 
+/// Hits by simfile hash, read on a worker thread.
+type HitsSlot = Arc<Mutex<Option<HashMap<String, stepcraft_sync::Hits>>>>;
+
+/// Settings > Song timing: the results as last summed up.
+#[derive(Default)]
+struct TimingState {
+    report: Option<crate::timing::Report>,
+    /// The play log's opinion, once read.
+    hits: Option<HitsSlot>,
+    checked_at: f64,
+}
+
 pub struct SettingsScreen {
     tab: usize,
     column: Column,
@@ -318,6 +339,7 @@ pub struct SettingsScreen {
     /// Bindings chip rects from the last draw (hit-testing needs measured text).
     chip_cache: std::cell::RefCell<Vec<(RowId, Vec<Rect>)>>,
     opt: OptState,
+    timing: TimingState,
     now: f64,
     /// A CoinOps export running in the background.
     coinops: Option<crate::coinops::Background>,
@@ -358,6 +380,7 @@ impl SettingsScreen {
             repeat: None,
             chip_cache: Default::default(),
             opt: OptState::default(),
+            timing: TimingState::default(),
             now: ctx.now,
             coinops: None,
         }
@@ -1050,6 +1073,7 @@ impl SettingsScreen {
                 rows
             }
             Tab::Optimize => self.optimize_rows(ctx),
+            Tab::Timing => self.timing_rows(ctx),
             Tab::Updates => {
                 let status = ctx.updater.status();
                 vec![
@@ -1088,6 +1112,156 @@ impl SettingsScreen {
                     label: "Open the offset tester".into(),
                 },
             )],
+        }
+    }
+
+    // ---- song timing ------------------------------------------------------------------
+
+    /// Song timing: the check, the corrections, then every song that isn't
+    /// on time.
+    fn timing_rows(&self, ctx: &Ctx) -> Vec<Row> {
+        /// Longest list shown; `stepcraft check-timing` prints them all.
+        const LISTED: usize = 200;
+        let info = |value: String| Row {
+            id: RowId::Info,
+            label: String::new(),
+            kind: Kind::Info { value },
+        };
+        let button = |id, label: String, b: &str| Row {
+            id,
+            label,
+            kind: Kind::Button { label: b.into() },
+        };
+        let Some(r) = &self.timing.report else {
+            return vec![info("Reading the results\u{2026}".into())];
+        };
+        let s = ctx.timing.status();
+        let c = r.counts;
+        let mut v = Vec::new();
+        if s.running {
+            v.push(info(format!(
+                "Listening to your songs: {} of {}. You can leave Settings or play; it waits while a song is played.",
+                s.done, s.total
+            )));
+            v.push(button(
+                RowId::TimingStop,
+                "Stop (songs already checked are kept)".into(),
+                "Stop",
+            ));
+        } else if c.total() == 0 {
+            v.push(info(
+                "Listens to every song and compares the music with the steps, to find songs that are early, late or slightly off tempo. Song files are never changed.".into(),
+            ));
+        } else {
+            v.push(info(format!(
+                "{} checked: {} on time, {} off by a fixed amount, {} with the tempo slightly off, {} that change part way, {} with no clear beat.",
+                plural(c.total(), "song"), c.on_time, c.offset, c.tempo, c.varies, c.unclear
+            )));
+        }
+        if !s.running && r.unchecked > 0 {
+            v.push(button(
+                RowId::TimingCheck,
+                if s.failed > 0 {
+                    format!(
+                        "{} to check ({} couldn't be read)",
+                        plural(r.unchecked, "song"),
+                        s.failed
+                    )
+                } else {
+                    format!("{} to check", plural(r.unchecked, "song"))
+                },
+                "Check songs",
+            ));
+        }
+        if r.fixing {
+            v.push(button(
+                RowId::TimingUndo,
+                format!(
+                    "{} corrected when played; new finds are too",
+                    plural(c.fixable(), "song")
+                ),
+                "Undo",
+            ));
+        } else if c.fixable() > 0 {
+            v.push(button(
+                RowId::TimingFix,
+                format!(
+                    "Line up the steps of {} when played (you can undo it)",
+                    plural(c.fixable(), "song")
+                ),
+                "Fix",
+            ));
+        }
+        for f in r.flagged.iter().take(LISTED) {
+            v.push(info(format!("{}: {}", f.song, f.describe())));
+        }
+        if r.flagged.len() > LISTED {
+            v.push(info(format!(
+                "and {} more (stepcraft check-timing lists them all)",
+                r.flagged.len() - LISTED
+            )));
+        }
+        v
+    }
+
+    /// Keeps the Song timing tab's summary fresh while it is open.
+    fn timing_refresh(&mut self, ctx: &Ctx) {
+        if self.tab() != Tab::Timing {
+            self.timing = TimingState::default();
+            return;
+        }
+        let slot = self.timing.hits.get_or_insert_with(|| {
+            let slot = HitsSlot::default();
+            let (out, dir) = (slot.clone(), ctx.store.dir().to_path_buf());
+            std::thread::spawn(move || {
+                let hits = stepcraft_sync::hits::read(&dir);
+                *out.lock().unwrap_or_else(|p| p.into_inner()) = Some(hits);
+            });
+            slot
+        });
+        if self.timing.report.is_some() && self.now - self.timing.checked_at < 1.0 {
+            return;
+        }
+        ctx.timing.refresh();
+        let hits = slot.lock().unwrap_or_else(|p| p.into_inner());
+        let none = HashMap::new();
+        let report = crate::timing::report(
+            &ctx.timing.timing(),
+            &ctx.library,
+            hits.as_ref().unwrap_or(&none),
+        );
+        drop(hits);
+        self.timing.report = Some(report);
+        self.timing.checked_at = self.now;
+    }
+
+    /// Check, stop, fix or undo.
+    fn timing_action(&mut self, ctx: &mut Ctx, id: RowId) {
+        let result = match id {
+            RowId::TimingCheck => {
+                let n = crate::timing::start(&ctx.timing, &ctx.library);
+                Ok(format!("Checking {}", plural(n, "song")))
+            }
+            RowId::TimingStop => {
+                ctx.timing.cancel();
+                Ok("Stopping after the songs being checked now".to_string())
+            }
+            RowId::TimingFix => ctx
+                .timing
+                .set_enabled(true)
+                .map(|()| "Corrections are used from the next song on".to_string()),
+            _ => ctx
+                .timing
+                .set_enabled(false)
+                .map(|()| "Songs play with their own timing again".to_string()),
+        };
+        // The rows change: start from the status line.
+        self.row = 0;
+        self.timing.report = None;
+        self.timing_refresh(ctx);
+        match result {
+            Ok(m) => self.say(m, false),
+            Err(e) => self.say(e, true),
         }
     }
 
@@ -1923,6 +2097,9 @@ impl SettingsScreen {
                 | RowId::OptClear,
                 _,
             ) => self.optimizer_action(ctx, row.id),
+            (RowId::TimingCheck | RowId::TimingStop | RowId::TimingFix | RowId::TimingUndo, _) => {
+                self.timing_action(ctx, row.id)
+            }
             (RowId::Root(i), _) => {
                 let mut roots = ctx.store.machine().library.song_roots;
                 if i < roots.len() {
@@ -2253,6 +2430,7 @@ impl SettingsScreen {
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input]) -> Next {
         self.now = ctx.now;
         self.optimizer_refresh(ctx);
+        self.timing_refresh(ctx);
         ctx.skins.preview = (self.tab() == Tab::Theme).then(|| self.preview_skin(ctx));
         if self.message.as_ref().is_some_and(|m| ctx.now - m.1 > 4.0) {
             self.message = None;
