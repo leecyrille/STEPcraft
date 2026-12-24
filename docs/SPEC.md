@@ -1124,7 +1124,8 @@ StepMania 5 (`NoteDataUtil.cpp`, `ArrowEffects.cpp`, the notefield camera in
   effects clock is the song time, so recordings match live play. Hold bodies bend
   along the arrows' path.
 - Hide: Dark (no receptors), Blind (no judgment, combo or OK/NG), Cover (black
-  behind the field). Lane dim 0-80 % (55 % unless set). Music rate is per song.
+  behind the field). Lane dim 0-95 % (70 % unless set; up from 55 %, Lee, Dec 24:
+  "the background is a little distracting"). Music rate is per song.
 - Plain play draws exactly as before (the effects path only runs when a modifier
   moves arrows).
 
