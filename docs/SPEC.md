@@ -749,7 +749,7 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
 - **STEPS TODAY**: arrows hit (each arrow of a jump counts) on the local day, which
   rolls over at 4 AM; "+n" is this song.
 - **UP NEXT** (see below), then the footer: START + what it does, ◀ ▶ Song, ▲ ▼
-  Difficulty, and BACK Launcher (Song wheel without one).
+  Difficulty, and BACK Song wheel.
 
 ### Favourite from Results
 The header has a star pill at the top right ("ADD TO FAVORITES" / filled "FAVORITE")
@@ -797,7 +797,8 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
 - The highlight starts on the profile's last choice (`profile.toml`
   `[players.<name>] up_next`; Favorite isn't remembered), Solid at first. Results
   waits as long as you like (Lee, Dec 24: "you can wait there forever"); only
-  autoplay goes to the song wheel by itself, after 6 s. Back goes to the launcher. Mouse: click a tile to highlight it,
+  autoplay goes to the song wheel by itself, after 6 s. Back (Esc) goes to the song
+  wheel, not the launcher (Lee, Dec 24); Switch profile goes there. Mouse: click a tile to highlight it,
   click it again to play; right click = Back.
 
 ### Player totals and the play log
