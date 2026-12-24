@@ -131,11 +131,15 @@ In multiplayer the players then join one after another on the launcher (see
 "Sequential join").
 
 ## Song wheel
-Difficulty range: each preset sets MIN, NOMINAL and MAX meters (MIN <= NOMINAL <= MAX).
+Difficulty range: each preset sets MIN, NOMINAL and MAX levels (MIN <= NOMINAL <= MAX).
+A chart's level here is STEPcraft's rating, else the pack's meter where it can't be rated
+(`ChartSummary::pick_x10`, the one place to change it back; since Dec 24, after Lee made
+the calculated rating the main number everywhere). It is in the range when it is to the
+nearest whole level, so MAX 5 shows up to 5.4.
 NOMINAL need not be centred: e.g. min 5, nominal 9, max 11 means "I like 9s, will
 drop to 5 if that's all a song has, and never show me 12+".
-Songs with no chart in MIN..MAX are hidden. Chart pick: smallest |meter - NOMINAL|,
-tie → lower meter. RangeUp (PageUp, XInput RT) shifts all three up by 1, RangeDown
+Songs with no chart in MIN..MAX are hidden. Chart pick: smallest |level - NOMINAL|,
+tie → lower level. RangeUp (PageUp, XInput RT) shifts all three up by 1, RangeDown
 (PageDown, XInput LT) shifts them down (clamped at 1). (The old double-tap gesture
 is gone now that Up/Down change difficulty; `gameplay.double_tap_ms` is kept so old
 files load but is unused. Pads have no range gesture: use the preset editor, the
@@ -696,7 +700,8 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
 (STEPcraft's rating, then the pack's meter, dimmer, where it fits; Try again's too).
 
 - Picks aim at the most advanced player (highest nominal). Until profiles have a
-  skill rating, a player's rating `m` is their preset's nominal. Bands: Comfy
+  skill rating, a player's rating `m` is their preset's nominal. A chart's level is
+  STEPcraft's rating, else the pack's meter, as in the wheel's range. Bands: Comfy
   `[m−3.5, m−1.5)`, Solid `[m−1.5, m+0.5)`, Spicy `[m+0.5, m+2.5)`. Other players get
   their chart in range closest to their nominal, else the closest no harder than
   their max, else the closest. A song that would be a Long Shot (3+ over the rating)

@@ -587,7 +587,7 @@ impl WheelScreen {
             .charts
             .iter()
             .find(|c| c.index == index)
-            .map(|c| c.meter)
+            .map(|c| c.pick_level())
         else {
             return;
         };
@@ -2566,7 +2566,7 @@ impl WheelScreen {
             } else if hot {
                 frame.round_border(rr, 12.0, 2.0, pal().border_strong);
             }
-            let on = r.contains(c.meter) || self.wheel.show_all();
+            let on = r.shows(c) || self.wheel.show_all();
             let text = if on { pal().text } else { pal().muted };
             let cy = ry + 22.0;
             ui::spaced(
