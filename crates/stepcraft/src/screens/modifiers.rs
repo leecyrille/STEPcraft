@@ -1,4 +1,5 @@
-//! Modifiers: opened by pressing Start twice on a song (see the wheel).
+//! Modifiers: opened by pressing Start twice on a song (see the wheel
+//! and results).
 //!
 //! One player gets the full board: a COMMON section (Speed, When you fail,
 //! Music rate, Remove), an "Advanced modifiers" row that opens the other
@@ -1313,7 +1314,7 @@ impl ModifiersScreen {
         ui::label(
             frame,
             f.body,
-            "Opened with START twice on the song wheel",
+            "Opened with START twice on a song",
             W - 64.0,
             br.y + 32.0,
             18.0,

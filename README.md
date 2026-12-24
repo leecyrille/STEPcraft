@@ -157,7 +157,7 @@ speed, difficulty and colour.
   <img src="docs/screenshots/home/modifiers.webp" alt="The Modifiers screen: live previews of X, C and M speeds on a pattern that speeds up and slows down, then the fail options, music rate, Remove and the advanced rows" width="100%">
 </p>
 
-Press Start twice on a song to open Modifiers. Every row explains its options with live previews
+Press Start twice on a song (on the wheel or the results screen) to open Modifiers. Every row explains its options with live previews
 drawn by the game itself: the Speed cards play a pattern whose tempo doubles and halves, so you can
 see how **X** (multiplies the song's tempo), **C** (constant, the easiest to read) and **M** (a cap on
 the fastest part) really differ. Choices are saved to your profile.
@@ -390,7 +390,8 @@ bindings). Back + Start quits from anywhere.
   score, PACE (the % you are on course for), BEST (your best for
   this preset) and EX (ITG-style score), judgment counts, combo, holds and life.
 - **Results:** Left / Right picks what's next (a suggested song, Browse, Try again,
-  Favorite or Switch profile) and Start does it; Back goes to the launcher. Each player's score is saved as the best
+  Favorite or Switch profile), Up / Down changes the difficulty of a song or of
+  Try again, and Start does it; Back goes to the launcher. Each player's score is saved as the best
   for their preset (shown as BEST on the wheel); beating every preset's best is a
   NEW RECORD. `scores_get` over MCP reads both.
 - **Settings (Unlocked):** Up/Down picks a section, Right / Start opens it;

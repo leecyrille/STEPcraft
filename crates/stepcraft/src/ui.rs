@@ -1135,31 +1135,33 @@ pub fn hold_bar(frame: &mut Frame<'_>, fonts: &Fonts, progress: f32, text: &str)
     );
 }
 
-/// A heart `size` wide centred on `c`: filled, or an outline.
-pub fn heart(frame: &mut Frame<'_>, c: [f32; 2], size: f32, color: Color, filled: bool) {
-    let draw = |frame: &mut Frame<'_>, s: f32, col: Color| {
-        let r = s * 0.27;
-        let cy = c[1] - s * 0.12;
-        for dx in [-r, r] {
-            frame.round_rect(Rect::new(c[0] + dx - r, cy - r, 2.0 * r, 2.0 * r), r, col);
-        }
-        // The point: a square turned 45 degrees under the two lobes.
-        let side = s * 0.54;
-        frame.shape(
-            stepcraft_render::Shape::White,
-            [c[0], cy + s * 0.17],
-            [side, side],
-            std::f32::consts::FRAC_PI_4,
-            col,
-            stepcraft_render::Blend::Alpha,
-        );
-    };
-    if filled {
-        draw(frame, size, color);
-    } else {
-        draw(frame, size, color);
-        draw(frame, size * 0.62, crate::theme::pal().background);
-    }
+/// The favourites star's gold.
+pub const STAR: Color = Color::rgb(1.0, 0.79, 0.25);
+
+/// The favourites star, `size` wide, centred on `c`: filled, or an outline.
+/// `font` is one of the Inter faces (they have both glyphs).
+pub fn star(
+    frame: &mut Frame<'_>,
+    font: FontId,
+    c: [f32; 2],
+    size: f32,
+    color: Color,
+    filled: bool,
+) {
+    // Inter's stars are 1.05 em wide and sit 0.04 em above the capitals'
+    // middle, which `label` centres on.
+    let px = size / 1.05;
+    let glyph = if filled { "\u{2605}" } else { "\u{2606}" };
+    label(
+        frame,
+        font,
+        glyph,
+        c[0],
+        c[1] + 0.04 * px,
+        px,
+        color,
+        Align::Center,
+    );
 }
 
 /// A banner in `r`: the whole image fitted and centred (logos are never cut

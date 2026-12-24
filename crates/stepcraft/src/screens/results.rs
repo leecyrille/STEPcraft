@@ -19,9 +19,10 @@
 //!   player ([`super::upnext`]), then Browse (the song wheel), Try again,
 //!   Favorite and Switch profile(s). The highlighted tile grows; its song's preview plays
 //!   (a side tile replays the song just played). Left/Right move it,
-//!   Up/Down change each player's level on it, and START plays it. In
-//!   multiplayer P1's START picks the song and starts a 10 s countdown in
-//!   which the others choose their level and ready up with START. The
+//!   Up/Down change each player's level on it (Try again too), and START
+//!   plays it. In multiplayer P1's START picks the song and starts a 10 s countdown in
+//!   which the others choose their level and ready up with START. P1's START twice
+//!   opens Modifiers for the song first, as on the wheel. The
 //!   highlight starts on the profile's last choice (Solid at first). The
 //!   screen waits as long as you like; Back goes to the launcher.
 
@@ -326,12 +327,18 @@ pub struct ResultsScreen {
     /// The song just played, for the Try again tile's replay.
     replay: Option<Arc<Sound>>,
     next: Vec<NextSong>,
+    /// Try again, per player: (chart index, meter), changed with Up/Down.
+    retry: Vec<(usize, i32)>,
     tiles: Vec<Tile>,
     sel: usize,
     /// Per tile, 0 (resting) to 1 (highlighted), eased.
     grow: Vec<f32>,
     /// Multiplayer: when P1 picked the highlighted song.
     picked_at: Option<f64>,
+    /// P1's START on a song, waiting to see if a second one follows within
+    /// `double_tap` (it opens the Modifiers screen, else the first acts).
+    pending: Option<f64>,
+    double_tap: f64,
     /// Multiplayer: players locked in on the highlighted song.
     ready: Vec<bool>,
     preview: PreviewState,
@@ -339,14 +346,14 @@ pub struct ResultsScreen {
     /// P1's profile (preset) name: the last Up Next pick is saved under it.
     p1_name: String,
     style: ChartStyle,
-    /// The song just played is a favourite (the heart in the header).
+    /// The song just played is a favourite (the star in the header).
     fav: bool,
     /// Left / Right held by P1, and when each was pressed (the pad's
-    /// Left+Right chord toggles the heart).
+    /// Left+Right chord toggles the star).
     lr_held: [Option<f64>; 2],
     /// The press that completed a chord (not also a highlight move).
     chord_skip: Option<f64>,
-    /// The heart's rect from the last draw (mouse).
+    /// The star pill's rect from the last draw (mouse).
     fav_rect: std::cell::Cell<Option<Rect>>,
 }
 
@@ -506,6 +513,12 @@ impl ResultsScreen {
             chord_skip: None,
             fav_rect: std::cell::Cell::new(None),
             replay: data.song.clone(),
+            retry: data
+                .request
+                .charts
+                .iter()
+                .map(|&c| (c, meter_of(&data.meta, c)))
+                .collect(),
             data,
             entered: ctx.now,
             last_input: ctx.now,
@@ -515,6 +528,8 @@ impl ResultsScreen {
             sel,
             grow,
             picked_at: None,
+            pending: None,
+            double_tap: f64::from(ctx.store.settings().gameplay.double_tap_ms) / 1000.0,
             ready: vec![false; n],
             preview: PreviewState::default(),
             loader,
@@ -577,21 +592,33 @@ impl ResultsScreen {
         }
     }
 
+    /// The highlighted tile plays a song (Up Next or Try again), so it has
+    /// levels to choose and, in multiplayer, players to wait for.
+    fn sel_plays(&self) -> bool {
+        matches!(self.tiles.get(self.sel), Some(Tile::Song(_) | Tile::Retry))
+    }
+
     /// Player `p` (0-based) steps their level on the highlighted song.
     fn change_level(&mut self, ctx: &Ctx, p: usize, dir: isize) {
-        let Some(i) = self.sel_song() else { return };
         if self.ready.get(p).copied().unwrap_or(false) {
             return;
         }
-        let song = &mut self.next[i];
-        let Some(m) = ctx.library.songs.get(song.pick.song) else {
+        let (m, charts) = match self.tiles.get(self.sel) {
+            Some(&Tile::Song(i)) => {
+                let song = &mut self.next[i];
+                let Some(m) = ctx.library.songs.get(song.pick.song) else {
+                    return;
+                };
+                (m, &mut song.charts)
+            }
+            Some(Tile::Retry) => (&self.data.meta, &mut self.retry),
+            _ => return,
+        };
+        let Some(chart) = charts.get_mut(p) else {
             return;
         };
-        let Some(cur) = song.charts.get(p).map(|c| c.0) else {
-            return;
-        };
-        if let Some(c) = upnext::step_chart(&m.summary.charts, self.style, cur, dir) {
-            song.charts[p] = (c, meter_of(m, c));
+        if let Some(c) = upnext::step_chart(&m.summary.charts, self.style, chart.0, dir) {
+            *chart = (c, meter_of(m, c));
         }
     }
 
@@ -606,6 +633,7 @@ impl ResultsScreen {
 
     /// Plays the highlighted tile (P1's START, or a click on it).
     fn activate(&mut self, ctx: &mut Ctx) -> Next {
+        self.pending = None;
         let Some(&tile) = self.tiles.get(self.sel) else {
             return Next::Wheel;
         };
@@ -614,31 +642,63 @@ impl ResultsScreen {
             self.toggle_fav(ctx);
             return Next::Stay;
         }
-        if !self.p1_name.is_empty() && !self.data.autoplay && !self.nonstop {
-            let picks: Vec<Pick> = self.next.iter().map(|s| s.pick.clone()).collect();
-            if let Err(e) = ctx.store.set_up_next(&self.p1_name, tile.key(&picks)) {
-                log::warn!("up next pick: {e}");
-            }
-        }
+        self.remember_pick(ctx, tile);
         match tile {
-            Tile::Song(i) => {
+            Tile::Song(_) | Tile::Retry => {
                 if self.multi() && self.picked_at.is_none() && !self.nonstop {
                     self.picked_at = Some(ctx.now);
                     self.ready[0] = true;
                     if self.ready.iter().all(|r| *r) {
-                        return self.play(ctx, i);
+                        return self.play_selected(ctx);
                     }
                     return Next::Stay;
                 }
-                self.play(ctx, i)
+                self.play_selected(ctx)
             }
             Tile::Wheel => {
                 ctx.nonstop = None;
                 Next::Wheel
             }
-            Tile::Retry => Next::Play(self.data.request.clone()),
             Tile::Favorite => Next::Stay,
             Tile::Switch => Next::Menu,
+        }
+    }
+
+    /// Saves the tile as the profile's last pick (where the highlight starts
+    /// next time).
+    fn remember_pick(&self, ctx: &mut Ctx, tile: Tile) {
+        if self.p1_name.is_empty() || self.data.autoplay || self.nonstop {
+            return;
+        }
+        let picks: Vec<Pick> = self.next.iter().map(|s| s.pick.clone()).collect();
+        if let Err(e) = ctx.store.set_up_next(&self.p1_name, tile.key(&picks)) {
+            log::warn!("up next pick: {e}");
+        }
+    }
+
+    /// The second START of a double tap: Modifiers for the highlighted song,
+    /// with the levels chosen so far. Back there goes to the song wheel, on
+    /// this song.
+    fn options(&mut self, ctx: &mut Ctx) -> Next {
+        self.pending = None;
+        if let Some(&tile) = self.tiles.get(self.sel) {
+            self.remember_pick(ctx, tile);
+        }
+        match self.play_selected(ctx) {
+            Next::Play(req) => Next::PlayerOptions(req),
+            n => n,
+        }
+    }
+
+    /// Starts the highlighted tile's song with the levels chosen on it.
+    fn play_selected(&self, ctx: &mut Ctx) -> Next {
+        match self.tiles.get(self.sel) {
+            Some(&Tile::Song(i)) => self.play(ctx, i),
+            Some(Tile::Retry) => Next::Play(PlayRequest {
+                song: self.data.request.song,
+                charts: self.retry.iter().map(|c| c.0).collect(),
+            }),
+            _ => Next::Stay,
         }
     }
 
@@ -670,7 +730,7 @@ impl ResultsScreen {
         }
         // Ignore input for a moment so a mashed panel doesn't skip results.
         let ready = ctx.now - self.entered > 0.6;
-        // P1's Left + Right together (the pad's chord) toggles the heart;
+        // P1's Left + Right together (the pad's chord) toggles the star;
         // the first press's highlight move is undone.
         for i in inputs {
             let p1 = !self.multi() || i.player <= 1;
@@ -707,6 +767,16 @@ impl ResultsScreen {
             }
             let p = usize::from(i.player.max(1)) - 1;
             let p1 = !self.multi() || p == 0;
+            // Between P1's two taps: a second START opens Modifiers, Back
+            // cancels, P1's other presses wait.
+            if let Some(t) = self.pending.filter(|_| p1) {
+                match i.action {
+                    Action::Start if i.time - t <= self.double_tap => return self.options(ctx),
+                    Action::Back => self.pending = None,
+                    _ => {}
+                }
+                continue;
+            }
             match i.action {
                 Action::Back if self.nonstop => {
                     log::info!("nonstop: run ended by Back");
@@ -722,7 +792,9 @@ impl ResultsScreen {
                 Action::Down => self.change_level(ctx, p, 1),
                 Action::Start if p1 && !self.show_next() => return Next::Wheel,
                 Action::Start if p1 => {
-                    if self.picked_at.is_none() || !self.multi() {
+                    if self.picked_at.is_none() && self.sel_plays() && self.double_tap > 0.0 {
+                        self.pending = Some(i.time);
+                    } else if self.picked_at.is_none() || !self.multi() {
                         let n = self.activate(ctx);
                         if !matches!(n, Next::Stay) {
                             return n;
@@ -730,17 +802,22 @@ impl ResultsScreen {
                     }
                 }
                 // P2-4 lock in their level on the highlighted song.
-                Action::Start if self.sel_song().is_some() => {
+                Action::Start if self.sel_plays() => {
                     if let Some(r) = self.ready.get_mut(p) {
                         *r = true;
                     }
-                    if let (Some(_), Some(s)) = (self.picked_at, self.sel_song()) {
-                        if self.ready.iter().all(|r| *r) {
-                            return self.play(ctx, s);
-                        }
+                    if self.picked_at.is_some() && self.ready.iter().all(|r| *r) {
+                        return self.play_selected(ctx);
                     }
                 }
                 _ => {}
+            }
+        }
+        // No second tap: the first one acts.
+        if self.pending.is_some_and(|t| ctx.now - t > self.double_tap) {
+            let n = self.activate(ctx);
+            if !matches!(n, Next::Stay) {
+                return n;
             }
         }
         if ready {
@@ -757,9 +834,9 @@ impl ResultsScreen {
                     return self.play(ctx, s);
                 }
             }
-        } else if let (Some(at), Some(s)) = (self.picked_at, self.sel_song()) {
+        } else if let Some(at) = self.picked_at {
             if ctx.now - at >= PICK_COUNTDOWN {
-                return self.play(ctx, s);
+                return self.play_selected(ctx);
             }
         } else if self.data.autoplay && ctx.now - self.last_input >= AUTOPLAY_RETURN {
             return Next::Wheel;
@@ -1119,7 +1196,7 @@ impl ResultsScreen {
             pal().text,
             Align::Left,
         );
-        // The heart: favourite this song (Left+Right on the pad, Tab/F/L3,
+        // The star: favourite this song (Left+Right on the pad, Tab/F/L3,
         // or a click).
         let label = if self.fav {
             "FAVORITE"
@@ -1130,18 +1207,19 @@ impl ResultsScreen {
         let pw = 14.0 + 22.0 + 10.0 + lw + 14.0;
         let pr = Rect::new(hx + hw - pw, 18.0, pw, 32.0);
         let hot = hit(ctx.pointer.pos, pr);
-        let pink = pal().accent;
+        let gold = ui::STAR;
         if self.fav {
-            frame.round_rect(pr, 16.0, pink.with_alpha(0.22));
+            frame.round_rect(pr, 16.0, gold.with_alpha(0.18));
         } else if hot {
             frame.round_rect(pr, 16.0, pal().card_selected);
         }
-        frame.round_border(pr, 16.0, 2.0, if self.fav || hot { pink } else { LAVENDER });
-        ui::heart(
+        frame.round_border(pr, 16.0, 2.0, if self.fav || hot { gold } else { LAVENDER });
+        ui::star(
             frame,
+            f.semi,
             [pr.x + 14.0 + 11.0, pr.y + 16.0],
-            20.0,
-            pink,
+            22.0,
+            gold,
             self.fav,
         );
         ui::spaced(
@@ -2044,12 +2122,12 @@ impl ResultsScreen {
                 }
                 Tile::Retry => {
                     side_head(frame, f, *r, "TRY AGAIN");
-                    self.retry_icon(frame, [r.x + r.w * 0.5, r.y + 40.0 + (r.h - 40.0) * 0.5]);
+                    self.draw_retry_tile(ctx, frame, *r, on);
                 }
                 Tile::Favorite => {
                     side_head(frame, f, *r, "FAVORITE");
                     let c = [r.x + r.w * 0.5, r.y + 40.0 + (r.h - 40.0) * 0.5];
-                    ui::heart(frame, [c[0], c[1] - 14.0], 72.0, pal().accent, self.fav);
+                    ui::star(frame, f.semi, [c[0], c[1] - 14.0], 80.0, ui::STAR, self.fav);
                     ui::spaced(
                         frame,
                         f.xbold,
@@ -2308,39 +2386,131 @@ impl ResultsScreen {
         }
     }
 
-    /// Try again: the song's banner over a pink retry button.
-    fn retry_icon(&self, frame: &mut Frame<'_>, c: [f32; 2]) {
-        let thumb = Rect::new(c[0] - 60.0, c[1] - 66.0, 120.0, 38.0);
+    /// Try again: the song's banner over a pink retry button (the countdown
+    /// once P1 picked it), then each player's difficulty and level.
+    fn draw_retry_tile(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, on: bool) {
+        // One or two players get a full-width chip each, 3-4 two a row.
+        let n = self.retry.len().max(1);
+        let cols = if n > 2 { 2 } else { 1 };
+        let rows = n.div_ceil(cols) as f32;
+        let (chip_h, gap) = (28.0, 6.0);
+        let chips_y = r.y + r.h - 12.0 - rows * chip_h - (rows - 1.0) * gap;
+        let cw = (r.w - 24.0 - gap * (cols as f32 - 1.0)) / cols as f32;
+        for (p, &chart) in self.retry.iter().enumerate() {
+            let (col, row) = ((p % cols) as f32, (p / cols) as f32);
+            let cr = Rect::new(
+                r.x + 12.0 + col * (cw + gap),
+                chips_y + row * (chip_h + gap),
+                cw,
+                chip_h,
+            );
+            self.draw_retry_chip(ctx, frame, cr, p, chart, on);
+        }
+        // The banner and the button share what's left above the chips.
+        let cx = r.x + r.w * 0.5;
+        let top = r.y + 40.0 + 10.0;
+        let thumb = Rect::new(cx - 55.0, top, 110.0, 34.0);
         frame.round_rect(thumb, 6.0, Color::BLACK);
         if let Some((t, size)) = self.banner {
             let crop = self.data.meta.banner.is_none();
             ui::banner_sprite(frame, t, size, thumb, 1.0, crop);
         }
         frame.round_border(thumb, 6.0, 1.5, LAVENDER);
-        let bc = [c[0], c[1] + 28.0];
-        let b = Rect::new(bc[0] - 42.0, bc[1] - 42.0, 84.0, 84.0);
-        ui::glow(frame, b, 42.0, [0.0, 0.0], 14.0, pal().accent, 0.7);
-        frame.round_rect(b, 42.0, pal().accent);
-        // A circular arrow: most of a circle, the head at its top right.
-        let rr = 15.6;
-        let pts: Vec<[f32; 2]> = (0..=40)
-            .map(|k| {
-                let a = (-50.0 + k as f32 * 7.6_f32).to_radians();
-                [bc[0] + a.cos() * rr, bc[1] + a.sin() * rr]
-            })
-            .collect();
-        ui::polyline(frame, &pts, 5.4, Color::WHITE);
-        let tip = [bc[0] + 15.6, bc[1] - 19.2];
-        ui::polyline(
+        let (a, b) = (thumb.y + thumb.h + 8.0, chips_y - 8.0);
+        let d = (b - a).clamp(30.0, 84.0);
+        let c = [cx, (a + b) * 0.5];
+        match self.picked_at.filter(|_| on) {
+            Some(at) => countdown_dial(
+                frame,
+                &ctx.fonts,
+                c,
+                d * 0.5,
+                PICK_COUNTDOWN - (ctx.now - at),
+                PICK_COUNTDOWN,
+            ),
+            None => retry_button(frame, c, d),
+        }
+    }
+
+    /// A player's chip on the Try again tile: their tag (multiplayer), the
+    /// difficulty's name where it fits, and the level.
+    fn draw_retry_chip(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        cr: Rect,
+        p: usize,
+        (chart, meter): (usize, i32),
+        on: bool,
+    ) {
+        let f = &ctx.fonts;
+        let pc = player_color(p + 1);
+        let ready = on && self.ready.get(p).copied().unwrap_or(false);
+        let adj = on && !ready;
+        let strong = adj && self.picked_at.is_some();
+        if strong {
+            ui::glow(frame, cr, 7.0, [0.0, 0.0], 8.0, pc, 0.6);
+        }
+        frame.round_rect(cr, 7.0, pc.with_alpha(if on { 0.25 } else { 0.15 }));
+        frame.round_border(cr, 7.0, if strong { 2.5 } else { 1.5 }, pc);
+        let cy = cr.y + cr.h * 0.5;
+        let pad = 7.0;
+        let lvl = meter.to_string();
+        let right = cr.x + cr.w - pad;
+        ui::label(
             frame,
-            &[
-                [tip[0], tip[1] - 2.4],
-                [tip[0], tip[1] + 9.6],
-                [tip[0] - 12.0, tip[1] + 9.6],
-            ],
-            5.4,
-            Color::WHITE,
+            f.heavy,
+            &lvl,
+            right,
+            cy,
+            18.0,
+            pal().text,
+            Align::Right,
         );
+        let mut end = right - frame.measure_text(f.heavy, &lvl, 18.0)[0];
+        if adj {
+            let ax = end - 8.0;
+            ui::tri(frame, [ax, cy - 5.0], 7.0, Dir::Up, pal().text);
+            ui::tri(frame, [ax, cy + 5.0], 7.0, Dir::Down, pal().text);
+            end = ax - 5.0;
+        } else if ready {
+            let x = end - 18.0;
+            ui::polyline(
+                frame,
+                &[[x, cy], [x + 4.0, cy + 4.0], [x + 11.0, cy - 5.0]],
+                2.5,
+                Color::hex(0x5BE37A),
+            );
+            end = x - 2.0;
+        }
+        let mut x = cr.x + pad;
+        if self.multi() {
+            let tag = format!("P{}", p + 1);
+            ui::spaced(frame, f.heavy, &tag, x, cy, 13.0, 0.0, pc, Align::Left);
+            x += ui::spaced_width(frame, f.heavy, &tag, 13.0, 0.0) + 7.0;
+        }
+        let charts = &self.data.meta.summary.charts;
+        if let Some(c) = charts.iter().find(|c| c.index == chart) {
+            let name = c.difficulty.as_str().to_uppercase();
+            // The longest name (CHALLENGE) shrinks a little; two to a row
+            // there's no room for names.
+            let px = [13.0, 12.0, 11.0]
+                .into_iter()
+                .find(|&px| ui::spaced_width(frame, f.xbold, &name, px, 0.5) <= end - 4.0 - x);
+            if let Some(px) = px {
+                ui::spaced(
+                    frame,
+                    f.xbold,
+                    &name,
+                    x,
+                    cy,
+                    px,
+                    0.5,
+                    pal().text,
+                    Align::Left,
+                );
+            }
+        }
     }
 
     fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
@@ -2484,11 +2654,22 @@ impl ResultsScreen {
         if !self.show_next() {
             return "Next song".into();
         }
+        if self.pending.is_some() {
+            return "START again for modifiers".into();
+        }
         let multi = self.multi();
+        let twice = self.double_tap > 0.0;
         match self.tiles.get(self.sel) {
+            Some(Tile::Song(_) | Tile::Retry) if !multi && twice => "Play \u{b7} twice: Modifiers",
             Some(Tile::Song(_)) if !multi => "Play highlighted song",
-            Some(Tile::Song(_)) if self.picked_at.is_some() => "Lock in your difficulty",
+            Some(Tile::Song(_) | Tile::Retry) if self.picked_at.is_some() => {
+                "Lock in your difficulty"
+            }
+            Some(Tile::Song(_) | Tile::Retry) if multi && twice => {
+                "P1: pick \u{b7} twice: Modifiers"
+            }
             Some(Tile::Song(_)) => "P1: pick this song",
+            Some(Tile::Retry) if multi => "P1: play this song again",
             Some(Tile::Switch) if multi => "Switch profiles",
             Some(Tile::Switch) => "Switch profile",
             Some(Tile::Retry) => "Play this song again",
@@ -2544,6 +2725,34 @@ struct Layout {
     judg_px: f32,
     pct_px: f32,
     pct_w: f32,
+}
+
+/// The pink retry button, `d` wide: a circular arrow.
+fn retry_button(frame: &mut Frame<'_>, c: [f32; 2], d: f32) {
+    let k = d / 84.0;
+    let b = Rect::new(c[0] - d * 0.5, c[1] - d * 0.5, d, d);
+    ui::glow(frame, b, d * 0.5, [0.0, 0.0], 14.0 * k, pal().accent, 0.7);
+    frame.round_rect(b, d * 0.5, pal().accent);
+    // Most of a circle, the head at its top right.
+    let rr = 15.6 * k;
+    let pts: Vec<[f32; 2]> = (0..=40)
+        .map(|i| {
+            let a = (-50.0 + i as f32 * 7.6_f32).to_radians();
+            [c[0] + a.cos() * rr, c[1] + a.sin() * rr]
+        })
+        .collect();
+    ui::polyline(frame, &pts, 5.4 * k, Color::WHITE);
+    let tip = [c[0] + 15.6 * k, c[1] - 19.2 * k];
+    ui::polyline(
+        frame,
+        &[
+            [tip[0], tip[1] - 2.4 * k],
+            [tip[0], tip[1] + 9.6 * k],
+            [tip[0] - 12.0 * k, tip[1] + 9.6 * k],
+        ],
+        5.4 * k,
+        Color::WHITE,
+    );
 }
 
 /// A big countdown: the whole seconds left in neon, jumping on each second
