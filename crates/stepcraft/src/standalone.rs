@@ -899,7 +899,7 @@ pub fn run(opts: Options) -> Result<()> {
         }
         if shot_pending.is_none() && shots.first().is_some_and(|(t, _)| now - t0 >= *t) {
             shot_pending = Some(shots.remove(0).1);
-            renderer.request_screenshot();
+            renderer.request_screen_screenshot();
         }
         for ev in events.poll_iter() {
             match &ev {

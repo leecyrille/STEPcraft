@@ -415,6 +415,8 @@ impl Burst {
 struct BgLook {
     gain: f32,
     saturation: f32,
+    /// How far every colour is turned to bright red (the low-life warning).
+    red: f32,
     tint: Color,
     glow: f32,
     /// An added gold wash's strength (combo milestones).
@@ -431,8 +433,10 @@ fn bg_look(d: f32, e: f32, t: f32, b: f32, bz: f32) -> BgLook {
     let d = d.clamp(0.0, 1.0);
     let e = e.clamp(0.0, 1.0);
     let b = b.clamp(0.0, 1.0) * (1.0 - 0.6 * d);
-    let gb = 1.0 - 0.6 * d;
     let g = 0.7 * b;
+    // Red comes in ahead of the brightness, so the warning reads as red and
+    // never as only brighter (Lee, Dec 24).
+    let red = 1.0 - (1.0 - d).powi(3);
     // Before the first combo break `t` is infinite (cos -> NaN): no wobble
     // then, or the NaN zoom would hide the whole background.
     let wobble = if e > 0.0 && t.is_finite() {
@@ -441,10 +445,11 @@ fn bg_look(d: f32, e: f32, t: f32, b: f32, bz: f32) -> BgLook {
         0.0
     };
     BgLook {
-        gain: (1.0 + 0.9 * d) * (1.0 - 0.45 * e) * (1.0 + 0.9 * b),
+        gain: (1.0 + 1.6 * d) * (1.0 - 0.45 * e) * (1.0 + 0.9 * b),
         saturation: (1.0 - 0.9 * e) * (1.0 + 0.3 * b),
-        tint: Color::rgb(1.0, gb * (1.0 - 0.2 * g), gb * (1.0 - 0.65 * g)),
-        glow: 0.10 * d * (1.0 - e),
+        red,
+        tint: Color::rgb(1.0, 1.0 - 0.2 * g, 1.0 - 0.65 * g),
+        glow: 0.22 * red * (1.0 - e),
         gold: 0.3 * b,
         // Drain: punches in and wobbles back out (6 Hz). Burst: a pulse in.
         zoom: 1.0 + wobble + 0.06 * b * bz,
@@ -2051,6 +2056,7 @@ impl GameplayScreen {
                 theme::backdrop(frame);
                 let mut tone = visualizer::projectm_tone(self.bg_brightness * look.gain);
                 tone.saturation *= look.saturation;
+                tone.red = look.red;
                 frame.begin_tone_layer(tone);
                 visualizer::draw_frame(frame, tex, size, 1.0);
                 frame.end_tone_layer_with(look.tint, look.zoom);
@@ -3574,6 +3580,7 @@ fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32, look: &BgLook) {
     theme::backdrop(frame);
     let mut tone = visualizer::stand_in_tone(brightness * look.gain);
     tone.saturation *= look.saturation;
+    tone.red = look.red;
     frame.begin_tone_layer(tone);
     let pulse = if beat >= 0.0 {
         (1.0 - beat.fract() as f32).powi(2)
@@ -3703,7 +3710,7 @@ mod tests {
         assert!(drain_strength(21) < drain_strength(200));
         let look = bg_look(0.0, 1.0, 0.0, 0.0, 0.0);
         assert_eq!(look.tint, Color::rgb(1.0, 1.0, 1.0));
-        assert_eq!(look.glow, 0.0);
+        assert_eq!((look.red, look.glow), (0.0, 0.0));
         assert!(look.saturation < 0.2 && look.gain < 0.6 && look.zoom >= 1.0);
         let calm = bg_look(0.0, 0.0, 0.0, 0.0, 0.0);
         assert_eq!((calm.gain, calm.saturation, calm.zoom), (1.0, 1.0, 1.0));
@@ -3712,6 +3719,14 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn low_life_turns_red_before_it_turns_bright() {
+        let early = bg_look(0.3, 0.0, 0.0, 0.0, 0.0);
+        assert!(early.red > 0.6 && early.gain < 1.5);
+        let empty = bg_look(1.0, 0.0, 0.0, 0.0, 0.0);
+        assert!(empty.red == 1.0 && empty.gain > 2.0 && empty.glow > early.glow);
+    }
 
     #[test]
     fn songs_without_audio_never_play_silently() {
