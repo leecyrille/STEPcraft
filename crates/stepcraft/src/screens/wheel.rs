@@ -2194,7 +2194,9 @@ impl WheelScreen {
         // ESC cap on the right ends the search.
         let esc = "ESC";
         let ew = frame.measure_text(f.xbold, esc, 15.0)[0] + 20.0;
-        let hint = if self.typing {
+        let hint = if self.keys.is_some() {
+            "DONE keeps the list"
+        } else if self.typing {
             "Enter keeps the list"
         } else {
             "/ to type \u{b7} BACK ends"
@@ -2304,7 +2306,9 @@ impl WheelScreen {
                 Align::Center,
             );
             let r = self.wheel.range();
-            let msg = if empty {
+            let msg = if empty && self.search.is_some() {
+                "No song, artist or pack matches your search.".to_string()
+            } else if empty {
                 format!(
                     "Nothing between {} and {} in this group. Hold START to show every song or move the range.",
                     r.min(),

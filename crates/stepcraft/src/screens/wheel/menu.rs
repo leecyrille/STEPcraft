@@ -8,7 +8,7 @@
 //! with Left/Right. Each row also names its keyboard / gamepad shortcut, from
 //! the live bindings. Its Search row opens [`KeyGrid`], an on-screen keyboard.
 
-use stepcraft_config::bindings::{Action, BindingLayer, DeviceKey};
+use stepcraft_config::bindings::{Action, BindingLayer, Control, DeviceKey, PadButton};
 use stepcraft_gameplay::{FlowCommand, Screen as FlowScreen, WheelEntry};
 use stepcraft_render::{Align, Frame, Rect};
 
@@ -124,7 +124,7 @@ impl KeyGrid {
     }
 }
 
-/// The keyboard and gamepad controls bound to `actions` for P1 ("Tab · LS",
+/// The keyboard and gamepad controls bound to `actions` for P1 ("Tab · L3",
 /// "PageDown/PageUp · LT/RT"); empty when nothing is bound. Dance pads have
 /// no buttons for these, so they are left out.
 pub(crate) fn shortcut(ctx: &Ctx, actions: &[Action]) -> String {
@@ -141,7 +141,12 @@ pub(crate) fn shortcut(ctx: &Ctx, actions: &[Action]) -> String {
                         DeviceKey::XInput { .. } => !keyboard,
                         DeviceKey::Hid { .. } => false,
                     })
-                    .map(|b| stepcraft_input::control_name(&b.device, &b.control))
+                    .map(|b| match b.control {
+                        // As the header's filter pill calls it.
+                        Control::Pad(PadButton::LeftStick) => "L3".to_string(),
+                        Control::Pad(PadButton::RightStick) => "R3".to_string(),
+                        _ => stepcraft_input::control_name(&b.device, &b.control),
+                    })
             })
             .collect();
         (!v.is_empty()).then(|| v.join("/"))
