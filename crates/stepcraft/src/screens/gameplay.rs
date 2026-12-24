@@ -234,8 +234,9 @@ pub struct GameplayScreen {
     idle: IdleWatch,
     /// ms the song timing correction moved the steps, mid-song (0: none).
     song_fix_ms: f64,
-    /// What the arrows were pressed on (play log).
-    pressed_on: crate::timing::PressedOn,
+    /// What the arrows were pressed on (keyboard and pad skill are learned
+    /// apart).
+    pressed_on: crate::pressed::PressedOn,
     /// The pause is one the game made because nobody was stepping.
     idle_pause: bool,
     /// Song background image (tone-mapped), when the setting allows images.
@@ -534,6 +535,16 @@ fn windows_from(j: &JudgeWindows) -> TimingWindows {
     }
 }
 
+/// A preset as saved (the one in play may be an adaptive one with its range
+/// set from the skill).
+fn saved_preset(ctx: &Ctx, played: &Launcher) -> Launcher {
+    ctx.store
+        .launchers()
+        .get(&played.name)
+        .cloned()
+        .unwrap_or_else(|| played.clone())
+}
+
 /// The game crate's speed mod type from the config's.
 pub fn speed_mod(l: &Launcher) -> SpeedMod {
     l.speed_mod.to_string().parse().unwrap_or_default()
@@ -602,15 +613,8 @@ impl GameplayScreen {
             let rating = crate::skill::chart_rating(&song, &chart);
             let rating_inputs = stepcraft_chart::rating::features(&song, &chart)
                 .map(|f| stepcraft_chart::rating::transformed(&f).to_vec());
-            let skill_before = (!session.traditional).then(|| {
-                let base = ctx
-                    .store
-                    .launchers()
-                    .get(&preset.name)
-                    .cloned()
-                    .unwrap_or_else(|| preset.clone());
-                crate::skill::skill_of(profile, &base)
-            });
+            let skill_before = (!session.traditional)
+                .then(|| crate::skill::skill_of(profile, &saved_preset(ctx, &preset)));
             // Turn / Remove / Insert reshape the chart before anything
             // reads it (judge, autoplay, totals, drawing).
             let mods = ctx.args.mods.clone().unwrap_or_else(|| preset.mods.clone());
@@ -1123,17 +1127,27 @@ impl GameplayScreen {
         // pick; autoplay too, so showcase runs move on); a tired player's song counts only if clearly strong.
         // An abandoned song teaches it nothing.
         let abandoned: Vec<bool> = self.players.iter().map(Player::abandoned).collect();
+        // The accuracy the skill goes by: up to the fail, without the song's
+        // steady offset.
+        let windows = windows_from(&ctx.store.settings().gameplay.judge_windows);
+        let steady: Vec<f64> = self
+            .players
+            .iter()
+            .map(|p| {
+                let acc = p.fail_pace.unwrap_or(p.session.score.percent());
+                crate::skill::steady_accuracy(&p.events, p.failed_at, &windows, acc)
+            })
+            .collect();
         let mut may_count = vec![true; players.len()];
         if let Some(run) = ctx.nonstop.as_mut() {
             let now = stepcraft_config::now_unix() as f64;
             let seconds = self.meta.length / self.music_rate.max(0.1);
-            for (k, (r, p)) in players.iter().zip(&self.players).enumerate() {
+            for (k, p) in self.players.iter().enumerate() {
                 if abandoned[k] {
                     continue;
                 }
                 let (o, fi, _) = crate::skill::at_rate(p.rating, self.music_rate);
-                let acc = p.fail_pace.unwrap_or(r.percent);
-                may_count[k] = run.finish(k, now, seconds, (o, fi), acc);
+                may_count[k] = run.finish(k, now, seconds, (o, fi), steady[k]);
             }
             run.songs += 1;
             log::info!("nonstop: {}", run.header(now));
@@ -1179,13 +1193,20 @@ impl GameplayScreen {
                     );
                     continue;
                 }
-                let before = crate::skill::skill_of(ctx.store.profile(), &p.preset);
+                let keyboard = self
+                    .pressed_on
+                    .on_keyboard(p.preset.play_style == stepcraft_config::PlayStyle::Keyboard);
+                // The saved preset: the one played may have its range (so its
+                // starting level) set from the skill.
+                let base = saved_preset(ctx, &p.preset);
+                let before = crate::skill::estimate(ctx.store.profile(), &base, keyboard).skill;
                 let mut play = crate::skill::play_record(
                     &p.preset,
                     format!("{}|{}|{}", id, style_name(style), p.picked.0.as_str()),
                     p.rating,
-                    p.fail_pace.unwrap_or(r.percent),
+                    steady[k],
                     r.failed,
+                    keyboard,
                     &p.preset.speed_mod.to_string(),
                     self.music_rate,
                 );
@@ -1208,20 +1229,29 @@ impl GameplayScreen {
                     );
                     continue;
                 }
-                let est = crate::skill::estimate(ctx.store.profile(), &p.preset);
+                let est = crate::skill::estimate(ctx.store.profile(), &base, keyboard);
                 if let Some(run) = ctx.nonstop.as_mut() {
-                    run.relearn(k, est.skill.overall, est.skill.fitness);
+                    run.relearn(k, est.skill, keyboard);
                 }
                 let (o, fi, te) = crate::skill::at_rate(p.rating, self.music_rate);
-                let acc = p.fail_pace.unwrap_or(r.percent);
-                let off = stepcraft_gameplay::skill::performance_offset(acc);
+                let played = |level, on| before.song_level(level, on, steady[k]);
                 r.skill = Some(super::results::SkillChange {
                     before,
                     after: est.skill,
                     held: est.verdicts.last() == Some(&stepcraft_gameplay::skill::Verdict::Held),
-                    expected: stepcraft_gameplay::skill::expected_accuracy(before.overall, o),
-                    song: (o + off, fi + off, te + off),
-                    history: crate::skill::overall_history(ctx.store.profile(), &p.preset, 15),
+                    level: o,
+                    expected: before.expected(o),
+                    song: (
+                        played(before.overall, o),
+                        played(before.fitness, fi),
+                        played(before.technical, te),
+                    ),
+                    history: crate::skill::overall_history(
+                        ctx.store.profile(),
+                        &base,
+                        keyboard,
+                        15,
+                    ),
                 });
                 log::info!(
                     "{}: skill {:.2} -> {:.2} (F {:.2}, T {:.2}){}",
@@ -1311,7 +1341,6 @@ impl GameplayScreen {
         use crate::playlog::{
             ChartLog, NonstopLog, PlayRecord, RatingLog, ResultLog, SetupLog, SkillLog,
         };
-        use stepcraft_gameplay::skill;
         let r2 = |x: f64| (x * 100.0).round() / 100.0;
         let style = style_name(ChartStyle::for_mode(self.mode));
         let audio = ctx.store.machine().audio;
@@ -1389,7 +1418,7 @@ impl GameplayScreen {
                             fitness: r2(b.fitness),
                             technical: r2(b.technical),
                             songs: b.songs,
-                            expected: r2(skill::expected_accuracy(b.overall, o) * 100.0) / 100.0,
+                            expected: r2(b.expected(o) * 100.0) / 100.0,
                             fit: b.fit(o).label().into(),
                             counted: r.skill.is_some(),
                             held: r.skill.as_ref().is_some_and(|s| s.held),

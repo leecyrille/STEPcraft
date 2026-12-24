@@ -165,10 +165,12 @@ pub struct SkillChange {
     pub after: stepcraft_gameplay::skill::Skill,
     /// Far off this player's usual results: held ("someone else?").
     pub held: bool,
+    /// The chart's Overall rating as played (at the music rate).
+    pub level: f64,
     /// The accuracy expected of the player on this chart (0-1).
     pub expected: f64,
-    /// How this song played, per axis: (Overall, Fitness, Technical) as
-    /// chart level plus what the accuracy says.
+    /// How this song played, per axis (Overall, Fitness, Technical): the
+    /// level the accuracy speaks for.
     pub song: (f64, f64, f64),
     /// Overall after each of the last (up to) 15 plays, oldest first.
     pub history: Vec<f64>,
@@ -178,8 +180,7 @@ impl SkillChange {
     /// How the result compares with the expected one, in levels (0 =
     /// as expected).
     pub fn vs_expected(&self, actual: f64) -> f64 {
-        use stepcraft_gameplay::skill::performance_offset;
-        performance_offset(actual) - performance_offset(self.expected)
+        self.before.residual(self.level, actual)
     }
 }
 

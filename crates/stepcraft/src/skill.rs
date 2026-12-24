@@ -9,6 +9,9 @@ use stepcraft_chart::{Chart, Song};
 use stepcraft_config::profile::SESSION_GAP_SECS;
 use stepcraft_config::{Launcher, PlayStyle, Profile, SkillPlay};
 use stepcraft_gameplay::skill::{self, Estimate, Options, Skill};
+use stepcraft_gameplay::TimingWindows;
+
+use crate::playlog::StepLog;
 
 /// A chart's (Overall, Fitness, Technical): STEPcraft's own rating, else
 /// the pack meter for all three.
@@ -56,27 +59,23 @@ pub fn plays_for<'a>(profile: &'a Profile, l: &Launcher, now: u64) -> &'a [Skill
     &plays[start..]
 }
 
-/// What the model makes of a profile's plays now. Fixed profiles learn
-/// too (the launcher shows it); only adaptive ones follow it.
-pub fn estimate(profile: &Profile, l: &Launcher) -> Estimate {
-    let now = stepcraft_config::now_unix();
-    skill::estimate(
-        plays_for(profile, l, now),
-        &Options {
-            start: f64::from(l.nominal),
-            now,
-            utc_offset: crate::localtime::utc_offset_secs(),
-        },
-    )
+/// Whether the profile's skill is its keyboard or its dance pad one now:
+/// whichever its last song was played on (what the profile is set to while
+/// it has none).
+pub fn on_keyboard(profile: &Profile, l: &Launcher) -> bool {
+    plays_for(profile, l, stepcraft_config::now_unix())
+        .iter()
+        .rev()
+        .find(|p| p.verdict >= 0)
+        .map_or(l.play_style == PlayStyle::Keyboard, |p| p.keyboard)
 }
 
-/// The profile's Overall after each of its last `n` plays, oldest first
-/// (discarded and abandoned plays are left out).
-pub fn overall_history(profile: &Profile, l: &Launcher, n: usize) -> Vec<f64> {
+/// The plays on a keyboard, or the others, and the model's options.
+fn plays_on(profile: &Profile, l: &Launcher, keyboard: bool) -> (Vec<SkillPlay>, Options) {
     let now = stepcraft_config::now_unix();
-    let plays: Vec<SkillPlay> = plays_for(profile, l, now)
+    let plays = plays_for(profile, l, now)
         .iter()
-        .filter(|p| p.verdict >= 0)
+        .filter(|p| p.keyboard == keyboard)
         .cloned()
         .collect();
     let o = Options {
@@ -84,14 +83,86 @@ pub fn overall_history(profile: &Profile, l: &Launcher, n: usize) -> Vec<f64> {
         now,
         utc_offset: crate::localtime::utc_offset_secs(),
     };
-    (plays.len().saturating_sub(n) + 1..=plays.len())
-        .map(|k| skill::estimate(&plays[..k], &o).skill.overall)
-        .collect()
+    (plays, o)
 }
 
-/// A profile's learned skill.
+/// What the model makes of a profile's plays on a keyboard, or of those on
+/// a dance pad (they are learned apart). Fixed profiles learn too (the
+/// launcher shows it); only adaptive ones follow it.
+pub fn estimate(profile: &Profile, l: &Launcher, keyboard: bool) -> Estimate {
+    let (plays, o) = plays_on(profile, l, keyboard);
+    skill::estimate(&plays, &o)
+}
+
+/// The profile's Overall after each of its last `n` plays that counted on
+/// that input, oldest first.
+pub fn overall_history(profile: &Profile, l: &Launcher, keyboard: bool, n: usize) -> Vec<f64> {
+    let (plays, o) = plays_on(profile, l, keyboard);
+    skill::overall_history(&plays, &o, n)
+}
+
+/// A profile's learned skill on what it was last played on.
 pub fn skill_of(profile: &Profile, l: &Launcher) -> Skill {
-    estimate(profile, l).skill
+    estimate(profile, l, on_keyboard(profile, l)).skill
+}
+
+/// Hits needed before a song's steady offset can be told.
+const STEADY_MIN_HITS: usize = 20;
+/// The largest steady offset taken out (ms).
+const STEADY_MAX_MS: f64 = 50.0;
+
+/// A play's accuracy with its steady offset (the median of its hits) taken
+/// out: hitting a whole song 30 ms late is a matter of sync or setup, not
+/// of skill. Never lower than `accuracy`, the score as played (up to
+/// `failed_at`, song seconds, on a fail). `windows` are the real-time ones
+/// (not scaled to a music rate), like the logged offsets.
+pub fn steady_accuracy(
+    events: &[StepLog],
+    failed_at: Option<f64>,
+    windows: &TimingWindows,
+    accuracy: f64,
+) -> f64 {
+    // Each row's hits (`None`: missed), and the number of holds.
+    let mut rows: std::collections::BTreeMap<i32, Option<Vec<f64>>> = Default::default();
+    let mut holds = 0usize;
+    let end = failed_at.unwrap_or(f64::INFINITY);
+    for e in events.iter().filter(|e| f64::from(e.t) <= end) {
+        match (e.k, e.o) {
+            ("Mine", _) => {}
+            ("Miss", _) => {
+                rows.insert(e.r, None);
+            }
+            (_, Some(o)) => {
+                if let Some(hits) = rows.entry(e.r).or_insert_with(|| Some(Vec::new())) {
+                    hits.push(f64::from(o));
+                }
+            }
+            _ => holds += 1,
+        }
+    }
+    let mut hits: Vec<f64> = rows.values().flatten().flatten().copied().collect();
+    if hits.len() < STEADY_MIN_HITS {
+        return accuracy;
+    }
+    hits.sort_by(f64::total_cmp);
+    let steady = hits[hits.len() / 2].clamp(-STEADY_MAX_MS, STEADY_MAX_MS);
+    // The percent score's points for a step (Marvelous 3, Perfect 2, Great 1).
+    let points = |ms: f64| {
+        let s = ms.abs() / 1000.0 - windows.add;
+        [windows.marvelous, windows.perfect, windows.great]
+            .iter()
+            .filter(|w| s <= **w)
+            .count() as f64
+    };
+    // A row is judged by its last step.
+    let gain: f64 = rows
+        .values()
+        .flatten()
+        .map(|h| h.iter().copied().fold(f64::MIN, f64::max))
+        .map(|o| points(o - steady) - points(o))
+        .sum();
+    let possible = 3.0 * (rows.len() + holds) as f64;
+    (accuracy + (gain / possible).max(0.0)).min(1.0)
 }
 
 /// The preset as played: an adaptive profile past its first 5 songs gets
@@ -113,14 +184,17 @@ pub fn effective(profile: &Profile, l: &Launcher) -> Launcher {
 }
 
 /// One play for the skill history (the caller leaves out autoplay and
-/// chart-changing mods). Half weight at a music rate or away from the
+/// chart-changing mods), `accuracy` from [`steady_accuracy`], `keyboard` as
+/// it was really played. Half weight at a music rate or away from the
 /// profile's speed.
+#[allow(clippy::too_many_arguments)]
 pub fn play_record(
     l: &Launcher,
     chart_key: String,
     rating: (f64, f64, f64),
     accuracy: f64,
     failed: bool,
+    keyboard: bool,
     played_speed: &str,
     music_rate: f64,
 ) -> SkillPlay {
@@ -140,7 +214,7 @@ pub fn play_record(
         technical: t as f32,
         accuracy: accuracy.clamp(0.0, 1.0) as f32,
         failed,
-        keyboard: l.play_style == PlayStyle::Keyboard,
+        keyboard,
         weight,
         verdict: 0,
     }
@@ -194,7 +268,60 @@ mod tests {
         };
         prof.players.get_mut("Lee").unwrap().skill.push(abandoned);
         assert_eq!(skill_of(&prof, &l), before);
-        assert_eq!(overall_history(&prof, &l, 15).len(), 2);
+        assert_eq!(overall_history(&prof, &l, false, 15).len(), 2);
+    }
+
+    #[test]
+    fn keyboard_and_pad_are_learned_apart() {
+        let mut prof = Profile::default();
+        let mut l = Launcher::new("Lee", SpeedMod::C(450), 7, 9, 11);
+        l.play_style = PlayStyle::Keyboard;
+        assert!(on_keyboard(&prof, &l));
+        let d = prof.players.entry("Lee".into()).or_default();
+        d.skill = (0..6).map(|k| p(1_000 + k)).collect();
+        // The last song decides, not the setting.
+        assert!(!on_keyboard(&prof, &l));
+        let pad = skill_of(&prof, &l);
+        assert_eq!(pad.songs, 6);
+        for k in 0..3 {
+            let song = SkillPlay {
+                accuracy: 0.4,
+                keyboard: true,
+                ..p(2_000 + k)
+            };
+            prof.players.get_mut("Lee").unwrap().skill.push(song);
+        }
+        assert!(on_keyboard(&prof, &l));
+        assert_eq!(skill_of(&prof, &l).songs, 3);
+        assert_eq!(estimate(&prof, &l, false).skill, pad);
+    }
+
+    #[test]
+    fn a_steady_offset_is_taken_out_of_the_accuracy() {
+        use stepcraft_gameplay::TapJudgment as J;
+        let w = TimingWindows::default();
+        // 40 steps, all 35 ms late give or take 10 (Perfects): 2 of 3 points.
+        let song = |late: f32| -> Vec<StepLog> {
+            (0..40)
+                .map(|i| {
+                    let o = late + if i % 2 == 0 { 10.0 } else { -10.0 };
+                    StepLog::tap(f64::from(i), i * 48, 0, J::Perfect, Some(o))
+                })
+                .collect()
+        };
+        let late = steady_accuracy(&song(35.0), None, &w, 2.0 / 3.0);
+        assert!(late > 0.99, "{late}");
+        // On time already, or too few hits to tell: as played.
+        assert_eq!(steady_accuracy(&song(0.0), None, &w, 0.9), 0.9);
+        assert_eq!(steady_accuracy(&song(35.0)[..10], None, &w, 0.6), 0.6);
+        // Misses stay misses: half the song missed, half the gain.
+        let mut half = song(35.0);
+        half.extend((40..80).map(|i| StepLog::tap(f64::from(i), i * 48, 0, J::Miss, None)));
+        let got = steady_accuracy(&half, None, &w, 1.0 / 3.0);
+        assert!((got - 0.5).abs() < 0.01, "{got}");
+        // What came after a fail doesn't count.
+        let failed = steady_accuracy(&half, Some(39.5), &w, 2.0 / 3.0);
+        assert!(failed > 0.99, "{failed}");
     }
 
     #[test]

@@ -450,7 +450,7 @@ impl WheelScreen {
                     .get(&p.name)
                     .cloned()
                     .unwrap_or_else(|| p.clone());
-                let keyboard = base.play_style == stepcraft_config::PlayStyle::Keyboard;
+                let keyboard = crate::skill::on_keyboard(ctx.store.profile(), &base);
                 Some((crate::skill::skill_of(ctx.store.profile(), &base), keyboard))
             })
             .collect();

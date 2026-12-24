@@ -1,6 +1,5 @@
 //! Song timing check in the game: what to check, the correction when a song
-//! is played, and what the arrows were pressed on. The check itself is the
-//! stepcraft-sync crate; see docs/SPEC.md, "Song timing check".
+//! is played. The check itself is the stepcraft-sync crate; see docs/SPEC.md, "Song timing check".
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -8,12 +7,9 @@ use std::path::Path;
 use serde::Serialize;
 use stepcraft_audio::Sound;
 use stepcraft_chart::Song;
-use stepcraft_config::bindings::DeviceKey;
-use stepcraft_input::{DeviceInfo, Role};
 use stepcraft_sync::check::ALGORITHM_VERSION;
 use stepcraft_sync::{Check, Checker, Counts, Hits, Item, SongTiming, Verdict};
 
-use crate::app::RawPress;
 use crate::library::{SongLibrary, SongMeta};
 
 /// Opens the results in the config directory.
@@ -177,66 +173,9 @@ impl Flagged {
     }
 }
 
-/// Counts what the arrows are pressed on during a song.
-#[derive(Debug, Clone, Default)]
-pub struct PressedOn {
-    keyboard: usize,
-    pad: usize,
-    encoder: usize,
-    gamepad: usize,
-}
-
-impl PressedOn {
-    pub fn count(&mut self, presses: &[RawPress], devices: &[DeviceInfo]) {
-        for p in presses {
-            if p.device == DeviceKey::Keyboard {
-                self.keyboard += 1;
-                continue;
-            }
-            match devices.iter().find(|d| d.key == p.device).map(|d| d.role) {
-                Some(Role::Pad) => self.pad += 1,
-                Some(Role::Encoder) => self.encoder += 1,
-                _ => self.gamepad += 1,
-            }
-        }
-    }
-
-    /// The kind with nearly all presses (a stray Start on another device
-    /// doesn't matter), `mixed`, or empty when nothing was pressed.
-    pub fn name(&self) -> &'static str {
-        let kinds = [
-            (self.keyboard, "keyboard"),
-            (self.pad, "pad"),
-            (self.encoder, "encoder"),
-            (self.gamepad, "gamepad"),
-        ];
-        let total: usize = kinds.iter().map(|k| k.0).sum();
-        if total == 0 {
-            return "";
-        }
-        kinds
-            .iter()
-            .find(|k| k.0 * 10 >= total * 9)
-            .map_or("mixed", |k| k.1)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn input_kind_ignores_strays() {
-        let on = |keyboard, pad| PressedOn {
-            keyboard,
-            pad,
-            ..PressedOn::default()
-        };
-        assert_eq!(on(0, 0).name(), "");
-        assert_eq!(on(1, 300).name(), "pad");
-        assert_eq!(on(300, 0).name(), "keyboard");
-        assert_eq!(on(150, 150).name(), "mixed");
-    }
 
     #[test]
     fn wording_says_which_way() {
