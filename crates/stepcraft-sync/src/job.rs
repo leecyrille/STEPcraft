@@ -195,7 +195,7 @@ impl Checker {
                     p.failed.fetch_add(1, Ordering::Relaxed);
                 }
             }
-            if (p.done.fetch_add(1, Ordering::Relaxed) + 1) % SAVE_EVERY == 0 {
+            if (p.done.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(SAVE_EVERY) {
                 let _ = self.timing().save(&self.dir);
             }
         }
