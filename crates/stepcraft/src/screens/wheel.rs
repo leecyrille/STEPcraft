@@ -2583,29 +2583,37 @@ impl WheelScreen {
             // [name 1fr][level 60][slots 300], 16 apart, 8 px right padding.
             let slots_x = x + w - 2.0 - 8.0 - 300.0;
             let level_r = slots_x - 16.0;
+            // STEPcraft's own rating, bright, then how it fits the first
+            // player and the pack's meter, dimmer (Lee, Dec 24). A chart
+            // with no rating has only its meter, bright.
+            let calculated = rating_text(c);
+            if let Some(r) = &calculated {
+                ui::label(
+                    frame,
+                    f.heavy,
+                    r,
+                    level_r - 104.0,
+                    cy,
+                    24.0,
+                    text,
+                    Align::Right,
+                );
+            }
+            let (meter_px, meter_color) = if calculated.is_some() {
+                (18.0, pal().muted)
+            } else {
+                (24.0, text)
+            };
             ui::label(
                 frame,
                 f.heavy,
                 &c.meter.to_string(),
                 level_r - 26.0,
                 cy,
-                24.0,
-                text,
+                meter_px,
+                meter_color,
                 Align::Center,
             );
-            // STEPcraft's own rating and how it fits the first player.
-            if let Some(r10) = c.rating_x10 {
-                ui::label(
-                    frame,
-                    f.body,
-                    &format!("{:.1}", f64::from(r10) / 10.0),
-                    level_r - 104.0,
-                    cy,
-                    17.0,
-                    pal().label,
-                    Align::Right,
-                );
-            }
             ui::fit_face(
                 frame,
                 &ctx.fit_faces,
@@ -3137,16 +3145,23 @@ impl WheelScreen {
             }
         };
         // Level chips, one per player, left of the banner: the player's
-        // fit face over a dark strip, then the level on their colour.
+        // fit face over a dark strip, then on their colour STEPcraft's
+        // rating and (1-2 players) the pack's meter, smaller and dimmer.
         let face = if ctx.fit_faces.is_empty() {
             0.0
         } else {
             (inner * 0.52).min(30.0 + 8.0 * s)
         };
         let face_w = if face > 0.0 { face + 12.0 } else { 0.0 };
-        let cw = 60.0 + 14.0 * s + face_w;
-        let cfs = 28.0 + 6.0 * s;
         let n = self.session.players();
+        let both = n <= 2;
+        let (cfs, calc_w) = if both {
+            (28.0 + 6.0 * s, 76.0 + 14.0 * s)
+        } else {
+            (24.0 + 6.0 * s, 62.0 + 14.0 * s)
+        };
+        let pack_w = if both { 34.0 + 6.0 * s } else { 0.0 };
+        let cw = face_w + calc_w + pack_w;
         let chips_x = right - banner_w - cw * n as f32;
         for p in 0..n {
             let Some(c) = self.player_chart(p, song) else {
@@ -3173,16 +3188,35 @@ impl WheelScreen {
                     al,
                 );
             }
+            let cy = r.y + r.h * 0.5;
+            let on_pc = ui::text_on(pc, 0.5);
+            let calculated = rating_text(chart);
+            let (main, main_w) = match &calculated {
+                Some(r) => (r.clone(), calc_w),
+                None => (chart.meter.to_string(), calc_w + pack_w),
+            };
             ui::label(
                 frame,
                 f.heavy,
-                &chart.meter.to_string(),
-                cr.x + face_w + (cw - face_w) * 0.5,
-                r.y + r.h * 0.5,
+                &main,
+                cr.x + face_w + main_w * 0.5,
+                cy,
                 cfs,
-                ui::text_on(pc, 0.5).with_alpha(al),
+                on_pc.with_alpha(al),
                 Align::Center,
             );
+            if both && calculated.is_some() {
+                ui::label(
+                    frame,
+                    f.bold,
+                    &chart.meter.to_string(),
+                    cr.x + face_w + calc_w + pack_w * 0.5 - 5.0,
+                    cy,
+                    18.0 + 4.0 * s,
+                    on_pc.with_alpha(0.65 * al),
+                    Align::Center,
+                );
+            }
         }
         // Title (27 / 32 px) over artist (20 / 22 px), centred as a block.
         let tx = r.x + 22.0;
@@ -3825,4 +3859,10 @@ pub fn style_name(s: ChartStyle) -> &'static str {
         ChartStyle::Single => "dance-single",
         ChartStyle::Double => "dance-double",
     }
+}
+
+/// STEPcraft's rating of a chart with one decimal (None: not rated).
+fn rating_text(c: &stepcraft_gameplay::ChartSummary) -> Option<String> {
+    c.rating_x10
+        .map(|r10| format!("{:.1}", f64::from(r10) / 10.0))
 }

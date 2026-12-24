@@ -391,7 +391,7 @@ bindings). Back + Start quits from anywhere.
   steps for 10 seconds while arrows go by, the song pauses until a button is pressed. The
   top bar shows the time left; each player's accuracy % floats over their arrows
   (Settings > Display can move it below the arrows or hide it). In 1 player the
-  right panel shows the chart's OFFICIAL (pack) and CALCULATED (STEPcraft) ratings,
+  right panel shows the chart's CALCULATED (STEPcraft) and OFFICIAL (pack) ratings,
   score, PACE (the % you are on course for), BEST (your best for
   this preset) and EX (ITG-style score), judgment counts, combo, holds and life.
 - **Results:** Left / Right picks what's next (a suggested song, Browse, Try again,

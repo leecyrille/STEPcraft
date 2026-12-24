@@ -306,8 +306,8 @@ accident; on the launcher a tap shows "Hold BACK to quit".
   speed", the level block. 2P: song title and artist above the song's logo in the
   centre column.
 - 1P: arrows on the left; a right panel (50% black, so the background shows through;
-  Lee, Dec 24) with the preset header and level, OFFICIAL and CALCULATED rating boxes,
-  the score,
+  Lee, Dec 24) with the preset header and level, CALCULATED and (dimmer) OFFICIAL
+  rating boxes, the score,
   PACE / BEST / EX chips, judgment counts with % and coloured bars, combo, max combo,
   holds, a life graph, and song title / artist / BPM with the banner.
   - OFFICIAL is the meter the song pack gives the chart. CALCULATED is STEPcraft's
@@ -357,7 +357,10 @@ learned Overall skill (their nominal until they have played): Snooze below -3.5,
 Comfy to -1.5, Solid to +0.5, Spicy to +2.5, Long Shot above. The chart's level is
 STEPcraft's Overall rating (`ChartSummary::rating_x10`; on the ITG scale, fitted to
 official ITG and DDR charts, see docs/RATING.md), else its pack meter. The chart
-list on the left shows STEPcraft's rating and P1's face beside each pack meter.
+list on the left shows STEPcraft's rating (one decimal, bright), P1's face, then the pack
+meter, smaller and dimmer (Lee, Dec 24). The chips on the rows do the same with 1-2
+players; with 3-4 there is only room for STEPcraft's rating. A chart without a rating
+shows its pack meter in the bright spot.
 Ratings are made when a simfile is read and kept in `song-cache.json` with the rating
 algorithm version; a new version re-reads every simfile in the background scan (the
 wheel shows the old ratings meanwhile). Labels show whatever the filter; adaptive
@@ -1190,7 +1193,8 @@ StepMania 5 (`NoteDataUtil.cpp`, `ArrowEffects.cpp`, the notefield camera in
   effects clock is the song time, so recordings match live play. Hold bodies bend
   along the arrows' path.
 - Hide: Dark (no receptors), Blind (no judgment, combo or OK/NG), Cover (black
-  behind the field). Lane dim 0-80 % (55 % unless set). Music rate is per song.
+  behind the field). Lane dim 0-95 % (70 % unless set; up from 55 %, Lee, Dec 24:
+  "the background is a little distracting"). Music rate is per song.
 - Plain play draws exactly as before (the effects path only runs when a modifier
   moves arrows).
 
