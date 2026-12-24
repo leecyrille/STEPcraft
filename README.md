@@ -382,7 +382,8 @@ bindings). Back + Start quits from anywhere.
   In multiplayer Player 1 drives the wheel and each player's Up/Down changes
   their own difficulty.
 - **In a song:** tap Start to pause, hold Start 3 s or hold Back 3 s to leave. Switching
-  to another window pauses the song and mutes the game; tap Start to go on. The
+  to another window pauses the song and mutes the game; tap Start to go on. If nobody
+  steps for 10 seconds while arrows go by, the song pauses until a button is pressed. The
   top bar shows the time left; each player's accuracy % floats over their arrows
   (Settings > Display can move it below the arrows or hide it). In 1 player the
   right panel shows the chart's OFFICIAL (pack) and CALCULATED (STEPcraft) ratings,

@@ -44,6 +44,41 @@ const BAR: f32 = 36.0;
 /// How long judgment text stays up.
 const JUDGMENT_SECONDS: f64 = 0.7;
 
+/// Nobody stepping for this long while arrows go by pauses the song (Lee,
+/// Dec 24).
+const IDLE_PAUSE: f64 = 10.0;
+/// Between two missed steps at most this much counts toward
+/// [`IDLE_PAUSE`]: a stretch with no arrows isn't anyone being away.
+const IDLE_GAP: f64 = 2.0;
+
+/// Notices that everyone walked away: how long steps have gone by missed
+/// since anyone last pressed an arrow.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct IdleWatch {
+    last_miss: Option<f64>,
+    /// Real seconds of missed steps.
+    idle: f64,
+}
+
+impl IdleWatch {
+    /// Someone pressed an arrow (or the song paused): start over.
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// A step at song time `time` was missed.
+    fn miss(&mut self, time: f64, music_rate: f64) {
+        if let Some(last) = self.last_miss {
+            self.idle += ((time - last) / music_rate).clamp(0.0, IDLE_GAP);
+        }
+        self.last_miss = Some(self.last_miss.map_or(time, |l| l.max(time)));
+    }
+
+    fn is_idle(&self) -> bool {
+        self.idle >= IDLE_PAUSE
+    }
+}
+
 /// What to play: indices from the wheel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayRequest {
@@ -185,6 +220,9 @@ pub struct GameplayScreen {
     hud: Hud,
     state: State,
     flow: FlowController,
+    idle: IdleWatch,
+    /// The pause is one the game made because nobody was stepping.
+    idle_pause: bool,
     /// Song background image (tone-mapped), when the setting allows images.
     /// None: the visualizer.
     bg: Option<TextureId>,
@@ -758,6 +796,8 @@ impl GameplayScreen {
             visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0 * music_rate,
             meta,
             pending_seek: None,
+            idle: IdleWatch::default(),
+            idle_pause: false,
             request,
             mode,
             columns,
@@ -794,6 +834,7 @@ impl GameplayScreen {
 
     fn flow_screen(&self) -> FlowScreen {
         match self.state {
+            State::Paused if self.idle_pause => FlowScreen::Idle,
             State::Paused => FlowScreen::Paused,
             _ => FlowScreen::Playing,
         }
@@ -885,7 +926,10 @@ impl GameplayScreen {
                     }
                 }
                 JudgeEvent::Row { judgment, time, .. } => {
-                    pl.judgment = Some((judgment, time, pl.last_offset > 0.0))
+                    pl.judgment = Some((judgment, time, pl.last_offset > 0.0));
+                    if judgment == TapJudgment::Miss {
+                        self.idle.miss(time, rate);
+                    }
                 }
                 JudgeEvent::Hold {
                     result,
@@ -1595,6 +1639,11 @@ impl GameplayScreen {
                 }
                 continue;
             }
+            // Paused for want of steps: any button continues.
+            if i.pressed && self.flow_screen() == FlowScreen::Idle {
+                self.command(ctx, FlowCommand::Unpause);
+                continue;
+            }
             if loading || !matches!(self.state, State::Playing) || self.autoplay {
                 continue;
             }
@@ -1608,6 +1657,7 @@ impl GameplayScreen {
             // `age` is wall-clock seconds.
             let t = self.song_time - i.age * self.music_rate;
             let ev = if i.pressed {
+                self.idle.reset();
                 self.players[p].step_glow(col);
                 self.players[p].session.press(col, t)
             } else {
@@ -1651,6 +1701,16 @@ impl GameplayScreen {
                 let ev = self.players[p].session.update(now);
                 self.apply_events(p, ev);
             }
+        }
+
+        // Everyone walked away: pause until someone presses a button.
+        if self.idle.is_idle() && !ctx.scripted && !self.autoplay {
+            if matches!(self.state, State::Playing) {
+                log::info!("nobody stepping: paused");
+                self.command(ctx, FlowCommand::Pause);
+                self.idle_pause = true;
+            }
+            self.idle.reset();
         }
 
         // One explosion per frame however many mines went off.
@@ -1787,6 +1847,8 @@ impl GameplayScreen {
                 if matches!(self.state, State::Paused) && !ctx.unfocused {
                     ctx.audio.resume();
                     self.state = State::Playing;
+                    self.idle_pause = false;
+                    self.idle.reset();
                 }
                 Next::Stay
             }
@@ -2076,7 +2138,7 @@ impl GameplayScreen {
                     &plain(40.0, pal().text_dim, Align::Center),
                 );
             }
-            State::Paused => self.draw_pause(ctx, frame, FlowScreen::Paused),
+            State::Paused => self.draw_pause(ctx, frame, self.flow_screen()),
             State::Ending { .. } if self.players.iter().all(|p| p.session.is_stopped()) => {
                 frame.text(
                     f.heading,
@@ -2103,8 +2165,15 @@ impl GameplayScreen {
     /// The pause card (also shown while Start is held to leave a song).
     fn draw_pause(&self, ctx: &Ctx, frame: &mut Frame<'_>, screen: FlowScreen) {
         let f = &ctx.fonts;
-        let p = self.flow.hold_progress(screen, ctx.now);
-        let paused = screen == FlowScreen::Paused;
+        // Paused for want of steps: Back is held to exit, not Start.
+        let idle = screen == FlowScreen::Idle;
+        let p = if idle {
+            self.flow.back_exit_progress(screen, ctx.now)
+        } else {
+            self.flow.hold_progress(screen, ctx.now)
+        };
+        let paused = idle || screen == FlowScreen::Paused;
+        let key = if idle { "BACK" } else { "START" };
         frame.rect(Rect::new(0.0, 0.0, W, H), Color::rgba(0.0, 0.0, 0.0, 0.6));
         // Room for the small logo above the title.
         let logo_h = if ctx.logo.is_some() {
@@ -2146,7 +2215,7 @@ impl GameplayScreen {
         );
         y += 77.0 + 18.0;
         let line = |frame: &mut Frame<'_>, y: f32, pre: &str, post: &str| {
-            let (px, kw) = (24.0, frame.measure_text(f.bold, "START", 24.0)[0] + 20.0);
+            let (px, kw) = (24.0, frame.measure_text(f.bold, key, 24.0)[0] + 20.0);
             let pre_w = frame.measure_text(f.semi, pre, px)[0];
             let post_w = frame.measure_text(f.semi, post, px)[0];
             let total = pre_w + 6.0 + kw + 6.0 + post_w;
@@ -2158,7 +2227,7 @@ impl GameplayScreen {
             ui::label(
                 frame,
                 f.bold,
-                "START",
+                key,
                 x + kw * 0.5,
                 cy,
                 px,
@@ -2168,12 +2237,25 @@ impl GameplayScreen {
             x += kw + 6.0;
             ui::label(frame, f.semi, post, x, cy, px, pal().text, Align::Left);
         };
-        if paused {
+        if paused && !idle {
             line(frame, y, "Tap", "to resume");
             y += 29.0 + 18.0;
         }
         line(frame, y, "Hold", "to exit song");
         y += 29.0 + 18.0;
+        if idle {
+            ui::label(
+                frame,
+                f.semi,
+                "Press any other button to continue",
+                cx,
+                y + 14.0,
+                24.0,
+                pal().text,
+                Align::Center,
+            );
+            y += 29.0 + 18.0;
+        }
         let bar = Rect::new(r.x + 48.0, y, pw - 96.0, 10.0);
         frame.round_rect(bar, 5.0, pal().text.with_alpha(0.12));
         gradient_fill(
@@ -2183,13 +2265,20 @@ impl GameplayScreen {
             bar.w,
         );
         y += 10.0 + 18.0;
-        let total = f64::from(ctx.store.settings().gameplay.hold_start_exit_ms) / 1000.0;
+        let g = &ctx.store.settings().gameplay;
+        let total = f64::from(if idle {
+            g.hold_back_exit_ms
+        } else {
+            g.hold_start_exit_ms
+        }) / 1000.0;
         let held = format!(
             "Holding\u{2026} {:.1} of {total:.0} s",
             f64::from(p) * total
         );
         let msg = if p > 0.0 {
             held.as_str()
+        } else if idle {
+            "Nobody stepped for 10 seconds"
         } else if paused {
             "Back also exits"
         } else {
@@ -3571,6 +3660,38 @@ mod tests {
         assert!(shows_image(VideosOrVisualizer, Quality::Low));
         assert!(shows_image(VideosOrImages, Quality::High));
         assert!(!shows_image(VisualizerOnly, Quality::Low));
+    }
+
+    #[test]
+    fn idle_counts_missed_steps_not_empty_stretches() {
+        let mut w = IdleWatch::default();
+        // A step every half second: 10 s of them.
+        for i in 0..20 {
+            w.miss(f64::from(i) * 0.5, 1.0);
+            assert!(!w.is_idle(), "{i}");
+        }
+        w.miss(10.0, 1.0);
+        assert!(w.is_idle());
+        // A press starts over.
+        w.reset();
+        assert!(!w.is_idle());
+        // A long break between two misses counts for little.
+        w.miss(10.0, 1.0);
+        w.miss(40.0, 1.0);
+        assert!(!w.is_idle());
+        // At 2x music it's still 10 real seconds.
+        w.reset();
+        for i in 0..=20 {
+            w.miss(f64::from(i), 2.0);
+            assert_eq!(w.is_idle(), i == 20);
+        }
+        // Several players missing the same steps don't add up.
+        w.reset();
+        for i in 0..=10 {
+            w.miss(f64::from(i) * 0.5, 1.0);
+            w.miss(f64::from(i) * 0.5, 1.0);
+        }
+        assert!(!w.is_idle());
     }
 
     #[test]

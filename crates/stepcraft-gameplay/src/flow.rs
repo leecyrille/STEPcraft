@@ -9,6 +9,11 @@
 //! | Hold Back 3 s  | -             | Exit to wheel | (exited)      |
 //! | Back + Start   | Quit game     | Quit game     | Quit game     |
 //!
+//! [`Screen::Idle`] is the pause the game makes by itself when nobody has
+//! stepped for a while. The player may be far from the buttons or lean on
+//! one, so Back must be held (as in a song) to exit, and Start continues on
+//! the press (the caller lets every other button do the same).
+//!
 //! Start acts on release (so a tap can be told from a hold); Back acts on
 //! press. On menus a lone Back is [`FlowCommand::Back`] (the screen decides:
 //! back to the launcher, undo a pick, or nothing) and holding it quits, so
@@ -29,6 +34,8 @@ pub enum Screen {
     Wheel,
     Playing,
     Paused,
+    /// Paused because nobody was stepping.
+    Idle,
 }
 
 /// What the game should do.
@@ -126,12 +133,14 @@ impl FlowController {
                     });
                     return Some(FlowCommand::QuitGame);
                 }
+                // Idle, the press itself continues.
+                let idle = screen == Screen::Idle;
                 b.start = Some(Down {
                     since: time,
                     screen,
-                    consumed: false,
+                    consumed: idle,
                 });
-                None
+                idle.then_some(FlowCommand::Unpause)
             }
             (Action::Back, true) => {
                 if let Some(start) = b.start.as_mut() {
@@ -152,7 +161,7 @@ impl FlowController {
                 });
                 match screen {
                     Screen::Wheel => Some(FlowCommand::Back),
-                    Screen::Playing => None,
+                    Screen::Playing | Screen::Idle => None,
                     Screen::Paused => Some(FlowCommand::ExitToWheel),
                 }
             }
@@ -165,7 +174,7 @@ impl FlowController {
                     Screen::Wheel => FlowCommand::PlaySong,
                     _ if time - down.since >= hold => FlowCommand::ExitToWheel,
                     Screen::Playing => FlowCommand::Pause,
-                    Screen::Paused => FlowCommand::Unpause,
+                    Screen::Paused | Screen::Idle => FlowCommand::Unpause,
                 })
             }
             (Action::Back, false) => {
@@ -177,7 +186,7 @@ impl FlowController {
     }
 
     /// Per-frame tick: fires [`FlowCommand::ExitToWheel`] once Start (or, in
-    /// a playing song, Back) has been held long enough in a song, and
+    /// a playing or idle song, Back) has been held long enough in a song, and
     /// [`FlowCommand::QuitGame`] once Back has been held long enough on a
     /// menu.
     pub fn update(&mut self, screen: Screen, time: f64) -> Option<FlowCommand> {
@@ -204,8 +213,8 @@ impl FlowController {
             }
             if let Some(d) = b.back.as_mut() {
                 if !d.consumed
-                    && d.screen == Screen::Playing
-                    && screen == Screen::Playing
+                    && d.screen == screen
+                    && matches!(screen, Screen::Playing | Screen::Idle)
                     && time - d.since >= back_hold
                 {
                     d.consumed = true;
@@ -217,16 +226,16 @@ impl FlowController {
     }
 
     /// Fill of the "Keep holding to exit song" bar while Back is held in a
-    /// playing song, `0.0..=1.0`.
+    /// playing or idle song, `0.0..=1.0`.
     pub fn back_exit_progress(&self, screen: Screen, time: f64) -> f32 {
-        if screen != Screen::Playing {
+        if !matches!(screen, Screen::Playing | Screen::Idle) {
             return 0.0;
         }
         let hold = self.config.hold_back_exit_seconds;
         self.players
             .iter()
             .filter_map(|b| b.back)
-            .filter(|d| !d.consumed && d.screen == Screen::Playing)
+            .filter(|d| !d.consumed && d.screen == screen)
             .map(|d| {
                 if hold <= 0.0 {
                     1.0
@@ -358,6 +367,21 @@ mod tests {
         // Paused, a tap exits.
         let mut f = FlowController::default();
         assert_eq!(f.input(Paused, 3, BACK, true, 0.0), Some(ExitToWheel));
+    }
+
+    #[test]
+    fn idle_start_continues_and_back_must_be_held() {
+        let mut f = FlowController::default();
+        assert_eq!(f.input(Idle, 1, Start, true, 0.0), Some(Unpause));
+        // Letting go doesn't pause again.
+        assert_eq!(f.input(Playing, 1, Start, false, 0.1), None);
+        // A tap of Back does nothing, a hold exits.
+        assert_eq!(f.input(Idle, 1, BACK, true, 1.0), None);
+        assert_eq!(f.input(Idle, 1, BACK, false, 1.2), None);
+        assert_eq!(f.update(Idle, 9.0), None);
+        f.input(Idle, 1, BACK, true, 10.0);
+        assert!((f.back_exit_progress(Idle, 11.5) - 0.5).abs() < 1e-6);
+        assert_eq!(f.update(Idle, 13.0), Some(ExitToWheel));
     }
 
     #[test]

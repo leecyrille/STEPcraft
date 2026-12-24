@@ -272,6 +272,11 @@ the lanes dim for 0.35 s.
 | Back + Start | Quit game | Quit game | Quit game |
 
 Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
+Nobody stepping (Lee, Dec 24): once steps have gone by missed for 10 s with no arrow
+pressed by any player, the song pauses by itself. That card says "Hold BACK to exit song"
+and "Press any other button to continue": there Back must be held (3 s, as mid-song), and
+any other button resumes on the press. Only time with arrows counts (at most 2 s between
+two missed steps), so a break in the chart never triggers it. Never in scripted runs.
 Out of focus (Lee, Dec 24): when the game window loses the focus, a playing song pauses
 and all sound is muted (a 30 ms fade). The sound comes back with the focus; the song stays
 paused until someone taps Start, and can't be resumed from a pad while the window is still

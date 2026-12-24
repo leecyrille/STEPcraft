@@ -364,6 +364,9 @@ pub struct Ctx {
     /// The game window lost the keyboard focus: a playing song pauses and
     /// everything is muted until it is back.
     pub unfocused: bool,
+    /// A run that drives itself (autoplay, injected input, timed
+    /// screenshots...): songs never pause on their own.
+    pub scripted: bool,
     /// Presets changed on disk since the last frame (hot reload).
     pub launchers_changed: bool,
     /// The STEPcraft logo (brand/out/STEPcraft-logo.png), if found.
@@ -465,6 +468,7 @@ impl Ctx {
             now: 0.0,
             dt: 0.0,
             unfocused: false,
+            scripted: false,
             launchers_changed: false,
             logo: None,
             sponsor_logo: None,
@@ -1326,6 +1330,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     update_display(&window, &mut ctx);
     startup_mark("menu sounds and visualizer");
 
+    ctx.scripted = no_offer;
     ctx.unlocked = ctx.args.unlocked;
     ctx.has_launcher = ctx.session.is_none();
     log::info!(
