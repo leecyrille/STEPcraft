@@ -1215,7 +1215,10 @@ played on a keyboard).
   recency-weighted least squares (Fitness ~40 songs, Technical ~30), so an easy song at the
   usual top accuracy says little and doesn't lower the skill (Lee, Dec 24; before, everyone
   was expected to reach 95%+ on easy charts, which pulled Lee from 8.5 to 5.6). Songs far off
-  the rest pull less. It starts from the preset's
+  the rest pull less. No single song holds the skill more than
+  1 level from where the other songs put it, or moves it further at once (3 levels for a
+  profile's first song, 1.5 after 5, 1 from 10 on): one 94% on a 13.6 took a 9.0 test
+  profile to 17.4 before. It starts from the preset's
   nominal as a prior worth 1 song that fades over 10 songs (it was 2, and fails counted 0.6: Lee's profile stayed ~2 levels high through two fails, Dec 20). Repeat
   plays of a chart count less, near-perfect plays (98%+) at half weight, fails in full
   (accuracy up to the fail point), plays at a music rate or away

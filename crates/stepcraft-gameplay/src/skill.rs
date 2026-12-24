@@ -24,6 +24,8 @@
 //! - Big steps while new (the starting level fades out over 10 songs) and
 //!   after time away (older plays count less after a 14-day gap for Fitness,
 //!   28 days for Technical).
+//! - No single song counts for more than 1 level (3 for a profile's first song,
+//!   1.5 after 5, 1 from 10 on), up or down, however far off it is.
 //! - Fitness evidence is capped at about 3 songs a day.
 //! - After 2+ weeks away Fitness drifts down (up to 2 levels).
 //! - Near-100% scores are weak evidence; a fail uses the accuracy up to the
@@ -59,6 +61,9 @@
 //!   a player whose timing tops out near 88%. Leaving each of Lee's first 16
 //!   songs out in turn, the error in its predicted accuracy fell from about
 //!   0.13 to 0.10. One player's data: worth another look with more.
+//! - Claude Opus 5.6, Dec 24, 2026: the limit on one song, after a single 94%
+//!   on a 13.6 took a 9.0 test profile of 14 songs to 17.4. No other number
+//!   changed.
 //!
 //! These numbers are estimates, not exact rules. A significantly newer or more
 //! capable model, or anyone with a much larger set of play data, should offer
@@ -95,6 +100,11 @@ pub const OUTLIER_AFTER: usize = 20;
 const OUTLIER_SD: f64 = 2.5;
 /// The smallest spread the outlier check assumes (levels).
 const OUTLIER_MIN_SPREAD: f64 = 0.75;
+
+/// The most levels one song may count for (see [`one_song_limit`]): the first
+/// one, and once a profile is no longer new.
+const ONE_SONG_NEW: f64 = 3.0;
+const ONE_SONG: f64 = 1.0;
 
 /// Expected-accuracy curve: a logistic in skill minus chart level.
 const CURVE_MID: f64 = -3.8;
@@ -285,6 +295,8 @@ pub struct Estimate {
     pub skill: Skill,
     /// Per play, in the order given.
     pub verdicts: Vec<Verdict>,
+    /// Overall after each play that counted, oldest first.
+    pub history: Vec<f64>,
 }
 
 /// Options for [`estimate`].
@@ -382,23 +394,26 @@ fn fit_axis(seen: &[Seen], start: f64, prior: f64, top: Option<f64>) -> (f64, f6
     (s, t)
 }
 
-/// The skill from `plays` (oldest first) with the given verdict per play
-/// (plays not `Counted` / `Confirmed` are left out).
-fn fit_skill(plays: &[SkillPlay], verdicts: &[Verdict], o: &Options) -> Skill {
-    let counted: Vec<usize> = (0..plays.len())
-        .filter(|&i| matches!(verdicts[i], Verdict::Counted | Verdict::Confirmed))
-        .collect();
-    let n = counted.len() as u32;
-    let prior = PRIOR_WEIGHT * (1.0 - f64::from(n) / f64::from(NEW_SONGS)).max(0.0);
+/// What the plays say on their own, before the limits on one song.
+#[derive(Clone, Copy)]
+struct Raw {
+    fitness: f64,
+    technical: f64,
+    top: f64,
+}
+
+/// Fits the plays numbered `counted` (oldest first), with the starting level
+/// at weight `prior`.
+fn fit_plays(plays: &[SkillPlay], counted: &[usize], prior: f64, o: &Options) -> Raw {
     // Evidence on Fitness, Technical and the axis Overall comes from.
     let mut fit: Vec<Seen> = Vec::with_capacity(counted.len());
     let mut tech: Vec<Seen> = Vec::with_capacity(counted.len());
     let mut all: Vec<Seen> = Vec::with_capacity(counted.len());
-    let keyboard_only = counted.iter().all(|&i| plays[i].keyboard) && n > 0;
+    let keyboard_only = on_keyboard_only(plays, counted);
     // Fitness evidence per local day, capped at about 3 songs: a big day's
     // songs all count proportionally less.
     let mut per_day: std::collections::HashMap<i64, f64> = Default::default();
-    for &i in &counted {
+    for &i in counted {
         let p = &plays[i];
         *per_day.entry(local_day(p.at, o.utc_offset)).or_insert(0.0) +=
             f64::from(p.weight).clamp(0.0, 1.0) * shares(p).0;
@@ -461,25 +476,128 @@ fn fit_skill(plays: &[SkillPlay], verdicts: &[Verdict], o: &Options) -> Skill {
     let (technical, _) = fit_axis(&tech, o.start, prior, Some(top));
     // Keyboard plays say nothing about Fitness.
     fit.retain(|p| p.w > 0.0);
-    let (mut fitness, _) = fit_axis(&fit, o.start, prior, Some(top));
-    // Time away: Fitness drifts down after two weeks (up to 2 levels).
-    if let Some(last) = counted.last().map(|&i| plays[i].at) {
-        let away = o.now.saturating_sub(last) as f64 / 86_400.0;
-        if away > AWAY_DAYS {
-            fitness -= ((away - AWAY_DAYS) / AWAY_DAYS).min(AWAY_DROP_MAX);
-        }
-    }
-    let overall = if keyboard_only {
-        technical
-    } else {
-        overall(fitness, technical)
-    };
-    Skill {
-        overall,
+    let (fitness, _) = fit_axis(&fit, o.start, prior, Some(top));
+    Raw {
         fitness,
         technical,
         top,
-        songs: n,
+    }
+}
+
+fn on_keyboard_only(plays: &[SkillPlay], counted: &[usize]) -> bool {
+    !counted.is_empty() && counted.iter().all(|&i| plays[i].keyboard)
+}
+
+/// The most levels one song may count for, after `before` songs: 3 for the
+/// first, 1.5 after 5, 1 from 10 on.
+fn one_song_limit(before: usize) -> f64 {
+    (ONE_SONG_NEW / (1.0 + before as f64 / 5.0)).max(ONE_SONG)
+}
+
+/// The skill as the songs come in, one at a time.
+struct Learner<'a> {
+    plays: &'a [SkillPlay],
+    o: &'a Options,
+    /// The plays that counted so far.
+    counted: Vec<usize>,
+    skill: Skill,
+    /// Overall after each of them.
+    history: Vec<f64>,
+}
+
+impl<'a> Learner<'a> {
+    fn new(plays: &'a [SkillPlay], o: &'a Options) -> Self {
+        Learner {
+            plays,
+            o,
+            counted: Vec::new(),
+            skill: Skill::starting(o.start),
+            history: Vec::new(),
+        }
+    }
+
+    /// Counts play `i`. No single song may hold the skill further than
+    /// [`one_song_limit`] from where the others put it, and no song moves it
+    /// further than that at once. Level and top accuracy look alike to a
+    /// player who has only played what suits them ("88% on level 8" fits a
+    /// level 8.5 whose best is 97% and a level 14 whose best is 88%), so
+    /// without the limits one great score on a much harder chart flips the
+    /// reading: 9.0 to 17.4 in a demo recording.
+    fn count(&mut self, i: usize) {
+        let limit = one_song_limit(self.counted.len());
+        self.counted.push(i);
+        let n = self.counted.len();
+        let prior = PRIOR_WEIGHT * (1.0 - n as f64 / f64::from(NEW_SONGS)).max(0.0);
+        let raw = fit_plays(self.plays, &self.counted, prior, self.o);
+        // The skill without the songs that speak for the highest and the
+        // lowest level: the ones that can hold it up or down alone.
+        let says = |&i: &usize| {
+            let p = &self.plays[i];
+            f64::from(p.overall) + performance_offset(f64::from(p.accuracy))
+        };
+        let by = |a: &&usize, b: &&usize| says(a).total_cmp(&says(b));
+        let without = |song: Option<usize>| {
+            let others: Vec<usize> = self
+                .counted
+                .iter()
+                .copied()
+                .filter(|i| Some(*i) != song)
+                .collect();
+            fit_plays(self.plays, &others, prior, self.o)
+        };
+        let no_best = without(self.counted.iter().max_by(by).copied());
+        let no_worst = without(self.counted.iter().min_by(by).copied());
+        let hold = |x: f64, no_best: f64, no_worst: f64| {
+            if x > no_best + limit {
+                no_best + limit
+            } else if x < no_worst - limit {
+                no_worst - limit
+            } else {
+                x
+            }
+        };
+        let fitness = hold(raw.fitness, no_best.fitness, no_worst.fitness);
+        let technical = hold(raw.technical, no_best.technical, no_worst.technical);
+        // The top accuracy goes with the level it was read with.
+        let top = if fitness < raw.fitness || technical < raw.technical {
+            no_best.top
+        } else if fitness > raw.fitness || technical > raw.technical {
+            no_worst.top
+        } else {
+            raw.top
+        };
+        let step = |now: f64, to: f64| to.clamp(now - limit, now + limit);
+        let fitness = step(self.skill.fitness, fitness);
+        let technical = step(self.skill.technical, technical);
+        self.skill = Skill {
+            overall: if on_keyboard_only(self.plays, &self.counted) {
+                technical
+            } else {
+                overall(fitness, technical)
+            },
+            fitness,
+            technical,
+            top,
+            songs: n as u32,
+        };
+        self.history.push(self.skill.overall);
+    }
+
+    /// The skill now. Time away: Fitness drifts down after two weeks (up to
+    /// 2 levels).
+    fn skill(&self) -> Skill {
+        let mut s = self.skill;
+        let Some(last) = self.counted.last().map(|&i| self.plays[i].at) else {
+            return s;
+        };
+        let away = self.o.now.saturating_sub(last) as f64 / 86_400.0;
+        if away > AWAY_DAYS {
+            s.fitness -= ((away - AWAY_DAYS) / AWAY_DAYS).min(AWAY_DROP_MAX);
+            if !on_keyboard_only(self.plays, &self.counted) {
+                s.overall = overall(s.fitness, s.technical);
+            }
+        }
+        s
     }
 }
 
@@ -510,16 +628,18 @@ pub fn estimate(plays: &[SkillPlay], o: &Options) -> Estimate {
     // Residual of each play against the skill learned from the plays
     // before it (in Overall terms).
     let mut residuals: Vec<Option<f64>> = vec![None; plays.len()];
+    let mut learner = Learner::new(plays, o);
     for i in 0..plays.len() {
         if verdicts[i] == Verdict::Discarded {
             continue;
         }
-        let before = fit_skill(&plays[..i], &verdicts[..i], o);
-        let counted_before = before.songs as usize;
+        let before = learner.skill;
+        let counted_before = learner.counted.len();
         let p = &plays[i];
         let r = before.residual(f64::from(p.overall), f64::from(p.accuracy));
         residuals[i] = Some(r);
         if counted_before < OUTLIER_AFTER || verdicts[i] != Verdict::Counted {
+            learner.count(i);
             continue;
         }
         let mut recent: Vec<f64> = residuals[..i]
@@ -535,9 +655,12 @@ pub fn estimate(plays: &[SkillPlay], o: &Options) -> Estimate {
         let spread = (1.4826 * median(&mut dev)).max(OUTLIER_MIN_SPREAD);
         if (r - med).abs() > OUTLIER_SD * spread {
             verdicts[i] = Verdict::Held;
+        } else {
+            learner.count(i);
         }
     }
     // A held play is confirmed when 3 of the next 5 land on its side.
+    let mut confirmed = false;
     for i in 0..plays.len() {
         if verdicts[i] != Verdict::Held || plays[i].verdict != 0 {
             continue;
@@ -554,24 +677,29 @@ pub fn estimate(plays: &[SkillPlay], o: &Options) -> Estimate {
             .count();
         if agree >= 3 {
             verdicts[i] = Verdict::Confirmed;
+            confirmed = true;
         }
     }
-    let skill = fit_skill(plays, &verdicts, o);
-    Estimate { skill, verdicts }
+    // Songs held at first count after all: learn again with them.
+    if confirmed {
+        learner = Learner::new(plays, o);
+        for (i, v) in verdicts.iter().enumerate() {
+            if matches!(v, Verdict::Counted | Verdict::Confirmed) {
+                learner.count(i);
+            }
+        }
+    }
+    Estimate {
+        skill: learner.skill(),
+        verdicts,
+        history: learner.history,
+    }
 }
 
 /// Overall after each of the last `n` plays that count, oldest first.
 pub fn overall_history(plays: &[SkillPlay], o: &Options, n: usize) -> Vec<f64> {
-    let verdicts = estimate(plays, o).verdicts;
-    let mut ends: Vec<usize> = (0..plays.len())
-        .rev()
-        .filter(|&i| matches!(verdicts[i], Verdict::Counted | Verdict::Confirmed))
-        .take(n)
-        .collect();
-    ends.reverse();
-    ends.iter()
-        .map(|&i| fit_skill(&plays[..=i], &verdicts[..=i], o).overall)
-        .collect()
+    let mut h = estimate(plays, o).history;
+    h.split_off(h.len().saturating_sub(n))
 }
 
 #[cfg(test)]
@@ -686,6 +814,60 @@ mod tests {
         assert!((s.technical - 10.0).abs() < 0.3);
         assert_eq!(s.fitness, 5.0);
         assert_eq!(s.overall, s.technical);
+    }
+
+    /// 14 songs that suit a level 9 player.
+    fn steady_player() -> Vec<SkillPlay> {
+        (0..14)
+            .map(|k| {
+                let step = (k % 5) as f32;
+                play(
+                    1_000 + k,
+                    &k.to_string(),
+                    7.5 + 0.5 * step,
+                    0.89 - 0.02 * step,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_great_score_counts_for_a_level_at_most() {
+        let o = Options {
+            start: 9.0,
+            ..opts(9_000)
+        };
+        let mut plays = steady_player();
+        let before = estimate(&plays, &o).skill;
+        // The demo recording's song (it went to 17.4), and wilder ones.
+        for (level, acc) in [(13.56, 0.944), (14.0, 0.98), (18.0, 0.98)] {
+            let mut p = plays.clone();
+            p.push(play(2_000, "great", level, acc));
+            let after = estimate(&p, &o).skill;
+            let up = after.overall - before.overall;
+            assert!((0.3..=1.01).contains(&up), "{before:?} {after:?}");
+        }
+        // The usual songs after it don't carry on up toward it.
+        plays.push(play(2_000, "great", 13.56, 0.944));
+        for mut p in steady_player().into_iter().take(5) {
+            p.at += 2_000;
+            p.chart.push('b');
+            plays.push(p);
+            let s = estimate(&plays, &o).skill;
+            assert!(s.overall < before.overall + 1.2, "{before:?} {s:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_profile_still_learns_fast_but_not_all_from_one_song() {
+        let o = opts(9_000);
+        let first = estimate(&[play(1_000, "a", 14.0, 0.98)], &o).skill;
+        assert!((first.overall - 8.0).abs() < 0.01, "{first:?}");
+        let many: Vec<SkillPlay> = (0..5)
+            .map(|k| play(1_000 + k, &k.to_string(), 12.0, 0.88))
+            .collect();
+        let s = estimate(&many, &o).skill;
+        assert!(s.overall > 10.5, "{s:?}");
     }
 
     #[test]
