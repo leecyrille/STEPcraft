@@ -831,8 +831,9 @@ Decided with Lee (Dec 2026); the reasons are kept in
   > Display "Benchmark visualizer" any time. It runs `stepcraft visualizer-bench
   --calibrate` as a child process (24 presets from cheap to heavy at 540p, 720p and
   1080p, about 30 s) while the game's visualizer pauses.
-- Measured on the RTX 2080 Ti: median preset 0.49 ms a frame at 540p, 9.7% over a
-  60 fps budget, 1.1% over twice that; 540p to 1080p costs the median preset 1.27x.
+- Measured on the RTX 2080 Ti: median preset 0.36 ms a frame at 540p, 2.2% over a
+  60 fps budget, 0.3% over twice that; 540p to 1080p costs the median preset 1.6x
+  (projectM 4.2; with 4.1.8 it was 0.49 ms, 9.7% and 1.1%).
 - `settings.video.fps_warning` (default on): during songs a small "NN FPS · target
   NN" tag shows top-left after two slow seconds and goes after three good ones.
 

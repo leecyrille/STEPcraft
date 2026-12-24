@@ -22,14 +22,15 @@
 //!   than [`MAX_HEAVY_SHARE`] (30%) of the presets are too heavy at a size,
 //!   the machine is simply slow for that size: drop to the next size
 //!   (1080p, then 720p, then 540p) before touching presets.
-//! - **What we measured (Lee's RTX 2080 Ti, Dec 20 2026, all 9,795 presets
-//!   of Cream of the Crop at 540p, plus 600 of them at 720p and 1080p).**
-//!   The median preset costs 0.49 ms a frame; 9.7% go over the 60 fps
-//!   budget (5.6 ms) and 14.6% over the 120 fps one (2.8 ms); only 1.1% are
-//!   over twice the 60 fps budget, and the worst take about 30 ms. So far
-//!   below 30% at any common target: the heavy few get treated and the size
-//!   stays. On a fast GPU size hardly matters anyway: going from 540p to
-//!   1080p (4x the pixels) costs the median preset only 1.27x, and the
+//! - **What we measured (Lee's RTX 2080 Ti, projectM 4.2, Dec 24 2026, all
+//!   9,795 presets of Cream of the Crop at 540p, plus 600 of them at 720p
+//!   and 1080p).** The median preset costs 0.36 ms a frame; 2.2% go over the
+//!   60 fps budget (5.6 ms) and 3.2% over the 120 fps one (2.8 ms); only
+//!   0.3% are over twice the 60 fps budget, and the worst take about 32 ms.
+//!   (projectM 4.1.8: 9.7%, 14.6% and 1.1%.) So far below 30% at any common
+//!   target: the heavy few get treated and the size stays. On a fast GPU
+//!   size matters little anyway: going from 540p to 1080p (4x the pixels)
+//!   costs the median preset only 1.6x (0.15 ms), and the
 //!   heaviest ones nothing (their cost is per-vertex and per-shape work
 //!   that doesn't grow with pixels), so a smaller size couldn't fix them. A
 //!   slow, fill-rate-bound GPU gains more from a smaller size, which the

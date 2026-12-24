@@ -4,13 +4,16 @@ The reference cost of every preset in the Cream of the Crop pack: mean GPU
 time per frame in milliseconds at 960x540, measured with OpenGL timer
 queries after 5 warm-up frames over 20 frames of a synthetic beat.
 
-Measured on an NVIDIA RTX 2080 Ti on 2026-12-20 with
-`stepcraft visualizer-bench --size 960x540 --warmup 5 --frames 20`.
+Measured on an NVIDIA RTX 2080 Ti on 2026-12-24 with projectM 4.2 (the commit in
+`packaging/projectm/build.sh`, Visual C++ build) and
+`stepcraft visualizer-bench --size 960x540 --warmup 5 --frames 20`: the mean of two
+runs. Measure again when that commit changes, and bump `COST_TABLE` in `quality.rs`.
 
 Other machines scale it by their own factor (the benchmark the game offers
 on first run, or what it learns while showing presets); see
 `crates/stepcraft/src/visualizer/quality.rs` for how it is used.
 
-What it showed (9,795 presets): median 0.49 ms, 90th percentile 5.4 ms,
-99th 11.6 ms, worst 29.5 ms. 9.7% of the presets go over a 60 fps budget
-(a third of the frame, 5.6 ms); 1.1% go over twice that.
+What it showed (9,795 presets): median 0.36 ms, 90th percentile 0.9 ms,
+99th 9.6 ms, worst 32.2 ms. 2.2% of the presets go over a 60 fps budget
+(a third of the frame, 5.6 ms); 0.3% go over twice that. With projectM 4.1.8 it was
+9.7% and 1.1%, and all presets together took 2.3 times as long.

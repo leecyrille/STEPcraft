@@ -174,23 +174,23 @@ the fastest part) really differ. Choices are saved to your profile.
 - **Looks good:** a live projectM visualizer (MilkDrop, the classic from Winamp) behind everything, song videos, whole-song previews and an idle jukebox, and a clean neon theme where every colour can be changed.
 - **Cabinet lights:** StepMania's SextetStream (file, pipe or serial), WLED and E1.31 / sACN.
 - **Scriptable:** a built-in MCP server lets a local AI agent change any setting, and `.stepcraft` files move all settings (and songs) between machines.
-- **Light on memory, and it stays that way.** About 215 MB of RAM on the song wheel and in a song, or about 300 MB with the visualizer on ([numbers](#memory-use)). It doesn't creep up while you play.
+- **Light on memory, and it stays that way.** About 215 MB of RAM on the song wheel and in a song, or about 290 MB with the visualizer on ([numbers](#memory-use)). It doesn't creep up while you play.
 - **Fast:** written in Rust on wgpu and SDL3, aimed at low-end PCs and a Raspberry Pi 4 later.
 
 ### Memory use
 
 RAM as Task Manager shows it, with the free starter songs on our test PC (Windows 11, RTX 2080 Ti):
 
-| | Visualizer off | Visualizer on | Visualizer drawn in 4K |
+| | Song wheel | Playing a song | Video memory |
 |---|---|---|---|
-| Song wheel, 1080p screen | 213 MB | 289 MB | |
-| Playing a song, 1080p screen | 216 MB | 300 MB | |
-| Song wheel, 4K screen | 217 MB | 287 MB | 418 MB |
-| Playing a song, 4K screen | 211 MB | 285 MB | 378 MB |
-| Video memory, 1080p screen | 230 MB | 380 MB | |
-| Video memory, 4K screen | 350 to 605 MB | 460 to 825 MB | 860 to 990 MB |
+| 1080p screen, visualizer off | 213 MB | 216 MB | 230 MB |
+| 1080p screen, visualizer on | 285 MB | 287 MB | 380 MB |
+| 4K screen, visualizer off | 217 MB | 211 MB | 350 to 605 MB |
+| 4K screen, visualizer at 1080p | 284 MB | 291 MB | 565 to 825 MB |
+| 4K screen, visualizer at 1440p | 306 MB | 305 MB | 860 MB |
+| 4K screen, visualizer at 4K | 454 MB | 460 MB | 890 to 970 MB |
 
-On a 4K screen the visualizer is drawn at 1080p unless you pick a higher resolution, or the benchmark finds that your PC can keep up with one. Each number is the average over about a minute, and the presets on screen change it by 10 to 50 MB.
+The visualizer has its own resolution. On a 4K screen it is 1080p until you run the benchmark, which picks a higher one if your PC can keep up; you can also choose it yourself. Each number is the average over about a minute.
 
 Song titles in Japanese add about 200 MB once the first one is on screen, because the system's Japanese font is loaded then.
 
