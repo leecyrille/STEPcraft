@@ -752,7 +752,8 @@ wheel), Try again (the same song), Favorite (the song just played) and Switch
 profile(s) (the launcher; left out without one). The highlighted tile is wider and raised with a pulsing pink
 border, and UP NEXT sits beside it with an arrow pointing at it. Each song tile has a
 fit strip (face + COMFY / SOLID / SPICY in cyan / green / orange), title over artist,
-the banner (the whole logo, never cut off, on black), and one level chip per player.
+the banner (the whole logo, never cut off, on black), and one level chip per player
+(STEPcraft's rating, then the pack's meter, dimmer, where it fits; Try again's too).
 
 - Picks aim at the most advanced player (highest nominal). Until profiles have a
   skill rating, a player's rating `m` is their preset's nominal. Bands: Comfy

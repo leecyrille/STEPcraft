@@ -3020,8 +3020,10 @@ impl WheelScreen {
                         Align::Left,
                     );
                 }
-                WheelEntry::Song { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
-                WheelEntry::Suggested { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
+                WheelEntry::Song { song, .. } => self.draw_row(ctx, frame, r, s, al, song, None),
+                WheelEntry::Suggested { song, slot, .. } => {
+                    self.draw_row(ctx, frame, r, s, al, song, Some(slot))
+                }
                 WheelEntry::Nonstop(m) => self.draw_nonstop_row(ctx, frame, r, s, al, m),
             }
             Self::row_border(frame, r, radius, s, al, hot);
@@ -3100,7 +3102,18 @@ impl WheelScreen {
     /// One song row: title (with a star when it's a favourite) and artist on the left; each player's level as
     /// a chip in their colour; the banner flush right, fitted to the row
     /// height (up to 3.2:1; wider logos scale down to fit that box).
-    fn draw_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, s: f32, al: f32, song: usize) {
+    /// `slot`: a suggestion's place in [`Self::suggest`].
+    #[allow(clippy::too_many_arguments)]
+    fn draw_row(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        r: Rect,
+        s: f32,
+        al: f32,
+        song: usize,
+        slot: Option<usize>,
+    ) {
         let f = &ctx.fonts;
         let sum = &self.wheel.library().songs[song];
         let bw = 1.5 + 1.5 * s;
@@ -3161,8 +3174,19 @@ impl WheelScreen {
         let pack_w = if both { 34.0 + 6.0 * s } else { 0.0 };
         let cw = face_w + calc_w + pack_w;
         let chips_x = right - banner_w - cw * n as f32;
+        // A suggestion shows the charts it was picked for, not each
+        // player's usual one (highlighted, `player_chart` knows them).
+        let suggested = slot
+            .filter(|k| {
+                !matches!(self.wheel.selected(),
+                    WheelEntry::Suggested { slot, .. } if slot == *k)
+            })
+            .and_then(|k| self.suggest.get(k));
         for p in 0..n {
-            let Some(c) = self.player_chart(p, song) else {
+            let chart = suggested
+                .and_then(|k| k.charts.get(p).copied())
+                .or_else(|| self.player_chart(p, song));
+            let Some(c) = chart else {
                 continue;
             };
             let Some(chart) = sum.charts.iter().find(|k| k.index == c) else {
@@ -3879,7 +3903,7 @@ pub fn style_name(s: ChartStyle) -> &'static str {
 }
 
 /// STEPcraft's rating of a chart with one decimal (None: not rated).
-fn rating_text(c: &stepcraft_gameplay::ChartSummary) -> Option<String> {
+pub(super) fn rating_text(c: &stepcraft_gameplay::ChartSummary) -> Option<String> {
     c.rating_x10
         .map(|r10| format!("{:.1}", f64::from(r10) / 10.0))
 }

@@ -270,8 +270,8 @@ struct NextSong {
     artist: String,
     music: Option<std::path::PathBuf>,
     sample_start: f64,
-    /// Per player: (chart index, meter).
-    charts: Vec<(usize, i32)>,
+    /// Per player: (chart index, its ratings).
+    charts: Vec<(usize, Level)>,
     banner: Option<(TextureId, [u32; 2])>,
     /// The song has no banner: `banner` is its background.
     art_is_background: bool,
@@ -328,8 +328,8 @@ pub struct ResultsScreen {
     /// The song just played, for the Try again tile's replay.
     replay: Option<Arc<Sound>>,
     next: Vec<NextSong>,
-    /// Try again, per player: (chart index, meter), changed with Up/Down.
-    retry: Vec<(usize, i32)>,
+    /// Try again, per player: (chart index, its ratings), changed with Up/Down.
+    retry: Vec<(usize, Level)>,
     tiles: Vec<Tile>,
     sel: usize,
     /// Per tile, 0 (resting) to 1 (highlighted), eased.
@@ -441,7 +441,7 @@ impl ResultsScreen {
             .into_iter()
             .map(|pick| {
                 let m = &ctx.library.songs[pick.song];
-                let charts = pick.charts.iter().map(|&c| (c, meter_of(m, c))).collect();
+                let charts = pick.charts.iter().map(|&c| (c, level_of(m, c))).collect();
                 NextSong {
                     title: m.summary.title.clone(),
                     artist: m.summary.artist.clone(),
@@ -508,7 +508,7 @@ impl ResultsScreen {
                 .request
                 .charts
                 .iter()
-                .map(|&c| (c, meter_of(&data.meta, c)))
+                .map(|&c| (c, level_of(&data.meta, c)))
                 .collect(),
             data,
             entered: ctx.now,
@@ -609,7 +609,7 @@ impl ResultsScreen {
             return;
         };
         if let Some(c) = upnext::step_chart(&m.summary.charts, self.style, chart.0, dir) {
-            *chart = (c, meter_of(m, c));
+            *chart = (c, level_of(m, c));
         }
     }
 
@@ -2279,7 +2279,7 @@ impl ResultsScreen {
         }
         let n = s.charts.len().max(1);
         let cw = (inner - 6.0 * (n as f32 - 1.0)) / n as f32;
-        for (p, &(_, meter)) in s.charts.iter().enumerate() {
+        for (p, (_, level)) in s.charts.iter().enumerate() {
             let pc = player_color(p + 1);
             let cr = Rect::new(r.x + 12.0 + p as f32 * (cw + 6.0), chips_y, cw, chip_h);
             let ready = on && self.ready.get(p).copied().unwrap_or(false);
@@ -2291,36 +2291,34 @@ impl ResultsScreen {
             frame.round_rect(cr, 7.0, pc.with_alpha(if on { 0.25 } else { 0.15 }));
             frame.round_border(cr, 7.0, if strong { 2.5 } else { 1.5 }, pc);
             let cy = cr.y + chip_h * 0.5;
-            ui::spaced(
-                frame,
-                f.heavy,
-                &format!("P{}", p + 1),
-                cr.x + 10.0,
-                cy,
-                13.0,
-                1.0,
-                pc,
-                Align::Left,
-            );
-            let lvl = meter.to_string();
-            ui::label(
-                frame,
-                f.heavy,
-                &lvl,
-                cr.x + cr.w - 10.0,
-                cy,
-                18.0,
-                pal().text,
-                Align::Right,
-            );
-            let lw = frame.measure_text(f.heavy, &lvl, 18.0)[0];
+            let pad = if cw < 100.0 { 7.0 } else { 10.0 };
+            let tag = format!("P{}", p + 1);
+            let tw = ui::spaced_width(frame, f.heavy, &tag, 13.0, 1.0);
+            let extra = if adj { 14.0 } else { 0.0 };
+            let mut end = draw_level(frame, f, cr, pad, level, extra, tw + 6.0);
             if adj {
-                let ax = cr.x + cr.w - 10.0 - lw - 9.0;
+                end -= 9.0;
+                let ax = end;
                 ui::tri(frame, [ax, cy - 5.0], 7.0, Dir::Up, pal().text);
                 ui::tri(frame, [ax, cy + 5.0], 7.0, Dir::Down, pal().text);
             }
-            if ready && cw > 110.0 {
-                let mx = cr.x + cr.w * 0.5 - 4.0;
+            // No room for the tag: the chip's colour says whose it is.
+            let tag_end = cr.x + pad + tw + 3.0;
+            if tag_end <= end - extra * 0.3 {
+                ui::spaced(
+                    frame,
+                    f.heavy,
+                    &tag,
+                    cr.x + pad,
+                    cy,
+                    13.0,
+                    1.0,
+                    pc,
+                    Align::Left,
+                );
+            }
+            if ready && end - tag_end > 90.0 {
+                let mx = (tag_end + end) * 0.5;
                 let green = Color::hex(0x5BE37A);
                 ui::polyline(
                     frame,
@@ -2357,7 +2355,7 @@ impl ResultsScreen {
         let (chip_h, gap) = (28.0, 6.0);
         let chips_y = r.y + r.h - 12.0 - rows * chip_h - (rows - 1.0) * gap;
         let cw = (r.w - 24.0 - gap * (cols as f32 - 1.0)) / cols as f32;
-        for (p, &chart) in self.retry.iter().enumerate() {
+        for (p, chart) in self.retry.iter().enumerate() {
             let (col, row) = ((p % cols) as f32, (p / cols) as f32);
             let cr = Rect::new(
                 r.x + 12.0 + col * (cw + gap),
@@ -2401,7 +2399,7 @@ impl ResultsScreen {
         frame: &mut Frame<'_>,
         cr: Rect,
         p: usize,
-        (chart, meter): (usize, i32),
+        (chart, level): &(usize, Level),
         on: bool,
     ) {
         let f = &ctx.fonts;
@@ -2416,19 +2414,20 @@ impl ResultsScreen {
         frame.round_border(cr, 7.0, if strong { 2.5 } else { 1.5 }, pc);
         let cy = cr.y + cr.h * 0.5;
         let pad = 7.0;
-        let lvl = meter.to_string();
-        let right = cr.x + cr.w - pad;
-        ui::label(
-            frame,
-            f.heavy,
-            &lvl,
-            right,
-            cy,
-            18.0,
-            pal().text,
-            Align::Right,
-        );
-        let mut end = right - frame.measure_text(f.heavy, &lvl, 18.0)[0];
+        let tag = format!("P{}", p + 1);
+        let tw = if self.multi() {
+            ui::spaced_width(frame, f.heavy, &tag, 13.0, 0.0) + 7.0
+        } else {
+            0.0
+        };
+        let extra = if adj {
+            13.0
+        } else if ready {
+            20.0
+        } else {
+            0.0
+        };
+        let mut end = draw_level(frame, f, cr, pad, level, extra, tw);
         if adj {
             let ax = end - 8.0;
             ui::tri(frame, [ax, cy - 5.0], 7.0, Dir::Up, pal().text);
@@ -2445,13 +2444,13 @@ impl ResultsScreen {
             end = x - 2.0;
         }
         let mut x = cr.x + pad;
-        if self.multi() {
-            let tag = format!("P{}", p + 1);
+        // No room for the tag: the chip's colour says whose it is.
+        if self.multi() && x + tw - 5.0 <= end {
             ui::spaced(frame, f.heavy, &tag, x, cy, 13.0, 0.0, pc, Align::Left);
-            x += ui::spaced_width(frame, f.heavy, &tag, 13.0, 0.0) + 7.0;
+            x += tw;
         }
         let charts = &self.data.meta.summary.charts;
-        if let Some(c) = charts.iter().find(|c| c.index == chart) {
+        if let Some(c) = charts.iter().find(|c| c.index == *chart) {
             let name = c.difficulty.as_str().to_uppercase();
             // The longest name (CHALLENGE) shrinks a little; two to a row
             // there's no room for names.
@@ -2762,13 +2761,77 @@ fn countdown_dial(
     number.draw(frame, f.heavy, &format!("{n:.0}"), c);
 }
 
-/// A chart's meter (0 if it's gone).
-fn meter_of(m: &SongMeta, chart: usize) -> i32 {
+/// A chart's two ratings, for the level chips.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Level {
+    /// STEPcraft's rating, one decimal (None: not rated).
+    calculated: Option<String>,
+    /// The pack's meter.
+    meter: i32,
+}
+
+/// A chart's ratings (0 if it's gone).
+fn level_of(m: &SongMeta, chart: usize) -> Level {
     m.summary
         .charts
         .iter()
         .find(|c| c.index == chart)
-        .map_or(0, |c| c.meter)
+        .map_or_else(Level::default, |c| Level {
+            calculated: super::wheel::rating_text(c),
+            meter: c.meter,
+        })
+}
+
+/// A level chip's ratings at the right of `cr`: STEPcraft's, bright, then
+/// the pack's meter, smaller and dimmer, as on the wheel (Lee, Dec 24).
+/// `extra` px stay free for arrows or a tick; the pack's meter is left out
+/// where it would also push out `tag` px of player tag. Returns the left end.
+fn draw_level(
+    frame: &mut Frame<'_>,
+    f: &crate::theme::Fonts,
+    cr: Rect,
+    pad: f32,
+    level: &Level,
+    extra: f32,
+    tag: f32,
+) -> f32 {
+    let cy = cr.y + cr.h * 0.5;
+    let room = cr.w - 2.0 * pad - extra;
+    let meter = level.meter.to_string();
+    let main = level.calculated.as_deref().unwrap_or(&meter);
+    let px = [18.0, 16.0, 14.0]
+        .into_iter()
+        .find(|&px| frame.measure_text(f.heavy, main, px)[0] <= room)
+        .unwrap_or(12.0);
+    let mut right = cr.x + cr.w - pad;
+    let main_w = frame.measure_text(f.heavy, main, px)[0];
+    if level.calculated.is_some() {
+        let w = frame.measure_text(f.bold, &meter, 14.0)[0];
+        if main_w + 6.0 + w + tag <= room {
+            ui::label(
+                frame,
+                f.bold,
+                &meter,
+                right,
+                cy,
+                14.0,
+                pal().muted,
+                Align::Right,
+            );
+            right -= w + 6.0;
+        }
+    }
+    ui::label(
+        frame,
+        f.heavy,
+        main,
+        right,
+        cy,
+        px,
+        pal().text,
+        Align::Right,
+    );
+    right - main_w
 }
 
 /// `12,345`.
