@@ -14,6 +14,7 @@
 //!
 //! Defaults follow StepMania 5 (MIT licensed); see each module for credits.
 
+pub mod away;
 pub mod fatigue;
 pub mod flow;
 pub mod judge;

@@ -248,10 +248,19 @@ to 45% and the picture punches in and wobbles back (6 Hz), then snaps back. Stre
 grows with the lost combo (0.4 at 21, full at 200). No red, so it never reads as the
 low-life warning.
 Combo milestones (Lee, Dec 20: 50, 100, then every 100; "gold for a moment"; vary 50 vs
-100): 50 is a soft 0.45 s gold shimmer (warm tint plus a gold wash, a little brighter, no
-zoom). 100 is a full gold flash with a zoom-in pulse and a switch to the next visualizer
-preset. Each hundred after is the same, a little brighter and longer, topping out at
-500 (1.0 s). Bursts are held back while the low-life warning is on.
+100; Dec 23: "more prominent, I could not notice them for 100 combo"): 50 is a 0.8 s gold
+shimmer (warm tint plus a gold wash, brighter, no zoom). 100 is a full 1.2 s gold flash
+with a zoom-in pulse and a switch to the next visualizer preset. Each hundred after is the
+same, a little brighter and longer, topping out at 500 (1.8 s). The visualizer's bursts are
+held back while the low-life warning is on.
+The player's own field celebrates too, where they are looking (0.9 s at 50, 1.5 s from
+100): the combo number jumps to 1.7x in gold, light runs down both sides of the lanes, and
+rings and sparks (more from 100) burst out past them. Blind hides it. The lanes themselves
+go nearly black (94%) for as long as the gold lasts, for every player, so the flash is
+bright everywhere except behind the arrows (Lee, Dec 24: "too intense").
+Combo break on the field (Lee, Dec 23: "a small effect for breaking a combo"): losing a
+combo of 10 or more makes its digits turn grey, tumble apart and fall away over 0.7 s, and
+the lanes dim for 0.35 s.
 
 | Input | Song wheel | During a song | Paused |
 |---|---|---|---|
@@ -263,6 +272,17 @@ preset. Each hundred after is the same, a little brighter and longer, topping ou
 | Back + Start | Quit game | Quit game | Quit game |
 
 Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
+Nobody stepping (Lee, Dec 24): once steps have gone by missed for 10 s with no arrow
+pressed by any player, the song pauses by itself. That card says "Hold BACK to exit song"
+and "Press any other button to continue": there Back must be held (3 s, as mid-song), and
+any other button resumes on the press. Only time with arrows counts (at most 2 s between
+two missed steps), so a break in the chart never triggers it. Never in scripted runs.
+Out of focus (Lee, Dec 24): when the game window loses the focus, a playing song pauses
+and all sound is muted (a 30 ms fade). The sound comes back with the focus; the song stays
+paused until someone taps Start, and can't be resumed from a pad while the window is still
+out of focus. A song that starts meanwhile (Nonstop) starts paused. Menus carry on, muted.
+A window that never had the focus isn't "out of focus", and scripted runs (autoplay,
+recordings, injected input, timed screenshots or quit) ignore it.
 Mid-song Back must be held (Lee, Dec 20: 3 s, `gameplay.hold_back_exit_ms`) so a stray
 press can't end a song; after a moment a "KEEP HOLDING TO EXIT SONG" bar fills.
 The wheel shows a footer built from live bindings, e.g.
@@ -284,9 +304,14 @@ accident; on the launcher a tap shows "Hold BACK to quit".
 - 2P-4P: a bottom bar per player: P tag in the player colour, small score, "preset ·
   speed", the level block. 2P: song title and artist above the song's logo in the
   centre column.
-- 1P: arrows on the left; a right panel with the preset header and level, the score,
+- 1P: arrows on the left; a right panel (50% black, so the background shows through;
+  Lee, Dec 24) with the preset header and level, CALCULATED and (dimmer) OFFICIAL
+  rating boxes, the score,
   PACE / BEST / EX chips, judgment counts with % and coloured bars, combo, max combo,
   holds, a life graph, and song title / artist / BPM with the banner.
+  - OFFICIAL is the meter the song pack gives the chart. CALCULATED is STEPcraft's
+    Overall rating, one decimal, at the music rate being played (`skill::at_rate`; — for
+    a chart too short to rate). After a "Drop level" both are the easier chart's.
   - PACE: the projected final % = dance points / dance points possible so far.
   - BEST: the saved best % for this preset and chart (— when none).
   - EX: ITG-style EX score: Marvelous 3.5, Perfect 2, Great 1, OK hold 1, hit mine
@@ -332,7 +357,10 @@ Comfy to -1.5, Solid to +0.5, Spicy to +2.5, Long Shot above. The chart's level 
 STEPcraft's Overall rating (`ChartSummary::rating_x10`; on the ITG scale, fitted to
 official ITG and DDR charts, and raised when a long section is much harder than the
 rest of the song, see docs/RATING.md), else its pack meter. The chart
-list on the left shows STEPcraft's rating and P1's face beside each pack meter.
+list on the left shows STEPcraft's rating (one decimal, bright), P1's face, then the pack
+meter, smaller and dimmer (Lee, Dec 24). The chips on the rows do the same with 1-2
+players; with 3-4 there is only room for STEPcraft's rating. A chart without a rating
+shows its pack meter in the bright spot.
 Ratings are made when a simfile is read and kept in `song-cache.json` with the rating
 algorithm version; a new version re-reads every simfile in the background scan (the
 wheel shows the old ratings meanwhile). Labels show whatever the filter; adaptive
@@ -647,21 +675,23 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
 - **STEPS TODAY**: arrows hit (each arrow of a jump counts) on the local day, which
   rolls over at 4 AM; "+n" is this song.
 - **UP NEXT** (see below), then the footer: START + what it does, ◀ ▶ Song, ▲ ▼
-  Difficulty, BACK Launcher (Song wheel without one), and the idle timer.
+  Difficulty, and BACK Launcher (Song wheel without one).
 
 ### Favourite from Results
 The header has a heart pill at the top right ("ADD TO FAVORITES" / filled "FAVORITE")
 that adds the song just played to the favourites (the wheel's FAVORITES group, saved in
 the profile) or takes it out. Click it, press Tab / F / L3, or on the pad press Left and
 Right together (the first press's highlight move is undone). The footer shows the hint.
+The FAVORITE tile in the Up Next row does the same with START (Lee, Dec 24): an outlined
+heart and ADD, or a filled one and ADDED. It leaves you on Results.
 
 ### Up Next
 Tiles left to right: up to four songs (Comfy, Solid, Solid, Spicy), Browse (the song
-wheel), Try again (the same song and charts) and Switch profile(s) (the launcher;
-left out without one). The highlighted tile is wider and raised with a pulsing pink
+wheel), Try again (the same song and charts), Favorite (the song just played) and Switch
+profile(s) (the launcher; left out without one). The highlighted tile is wider and raised with a pulsing pink
 border, and UP NEXT sits beside it with an arrow pointing at it. Each song tile has a
 fit strip (face + COMFY / SOLID / SPICY in cyan / green / orange), title over artist,
-the banner, and one level chip per player.
+the banner (the whole logo, never cut off, on black), and one level chip per player.
 
 - Picks aim at the most advanced player (highest nominal). Until profiles have a
   skill rating, a player's rating `m` is their preset's nominal. Bands: Comfy
@@ -682,8 +712,9 @@ the banner, and one level chip per player.
   START to ready up; it plays when all are ready or the countdown ends. Side tiles
   act at once.
 - The highlight starts on the profile's last choice (`profile.toml`
-  `[players.<name>] up_next`), Solid at first. Idle 20 s (6 s on autoplay) goes to
-  the song wheel; Back goes to the launcher. Mouse: click a tile to highlight it,
+  `[players.<name>] up_next`; Favorite isn't remembered), Solid at first. Results
+  waits as long as you like (Lee, Dec 24: "you can wait there forever"); only
+  autoplay goes to the song wheel by itself, after 6 s. Back goes to the launcher. Mouse: click a tile to highlight it,
   click it again to play; right click = Back.
 
 ### Player totals and the play log
@@ -693,7 +724,7 @@ the banner, and one level chip per player.
 
 Every play by every player (not autoplay) is also appended, in full, to
 `<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
-3), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+4), as raw material for tuning the chart rating, skill, fatigue and outlier checks
 later (Lee, Dec 20): time, local day, profile and session number; the chart (song
 id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
 index, step counts); the setup (mode, player, players, speed mod, modifiers, music
@@ -707,7 +738,8 @@ to find which patterns people fail) a line also has `rating` (algorithm version,
 Overall / Fitness / Technical and the rater's formula inputs by name, 17 in algorithm version 2, 18 since version 3), `skill` (the
 profile's skill before the song, expected accuracy, fit label, whether it counted or
 was held), `nonstop` (mode, song number, group, fatigue and its load-only part) and
-`setup.play_style`. Lines are only ever appended.
+`setup.play_style`. Since v4 the result has `away` (share of steps in long stretches with
+no arrow pressed) and `abandoned`. Lines are only ever appended.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve. Showcase recordings in a
@@ -872,9 +904,11 @@ Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
 the shipped ones.
 
 Mines: a hit mine plays an explosion (`mine.ogg`, qubodup's Synthesized
-Explosion `synthetic_explosion_1` cut to 0.32 s, CC0; at most one per frame, full volume, not tied to the
+Explosion `synthetic_explosion_1` at its full 1.2 s, CC0; at most one per frame, full volume, not tied to the
 menu sound volume) and flashes its lane in the Miss colour. A `mine` file in
-`<config>/Sounds` replaces it. Mines are parsed, drawn (the skin's mine),
+`<config>/Sounds` replaces it. The mixer's output limiter turns the mix down for a moment
+when an effect and a loud song together pass full scale (80 ms release) instead of
+clipping it. Mines are parsed, drawn (the skin's mine),
 judged (hit when the panel is held as the mine passes) and scored (life -0.16,
 dance points -8 ITG / -2 DDR, EX -2), with "mines hit / avoided" counted.
 
@@ -983,6 +1017,15 @@ and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fit
   Fitness / Technical rating (`stepcraft_chart::rating` of the unmodified chart, the
   pack meter where it can't rate), accuracy (up to the fail point on a fail), failed,
   keyboard, weight and verdict.
+- Abandoned songs don't count (Lee, Dec 24): when steps go by missed for 10 s without the
+  player pressing any arrow, that stretch is "away" (at most 2 s counts between two missed
+  steps, so a break in the chart isn't), and a play with 25% or more of its steps in away
+  stretches is abandoned. It is stored with verdict -1 (discarded), so it changes neither
+  the skill nor the 15-song line and a Nonstop run learns nothing from it; Results says
+  why, and MCP `skill_verdict` can still keep it. Trying and missing is never "away", and
+  a player whose life ran out before (or within 1 s after) they stopped made a real attempt, which counts up to
+  the fail. Scores, STEPS TODAY and the play log work as for any play. Code:
+  `stepcraft-gameplay/src/away.rs`; the thresholds are estimates from the first 30 plays.
 - The model (`stepcraft-gameplay/src/skill.rs`, designed in the Dec 20 rating review):
   expected accuracy is a logistic of (skill - level) (88% at your level, 95.5% two
   below, 72% two above); each play gives a performance level; Fitness and Technical are
@@ -1035,8 +1078,11 @@ session; other players get their own closest chart.
   high still comes down; Results says so in the profile panel. After each song that
   counts, the run aims its next picks at the updated skill.
 - Results in a run shows "CRUISE · SONG n", one Up Next tile (the next song) and
-  Browse. The next song starts by itself after 8 s; the footer shows the mode, song
-  number, each player's FRESH / TIRED n% · fresh ~m min, and the countdown. BACK
+  Browse. The next song starts by itself after 8 s: NEXT SONG IN and a big neon
+  countdown in an emptying ring stand right of the tiles, jumping on each second, harder
+  in the last three (Lee, Dec 23: "should be prominent"). Multiplayer's 10 s level pick
+  shows the same dial over the picked song's banner. The footer's right end shows each
+  player's FRESH / TIRED n% · fresh ~m min, shrunk then cut to stay clear of the hints. BACK
   ("End run") or Browse ends the run and goes to the wheel.
 - The constants are first estimates (Claude Opus 5.5, Dec 2026) on the reviewed
   Fable 5.2 design; see AGENTS.md about offering a re-review.
@@ -1107,7 +1153,8 @@ StepMania 5 (`NoteDataUtil.cpp`, `ArrowEffects.cpp`, the notefield camera in
   effects clock is the song time, so recordings match live play. Hold bodies bend
   along the arrows' path.
 - Hide: Dark (no receptors), Blind (no judgment, combo or OK/NG), Cover (black
-  behind the field). Lane dim 0-80 % (55 % unless set). Music rate is per song.
+  behind the field). Lane dim 0-95 % (70 % unless set; up from 55 %, Lee, Dec 24:
+  "the background is a little distracting"). Music rate is per song.
 - Plain play draws exactly as before (the effects path only runs when a modifier
   moves arrows).
 

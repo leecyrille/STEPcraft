@@ -249,7 +249,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "skill_plays",
         "List a profile's skill plays",
-        "The plays that teach a profile's learned skill (newest last, up to 150): time (Unix s), chart, the chart's Overall/Fitness/Technical rating, accuracy, failed, keyboard, weight and verdict (1 = kept, -1 = discarded, 0 = none). Held \"someone else?\" plays are decided by skill_verdict.",
+        "The plays that teach a profile's learned skill (newest last, up to 150): time (Unix s), chart, the chart's Overall/Fitness/Technical rating, accuracy, failed, keyboard, weight and verdict (1 = kept, -1 = discarded or abandoned mid-song, 0 = none). Held \"someone else?\" plays are decided by skill_verdict.",
         RO,
         || obj(json!({ "profile": { "type": "string", "description": "Profile (launcher preset) name." } }), &["profile"]),
     ),

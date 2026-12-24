@@ -103,7 +103,7 @@ pub struct SkillPlay {
     /// rate).
     pub weight: f32,
     /// "Someone else?" decision from the profile screen: 1 = keep, -1 =
-    /// discard, 0 = none.
+    /// discard (also set by the game on an abandoned song), 0 = none.
     #[serde(skip_serializing_if = "is_zero_i8")]
     pub verdict: i8,
 }

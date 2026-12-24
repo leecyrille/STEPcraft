@@ -143,6 +143,8 @@ def main():
     if a.profile:
         plays = [p for p in plays if p["profile"] == a.profile]
     for p in plays:
+        if p["result"].get("abandoned"):  # play log v4
+            continue
         style = p["chart"]["style"]
         columns = 8 if "double" in style else 4
         rows = rows_of(p["events"])

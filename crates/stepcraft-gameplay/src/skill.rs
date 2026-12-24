@@ -29,6 +29,8 @@
 //!   profile's usual spread (robust, MAD based) is held as provisional and
 //!   counts only if 3 of the next 5 agree; Keep / Discard on the profile
 //!   settings decides for good.
+//! - Abandoned songs (no arrow pressed for a good part of the song, see
+//!   [`crate::away`]) never count: the game stores them as discarded.
 //! - Label bands are decimal offsets of the chart's Overall from the
 //!   profile's Overall: Snooze below -3.5, Comfy to -1.5, Solid to +0.5,
 //!   Spicy to +2.5, Long Shot above.
@@ -41,6 +43,8 @@
 //! - Claude Opus 5.5, Dec 20, 2026, after Lee's profile stayed ~2 levels too
 //!   high through two fails: the starting level's weight 2 -> 1 song and fails
 //!   no longer down-weighted (offered to Lee to keep or revert).
+//! - Claude Opus 5.6, Dec 24, 2026: abandoned songs left out (Lee's ask); no
+//!   other number changed.
 //!
 //! These numbers are estimates, not exact rules. A significantly newer or more
 //! capable model, or anyone with a much larger set of play data, should offer
