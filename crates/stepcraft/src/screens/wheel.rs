@@ -3091,7 +3091,7 @@ impl WheelScreen {
         );
     }
 
-    /// One song row: title and artist on the left; each player's level as
+    /// One song row: title (with a star when it's a favourite) and artist on the left; each player's level as
     /// a chip in their colour; the banner flush right, fitted to the row
     /// height (up to 3.2:1; wider logos scale down to fit that box).
     fn draw_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, s: f32, al: f32, song: usize) {
@@ -3191,7 +3191,17 @@ impl WheelScreen {
         let ap = 20.0 + 2.0 * s;
         let block = tp * 1.15 + 2.0 + ap * 1.21;
         let top = r.y + (r.h - block) * 0.5;
-        let title = theme::fit_text(frame, f.semi, &sum.title, tp, max_w);
+        // Favourites carry a star right after the title.
+        let fav = self.wheel.is_favorite(song);
+        let star = tp * 0.95;
+        let star_gap = 10.0;
+        let title_w = if fav { max_w - star - star_gap } else { max_w };
+        let title = theme::fit_text(frame, f.semi, &sum.title, tp, title_w);
+        if fav {
+            let x = tx + frame.measure_text(f.semi, &title, tp)[0] + star_gap + star * 0.5;
+            let c = [x, top + tp * 0.575];
+            ui::star(frame, f.semi, c, star, ui::STAR.with_alpha(al), true);
+        }
         ui::label(
             frame,
             f.semi,
@@ -3574,7 +3584,9 @@ impl WheelScreen {
                 let ic = [x0 + icon * 0.5, cy];
                 let accent = pal().accent.with_alpha(al);
                 match k {
-                    GroupKind::Favorites => ui::heart(frame, ic, icon, accent, true),
+                    GroupKind::Favorites => {
+                        ui::star(frame, f.semi, ic, icon, ui::STAR.with_alpha(al), true)
+                    }
                     GroupKind::MostPlayed => ui::tri(frame, ic, icon * 0.8, ui::Dir::Right, accent),
                     GroupKind::RecentlyPlayed => {
                         let r = icon * 0.45;

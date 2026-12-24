@@ -339,14 +339,14 @@ pub struct ResultsScreen {
     /// P1's profile (preset) name: the last Up Next pick is saved under it.
     p1_name: String,
     style: ChartStyle,
-    /// The song just played is a favourite (the heart in the header).
+    /// The song just played is a favourite (the star in the header).
     fav: bool,
     /// Left / Right held by P1, and when each was pressed (the pad's
-    /// Left+Right chord toggles the heart).
+    /// Left+Right chord toggles the star).
     lr_held: [Option<f64>; 2],
     /// The press that completed a chord (not also a highlight move).
     chord_skip: Option<f64>,
-    /// The heart's rect from the last draw (mouse).
+    /// The star pill's rect from the last draw (mouse).
     fav_rect: std::cell::Cell<Option<Rect>>,
 }
 
@@ -670,7 +670,7 @@ impl ResultsScreen {
         }
         // Ignore input for a moment so a mashed panel doesn't skip results.
         let ready = ctx.now - self.entered > 0.6;
-        // P1's Left + Right together (the pad's chord) toggles the heart;
+        // P1's Left + Right together (the pad's chord) toggles the star;
         // the first press's highlight move is undone.
         for i in inputs {
             let p1 = !self.multi() || i.player <= 1;
@@ -1119,7 +1119,7 @@ impl ResultsScreen {
             pal().text,
             Align::Left,
         );
-        // The heart: favourite this song (Left+Right on the pad, Tab/F/L3,
+        // The star: favourite this song (Left+Right on the pad, Tab/F/L3,
         // or a click).
         let label = if self.fav {
             "FAVORITE"
@@ -1130,18 +1130,19 @@ impl ResultsScreen {
         let pw = 14.0 + 22.0 + 10.0 + lw + 14.0;
         let pr = Rect::new(hx + hw - pw, 18.0, pw, 32.0);
         let hot = hit(ctx.pointer.pos, pr);
-        let pink = pal().accent;
+        let gold = ui::STAR;
         if self.fav {
-            frame.round_rect(pr, 16.0, pink.with_alpha(0.22));
+            frame.round_rect(pr, 16.0, gold.with_alpha(0.18));
         } else if hot {
             frame.round_rect(pr, 16.0, pal().card_selected);
         }
-        frame.round_border(pr, 16.0, 2.0, if self.fav || hot { pink } else { LAVENDER });
-        ui::heart(
+        frame.round_border(pr, 16.0, 2.0, if self.fav || hot { gold } else { LAVENDER });
+        ui::star(
             frame,
+            f.semi,
             [pr.x + 14.0 + 11.0, pr.y + 16.0],
-            20.0,
-            pink,
+            22.0,
+            gold,
             self.fav,
         );
         ui::spaced(
@@ -2049,7 +2050,7 @@ impl ResultsScreen {
                 Tile::Favorite => {
                     side_head(frame, f, *r, "FAVORITE");
                     let c = [r.x + r.w * 0.5, r.y + 40.0 + (r.h - 40.0) * 0.5];
-                    ui::heart(frame, [c[0], c[1] - 14.0], 72.0, pal().accent, self.fav);
+                    ui::star(frame, f.semi, [c[0], c[1] - 14.0], 80.0, ui::STAR, self.fav);
                     ui::spaced(
                         frame,
                         f.xbold,
