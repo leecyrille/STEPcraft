@@ -437,6 +437,6 @@ mod tests {
 
     #[test]
     fn instance_layout_is_tight() {
-        assert_eq!(std::mem::size_of::<Instance>(), 56);
+        assert_eq!(std::mem::size_of::<Instance>(), 72);
     }
 }

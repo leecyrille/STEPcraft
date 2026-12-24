@@ -299,7 +299,11 @@ fn text_and_shapes_use_the_screens_resolution() {
     assert!(off < 200, "{off} of {} values differ", big.data.len());
     // The card's fill, its border, the outside of its rounded corner, and
     // the insides of the triangle and the bar.
-    assert_eq!(small.pixel(280, 480), [128, 0, 64, 255]);
+    // Half-covered values land on either side of the rounding, by GPU.
+    let fill = small.pixel(280, 480);
+    for (got, want) in fill.iter().zip([128u8, 0, 64, 255]) {
+        assert!(got.abs_diff(want) <= 1, "{fill:?}");
+    }
     assert_eq!(small.pixel(280, 362), [255; 4]);
     assert_eq!(small.pixel(82, 362), [0, 0, 0, 255]);
     assert_eq!(small.pixel(630, 460), [255; 4]);
