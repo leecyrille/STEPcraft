@@ -264,6 +264,49 @@ pub fn fit(frame: &Frame<'_>, f: &Fonts, s: &str, sizes: &[f32], max_w: f32) -> 
     (px, theme::fit_text(frame, f.display, s, px, max_w))
 }
 
+/// Room and sizes for a profile's name.
+pub struct NameSpace<'a> {
+    pub width: f32,
+    /// Sizes on one line, largest first.
+    pub one: &'a [f32],
+    /// Sizes over two lines, for longer names of several words.
+    pub two: &'a [f32],
+}
+
+/// A profile's name as big as it fits around `cy`: on one line, else over
+/// two, else at the smallest of `two` and cut short.
+pub fn name(
+    frame: &mut Frame<'_>,
+    f: &Fonts,
+    s: &str,
+    x: f32,
+    cy: f32,
+    room: &NameSpace<'_>,
+    color: Color,
+    align: Align,
+) {
+    let whole = |px: &&f32, s: &str, frame: &Frame<'_>| text_w(frame, f, s, **px) <= room.width;
+    let s = s.to_uppercase();
+    if let Some(&px) = room.one.iter().find(|px| whole(px, &s, frame)) {
+        return text(frame, f, &s, x, cy, px, color, align);
+    }
+    if let Some((a, b)) = two_lines(&s) {
+        let px = room
+            .two
+            .iter()
+            .find(|px| whole(px, &a, frame) && whole(px, &b, frame));
+        if let Some(&px) = px {
+            // Lines 0.82 em apart; each follows the lean.
+            let dy = px * 0.41;
+            text(frame, f, &a, x + dy * LEAN, cy - dy, px, color, align);
+            text(frame, f, &b, x - dy * LEAN, cy + dy, px, color, align);
+            return;
+        }
+    }
+    let (px, s) = fit(frame, f, &s, room.two, room.width);
+    text(frame, f, &s, x, cy, px, color, align);
+}
+
 /// Text turned to run up a slab, centred on its leaning line at `cy`.
 pub fn text_up(frame: &mut Frame<'_>, f: &Fonts, s: &str, x: f32, cy: f32, px: f32, color: Color) {
     if color.a <= 0.004 {

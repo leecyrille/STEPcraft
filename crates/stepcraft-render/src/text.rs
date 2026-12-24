@@ -396,8 +396,14 @@ impl TextSystem {
         self.glyphs.mark = Some(mark);
     }
 
-    pub fn add_font(&mut self, bytes: &[u8]) -> Result<FontId, String> {
-        let font = Font::from_bytes(bytes, FontSettings::default()).map_err(|e| e.to_string())?;
+    /// `up_to`: curves stay smooth up to this size in pixels (`None`: for
+    /// ordinary text).
+    pub fn add_font(&mut self, bytes: &[u8], up_to: Option<f32>) -> Result<FontId, String> {
+        let mut settings = FontSettings::default();
+        if let Some(px) = up_to {
+            settings.scale = px;
+        }
+        let font = Font::from_bytes(bytes, settings).map_err(|e| e.to_string())?;
         self.fonts.push(font);
         Ok(FontId((self.fonts.len() - 1) as u16))
     }
@@ -837,7 +843,7 @@ mod tests {
             "/../../brand/fonts/Yellowtail-Regular.ttf"
         ))
         .unwrap();
-        let id = ts.add_font(&bytes).unwrap();
+        let id = ts.add_font(&bytes, None).unwrap();
         let mut packer = ShelfPacker::new(256, 256, 1);
         ts.set_mark(packer.mark());
         let idx = ts.font(id).lookup_glyph_index('S');
@@ -874,7 +880,7 @@ mod tests {
             "/../../brand/fonts/Yellowtail-Regular.ttf"
         ))
         .unwrap();
-        let id = ts.add_font(&bytes).unwrap();
+        let id = ts.add_font(&bytes, None).unwrap();
         let mut packer = ShelfPacker::new(SIZE as u32, SIZE as u32, 2);
         ts.set_mark(packer.mark());
         let TextSystem { fonts, glyphs, .. } = &mut ts;

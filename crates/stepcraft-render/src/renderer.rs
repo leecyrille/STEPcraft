@@ -854,7 +854,16 @@ impl Renderer {
 
     /// Load a TTF/OTF font from memory.
     pub fn load_font_bytes(&mut self, bytes: &[u8]) -> Result<FontId> {
-        self.text.add_font(bytes).map_err(RenderError::Font)
+        self.text.add_font(bytes, None).map_err(RenderError::Font)
+    }
+
+    /// Load a font for lettering hundreds of pixels high: its curves are
+    /// traced finely enough not to show corners at `px`.
+    pub fn load_display_font(&mut self, path: impl AsRef<Path>, px: f32) -> Result<FontId> {
+        let bytes = std::fs::read(path)?;
+        self.text
+            .add_font(&bytes, Some(px))
+            .map_err(RenderError::Font)
     }
 
     /// Size `[w, h]` of text in canvas pixels.

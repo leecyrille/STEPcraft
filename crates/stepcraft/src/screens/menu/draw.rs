@@ -3,7 +3,9 @@
 use stepcraft_config::bindings::PlayMode;
 use stepcraft_render::{Align, Color, Frame, Rect, Sprite};
 
-use super::look::{self, lean_x, text, GaugeSize, Shade, Slab, BUTTON_H, NEAR_BLACK, YELLOW};
+use super::look::{
+    self, lean_x, text, GaugeSize, NameSpace, Shade, Slab, BUTTON_H, NEAR_BLACK, YELLOW,
+};
 use super::{quit_caps, Confirm, Item, MenuScreen, Step, Versus, CONFIRM_KEYS, CONFIRM_SECS};
 use crate::app::Ctx;
 use crate::theme::{self, pal, H, W};
@@ -780,29 +782,21 @@ impl MenuScreen {
             Color::WHITE.with_alpha(a),
         );
         // The name, as big as it fits; long ones over two lines.
-        let name = l.name.to_uppercase();
-        let one = [410.0, 330.0, 270.0];
         let room = 590.0;
-        let nx = 496.0 + dx;
-        let (px, line) = look::fit(frame, f, &name, &one, room);
-        let two = look::two_lines(&name).filter(|_| line != name);
-        if let Some((top, bottom)) = two {
-            let sizes = [220.0, 180.0, 150.0, 120.0];
-            let (pa, _) = look::fit(frame, f, &top, &sizes, room);
-            let (pb, _) = look::fit(frame, f, &bottom, &sizes, room);
-            let px = pa.min(pb);
-            for (s, cy) in [(&top, 382.0 - px * 0.41), (&bottom, 382.0 + px * 0.41)] {
-                let (px, s) = look::fit(frame, f, s, &[px], room);
-                text(frame, f, &s, nx + 8.0, cy, px, ink, Align::Left);
-            }
-        } else {
-            let (px, line) = if line == name {
-                (px, line)
-            } else {
-                look::fit(frame, f, &name, &[220.0, 180.0, 150.0, 120.0], room)
-            };
-            text(frame, f, &line, nx, 392.0, px, ink, Align::Left);
-        }
+        look::name(
+            frame,
+            f,
+            &l.name,
+            496.0 + dx,
+            390.0,
+            &NameSpace {
+                width: room,
+                one: &[410.0, 330.0, 270.0],
+                two: &[220.0, 180.0, 150.0, 120.0],
+            },
+            ink,
+            Align::Left,
+        );
         text(frame, f, "Speed", 458.0 + dx, 581.0, 34.0, ink, Align::Left);
         let speed = l.speed_mod.to_string();
         let (px, speed) = look::fit(frame, f, &speed, &[166.0, 140.0], room);
@@ -926,28 +920,20 @@ impl MenuScreen {
                 c.dark,
                 Color::WHITE,
             );
-            let name = l.name.to_uppercase();
-            let room = if right { 480.0 } else { 530.0 };
-            let nx = lean_x(x, 320.0) - 6.0;
-            let (px, line) = look::fit(frame, f, &name, &[300.0, 250.0, 214.0, 180.0], room);
-            let two = look::two_lines(&name).filter(|_| line != name);
-            if let Some((top, bottom)) = two {
-                let sizes = [140.0, 118.0, 96.0, 80.0];
-                let (pa, _) = look::fit(frame, f, &top, &sizes, room);
-                let (pb, _) = look::fit(frame, f, &bottom, &sizes, room);
-                let px = pa.min(pb);
-                for (s, cy) in [(&top, 336.0 - px * 0.42), (&bottom, 336.0 + px * 0.42)] {
-                    let (px, s) = look::fit(frame, f, s, &[px], room);
-                    text(frame, f, &s, nx + 6.0, cy + nudge, px, c.ink, Align::Left);
-                }
-            } else {
-                let (px, line) = if line == name {
-                    (px, line)
-                } else {
-                    look::fit(frame, f, &name, &[150.0, 118.0, 96.0], room)
-                };
-                text(frame, f, &line, nx, 340.0 + nudge, px, c.ink, Align::Left);
-            }
+            look::name(
+                frame,
+                f,
+                &l.name,
+                lean_x(x, 320.0) - 6.0,
+                340.0 + nudge,
+                &NameSpace {
+                    width: if right { 480.0 } else { 530.0 },
+                    one: &[300.0, 250.0, 214.0, 180.0],
+                    two: &[140.0, 118.0, 96.0, 80.0],
+                },
+                c.ink,
+                Align::Left,
+            );
             let sx = lean_x(x, 520.0);
             text(frame, f, "Speed", sx, 487.0, 34.0, c.ink, Align::Left);
             let speed = l.speed_mod.to_string();
@@ -1030,20 +1016,21 @@ impl MenuScreen {
                 );
                 room -= tw + 6.0;
             }
-            let sizes: &[f32] = if on {
-                &[84.0, 72.0, 62.0, 52.0, 42.0]
-            } else {
-                &[62.0, 52.0, 42.0]
-            };
-            let name = self.presets[i].name.to_uppercase();
-            let (px, name) = look::fit(frame, f, &name, sizes, room);
-            text(
+            look::name(
                 frame,
                 f,
-                &name,
+                &self.presets[i].name,
                 cx - w * 0.5 + 24.0,
                 cy,
-                px,
+                &NameSpace {
+                    width: room,
+                    one: if on {
+                        &[84.0, 72.0, 62.0, 52.0]
+                    } else {
+                        &[62.0, 52.0]
+                    },
+                    two: &[46.0, 38.0, 32.0],
+                },
                 ink,
                 Align::Left,
             );
@@ -1110,7 +1097,7 @@ impl MenuScreen {
                 let cy = part.y + part.h * 0.5;
                 let name = self.presets[(i + by) % n].name.to_uppercase();
                 let sizes = [74.0, 62.0, 52.0, 42.0];
-                let (px, name) = look::fit(frame, f, &name, &sizes, pitch - 130.0);
+                let (px, name) = look::fit(frame, f, &name, &sizes, pitch - 160.0);
                 let w = look::text_w(frame, f, &name, px) + 48.0;
                 let ink = c
                     .ink
@@ -1122,22 +1109,22 @@ impl MenuScreen {
             parts
                 .name
                 .fill(frame, if ready { YELLOW } else { Color::WHITE });
-            let sizes: &[f32] = if four {
-                &[186.0, 158.0, 128.0, 104.0, 84.0, 68.0, 56.0]
-            } else {
-                &[190.0, 158.0, 128.0, 104.0, 84.0, 68.0]
-            };
-            let name = l.name.to_uppercase();
-            let (px, name) = look::fit(frame, f, &name, sizes, pitch - 60.0);
             // Kept inside its band while it slides.
-            let give = (178.0 - px * 0.72) * 0.5 - 6.0;
-            text(
+            look::name(
                 frame,
                 f,
-                &name,
+                &l.name,
                 lean_x(x, 401.0),
-                401.0 + (slide * 0.6).clamp(-give, give),
-                px,
+                401.0 + (slide * 0.6).clamp(-14.0, 14.0),
+                &NameSpace {
+                    width: pitch - 60.0,
+                    one: if four {
+                        &[186.0, 158.0, 128.0, 104.0]
+                    } else {
+                        &[190.0, 158.0, 128.0]
+                    },
+                    two: &[92.0, 78.0, 64.0, 52.0],
+                },
                 NEAR_BLACK,
                 Align::Center,
             );

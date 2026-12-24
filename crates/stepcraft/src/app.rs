@@ -993,7 +993,9 @@ pub(crate) fn load_fonts(
             Err(e) => log::warn!("{e:#}"),
         }
     }
-    let shipped_display = shipped(assets::DISPLAY_FONT);
+    let shipped_display = assets::find_font(assets::DISPLAY_FONT)
+        .ok_or_else(|| anyhow!("font {} not found", assets::DISPLAY_FONT))
+        .and_then(|p| Ok(r.load_display_font(p, 640.0)?));
     let fallback = assets::system_body_font()
         .and_then(|p| r.load_font(&p).ok())
         .unwrap_or(heading);
