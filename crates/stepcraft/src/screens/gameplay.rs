@@ -2849,8 +2849,8 @@ impl GameplayScreen {
         ui::label(frame, f.heading, &speed, x, cy, 24.0, pc, Align::Left);
         y += hh + 18.0;
 
-        // OFFICIAL (the pack's meter) / CALCULATED (STEPcraft's rating at
-        // this music rate) boxes.
+        // CALCULATED (STEPcraft's rating at this music rate) and, dimmer,
+        // OFFICIAL (the pack's meter) boxes.
         let calculated = pl.calculated.map_or("\u{2014}".into(), |r| {
             format!("{:.1}", crate::skill::at_rate((r, r, r), self.music_rate).0)
         });
@@ -2859,15 +2859,17 @@ impl GameplayScreen {
             ctx,
             frame,
             Rect::new(lx, y, bw, 82.0),
-            "OFFICIAL",
-            &pl.chart.meter.to_string(),
+            "CALCULATED",
+            &calculated,
+            pal().text,
         );
         stat_box(
             ctx,
             frame,
             Rect::new(lx + bw + 12.0, y, bw, 82.0),
-            "CALCULATED",
-            &calculated,
+            "OFFICIAL",
+            &pl.chart.meter.to_string(),
+            pal().muted,
         );
         y += 82.0 + 18.0;
 
@@ -2992,7 +2994,7 @@ impl GameplayScreen {
         ];
         for (k, (label, value)) in boxes.iter().enumerate() {
             let br = Rect::new(lx + k as f32 * (bw + 12.0), y, bw, 82.0);
-            stat_box(ctx, frame, br, label, value);
+            stat_box(ctx, frame, br, label, value, pal().text);
         }
         y += 82.0 + 18.0;
 
@@ -3065,7 +3067,14 @@ impl GameplayScreen {
 }
 
 /// A 1P panel box: a small label over a big value.
-fn stat_box(ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, label: &str, value: &str) {
+fn stat_box(
+    ctx: &Ctx,
+    frame: &mut Frame<'_>,
+    r: Rect,
+    label: &str,
+    value: &str,
+    value_color: Color,
+) {
     let f = &ctx.fonts;
     frame.round_rect(r, 12.0, pal().text.with_alpha(0.06));
     ui::spaced(
@@ -3086,7 +3095,7 @@ fn stat_box(ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, label: &str, value: &str)
         r.x + 16.0,
         r.y + 52.0,
         34.0,
-        pal().text,
+        value_color,
         Align::Left,
     );
 }
