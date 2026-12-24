@@ -10,6 +10,3 @@ repository.workspace = true
 stepcraft-chart = { path = "../stepcraft-chart" }
 serde.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
-stepcraft-audio = { path = "../stepcraft-audio" }

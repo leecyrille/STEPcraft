@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use stepcraft_audio::Sound;
 use stepcraft_chart::{find_simfile, load_song_file};
 use stepcraft_sync::{measure, onset::Envelope};
 
@@ -41,11 +40,19 @@ fn one(file: &Path) -> Option<serde_json::Value> {
                     })
                 })
         })?;
-    let sound = Sound::decode_file(&music, 48_000).ok()?;
-    let mono: Vec<f32> = sound
-        .samples()
-        .chunks_exact(2)
-        .map(|s| 0.5 * (s[0] + s[1]))
+    // FFmpeg, so the tool builds without libopus; same samples as the game's.
+    let pcm = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&music)
+        .args([
+            "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "f32le", "-",
+        ])
+        .output()
+        .ok()?
+        .stdout;
+    let mono: Vec<f32> = pcm
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .collect();
     let env = Envelope::new(&mono, 48_000);
     let ev = measure::events(&song);
@@ -65,7 +72,7 @@ fn one(file: &Path) -> Option<serde_json::Value> {
     Some(serde_json::json!({
         "file": file, "ext": music.extension().and_then(|e| e.to_str()), "title": song.title,
         "bpm": [lo, hi], "offset": song.timing.offset(), "events": ev.len(),
-        "span": [ev[0].time, ev[ev.len()-1].time], "audio": sound.duration(),
+        "span": [ev[0].time, ev[ev.len()-1].time], "audio": env.duration(),
         "curve": round(measure::curve(&env, &ev)), "parts": parts,
     }))
 }

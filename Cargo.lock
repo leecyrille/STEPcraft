@@ -2668,7 +2668,6 @@ version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
- "stepcraft-audio",
  "stepcraft-chart",
 ]
 
