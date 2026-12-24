@@ -3,6 +3,7 @@
 //! | Input          | Menus / wheel | During a song | Paused        |
 //! |----------------|---------------|---------------|---------------|
 //! | Tap Start      | Play song     | Pause         | Unpause       |
+//! | Hold Start 0.5 s | Open menu (song wheel) | -  | -             |
 //! | Hold Start 3 s | -             | Exit to wheel | Exit to wheel |
 //! | Tap Back       | Back          | -             | Exit to wheel |
 //! | Hold Back 1 s  | Quit game     | -             | (exited)      |
@@ -49,6 +50,8 @@ pub enum FlowCommand {
     QuitGame,
     /// A lone Back press on a menu (see the module docs).
     Back,
+    /// Start was held on a menu ([`FlowConfig::hold_menu_seconds`]).
+    OpenMenu,
 }
 
 /// Tuning.
@@ -61,6 +64,9 @@ pub struct FlowConfig {
     pub hold_to_quit_seconds: f64,
     /// How long Back must be held in a playing song to exit it.
     pub hold_back_exit_seconds: f64,
+    /// How long Start must be held on a menu for [`FlowCommand::OpenMenu`]
+    /// (0: holding does nothing special and the release still counts).
+    pub hold_menu_seconds: f64,
 }
 
 impl Default for FlowConfig {
@@ -69,6 +75,7 @@ impl Default for FlowConfig {
             hold_to_exit_seconds: 3.0,
             hold_to_quit_seconds: 1.0,
             hold_back_exit_seconds: 3.0,
+            hold_menu_seconds: 0.0,
         }
     }
 }
@@ -187,12 +194,19 @@ impl FlowController {
 
     /// Per-frame tick: fires [`FlowCommand::ExitToWheel`] once Start (or, in
     /// a playing or idle song, Back) has been held long enough in a song, and
-    /// [`FlowCommand::QuitGame`] once Back has been held long enough on a
-    /// menu.
+    /// [`FlowCommand::QuitGame`] once Back, or [`FlowCommand::OpenMenu`] once
+    /// Start, has been held long enough on a menu.
     pub fn update(&mut self, screen: Screen, time: f64) -> Option<FlowCommand> {
         if screen == Screen::Wheel {
             let hold = self.config.hold_to_quit_seconds;
+            let menu = self.config.hold_menu_seconds;
             for b in &mut self.players {
+                if let Some(d) = b.start.as_mut() {
+                    if menu > 0.0 && !d.consumed && d.screen == screen && time - d.since >= menu {
+                        d.consumed = true;
+                        return Some(FlowCommand::OpenMenu);
+                    }
+                }
                 if let Some(d) = b.back.as_mut() {
                     if !d.consumed && d.screen == screen && time - d.since >= hold {
                         d.consumed = true;
@@ -284,6 +298,28 @@ impl FlowController {
             .fold(0.0, f32::max)
     }
 
+    /// Fill of the hold that opens the menu, `0.0..=1.0`.
+    pub fn menu_progress(&self, time: f64) -> f32 {
+        let hold = self.config.hold_menu_seconds;
+        if hold <= 0.0 {
+            return 0.0;
+        }
+        self.players
+            .iter()
+            .filter_map(|b| b.start)
+            .filter(|d| !d.consumed && d.screen == Screen::Wheel)
+            .map(|d| ((time - d.since) / hold).clamp(0.0, 1.0) as f32)
+            .fold(0.0, f32::max)
+    }
+
+    /// The caller acted on `player`'s Start press: its release and a hold do
+    /// nothing more.
+    pub fn consume_start(&mut self, player: u8) {
+        if let Some(d) = self.slot(player).and_then(|b| b.start.as_mut()) {
+            d.consumed = true;
+        }
+    }
+
     /// Forgets all held buttons (e.g. after a screen change the caller made).
     pub fn reset(&mut self) {
         self.players = Default::default();
@@ -320,6 +356,34 @@ mod tests {
         assert_eq!(f.update(Wheel, 6.0), None);
         assert_eq!(f.hold_progress(Wheel, 6.0), 0.0);
         assert_eq!(f.input(Wheel, 2, Start, false, 6.0), Some(PlaySong));
+    }
+
+    #[test]
+    fn wheel_hold_start_opens_the_menu() {
+        let mut f = FlowController::new(FlowConfig {
+            hold_menu_seconds: 0.5,
+            ..FlowConfig::default()
+        });
+        // A tap still plays.
+        f.input(Wheel, 1, Start, true, 0.0);
+        assert_eq!(f.update(Wheel, 0.3), None);
+        assert!((f.menu_progress(0.25) - 0.5).abs() < 1e-6);
+        assert_eq!(f.input(Wheel, 1, Start, false, 0.3), Some(PlaySong));
+        // A hold opens the menu once, and its release doesn't play.
+        f.input(Wheel, 1, Start, true, 1.0);
+        assert_eq!(f.update(Wheel, 1.5), Some(OpenMenu));
+        assert_eq!(f.update(Wheel, 1.6), None);
+        assert_eq!(f.menu_progress(1.6), 0.0);
+        assert_eq!(f.input(Wheel, 1, Start, false, 2.0), None);
+        // A press the caller used up does neither.
+        f.input(Wheel, 1, Start, true, 3.0);
+        f.consume_start(1);
+        assert_eq!(f.update(Wheel, 4.0), None);
+        assert_eq!(f.input(Wheel, 1, Start, false, 4.1), None);
+        // In a song a hold still exits.
+        f.input(Playing, 1, Start, true, 5.0);
+        assert_eq!(f.update(Playing, 6.0), None);
+        assert_eq!(f.update(Playing, 8.0), Some(ExitToWheel));
     }
 
     #[test]

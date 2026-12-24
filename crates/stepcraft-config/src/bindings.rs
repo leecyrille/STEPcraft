@@ -60,6 +60,9 @@ pub enum Action {
     /// Song wheel only: search songs by title, artist or pack (keyboard /
     /// by default; the search box takes typing until Enter or Esc).
     Search,
+    /// Song wheel and results: add the song to the favorites or take it out
+    /// (keyboard F by default).
+    Favorite,
 }
 
 impl Action {
@@ -334,7 +337,7 @@ impl BindingTable {
     }
 
     /// Defaults from the spec: P1 keyboard arrows + WASD, Enter = Start, Esc = Back,
-    /// Tab = show all songs; XInput slot N drives player N+1 with D-pad + X/A/B/Y,
+    /// Tab = show all songs, F = favorite; XInput slot N drives player N+1 with D-pad + X/A/B/Y,
     /// Start, Back, shoulders, R3 (random), L3 (show all songs);
     /// the L-TEK EX PRO 2 (03EB:8041) drives P1.
     pub fn defaults() -> Self {
@@ -360,6 +363,7 @@ impl BindingTable {
         t.add(1, BindingLayer::Game, RangeDown, key("PageDown"));
         t.add(1, BindingLayer::Game, RangeUp, key("PageUp"));
         t.add(1, BindingLayer::Game, Search, key("/"));
+        t.add(1, BindingLayer::Game, Favorite, key("F"));
 
         for slot in 0..4u8 {
             let pad = |b: PadButton| Binding {

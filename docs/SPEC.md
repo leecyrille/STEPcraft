@@ -95,7 +95,7 @@ mapping; by default both are the same.
 Defaults: gamepads D-pad plus X=Left, A=Down, B=Right, Y=Up, Start=Start (Menu),
 Back=Back (View). P1 keyboard: arrows and WASD, Enter=Start, Esc=Back.
 XInput wheel extras: LB previous group, RB next group, LT / RT range down / up,
-R3 = Random, L3 = show all. Keyboard: Tab = show all, PageDown / PageUp = range
+R3 = Random, L3 = show all. Keyboard: Tab = show all, F = favorite, `/` = search, PageDown / PageUp = range
 down / up. (Menu actions RangeDown / RangeUp; tables saved before they existed move
 LT / RT off group change on load.)
 Debounce on release only (~20 ms) so presses add zero latency.
@@ -137,9 +137,8 @@ drop to 5 if that's all a song has, and never show me 12+".
 Songs with no chart in MIN..MAX are hidden. Chart pick: smallest |meter - NOMINAL|,
 tie → lower meter. RangeUp (PageUp, XInput RT) shifts all three up by 1, RangeDown
 (PageDown, XInput LT) shifts them down (clamped at 1). (The old double-tap gesture
-is gone now that Up/Down change difficulty; `gameplay.double_tap_ms` is kept so old
-files load but is unused. Pads have no range gesture: use the preset editor, the
-keyboard, an XInput trigger or MCP.)
+is gone now that Up/Down change difficulty. Pads change the range in the Start menu, see
+below.)
 Re-filters instantly and tries to stay on the same song.
 Display: big NOMINAL with small MIN and MAX either side, e.g. `5  9  11`.
 Launcher PactoTech note (Lee, Dec 20): the left column's free space between the hint
@@ -185,6 +184,21 @@ banners first, then backgrounds), and a pack with no art at all a drawn card wit
 name. ALL, the Nonstop modes, Favorites, Most/Recently Played and collections get drawn
 STEPcraft cards (ALL: the logo; Nonstop: the mode's pattern as bars; others an icon
 and name). No folder icons.
+Start menu (Lee, Dec 24: "possible to do everything with the dance pad controls (arrows +
+back + start, that is it)"): holding Start 0.5 s on a song list or the group list opens a
+menu; Up/Down choose, Start does it and closes, Back closes. Rows: Add to / Remove from
+favorites, Modifiers (both only on a song), Show all songs / only songs in my range,
+Difficulty range (Left/Right shift it by one, the list follows), Search, Random song (not
+on the group list). Filter and range are left out while searching and in the traditional
+menu. Each row names its keyboard and XInput shortcut from the live bindings. A "KEEP
+HOLDING FOR THE MENU" bar shows after 0.2 s; a shorter press still plays (Start acts on
+release). Player 1 only in multiplayer. Mouse: click the HOLD START hint, then a row.
+Code: `screens/wheel/menu.rs`.
+Footer hints name only the pad controls (arrows, START, START ×2, HOLD START, BACK) and
+follow what is selected or open; shortcuts are listed in the Start menu instead.
+Favorites: one meaning per control everywhere. The wheel's Start menu, the `favorite`
+action (keyboard F, rebindable) on the wheel and Results, and Results' FAVORITE tile. Tab, L3
+and Left+Right only mean "show all" on the wheel, and never favorite anything.
 Wheel controls are the same on pads, keyboard and XInput: Left/Right change song
 (holding repeats), Up/Down change that player's difficulty (Up = easier, Down =
 harder, stepping through the song's charts by meter), Up+Down together jumps to the
@@ -216,8 +230,9 @@ range filter (out-of-range songs show their nearest chart); the filter pill read
 "FOUND n songs". While typing, Left/Right change song and Up/Down the difficulty;
 Enter keeps the list and gives the keys back (Start then plays, `/` types again);
 Esc, the box's ESC cap, or Back ends the search and the wheel returns to its group.
-Pads and controllers can't type, so they keep browsing (an on-screen keyboard could
-come later).
+From the Start menu, Search also opens an on-screen keyboard (A-Z, 0-9, SPACE, DEL, CLEAR,
+DONE): arrows move and wrap, Start types, DONE keeps the list, Back ends the search. It
+goes away when someone types on a real keyboard.
 
 ## Gameplay
 Judgments: Marvelous, Perfect, Great, Good, Boo, Miss; OK/NG for holds and rolls.
@@ -265,6 +280,7 @@ the lanes dim for 0.35 s.
 | Input | Song wheel | During a song | Paused |
 |---|---|---|---|
 | Tap Start | Play song | Pause | Unpause |
+| Hold Start 0.5 s | Open the Start menu | - | - |
 | Hold Start 3 s | - | Exit to wheel | Exit to wheel |
 | Tap Back (Esc) | Back to the launcher (nothing when started with `--profile`, i.e. no launcher shown) | - | Exit to wheel |
 | Hold Back (Esc) 1 s | Quit game (also on the launcher) | - | - |
@@ -679,9 +695,8 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
 ### Favourite from Results
 The header has a star pill at the top right ("ADD TO FAVORITES" / filled "FAVORITE")
 that adds the song just played to the favourites (the wheel's FAVORITES group, saved in
-the profile) or takes it out. Click it, press Tab / F / L3, or on the pad press Left and
-Right together (the first press's highlight move is undone). The footer shows the hint.
-The FAVORITE tile in the Up Next row does the same with START (Lee, Dec 24): an outlined
+the profile) or takes it out. Click it, or press F (the `favorite` action); the footer shows
+the key. The FAVORITE tile in the Up Next row does the same with START (Lee, Dec 24): an outlined
 star and ADD, or a filled one and ADDED. It leaves you on Results.
 Favourites are gold stars everywhere (`ui::star`): here, on the Favorites group card, and
 right after the title of every favourited song on the wheel.
@@ -1079,7 +1094,7 @@ session; other players get their own closest chart.
   high still comes down; Results says so in the profile panel. After each song that
   counts, the run aims its next picks at the updated skill.
 - Results in a run shows "CRUISE · SONG n", one Up Next tile (the next song) and
-  Browse. The next song starts by itself after 8 s: NEXT SONG IN and a big neon
+  Browse and Favorite (the countdown waits while either is highlighted). The next song starts by itself after 8 s: NEXT SONG IN and a big neon
   countdown in an emptying ring stand right of the tiles, jumping on each second, harder
   in the last three (Lee, Dec 23: "should be prominent"). Multiplayer's 10 s level pick
   shows the same dial over the picked song's banner. The footer's right end shows each

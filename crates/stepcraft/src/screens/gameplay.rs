@@ -1893,7 +1893,7 @@ impl GameplayScreen {
                 }
                 Next::Stay
             }
-            FlowCommand::PlaySong | FlowCommand::Back => Next::Stay,
+            FlowCommand::PlaySong | FlowCommand::Back | FlowCommand::OpenMenu => Next::Stay,
         }
     }
 

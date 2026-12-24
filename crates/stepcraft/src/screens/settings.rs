@@ -1388,6 +1388,7 @@ impl SettingsScreen {
                 Action::RangeDown,
                 Action::RangeUp,
                 Action::Search,
+                Action::Favorite,
             ]);
         }
         v
@@ -3903,6 +3904,7 @@ fn action_label(a: Action) -> &'static str {
         Action::RangeDown => "Range down",
         Action::RangeUp => "Range up",
         Action::Search => "Search songs",
+        Action::Favorite => "Favorite song",
     }
 }
 

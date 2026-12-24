@@ -376,9 +376,13 @@ bindings). Back + Start quits from anywhere.
 - **Song wheel** (pad, keyboard and XInput alike): Left/Right change song (hold to
   repeat), Up/Down change your difficulty (Up easier, Down harder), Up+Down
   together jumps to the next group, Left+Right together (or Tab / L3) shows all
-  songs (out-of-range ones dimmed), PageUp/PageDown or XInput RT/LT shift the
-  difficulty range by one, LB/RB change group, R3 picks a random song, Start
-  plays, Back returns to the launcher (it quits when started with `--profile`).
+  songs (out-of-range ones dimmed), Start plays, Start twice opens Modifiers and Back
+  goes back to the groups, then to the launcher.
+  **Hold Start** for a menu with the rest, so four arrows, Start and Back are all you
+  need: add to favorites, Modifiers, show all songs, move the difficulty range, search
+  (with an on-screen keyboard) and random song. Shortcuts for the same things: F
+  favorites, PageUp/PageDown or RT/LT move the range, `/` searches, R3 is random and
+  LB/RB change group. Favorites have a gold star and their own FAVORITES group.
   In multiplayer Player 1 drives the wheel and each player's Up/Down changes
   their own difficulty.
 - **In a song:** tap Start to pause, hold Start 3 s or hold Back 3 s to leave. Switching
@@ -390,7 +394,7 @@ bindings). Back + Start quits from anywhere.
   score, PACE (the % you are on course for), BEST (your best for
   this preset) and EX (ITG-style score), judgment counts, combo, holds and life.
 - **Results:** Left / Right picks what's next (a suggested song, Browse, Try again,
-  Favorite or Switch profile) and Start does it; Back goes to the launcher. Each player's score is saved as the best
+  Favorite or Switch profile) and Start does it (F also favorites the song); Back goes to the launcher. Each player's score is saved as the best
   for their preset (shown as BEST on the wheel); beating every preset's best is a
   NEW RECORD. `scores_get` over MCP reads both.
 - **Settings (Unlocked):** Up/Down picks a section, Right / Start opens it;

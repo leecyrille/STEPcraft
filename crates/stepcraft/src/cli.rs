@@ -68,7 +68,8 @@ pub struct PlayArgs {
     /// Synthetic input for captures and tests: `SECS:ACTION[:PLAYER[:HOLD]]`,
     /// e.g. `2.5:start`, `3:right:2`, `4:down:1:3.0` (hold Down 3 s).
     /// ACTION is left, down, up, right, start, back, prev_group, next_group,
-    /// random, toggle_filter, range_down or range_up. Repeatable.
+    /// random, toggle_filter, range_down, range_up, search or favorite.
+    /// Repeatable.
     #[arg(long, hide = true, value_name = "SPEC")]
     pub inject: Vec<String>,
     /// Synthetic pointer / typing steps for captures and tests:

@@ -341,20 +341,12 @@ pub struct ResultsScreen {
     style: ChartStyle,
     /// The song just played is a favourite (the star in the header).
     fav: bool,
-    /// Left / Right held by P1, and when each was pressed (the pad's
-    /// Left+Right chord toggles the star).
-    lr_held: [Option<f64>; 2],
-    /// The press that completed a chord (not also a highlight move).
-    chord_skip: Option<f64>,
     /// The star pill's rect from the last draw (mouse).
     fav_rect: std::cell::Cell<Option<Rect>>,
 }
 
 /// A standard banner's shape (418x164), width over height.
 const BANNER_ASPECT: f32 = 418.0 / 164.0;
-
-/// Left and Right pressed this close together (both held) is a chord.
-const LR_CHORD: f64 = 0.15;
 
 impl ResultsScreen {
     pub fn new(ctx: &mut Ctx, renderer: &mut Renderer, data: ResultsData) -> Self {
@@ -477,10 +469,10 @@ impl ResultsScreen {
         tiles.push(Tile::Wheel);
         if !nonstop {
             tiles.push(Tile::Retry);
-            tiles.push(Tile::Favorite);
-            if ctx.has_launcher {
-                tiles.push(Tile::Switch);
-            }
+        }
+        tiles.push(Tile::Favorite);
+        if !nonstop && ctx.has_launcher {
+            tiles.push(Tile::Switch);
         }
         let p1_name = presets.first().map(|p| p.name.clone()).unwrap_or_default();
         let picks: Vec<Pick> = next.iter().map(|s| s.pick.clone()).collect();
@@ -502,8 +494,6 @@ impl ResultsScreen {
             nonstop,
             stage_title,
             fav,
-            lr_held: [None; 2],
-            chord_skip: None,
             fav_rect: std::cell::Cell::new(None),
             replay: data.song.clone(),
             data,
@@ -670,37 +660,7 @@ impl ResultsScreen {
         }
         // Ignore input for a moment so a mashed panel doesn't skip results.
         let ready = ctx.now - self.entered > 0.6;
-        // P1's Left + Right together (the pad's chord) toggles the star;
-        // the first press's highlight move is undone.
-        for i in inputs {
-            let p1 = !self.multi() || i.player <= 1;
-            let k = match i.action {
-                Action::Left => 0,
-                Action::Right => 1,
-                _ => continue,
-            };
-            if !p1 {
-                continue;
-            }
-            if !i.pressed {
-                self.lr_held[k] = None;
-                continue;
-            }
-            if let Some(t) = self.lr_held[1 - k] {
-                if ready && i.time - t <= LR_CHORD {
-                    self.move_sel(if k == 0 { -1 } else { 1 });
-                    self.toggle_fav(ctx);
-                    self.lr_held = [None; 2];
-                    self.chord_skip = Some(i.time);
-                    continue;
-                }
-            }
-            self.lr_held[k] = Some(i.time);
-        }
         for i in inputs.iter().filter(|i| i.pressed) {
-            if self.chord_skip == Some(i.time) && matches!(i.action, Action::Left | Action::Right) {
-                continue;
-            }
             self.last_input = ctx.now;
             if !ready {
                 continue;
@@ -714,7 +674,7 @@ impl ResultsScreen {
                     return Next::Wheel;
                 }
                 Action::Back => return Self::back(ctx),
-                Action::ToggleFilter if p1 => self.toggle_fav(ctx),
+                Action::Favorite if p1 => self.toggle_fav(ctx),
                 Action::Left if p1 => self.move_sel(-1),
                 Action::Right if p1 => self.move_sel(1),
                 // As on the wheel: Up = easier, Down = harder.
@@ -1119,7 +1079,7 @@ impl ResultsScreen {
             pal().text,
             Align::Left,
         );
-        // The star: favourite this song (Left+Right on the pad, Tab/F/L3,
+        // The star: favourite this song (the FAVORITE tile on a pad, F,
         // or a click).
         let label = if self.fav {
             "FAVORITE"
@@ -2432,36 +2392,38 @@ impl ResultsScreen {
             pal().text,
             Align::Left,
         );
-        // Favourite: Left+Right on the pad, Tab / F / L3 elsewhere.
-        let fx = bx + bw + 10.0 + frame.measure_text(f.body, back, px)[0] + 40.0;
-        let cap = "\u{25c0}+\u{25b6} \u{b7} TAB";
-        let fav = if self.fav { "Unfavorite" } else { "Favorite" };
-        let kw = frame.measure_text(f.xbold, cap, 15.0)[0] + 20.0;
-        let kr = Rect::new(fx, cy - 15.0, kw, 30.0);
-        frame.round_border(kr, 9.0, 2.0, Color::hex(0x3A3A44));
-        ui::label(
-            frame,
-            f.xbold,
-            cap,
-            kr.x + kw * 0.5,
-            cy,
-            15.0,
-            pal().text,
-            Align::Center,
-        );
-        ui::label(
-            frame,
-            f.body,
-            fav,
-            kr.x + kw + 10.0,
-            cy,
-            px,
-            pal().text,
-            Align::Left,
-        );
+        // Favorite: the FAVORITE tile on a pad, a key elsewhere.
+        let mut hints_end = bx + bw + 10.0 + frame.measure_text(f.body, back, px)[0];
+        let cap = super::wheel::shortcut(ctx, &[Action::Favorite]);
+        if !cap.is_empty() {
+            let fav = if self.fav { "Unfavorite" } else { "Favorite" };
+            let kw = frame.measure_text(f.xbold, &cap, px)[0] + 20.0;
+            let kr = Rect::new(hints_end + 40.0, cy - 15.0, kw, 30.0);
+            frame.round_border(kr, 9.0, 2.0, Color::hex(0x3A3A44));
+            ui::label(
+                frame,
+                f.xbold,
+                &cap,
+                kr.x + kw * 0.5,
+                cy,
+                px,
+                pal().text,
+                Align::Center,
+            );
+            ui::label(
+                frame,
+                f.body,
+                fav,
+                kr.x + kw + 10.0,
+                cy,
+                px,
+                pal().text,
+                Align::Left,
+            );
+            hints_end = kr.x + kw + 10.0 + frame.measure_text(f.body, fav, px)[0];
+        }
         // The rest of the row is the status text's: smaller, then cut, when
         // it's long (several tired players), never over the hints.
-        let hints_end = kr.x + kw + 10.0 + frame.measure_text(f.body, fav, px)[0];
         let room = W - 32.0 - hints_end - 40.0;
         let status = self.timer_label(ctx);
         let mut spx = px;
@@ -2505,7 +2467,11 @@ impl ResultsScreen {
             // The mode and song number are in the header, the countdown
             // beside the tiles, "End run" on the BACK hint.
             if self.sel_song().is_none() {
-                return "START ends the run".into();
+                return match self.tiles.get(self.sel) {
+                    Some(Tile::Favorite) => "Pick a song to go on",
+                    _ => "START ends the run",
+                }
+                .into();
             }
             return ctx
                 .nonstop

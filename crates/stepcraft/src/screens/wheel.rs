@@ -25,6 +25,10 @@
 //! screen instead of starting the song (one press starts it once that time
 //! is up).
 //!
+//! Holding Start opens a menu with everything the keyboard and gamepad
+//! shortcuts do (favorite, filter, range, search...), so a dance pad reaches
+//! it all (see [`menu`]).
+//!
 //! Traditional menu (`settings.launcher.menu_style = "traditional"`): no
 //! range filter (every song shows, the range shift is off) and Up/Down set
 //! the meter later songs start on for that player.
@@ -33,6 +37,8 @@
 //! starts the song; the wheel filters by the easiest player's range and every
 //! player's Up/Down changes their own chart (each defaults to the chart
 //! closest to their own nominal).
+
+mod menu;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -56,6 +62,8 @@ use crate::songart;
 use crate::theme::{self, pal, player_color, rgb8, H, W};
 use crate::ui::{self, hit, Cap};
 use crate::visualizer;
+
+pub(crate) use menu::shortcut;
 
 /// Rows drawn on each side of the selection (plus one for the scroll).
 const HALF_ROWS: i32 = 5;
@@ -390,6 +398,10 @@ pub struct WheelScreen {
     /// The group list shows the inside of this folder group (its ALL row,
     /// Nonstop rows and subgroups) instead of the top level.
     folder_parent: Option<usize>,
+    /// The Start menu is open, with this row selected.
+    menu: Option<menu::Item>,
+    /// The on-screen keyboard is up (searching from the Start menu).
+    keys: Option<menu::KeyGrid>,
 }
 
 /// A row of the group list.
@@ -474,6 +486,7 @@ impl WheelScreen {
         };
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(g.hold_start_exit_ms) / 1000.0,
+            hold_menu_seconds: menu::HOLD,
             ..FlowConfig::default()
         });
         let lib = ctx.library.wheel_library(ctx.store.profile());
@@ -539,6 +552,8 @@ impl WheelScreen {
             checking: None,
             folders,
             folder_parent: None,
+            menu: None,
+            keys: None,
         };
         w.refresh_suggestions(ctx);
         w
@@ -934,9 +949,9 @@ impl WheelScreen {
             Action::Left | Action::Up | Action::PrevGroup => self.scroll_folders(-1),
             Action::Right | Action::Down | Action::NextGroup => self.scroll_folders(1),
             Action::Search => self.open_search(ctx),
-            Action::ToggleFilter => {
-                let on = !self.wheel.show_all();
-                self.wheel.set_show_all(on);
+            Action::ToggleFilter => self.toggle_show_all(),
+            Action::RangeDown | Action::RangeUp => {
+                self.shift_range(ctx, i.action == Action::RangeUp);
             }
             _ => {}
         }
@@ -960,6 +975,7 @@ impl WheelScreen {
     fn end_search(&mut self, ctx: &mut Ctx) {
         self.search = None;
         self.typing = false;
+        self.keys = None;
         ctx.set_text_input(false);
         self.apply_search();
     }
@@ -970,6 +986,7 @@ impl WheelScreen {
             self.end_search(ctx);
         } else {
             self.typing = false;
+            self.keys = None;
             ctx.set_text_input(false);
         }
     }
@@ -993,6 +1010,8 @@ impl WheelScreen {
             let Some(q) = self.search.as_mut() else { break };
             match k {
                 TextKey::Char(t) => {
+                    // Someone is at a keyboard: no need for the letter grid.
+                    self.keys = None;
                     for c in t.chars().filter(|c| !c.is_control()) {
                         if q.chars().count() < SEARCH_MAX {
                             q.push(c);
@@ -1009,6 +1028,8 @@ impl WheelScreen {
                         self.anim = 0.0;
                     }
                 }
+                // The Enter that opened the letter grid may still repeat.
+                TextKey::Enter if self.keys.is_some() && q.is_empty() => {}
                 TextKey::Enter | TextKey::Tab => {
                     self.stop_typing(ctx);
                     break;
@@ -1217,9 +1238,7 @@ impl WheelScreen {
                 }
             }
             self.repeat = None;
-            let on = !self.wheel.show_all();
-            self.wheel.set_show_all(on);
-            self.anim = 0.0;
+            self.toggle_show_all();
             return;
         }
         self.scroll(dir);
@@ -1268,8 +1287,18 @@ impl WheelScreen {
         }
         self.update_search_text(ctx);
         let multi = self.multi();
-        let traditional = self.session.traditional;
         for i in inputs {
+            if self.menu.is_some() || self.keys.is_some() {
+                let n = if self.menu.is_some() {
+                    self.menu_input(ctx, i)
+                } else {
+                    self.grid_input(ctx, i)
+                };
+                if !matches!(n, Next::Stay) {
+                    return n;
+                }
+                continue;
+            }
             if self.folders.is_some() {
                 let n = self.folder_input(ctx, i);
                 if !matches!(n, Next::Stay) {
@@ -1339,16 +1368,8 @@ impl WheelScreen {
             }
             match i.action {
                 Action::Up | Action::Down | Action::Left | Action::Right => self.arrow(i),
-                Action::RangeDown | Action::RangeUp
-                    if i.pressed && (!multi || i.player == 1) && !traditional =>
-                {
-                    if i.action == Action::RangeUp {
-                        self.wheel.raise_range();
-                    } else {
-                        self.wheel.lower_range();
-                    }
-                    self.refresh_suggestions(ctx);
-                    self.anim = 0.0;
+                Action::RangeDown | Action::RangeUp if i.pressed && (!multi || i.player == 1) => {
+                    self.shift_range(ctx, i.action == Action::RangeUp);
                 }
                 Action::PrevGroup if i.pressed => {
                     self.wheel.prev_group();
@@ -1360,16 +1381,15 @@ impl WheelScreen {
                 }
                 Action::Random if i.pressed => self.select_random(ctx),
                 Action::Search if i.pressed && !self.typing => self.open_search(ctx),
-                Action::ToggleFilter if i.pressed => {
-                    let on = !self.wheel.show_all();
-                    self.wheel.set_show_all(on);
-                    self.anim = 0.0;
-                }
+                Action::ToggleFilter if i.pressed => self.toggle_show_all(),
+                Action::Favorite if i.pressed => self.toggle_favorite(ctx),
                 _ => {}
             }
         }
-        if let Some(FlowCommand::QuitGame) = self.flow.update(FlowScreen::Wheel, ctx.now) {
-            return Next::Quit;
+        match self.flow.update(FlowScreen::Wheel, ctx.now) {
+            Some(FlowCommand::QuitGame) => return Next::Quit,
+            Some(FlowCommand::OpenMenu) => self.open_menu(ctx),
+            _ => {}
         }
         if self.pending.is_some_and(|t| ctx.now - t > self.double_tap) {
             let n = self.play(ctx);
@@ -1688,10 +1708,17 @@ impl WheelScreen {
             self.draw_list(ctx, frame);
         }
         self.draw_header(ctx, frame, &mut hits);
-        self.draw_footer(ctx, frame);
+        self.draw_grid(ctx, frame, &mut hits);
+        self.draw_menu(ctx, frame, &mut hits);
+        self.draw_footer(ctx, frame, &mut hits);
         self.draw_notice(ctx, frame);
         self.draw_double_tap(ctx, frame);
         ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
+        // Not for a tap: it shows once Start has been down a moment.
+        let hold = self.flow.menu_progress(ctx.now);
+        if hold > 0.4 {
+            ui::hold_bar(frame, &ctx.fonts, hold, "KEEP HOLDING FOR THE MENU");
+        }
         *self.hits.borrow_mut() = hits;
     }
 
@@ -1765,55 +1792,19 @@ impl WheelScreen {
     }
 
     /// Key hints along the bottom, the in-song hint and the logo on the right.
-    fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+    fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>, hits: &mut Hits) {
         let f = &ctx.fonts;
         let cy = H - 45.0;
         let mut x = PANEL_X;
-        let items: Vec<(Cap<'_>, bool, &str)> = if self.folders.is_some() {
-            vec![
-                (Cap::LeftRight, false, "Group"),
-                (Cap::Text("START"), true, "Open"),
-                (
-                    Cap::Text("BACK"),
-                    false,
-                    if self.folder_parent.is_some() {
-                        "Back"
-                    } else {
-                        "Launcher"
-                    },
-                ),
-                (
-                    Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
-                    false,
-                    "Show all",
-                ),
-            ]
-        } else if self.session.traditional {
-            vec![
-                (Cap::LeftRight, false, "Song"),
-                (Cap::UpDown, false, "Your difficulty"),
-                (Cap::Text("START"), true, "Play"),
-                (Cap::Text("START \u{d7}2"), true, "Modifiers"),
-            ]
-        } else {
-            vec![
-                (Cap::LeftRight, false, "Song"),
-                (Cap::UpDown, false, "Your difficulty"),
-                (Cap::Text("PGUP/PGDN \u{b7} LT/RT"), false, "Range"),
-                (Cap::Text("START"), true, "Play"),
-                (Cap::Text("START \u{d7}2"), true, "Modifiers"),
-                (
-                    Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
-                    false,
-                    "Show all",
-                ),
-                (Cap::Text("/"), false, "Search"),
-            ]
-        };
-        for (cap, filled, text) in items {
+        for (cap, filled, text) in self.footer_items(ctx) {
+            let left = x;
             x += ui::keycap(frame, f, x, cy, cap, filled, 68.0) + 10.0;
             ui::label(frame, f.body, text, x, cy, 19.0, pal().muted, Align::Left);
-            x += frame.measure_text(f.body, text, 19.0)[0] + 40.0;
+            x += frame.measure_text(f.body, text, 19.0)[0];
+            if matches!(cap, Cap::Text("HOLD START")) {
+                hits.more = Some(Rect::new(left, cy - 20.0, x - left, 40.0));
+            }
+            x += 36.0;
         }
         // The small logo in the bottom-right corner, the hint left of it.
         let lw = ui::brand_logo(
@@ -1835,7 +1826,10 @@ impl WheelScreen {
             "In a song: tap Start to pause \u{b7} hold Back (Esc) {} s to exit",
             (secs * 10.0).round() / 10.0
         );
-        let hint = theme::fit_text(frame, f.body, &hint, 19.0, right - x);
+        // Whole or not at all: half a hint helps nobody.
+        if frame.measure_text(f.body, &hint, 19.0)[0] > right - x {
+            return;
+        }
         ui::label(
             frame,
             f.body,
@@ -2312,7 +2306,7 @@ impl WheelScreen {
             let r = self.wheel.range();
             let msg = if empty {
                 format!(
-                    "Nothing between {} and {} in this group. PageUp/PageDown or LT/RT shift the range; Left+Right, Tab or L3 shows every song.",
+                    "Nothing between {} and {} in this group. Hold START to show every song or move the range.",
                     r.min(),
                     r.max()
                 )
@@ -3267,6 +3261,9 @@ impl WheelScreen {
     /// horizontal scroll changes group, clicks select / play, right click
     /// goes back to the launcher.
     fn update_mouse(&mut self, ctx: &mut Ctx) -> Next {
+        if let Some(n) = self.menu_mouse(ctx) {
+            return n;
+        }
         if self.folders.is_some() {
             return self.folder_mouse(ctx);
         }
@@ -3335,9 +3332,7 @@ impl WheelScreen {
             return Next::Stay;
         }
         if inside(hits.filter) {
-            let on = !self.wheel.show_all();
-            self.wheel.set_show_all(on);
-            self.anim = 0.0;
+            self.toggle_show_all();
             return Next::Stay;
         }
         if let Some((_, g)) = hits.tabs.iter().find(|(r, _)| r.contains(c)) {
@@ -3406,8 +3401,7 @@ impl WheelScreen {
             return Next::Stay;
         }
         if hits.filter.is_some_and(|r| r.contains(c)) {
-            let on = !self.wheel.show_all();
-            self.wheel.set_show_all(on);
+            self.toggle_show_all();
             return Next::Stay;
         }
         if hits.back.is_some_and(|r| r.contains(c)) && ctx.has_launcher {
@@ -3858,6 +3852,13 @@ struct Hits {
     tabs: Vec<(Rect, usize)>,
     /// Chart rows of the selected song: (rect, simfile chart index).
     charts: Vec<(Rect, usize)>,
+    /// The HOLD START hint (a click opens the Start menu).
+    more: Option<Rect>,
+    /// Start menu rows, and its range row's arrows (true: up).
+    menu: Vec<(Rect, menu::Item)>,
+    range: Vec<(Rect, bool)>,
+    /// The on-screen keyboard's keys.
+    keys: Vec<(Rect, menu::Key)>,
 }
 
 /// A percent score as shown on the wheel and results ("97.84%").
