@@ -775,6 +775,9 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
   or Try again picks it and starts a 10 s countdown in which the others pick their level and press
   START to ready up; it plays when all are ready or the countdown ends. The other
   tiles act at once.
+- START twice (P1, within `gameplay.double_tap_ms`, as on the wheel) on a song or Try
+  again opens Modifiers for it with the levels chosen so far (Lee, Dec 24), in Nonstop
+  too; Back there goes to the song wheel on that song. Back between the taps cancels.
 - The highlight starts on the profile's last choice (`profile.toml`
   `[players.<name>] up_next`; Favorite isn't remembered), Solid at first. Results
   waits as long as you like (Lee, Dec 24: "you can wait there forever"); only
