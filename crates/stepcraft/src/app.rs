@@ -399,6 +399,8 @@ pub struct Ctx {
     pub requests: Vec<Request>,
     /// Preset the launcher should select when it opens (after an edit).
     pub menu_focus: Option<String>,
+    /// Where the player left the pickers, to come back to.
+    pub menu_memory: Option<crate::screens::menu::Memory>,
     /// Note skins by name (textured ones baked in the background).
     pub skins: crate::skins::Skins,
     /// Cabinet / pad lights output (`settings.lights`).
@@ -488,6 +490,7 @@ impl Ctx {
             mouse_activity: Vec::new(),
             requests: Vec::new(),
             menu_focus: None,
+            menu_memory: None,
             notice: None,
             broken_audio: Default::default(),
             ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
@@ -990,6 +993,7 @@ pub(crate) fn load_fonts(
             Err(e) => log::warn!("{e:#}"),
         }
     }
+    let shipped_display = shipped(assets::DISPLAY_FONT);
     let fallback = assets::system_body_font()
         .and_then(|p| r.load_font(&p).ok())
         .unwrap_or(heading);
@@ -1000,6 +1004,10 @@ pub(crate) fn load_fonts(
             .next()
             .unwrap_or(fallback)
     };
+    let display = shipped_display.unwrap_or_else(|e| {
+        log::warn!("{e:#}");
+        pick(5)
+    });
     r.set_fallback_fonts(assets::script_fallbacks());
     let mut fonts = Fonts {
         heading,
@@ -1009,6 +1017,7 @@ pub(crate) fn load_fonts(
         bold: pick(3),
         xbold: pick(4),
         heavy: pick(5),
+        display,
     };
     let mut custom = |name: &Option<String>| -> Option<stepcraft_render::FontId> {
         let name = name.as_deref()?;

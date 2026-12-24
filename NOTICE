@@ -19,6 +19,9 @@ This product bundles third-party assets:
 4. Yellowtail (brand/fonts/Yellowtail-Regular.ttf)
    Apache License 2.0 (brand/fonts/LICENSE-Yellowtail.txt).
 
+4a. Barlow Condensed (brand/fonts/BarlowCondensed-*.ttf)
+   The Barlow Project Authors. SIL Open Font License 1.1 (brand/fonts/OFL-Barlow.txt).
+
 4b. Sounds (assets/sounds/)
    Menu sounds from "Interface Sounds" by Kenney (www.kenney.nl) and the mine
    explosion, qubodup's "Synthesized Explosion" (opengameart.org), both

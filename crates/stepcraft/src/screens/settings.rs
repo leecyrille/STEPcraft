@@ -128,6 +128,7 @@ impl Tab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RowId {
     MenuSounds,
+    LauncherMusic,
     ResultsMusic,
     AudioDevice,
     AudioBuffer,
@@ -478,6 +479,11 @@ impl SettingsScreen {
                         RowId::MenuSounds,
                         "Menu sounds",
                         v(pct(m.audio.menu_sound_volume)),
+                    ),
+                    row(
+                        RowId::LauncherMusic,
+                        "Player select music",
+                        v(pct(m.audio.launcher_music_volume)),
                     ),
                     row(
                         RowId::ResultsMusic,
@@ -1757,17 +1763,20 @@ impl SettingsScreen {
                     ctx.requests.push(Request::ApplyAudio);
                 }
             }
-            RowId::MenuSounds | RowId::ResultsMusic => {
-                let (path, cur) = if id == RowId::MenuSounds {
-                    (
+            RowId::MenuSounds | RowId::LauncherMusic | RowId::ResultsMusic => {
+                let (path, cur) = match id {
+                    RowId::MenuSounds => (
                         "settings.audio.menu_sound_volume",
                         m.audio.menu_sound_volume,
-                    )
-                } else {
-                    (
+                    ),
+                    RowId::LauncherMusic => (
+                        "settings.audio.launcher_music_volume",
+                        m.audio.launcher_music_volume,
+                    ),
+                    _ => (
                         "settings.audio.results_music_volume",
                         m.audio.results_music_volume,
-                    )
+                    ),
                 };
                 let v = (i32::from(cur) + dir * 10).clamp(0, 100);
                 if self.set(ctx, path, json!(v)) && id == RowId::MenuSounds {

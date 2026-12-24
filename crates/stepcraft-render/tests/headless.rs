@@ -309,3 +309,29 @@ fn text_and_shapes_use_the_screens_resolution() {
     assert_eq!(small.pixel(630, 460), [255; 4]);
     assert_eq!(small.pixel(900, 460), [255; 4]);
 }
+
+#[test]
+fn slant_leans_right_going_up() {
+    let Some(mut r) = renderer() else { return };
+    r.request_screenshot();
+    let mut f = r.begin_frame();
+    // 100 wide, 200 high, 0.5 px right per pixel up: its left edge runs
+    // from x = 250 at the top to x = 150 at the bottom.
+    f.slant(Rect::new(200.0, 80.0, 100.0, 200.0), 0.5, Color::WHITE);
+    f.end().unwrap();
+    let shot = r.take_screenshot().expect("screenshot");
+    for (x, y, lit) in [
+        (250, 180, true),
+        (255, 85, true),
+        (240, 85, false),
+        (340, 85, true),
+        (160, 275, true),
+        (145, 275, false),
+        (255, 275, false),
+        (250, 70, false),
+        (200, 290, false),
+    ] {
+        let p = shot.pixel(x, y);
+        assert_eq!(p[0] > 128, lit, "at {x}, {y}: {p:?}");
+    }
+}

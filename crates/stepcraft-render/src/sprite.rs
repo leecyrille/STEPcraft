@@ -82,6 +82,7 @@ pub struct Instance {
 const KIND_BOX: f32 = 1.0;
 const KIND_RING: f32 = 2.0;
 const KIND_TRIANGLE: f32 = 3.0;
+const KIND_SLANT: f32 = 4.0;
 
 /// Canvas pixels a smooth-edged quad reaches past its shape, so the outer
 /// half of the edge isn't cut off (enough down to half-size windows).
@@ -164,6 +165,19 @@ impl Instance {
         let (a, b, d) = (l(p[0]), l(p[1]), l(p[2]));
         i.uv = [a[0], a[1], b[0], b[1]];
         i.shape = [KIND_TRIANGLE, d[0], d[1], 0.0];
+        i
+    }
+
+    /// A box whose sides lean: `rect` is where it sits at its middle height,
+    /// and it moves `lean` pixels to the right for every pixel further up.
+    pub(crate) fn slant(rect: crate::Rect, lean: f32, color: Color) -> Self {
+        let quad = [
+            rect.w + rect.h * lean.abs() + 2.0 * EDGE,
+            rect.h + 2.0 * EDGE,
+        ];
+        let mut i = Self::new(rect.center(), quad, 0.0, UvRect::FULL, color, Blend::Alpha);
+        i.uv = [0.0, 0.0, rect.w * 0.5, rect.h * 0.5];
+        i.shape = [KIND_SLANT, lean, 0.0, 0.0];
         i
     }
 

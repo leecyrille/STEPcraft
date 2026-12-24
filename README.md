@@ -371,14 +371,16 @@ Settings screen or by hand) are picked up within a second. F11 toggles fullscree
 Defaults: arrows / WASD, Enter = Start, Esc = Back (pads and gamepads per the
 bindings). Back + Start quits from anywhere.
 
-- **Launcher:** Up/Down picks a preset (easiest at the bottom), Left/Right the play
-  mode, Start goes (or click a preset, then click its play-mode tile). In a multiplayer mode players join one after another: P1's
-  Start (or one click on a preset) is P1's pick, then a "P2 pick your preset"
-  prompt in P2's colour asks for the next one, and so on. Whoever's turn it is
-  can use any controller or the mouse; picked rows show "P1 ✓" markers; Back or
-  right click undoes the last pick. Unlocked only: hold Start on a preset to edit
-  it, hold Back then press Left, Up, Down within 10 s to delete it (any preset,
-  the built-in ones too, except the last one left), "+ New preset" at the bottom, and the Settings button.
+- **Launcher:** first how many are playing: Left/Right picks 1 to 4 players, Up/Down
+  Solo or Doubles (for two players, one pad or two each), Start continues. Then who:
+  with one player Left/Right picks the profile and Start plays. With 2-4 players
+  everybody picks at the same time on their own controls: Up/Down picks, Start locks
+  in, Back undoes it, and the song wheel opens when all are ready. (With a single
+  controller, keep going after your own pick to pick for the others.) Back goes back
+  to the play mode. Everything works with the mouse too. Unlocked only: hold Start on
+  a profile to edit it, "New profile" at the end of the row, Up for Settings, and
+  Edit / Delete buttons for the mouse (a delete is confirmed with Left, Up, Down within
+  10 s; the last profile can't be deleted).
 - **Song wheel** (pad, keyboard and XInput alike): Left/Right change song (hold to
   repeat), Up/Down change your difficulty (Up easier, Down harder), Up+Down
   together jumps to the next group, Left+Right together (or Tab / L3) shows all
@@ -417,7 +419,7 @@ bindings). Back + Start quits from anywhere.
   Start or click Apply to save it).
 
 ### Mouse, trackball and spinner
-Everything works with a mouse: click presets, mode tiles, buttons, settings rows
+Everything works with a mouse: click profiles, play modes, buttons, settings rows
 and wheel rows (click selects, click the selected row or double-click to play);
 right click is Back. The scroll wheel moves the song wheel one song per notch,
 accelerating on fast flicks; horizontal scroll changes group. The cursor hides
@@ -600,4 +602,5 @@ WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is t
   fonts and are never committed.
   The UI font is Inter (`brand/fonts/Inter-*.otf`, Regular to Black, Latin / Greek /
   Cyrillic subsets, SIL OFL 1.1, `OFL-Inter.txt`); speeds and big numbers use Titan
-  One (OFL), standing in for Bauhaus 93.
+  One (OFL), standing in for Bauhaus 93. The player and profile pickers use Barlow Condensed
+  ExtraBold Italic (`BarlowCondensed-*.ttf`, Latin subsets, SIL OFL 1.1, `OFL-Barlow.txt`).

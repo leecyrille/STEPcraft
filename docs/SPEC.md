@@ -125,11 +125,12 @@ buttons Left=1 Right=2 Up=3 Down=4 Back=11 Start=12 (Start and Down chatter ~1 m
 | DOUBLES | dance-double (8 panels) | 1 player | P1 mapping = left pad, P2 mapping = right pad |
 | 2P / 3P / 4P | dance-single | 2-4 players | each player's own mapping |
 | 2P DOUBLE | dance-double | 2 players | player 1 = P1+P2 mappings, player 2 = P3+P4 mappings |
-Presets carry no mode: the mode is picked on the preset tile (see "Launchers"), and
+Presets carry no mode: the launcher asks for the mode first, then for the players' profiles
+(see "Launcher screens"), and
 `launcher.hidden_modes` hides modes nobody here uses. Old preset files that still
 have a `mode`/`play_mode` key load fine; the key is ignored.
-In multiplayer the players then join one after another on the launcher (see
-"Sequential join").
+In multiplayer the players then pick their profiles at the same time (see "Launcher
+screens").
 
 ## Song wheel
 Difficulty range: each preset sets MIN, NOMINAL and MAX levels (MIN <= NOMINAL <= MAX).
@@ -146,12 +147,10 @@ is gone now that Up/Down change difficulty. Pads change the range in the Start m
 below.)
 Re-filters instantly and tries to stay on the same song.
 Display: big NOMINAL with small MIN and MAX either side, e.g. `5  9  11`.
-Launcher PactoTech note (Lee, Dec 20): the left column's free space between the hint
-and the key hints shows "BROUGHT TO YOU BY", the PactoTech logo
-(`brand/out/pactotech-logo.png`, a trademark used with permission, not MIT) and "Check
-out arcade encoders and LED controllers at store.pactotech.com"; it is left out when it
-doesn't fit. The README carries the same line under the tagline.
-Launcher logo range text shows MIN-MAX (e.g. `5-11` plus the foot icon).
+Launcher PactoTech note (Lee, Dec 20): the right end of the launcher's footer shows
+"Brought to you by" and the PactoTech logo (`brand/out/pactotech-logo.png`, a trademark
+used with permission, not MIT). The README carries a line about its hardware under the
+tagline.
 Defaults: C450 = 7/9/11, 1X = 3/4/5, "Guest - Beginner" (C150) = 1/2/3, the preset for anyone who walks up to the machine. Once profiles land it is the Guest profile: it learns during a session and resets afterwards.
 Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
 (last N, default 30), user collections, then every song pack (folder) A-Z. The N lists
@@ -403,24 +402,55 @@ keyboard profiles), TECHNICAL and the songs learned from (LEARNING n/5 while new
 players share the width, with shorter wording (F / T, no song count) as room runs
 out. Not in traditional mode.
 
-## Sequential join
-In a multiplayer mode players pick presets one after another on the launcher list:
-P1, then P2, then P3 / P4 as the mode needs.
-- Keyboard / pad / gamepad: whoever's turn it is moves the cursor (Up/Down) and presses
-  Start. Any device may drive the current turn (a player's own mapped device works, and
-  so does anyone else's), so a single keyboard can seat four players.
-- Mouse: pick the mode on the tile, then one click on a preset picks it for the player
-  whose turn it is (P1 first, then P2...). Clicking a mode tile mid-pick changes the
-  mode and keeps the picks that still fit (SOLO leaves the pick).
-- A "P2 pick your preset" prompt in that player's colour shows whose turn it is;
-  chosen rows carry "P1 ✓" markers; the row under the current player's cursor is
-  outlined in their colour.
-- Back (or right click) undoes the last pick; undoing P1's pick returns to the tiles.
-- After the last pick the wheel opens; Player 1 picks the song.
+## Launcher screens
+Lee, Dec 24: the play mode comes first, on a screen of its own, then the profiles; players
+pick theirs at the same time. Code: `crates/stepcraft/src/screens/menu.rs` and `menu/`.
+The look: slabs leaning 10 degrees in the player colours, turning darker near the bottom,
+in Barlow Condensed ExtraBold Italic. The visualizer runs behind them and shows through
+every slab that isn't chosen; the header and footer are nearly black. The four stock player
+colours have hand-picked slab shades; another colour is darkened until white text reads on
+it (light warm ones get dark text).
+
+**How many players?** One slab per player count (1-4) that has a visible mode; the chosen
+one is wide. Left/Right pick it (wrapping). Up/Down pick between its modes: Solo / Doubles
+for one player, One pad each / Two pads each (2P DOUBLE) for two. Start continues. It opens
+on `launcher.default_mode`, or where the player left it. With one visible mode the screen is
+left out.
+
+**Who's playing?, one player** (SOLO and DOUBLES): a row of slabs, one per profile, easiest
+on the left, that Left/Right turn (wrapping; LB / RB jump to the easiest / hardest). The
+chosen one is open in the middle, in P1's colour: name, tag, speed, levels with the usual
+one in yellow, and FITNESS and TECHNICAL as bars of 20 going up. The others show their
+name, speed and levels. Start plays. A mouse click on a slab turns the row to it.
+
+**Who's playing?, 2-4 players**: everybody picks at the same time on their own controls:
+Up/Down change your profile (harder is up, wrapping), Start locks it in (READY!, the slab
+turns solid), Back undoes your lock-in. 0.6 s after the last one is ready the song wheel
+opens; Player 1 picks the song.
+- Two players face each other on a split screen with VS in the middle, each with the list
+  of profiles (five in view) down their outer edge. Three and four each have a reel: the
+  chosen name in a white band, the next harder one above and the next easier one below.
+- One keyboard can still seat four: once your own pick is locked in, your buttons pick for
+  the first player who isn't ready and hasn't touched any controls of their own. Your Back
+  undoes the picks you made that way too.
+- Players start on their profiles of the last session, else on different ones. Two players
+  may share a profile; one that somebody else has locked in is marked P1..P4 in the
+  two-player lists.
+- Mouse: a click on a name (or on a reel's names above and below, or the scroll wheel over
+  a player's side) picks for that player; a click on the chosen name or the button locks
+  in, or undoes it.
+
+Back (or a right click) with nobody ready goes back to the play mode, and there only shows
+"Hold BACK to quit". Back from the song wheel, "Switch player" on Results, the profile
+editor and Settings return to the same step.
+
+Music (`settings.audio.launcher_music_volume`, percent, default 40, 0 = off; Settings >
+Audio > Player select music): the last song played, from its preview part to its end, then
+random songs. The visualizer follows it, so with the music off it idles.
 
 ## Player colours
 P1 pink `#EC008C`, P2 blue `#3FA9FF`, P3 green `#2ED18A`, P4 amber `#FFB21A`, used
-everywhere a player is marked: launcher picks and pad diagrams, wheel chart tags and
+everywhere a player is marked: launcher slabs and pad diagrams, wheel chart tags and
 step-count panels, notefield receptors of STEPcraft's own flat / classic skins
 (StepMania skins such as Cyber keep their own untinted receptors) and a colour bar on each multiplayer
 field, HUD labels and results. Configurable as `settings.theme.players.p1`..`p4`.
@@ -1024,7 +1054,7 @@ dance points -8 ITG / -2 DDR, EX -2), with "mines hit / avoided" counted.
 Brand art lives in `brand/out` (DesignCraft exports; the sources stay on the
 designer's PC):
 - `STEPcraft-logo.png`: the wide logo (arrows, "STEP", the pink script "craft" in the
-  rounded pink-bordered dark frame). Big on the launcher and the Style screen; small
+  rounded pink-bordered dark frame). In the launcher's header (84 px), big on the Style screen; small
   (about 46-56 px tall, full opacity, never tinted) at the right end of the Settings
   title line and the Results header, in the song wheel's bottom-right corner next to
   the in-song hint, and above the title of the pause card. Never on the playfield
@@ -1078,10 +1108,11 @@ User steps: docs/BATOCERA.md. aarch64 is untested on hardware.
 
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
-- **STEPcraft Locked** (kiosk): presets and the mode selector only. No new preset,
+- **STEPcraft Locked** (kiosk): picking the play mode and profiles only. No new preset,
   no settings, no edit. Runs `stepcraft --locked`.
-- **STEPcraft Unlocked**: the same screen plus a "+ New preset" row and a Settings
-  button (controls, audio/video, offset tester, library, pack optimizer, edit/delete
+- **STEPcraft Unlocked**: the same screens plus a "New profile" slab at the end of the
+  one-player row, Edit / Delete buttons there for the mouse (hold Start also edits) and a
+  Settings button in the header, reached with Up (controls, audio/video, offset tester, library, pack optimizer, edit/delete
   presets). Runs `stepcraft --unlocked`.
 Release folders ship both ready to double-click, with no typed flags:
 `STEPcraft Locked` and `STEPcraft Unlocked` (`.exe` on Windows, with the app
@@ -1115,10 +1146,10 @@ Preset (a profile): name, speed mod (xN/CN/MN), min / nominal / max difficulty, 
 fail, difficulty Fixed / Adaptive, plays with Dance pad / Keyboard, background brightness.
 
 ### Profiles and the learned skill
-A preset is a player's profile (the launcher is "Who's playing?"). Each row shows the
+A preset is a player's profile (the launcher asks "Who's playing?"). It shows the
 name, a tag (FIXED; ADAPTIVE; ADAPTIVE · LEARNING n/5 for its first 5 songs; ADAPTIVE ·
-SINGLE SESSION for Guest - Beginner), the speed and the LEARNED SKILL: FITNESS (pink)
-and TECHNICAL (cyan) on the ITG 1-20 scale ("—" for Fitness when the last song was
+SINGLE SESSION for Guest - Beginner), the speed and the LEARNED SKILL: FITNESS (white on the launcher, pink elsewhere)
+and TECHNICAL (yellow on the launcher, cyan elsewhere) on the ITG 1-20 scale ("—" for Fitness when the last song was
 played on a keyboard).
 - Every finished song that isn't autoplay and doesn't use chart-changing mods (Remove,
   Insert, holds to rolls, shuffles) stores a skill play in `profile.toml`
@@ -1210,16 +1241,13 @@ session; other players get their own closest chart.
   ("End run") or Browse ends the run and goes to the wheel.
 - The constants are first estimates (Claude Opus 5.5, Dec 2026) on the reviewed
   Fable 5.2 design; see AGENTS.md about offering a re-review.
-Play mode is picked on the preset tile itself: a left/right selector on the tile's
-right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default mode
-(SOLO) and can hide modes; all are shown by default.
-Preset order: easiest at the bottom, harder going up. Sort by nominal, then min, then
+The launcher asks for the play mode first (see "Launcher screens"). Config sets the
+default mode (SOLO) and can hide modes; all are shown by default.
+Preset order: easiest first (left, or bottom in a multiplayer list), then harder. Sort by nominal, then min, then
 max, then speed. For speed, an xN mod counts as N × 150 (so 3X = 450 = C450); on a tie
-the xN mod ranks higher. So 3X sits above C450 and 2X below it. Main-menu launcher ("STEPcraft")
-shows a preset picker of logo tiles. Every preset can be edited and deleted in Unlocked
+the xN mod ranks higher. So 3X sits above C450 and 2X below it. Every preset can be edited and deleted in Unlocked
 (built-ins C450, 1X and C150 included); only the last one left can't be deleted, and a
 launchers file with no presets gets the 1X 3-5 preset back.
-Logo range text ends with a small footprint icon.
 Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset tester
 (metronome tap-along suggests offset), CoinOps export (logo PNG + 30 s autoplay MP4).
 

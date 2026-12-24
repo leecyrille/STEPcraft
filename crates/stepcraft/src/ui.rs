@@ -123,7 +123,7 @@ pub fn inset(r: Rect, d: f32) -> Rect {
     )
 }
 
-/// A dashed rounded border (the "+ New preset" row).
+/// A dashed rounded border (empty slots).
 pub fn dashed_border(frame: &mut Frame<'_>, r: Rect, radius: f32, t: f32, color: Color) {
     let (dash, gap): (f32, f32) = (12.0, 8.0);
     let rad = radius.min(r.w * 0.5).min(r.h * 0.5);
@@ -469,7 +469,7 @@ pub fn text_on(fill: Color, threshold: f32) -> Color {
 }
 
 /// A pad diagram for a play mode on an 84 x 84 grid scaled by `s`, top-left
-/// at `(x, y)` (the mode tiles' icons).
+/// at `(x, y)` (the Style screen's icons).
 pub fn pad_diagram(frame: &mut Frame<'_>, x: f32, y: f32, s: f32, mode: PlayMode) {
     let layout: &[(f32, f32, usize)] = match mode {
         PlayMode::Solo => &[(23.0, 23.0, 0)],

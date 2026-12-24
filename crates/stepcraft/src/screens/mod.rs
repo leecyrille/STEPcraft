@@ -7,8 +7,10 @@
 //! Unlocked: Menu -> Preset (new / edit) -> Menu; Menu -> Settings <-> Offset tester.
 //! Back on the menu (or on the wheel without a menu), or Back + Start anywhere: quit.
 //!
+//! The menu itself has two steps: the play mode, then who plays (menu.rs).
+//!
 //! Traditional menu (settings.launcher.menu_style = "traditional"): "Menu" is
-//! the play-style screen instead of the preset launcher:
+//! the play-style screen instead of the pickers:
 //! Style --Start--> Wheel --Start--> Gameplay ...
 //!                  Wheel --Start, Start--> Modifiers --Start--> Gameplay
 //!                                          Modifiers --Back--> Wheel
@@ -122,8 +124,8 @@ impl Screen {
         }
     }
 
-    /// How inputs are routed to players: the menu decides while players pick
-    /// presets, any device drives the play-style screen; everything else
+    /// How inputs are routed to players: the menu decides (players pick
+    /// their profiles at the same time), any device drives the play-style screen; everything else
     /// uses the session's mode.
     pub fn input_mode(&self, ctx: &Ctx) -> PlayMode {
         match self {
@@ -160,7 +162,7 @@ impl Screen {
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], renderer: &mut Renderer) -> Next {
         match self {
-            Screen::Menu(s) => s.update(ctx, inputs),
+            Screen::Menu(s) => s.update(ctx, inputs, renderer),
             Screen::Wheel(s) => s.update(ctx, inputs, renderer),
             Screen::Gameplay(s) => s.update(ctx, inputs, renderer),
             Screen::Results(s) => s.update(ctx, inputs, renderer),
@@ -223,7 +225,8 @@ impl Screen {
             Screen::Offset(s) => s.leave(ctx),
             Screen::Results(s) => s.leave(ctx, renderer),
             Screen::Options(s) => s.leave(renderer),
-            Screen::Menu(_) | Screen::Preset(_) | Screen::Settings(_) | Screen::Style(_) => {}
+            Screen::Menu(s) => s.leave(ctx),
+            Screen::Preset(_) | Screen::Settings(_) | Screen::Style(_) => {}
         }
     }
 }

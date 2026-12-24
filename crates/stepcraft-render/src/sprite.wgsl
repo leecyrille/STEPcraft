@@ -16,7 +16,7 @@ struct Instance {
     @location(2) uv: vec4<f32>,
     @location(3) color: vec4<f32>,
     @location(4) rot: vec2<f32>,
-    // x: kind (0 texture, 1 box, 2 ring, 3 triangle), yzw: its dimensions.
+    // x: kind (0 texture, 1 box, 2 ring, 3 triangle, 4 leaning box), yzw: its dimensions.
     @location(5) shape: vec4<f32>,
 };
 
@@ -78,6 +78,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if (in.shape.x > 1.5) {
             cover -= clamp(0.5 - (d + in.shape.z) * scale, 0.0, 1.0);
         }
+    } else if (in.shape.x > 3.5) {
+        // A leaning box: `shape.y` pixels to the right per pixel up.
+        let lean = in.shape.y;
+        let side = (abs(in.local.x + in.local.y * lean) - in.dims.z) / sqrt(1.0 + lean * lean);
+        let d = max(abs(in.local.y) - in.dims.w, side);
+        cover = clamp(0.5 - d * scale, 0.0, 1.0);
     } else {
         let a = in.dims.xy;
         let b = in.dims.zw;

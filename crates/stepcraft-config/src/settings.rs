@@ -335,14 +335,14 @@ impl JudgeWindows {
     ];
 }
 
-/// Main-menu launcher settings: which play modes the preset tiles offer,
+/// Main-menu launcher settings: which play modes it offers,
 /// and the menu style.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct LauncherSettings {
-    /// Mode the preset tiles start on.
+    /// Mode the launcher starts on.
     pub default_mode: PlayMode,
-    /// Modes left out of the tile's mode selector (all are shown by default).
+    /// Modes left out of the launcher (all are shown by default).
     /// The default mode is always offered.
     pub hidden_modes: Vec<PlayMode>,
     /// Preset the menu cursor starts on (None = the 1X preset).
@@ -408,7 +408,7 @@ impl LauncherSettings {
         }
     }
 
-    /// Modes offered on a preset tile, in SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE
+    /// Modes offered by the launcher, in SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE
     /// order. Never empty: the default mode is always included.
     pub fn visible_modes(&self) -> Vec<PlayMode> {
         PlayMode::ALL
@@ -804,6 +804,9 @@ pub struct MachineAudio {
     /// Menu click / select / back sounds, percent (0 = off). Never in a song
     /// or on the pause screen.
     pub menu_sound_volume: u8,
+    /// Quiet music on the player and profile pickers, percent (0 = off). The
+    /// visualizer behind them follows it.
+    pub launcher_music_volume: u8,
     /// The song just played, replayed on the results screen, percent (0 = off).
     pub results_music_volume: u8,
     /// Where that replay starts in the song, seconds.
@@ -818,6 +821,7 @@ impl Default for MachineAudio {
             global_offset_ms: 0.0,
             visual_offset_ms: 0.0,
             menu_sound_volume: 80,
+            launcher_music_volume: 40,
             results_music_volume: 50,
             results_music_start_s: 15.0,
         }

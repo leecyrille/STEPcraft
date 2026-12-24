@@ -22,7 +22,7 @@ pub const GUEST_LAUNCHER: &str = "Guest - Beginner";
 pub const MAX_NAME_LEN: usize = 32;
 
 /// One launcher preset. The play mode is not part of a preset: it is picked
-/// on the preset tile (see `settings.launcher`). Older files that still
+/// in the launcher (see `settings.launcher`). Older files that still
 /// name a mode load fine; the old field is ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(from = "LauncherFile")]
@@ -140,7 +140,7 @@ struct LauncherFile {
     play_style: PlayStyle,
     #[serde(default)]
     session_only: bool,
-    /// Presets used to carry their play mode; it now lives on the menu tile.
+    /// Presets used to carry their play mode; the launcher asks for it now.
     #[serde(default, rename = "play_mode", alias = "mode")]
     _play_mode: Option<IgnoredAny>,
 }

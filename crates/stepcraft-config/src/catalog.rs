@@ -411,14 +411,14 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "launcher.default_mode",
         mode_k,
-        "Play mode the preset tiles start on (solo, doubles, two_player, three_player, four_player, two_player_double; labels like \"2P\" are accepted).",
+        "Play mode the launcher starts on (solo, doubles, two_player, three_player, four_player, two_player_double; labels like \"2P\" are accepted).",
     ),
     d(
         "launcher.hidden_modes",
         || ValueKind::ChoiceList {
             values: mode_values(),
         },
-        "Play modes left out of the preset tile's mode selector (default: none hidden). The default mode is always shown.",
+        "Play modes left out of the launcher (default: none hidden). The default mode is always shown.",
     ),
     d(
         "launcher.default_preset",
@@ -561,6 +561,11 @@ pub(crate) const MACHINE: &[Desc] = &[
         "audio.menu_sound_volume",
         || ValueKind::Integer { min: 0, max: 100 },
         "Menu sounds in percent (0 = off): a light click when moving, a thunk on select, a softer sound on back / exit. Never during a song or on the pause screen. Default 80.",
+    ),
+    d(
+        "audio.launcher_music_volume",
+        || ValueKind::Integer { min: 0, max: 100 },
+        "Quiet music on the player and profile pickers, in percent (0 = off): the last song played, then random ones. The visualizer behind the pickers follows it. Default 40.",
     ),
     d(
         "audio.results_music_volume",

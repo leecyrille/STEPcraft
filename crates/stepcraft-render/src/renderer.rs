@@ -1495,6 +1495,15 @@ impl Frame<'_> {
             .push(TextureId::ATLAS, Instance::triangle(points, color));
     }
 
+    /// Fill a box with leaning sides, smooth at any screen resolution:
+    /// `rect` is where it sits at its middle height, and it moves `lean`
+    /// pixels to the right for every pixel further up (0.18 = 10 degrees).
+    pub fn slant(&mut self, rect: Rect, lean: f32, color: Color) {
+        self.r
+            .draw
+            .push(TextureId::ATLAS, Instance::slant(rect, lean, color));
+    }
+
     /// Fill a rectangle.
     #[inline]
     pub fn rect(&mut self, rect: Rect, color: Color) {
