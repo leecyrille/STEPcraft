@@ -258,9 +258,12 @@ screen; Lee, Dec 20):
 - **Off**: never fail; life can empty but the result is a pass.
 Old presets with `fail = true` read as Drop level, `fail = false` as At end of song.
 
-Low-life warning (Lee, Dec 20): below 30% life the visualizer (and its line stand-in)
-turns red and brighter, smoothly down to 0%, easing back as life recovers: the tone
-layer gets more exposure and is multiplied by a red tint, with a faint red wash added.
+Low-life warning (Lee, Dec 20; Dec 24: "stronger red and bright red", it read as only
+brighter): below 30% life the visualizer (and its line stand-in) turns bright red,
+smoothly down to 0%, easing back as life recovers. The tone map turns every colour into
+a shade of red as bright as its strongest channel, so blue and green presets go as red as
+the rest. Red comes in first (about 60% at 20% life, 90% at 15%), the extra exposure
+later, and a red wash is added so dark presets show it too.
 It follows the lowest player who hasn't already failed and played on.
 Combo break drain (Lee, Dec 20, "not red"): when any player loses a combo over 20, the
 visualizer drains for 0.5 s: colour drops out (saturation down to 10%), it dims by up

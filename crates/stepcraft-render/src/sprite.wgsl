@@ -46,11 +46,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 // ---- tone layer composite --------------------------------------------------
 // The background layer (premultiplied, sRGB-encoded like everything else)
 // through the tone map of tonemap.rs: black crush + gamma in linear light,
-// saturation around luminance, then exposure.
+// saturation around luminance, exposure, then the turn to red.
 
 struct Tone {
     // x: exposure, y: gamma, z: black, w: saturation.
     params: vec4<f32>,
+    // xyz: the warning red (linear), w: how far colours turn to it.
+    red: vec4<f32>,
 };
 
 @group(2) @binding(0) var<uniform> tone: Tone;
@@ -82,5 +84,7 @@ fn fs_tone(in: VsOut) -> @location(0) vec4<f32> {
     lin = pow(max(lin - vec3<f32>(black), vec3<f32>(0.0)) / (1.0 - black), vec3<f32>(gamma));
     let l = dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722));
     lin = max(vec3<f32>(l) + (lin - vec3<f32>(l)) * sat, vec3<f32>(0.0)) * exposure;
+    let top = max(lin.r, max(lin.g, lin.b));
+    lin = mix(lin, top * tone.red.rgb, tone.red.w);
     return vec4<f32>(linear_to_srgb(lin) * s.a, s.a) * in.color;
 }
