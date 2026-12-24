@@ -93,10 +93,12 @@ pub struct SkillPlay {
     pub overall: f32,
     pub fitness: f32,
     pub technical: f32,
-    /// Accuracy 0-1 (up to the fail point on a fail).
+    /// Accuracy 0-1, up to the fail point on a fail, with the song's steady
+    /// offset (the median of its hits) taken out: at least the score.
     pub accuracy: f32,
     pub failed: bool,
-    /// Played on a keyboard: teaches Technical only.
+    /// Really played on a keyboard (learned apart from the pad, and teaches
+    /// Technical only).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub keyboard: bool,
     /// Weight 0-1 (0.5 away from the profile's usual speed or at a music

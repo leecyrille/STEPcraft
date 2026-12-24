@@ -126,8 +126,9 @@ pub struct MenuScreen {
     /// Presets easiest first; drawn bottom-up. Adaptive ones carry the
     /// range their learned skill gives them.
     presets: Vec<Launcher>,
-    /// Each preset's learned skill (same order).
-    skills: Vec<stepcraft_gameplay::skill::Skill>,
+    /// Each preset's learned skill (same order), and whether it is its
+    /// keyboard one.
+    skills: Vec<(stepcraft_gameplay::skill::Skill, bool)>,
     modes: Vec<PlayMode>,
     default_mode: PlayMode,
     mode: PlayMode,
@@ -191,7 +192,12 @@ impl MenuScreen {
         self.skills = self
             .presets
             .iter()
-            .map(|l| crate::skill::skill_of(profile, l))
+            .map(|l| {
+                (
+                    crate::skill::skill_of(profile, l),
+                    crate::skill::on_keyboard(profile, l),
+                )
+            })
             .collect();
         for p in &mut self.presets {
             *p = crate::skill::effective(profile, p);
@@ -1269,7 +1275,10 @@ impl MenuScreen {
         let name_px = 27.0 * fk.max(0.75);
         let name = theme::fit_text(frame, f.bold, &l.name, name_px, COL_NAME - 12.0);
         let x = r.x + 30.0;
-        let skill = self.skills.get(i).copied();
+        let (skill, keyboard) = self
+            .skills
+            .get(i)
+            .map_or((None, false), |&(s, k)| (Some(s), k));
         // The profile's tag under its name (rows tall enough for it).
         let tag = (fk >= 0.7).then(|| profile_tag(l, skill)).flatten();
         let name_cy = if tag.is_some() { cy - 13.0 * fk } else { cy };
@@ -1321,7 +1330,6 @@ impl MenuScreen {
             let lp = 12.0 * kk_of(fk);
             let vp = 24.0 * kk_of(fk);
             let dy = 17.0 * kk_of(fk);
-            let keyboard = l.play_style == stepcraft_config::PlayStyle::Keyboard;
             for (k, (label, v, c)) in [
                 ("FITNESS", sk.fitness, Color::hex(0xEC008C)),
                 ("TECHNICAL", sk.technical, Color::hex(0x3FD4E8)),

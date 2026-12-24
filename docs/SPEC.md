@@ -1009,13 +1009,24 @@ fail, difficulty Fixed / Adaptive, plays with Dance pad / Keyboard, background b
 A preset is a player's profile (the launcher is "Who's playing?"). Each row shows the
 name, a tag (FIXED; ADAPTIVE; ADAPTIVE · LEARNING n/5 for its first 5 songs; ADAPTIVE ·
 SINGLE SESSION for Guest - Beginner), the speed and the LEARNED SKILL: FITNESS (pink)
-and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fitness).
+and TECHNICAL (cyan) on the ITG 1-20 scale ("—" for Fitness when the last song was
+played on a keyboard).
 - Every finished song that isn't autoplay and doesn't use chart-changing mods (Remove,
   Insert, holds to rolls, shuffles) stores a skill play in `profile.toml`
   (`[[players.<name>.skill]]`, last 150): time, chart key, the chart's Overall /
   Fitness / Technical rating (`stepcraft_chart::rating` of the unmodified chart, the
   pack meter where it can't rate), accuracy (up to the fail point on a fail), failed,
   keyboard, weight and verdict.
+- The stored accuracy has the song's steady offset taken out (Lee, Dec 24): the median of
+  its hits (at least 20, at most 50 ms) is subtracted from every hit and the points are
+  counted again, so a sitting played 30 ms late isn't read as low skill. It is never lower
+  than the score, and scores themselves don't change (`steady_accuracy` in
+  `crates/stepcraft/src/skill.rs`).
+- Keyboard and dance pad are learned apart (Lee, Dec 24: "quite different"). A play is a
+  keyboard one when 90% or more of the song's presses came from the keyboard
+  (`crates/stepcraft/src/pressed.rs`); the profile's Dance pad / Keyboard setting only
+  decides when the presses don't say (another controller, players on different devices).
+  A profile shows, and picks songs by, the skill of whatever its last song was played on.
 - Abandoned songs don't count (Lee, Dec 24): when steps go by missed for 10 s without the
   player pressing any arrow, that stretch is "away" (at most 2 s counts between two missed
   steps, so a break in the chart isn't), and a play with 25% or more of its steps in away
@@ -1026,11 +1037,15 @@ and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fit
   the fail. Scores, STEPS TODAY and the play log work as for any play. Code:
   `stepcraft-gameplay/src/away.rs`; the thresholds are estimates from the first 30 plays.
 - The model (`stepcraft-gameplay/src/skill.rs`, designed in the Dec 20 rating review):
-  expected accuracy is a logistic of (skill - level) (88% at your level, 95.5% two
-  below, 72% two above); each play gives a performance level; Fitness and Technical are
-  recency-weighted means (Fitness ~40 songs, Technical ~30), starting from the preset's
-  nominal as a prior worth 1 song that fades over 10 songs (it was 2, and fails
-  counted 0.6: Lee's profile stayed ~2 levels high through two fails, Dec 20). Repeat
+  expected accuracy is the player's *top accuracy* times a logistic of (skill - level)
+  (88% at your level, 95.5% two below, 72% two above). The top accuracy is what they score
+  on charts far below their level, limited by timing and not by the chart (75-100%,
+  taken as 100% until their scores say otherwise). Both are fitted to the recent plays by
+  recency-weighted least squares (Fitness ~40 songs, Technical ~30), so an easy song at the
+  usual top accuracy says little and doesn't lower the skill (Lee, Dec 24; before, everyone
+  was expected to reach 95%+ on easy charts, which pulled Lee from 8.5 to 5.6). Songs far off
+  the rest pull less. It starts from the preset's
+  nominal as a prior worth 1 song that fades over 10 songs (it was 2, and fails counted 0.6: Lee's profile stayed ~2 levels high through two fails, Dec 20). Repeat
   plays of a chart count less, near-perfect plays (98%+) at half weight, fails in full
   (accuracy up to the fail point), plays at a music rate or away
   from the usual speed at half weight (rates also re-rate the chart by +6·log2(rate)).
@@ -1048,7 +1063,8 @@ and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fit
   2 h gap count.
 - Results' profile panel shows the expected % against the actual, the verdict band, and
   OVERALL / TECHNICAL / FITNESS for this song and the profile with ▲ / ▼ changes, plus
-  the last 15 Overall values.
+  the last 15 Overall values. The profile's numbers are the ones for the input the song
+  was played on.
 ### Nonstop
 Opening CRUISE, REDLINE or INTERVALS on the wheel's group list (or inside a group with
 subgroups, or from the Nonstop rows at the top of any song list) starts a run of songs
@@ -1062,7 +1078,8 @@ session; other players get their own closest chart.
 - Targets, as offsets from the player's session level (Overall minus 1.5 x fatigue):
   CRUISE stays near Solid (-0.5); INTERVALS cycles Comfy, Solid, Comfy, Spicy
   (-2.5, -0.5, -2.5, +1.5); REDLINE aims half a level above the best of the last 3
-  performances (or Overall).
+  songs' levels (or Overall). A song's level is the one its accuracy speaks for given the
+  player's skill and top accuracy; an easy song says little, so it stays near their skill.
 - Fatigue (pad profiles only, keyboard has none): three recovery pools (half-lives
   30 s, 15 min, 90 min) filled by each song's minutes, scaled by how its Fitness
   rating compares to the player's (x0.25 to x2.5), plus a bit for falling short of
@@ -1071,8 +1088,7 @@ session; other players get their own closest chart.
   is FRESH. Over 60% the next song is an extra Comfy +REST song, never two in a row.
 - Skill: songs count normally while fresh. Once tired (fatigue from minutes and
   intensity alone, not from scores, at 15%+), a song only counts if it clearly beats
-  the profile's expectation (a performance 0.75+ levels above what its Overall
-  predicts) or falls short by more than fatigue explains (1.5 levels x that fatigue,
+  the profile's expectation (played 0.75+ levels above its Overall) or falls short by more than fatigue explains (1.5 levels x that fatigue,
   plus 1). So a small tired dip never lowers the profile, but a run that started too
   high still comes down; Results says so in the profile panel. After each song that
   counts, the run aims its next picks at the updated skill.

@@ -42,6 +42,7 @@ pub mod logo;
 pub mod nonstop;
 pub mod notes;
 pub mod playlog;
+pub mod pressed;
 pub mod preview;
 pub mod record;
 pub mod scan;
