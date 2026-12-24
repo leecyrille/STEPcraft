@@ -9,7 +9,7 @@
 //! enough to read as neon, and where a frame has no colour to take (black,
 //! grey or white) it gives way to the theme's own colours.
 
-use stepcraft_render::Color;
+use stepcraft_render::{linear_to_srgb, srgb_to_linear, Color, LogoTint};
 
 /// Pixels looked at per frame.
 const GRID: [usize; 2] = [48, 27];
@@ -85,6 +85,25 @@ impl Default for Tint {
 }
 
 impl Tint {
+    /// The colours as the wheel draws the visualizer: turned to the
+    /// highlighted logo's (a colourless picture gets some that way too).
+    pub fn recolored(&self, logo: &LogoTint) -> Tint {
+        // The middle of each side's half, from the top left.
+        const AT: [[f32; 2]; 2] = [[0.25, 0.75], [0.75, 0.25]];
+        let k = logo.strength.clamp(0.0, 1.0);
+        Tint(std::array::from_fn(|i| {
+            let side = self.0[i];
+            // As strong as the sampler found it: faint colours count less.
+            let c = Color::WHITE.lerp(side.color, side.strength);
+            let c = logo.apply([c.r, c.g, c.b].map(srgb_to_linear), 0.8, AT[i]);
+            let [r, g, b] = c.map(linear_to_srgb);
+            Side {
+                color: neon(Color::rgb(r, g, b)),
+                strength: side.strength + (1.0 - side.strength) * k,
+            }
+        }))
+    }
+
     /// The theme's `[left, middle, right]` colours with the visualizer's
     /// mixed in, `mix` (0..1) of the way.
     pub fn over(&self, theme: [Color; 3], mix: f32) -> [Color; 3] {
@@ -196,6 +215,7 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stepcraft_render::{Shades, LOGO_SLOTS};
 
     const PINK: Color = Color::hex(0xEC008C);
     const VIOLET: Color = Color::hex(0x9A5CFF);
@@ -308,6 +328,30 @@ mod tests {
             s.frame(SIZE, &pic(if i / 20 % 2 == 0 { 30 } else { 0 }), 1.0 / 60.0);
             assert_eq!(s.picked, held);
         }
+    }
+
+    #[test]
+    fn follows_the_logo_the_visualizer_is_turned_to() {
+        let green = Shades::new([0.0, 1.0, 0.1], [0.1, 1.0, 0.2]).unwrap();
+        let logo = |strength| LogoTint {
+            slots: [green; LOGO_SLOTS],
+            strength,
+            phase: 0.0,
+        };
+        // A red picture and a grey one both glow in the logo's green.
+        for px in [picture(|_, _| [200, 0, 0]), picture(|_, _| [120; 3])] {
+            let mut s = Sampler::default();
+            settle(&mut s, &px, 3.0);
+            for c in s.tint.recolored(&logo(1.0)).over(THEME, 1.0) {
+                assert!(c.g > 0.8 && c.r < 0.5 && c.b < 0.6, "{c:?}");
+                assert!(luma(c) > MIN_LUMA - 0.01);
+            }
+        }
+        // Drifted off: as before.
+        let mut s = Sampler::default();
+        let plain = settle(&mut s, &picture(|_, _| [200, 0, 0]), 3.0);
+        let off = s.tint.recolored(&logo(0.0)).over(THEME, 1.0);
+        assert!(plain.iter().zip(off).all(|(a, b)| near(*a, b)), "{off:?}");
     }
 
     #[test]

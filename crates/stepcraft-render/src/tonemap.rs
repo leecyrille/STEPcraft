@@ -7,6 +7,8 @@
 //! for still images baked once at load) and on the GPU (`fs_tone` in
 //! `sprite.wgsl`, for the tone layer: see [`crate::Frame::begin_tone_layer`]).
 
+use crate::logo_tint::{LogoTint, UNIFORM_LEN};
+
 /// sRGB transfer function, encoded to linear (0..1).
 pub fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 {
@@ -41,6 +43,8 @@ pub struct ToneMap {
     /// pixel's strongest channel sets its shade, so blues and greens turn as
     /// bright a red as reds and whites do (a red multiply leaves them dark).
     pub red: f32,
+    /// Recolours the picture with a logo's colours (before the red).
+    pub logo: Option<LogoTint>,
 }
 
 impl ToneMap {
@@ -54,6 +58,7 @@ impl ToneMap {
         black: 0.0,
         saturation: 1.0,
         red: 0.0,
+        logo: None,
     };
 
     /// Parameters for a brightness `b` (0 = black, 1 = untouched).
@@ -66,6 +71,7 @@ impl ToneMap {
             black: 0.03 * d,
             saturation: 1.0 + 0.35 * d,
             red: 0.0,
+            logo: None,
         }
     }
 
@@ -76,12 +82,15 @@ impl ToneMap {
             && self.gamma == 1.0
             && self.saturation == 1.0
             && self.red == 0.0
+            && self.logo.is_none()
     }
 
     /// The parameters as the shader's uniform: `[exposure, gamma, black,
-    /// saturation]`, then [`ToneMap::RED`] and how far to turn to it.
-    pub fn uniform(&self) -> [f32; 8] {
-        [
+    /// saturation]`, then [`ToneMap::RED`] and how far to turn to it, then
+    /// the logo's colours.
+    pub fn uniform(&self) -> [f32; Self::UNIFORM_LEN] {
+        let mut out = [0.0; Self::UNIFORM_LEN];
+        out[..8].copy_from_slice(&[
             self.exposure.max(0.0),
             self.gamma.max(0.01),
             self.black.clamp(0.0, 0.99),
@@ -90,17 +99,34 @@ impl ToneMap {
             Self::RED[1],
             Self::RED[2],
             self.red.clamp(0.0, 1.0),
-        ]
+        ]);
+        if let Some(logo) = &self.logo {
+            out[8..].copy_from_slice(&logo.uniform());
+        }
+        out
     }
 
-    /// Maps one linear-light RGB colour.
+    /// Floats in [`ToneMap::uniform`].
+    pub const UNIFORM_LEN: usize = 8 + UNIFORM_LEN;
+
+    /// Maps one linear-light RGB colour (with [`ToneMap::logo`]: as in the
+    /// middle of the screen).
     pub fn apply_linear(&self, rgb: [f32; 3]) -> [f32; 3] {
+        self.apply_linear_at(rgb, [0.5, 0.5])
+    }
+
+    /// Maps one linear-light RGB colour at `uv` (0..1 from the top left).
+    pub fn apply_linear_at(&self, rgb: [f32; 3], uv: [f32; 2]) -> [f32; 3] {
         let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
         let crush = |c: f32| ((c - self.black).max(0.0) / (1.0 - self.black)).powf(self.gamma);
         let mut c = [crush(rgb[0]), crush(rgb[1]), crush(rgb[2])];
         let l = lum(c);
         for v in &mut c {
             *v = (l + (*v - l) * self.saturation).max(0.0) * self.exposure;
+        }
+        if let Some(logo) = &self.logo {
+            let shade = linear_to_srgb(rgb[0].max(rgb[1]).max(rgb[2]));
+            c = logo.apply(c, shade, uv);
         }
         let top = c[0].max(c[1]).max(c[2]);
         let k = self.red.clamp(0.0, 1.0);
@@ -118,7 +144,7 @@ impl ToneMap {
 
     /// Maps 8-bit sRGB RGBA pixels (straight alpha) in place; alpha untouched.
     pub fn apply_rgba8(&self, data: &mut [u8]) {
-        if self.exposure >= 1.0 && self.black == 0.0 && self.red == 0.0 {
+        if self.exposure >= 1.0 && self.black == 0.0 && self.red == 0.0 && self.logo.is_none() {
             return;
         }
         // 256-entry decode table; encode with the exact curve.
@@ -176,9 +202,10 @@ mod tests {
             black: 2.0,
             saturation: -3.0,
             red: 4.0,
+            logo: None,
         };
         let [r, g, b] = ToneMap::RED;
-        assert_eq!(tm.uniform(), [0.0, 0.01, 0.99, 0.0, r, g, b, 1.0]);
+        assert_eq!(tm.uniform()[..8], [0.0, 0.01, 0.99, 0.0, r, g, b, 1.0]);
     }
 
     #[test]

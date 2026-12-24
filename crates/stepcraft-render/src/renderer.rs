@@ -346,7 +346,7 @@ impl Renderer {
         });
         let tone_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("tone"),
-            size: 32,
+            size: (ToneMap::UNIFORM_LEN * 4) as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });

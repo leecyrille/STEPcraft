@@ -29,7 +29,9 @@ use std::thread::JoinHandle;
 use sdl3::sys::video as sv;
 use stepcraft_audio::PcmTap;
 use stepcraft_config::{ConfigStore, Quality, VisualizerKind};
-use stepcraft_render::{Color, Frame, FrameStream, Renderer, Sprite, TextureId, ToneMap, UvRect};
+use stepcraft_render::{
+    Color, Frame, FrameStream, LogoTint, Renderer, Sprite, TextureId, ToneMap, UvRect,
+};
 
 use worker::{Config, GlTarget, Msg, Shared, Status};
 
@@ -366,9 +368,13 @@ impl Visualizer {
     }
 
     /// The theme's `[left, middle, right]` colours turned to the
-    /// visualizer's (see [`tint`]); unchanged with the stand-in.
-    pub fn tinted(&self, theme: [Color; 3]) -> [Color; 3] {
-        self.tint.over(theme, self.tint_mix)
+    /// visualizer's (see [`tint`]); unchanged with the stand-in. `logo`: what
+    /// the screen recolours the visualizer with, if anything.
+    pub fn tinted(&self, theme: [Color; 3], logo: Option<&LogoTint>) -> [Color; 3] {
+        match logo {
+            Some(l) => self.tint.recolored(l).over(theme, self.tint_mix),
+            None => self.tint.over(theme, self.tint_mix),
+        }
     }
 
     /// Call once per frame after the screen's update: pauses projectM when

@@ -923,6 +923,20 @@ How it works (`crates/stepcraft/src/visualizer/`):
   brightness at least 30% (blue gets some white). Where the picture has no colour to
   take (black, grey, white), and with the line stand-in, it fades to the theme's pink
   and cyan. `visualizer/tint.rs`.
+- Logo colours (Lee, Dec 24): on the wheel, the visualizer (or the line stand-in) turns
+  to colours picked from the highlighted song's logo (the art its row shows; for a pack
+  its banner, or the main colour of each banner in its collage; STEPcraft's pink, violet
+  and cyan where there is no art). Not an average: pixels are grouped by hue into up to
+  four colours, each kept as a gradient from its darker to its lighter shades, and small
+  accents count for more than their area. Black, grey and white only count when the logo
+  has nothing else (then it is silver). Each spot of the picture takes one of the colours,
+  by its own hue and its place on the screen, and keeps about its own brightness; the
+  colours move slowly round the screen (a turn a minute).
+  Moving the highlight jumps to the new logo's colours (0.14 s, so racing through the
+  list flows instead of flashing; a logo not loaded yet keeps the last one's). They hold
+  12 s at 92%, then drift back to the visualizer's own over 25 s. The neon glow above
+  follows. Not in songs or on Results. `logo_colors.rs` (picking and timing),
+  `stepcraft-render/src/logo_tint.rs` and `logo_color` in `sprite.wgsl` (drawing).
 - Tone map: `stepcraft_render::ToneMap` (exposure b^1.5, gamma 1 + 0.6(1 - b),
   black point 0.03(1 - b), saturation 1 + 0.35(1 - b), in linear light). Still
   images get it once on the CPU at load. The live backdrop is drawn between
