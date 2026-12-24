@@ -293,7 +293,8 @@ accident; on the launcher a tap shows "Hold BACK to quit".
 - 2P-4P: a bottom bar per player: P tag in the player colour, small score, "preset ·
   speed", the level block. 2P: song title and artist above the song's logo in the
   centre column.
-- 1P: arrows on the left; a right panel with the preset header and level, the score,
+- 1P: arrows on the left; a right panel (50% black, so the background shows through;
+  Lee, Dec 24) with the preset header and level, the score,
   PACE / BEST / EX chips, judgment counts with % and coloured bars, combo, max combo,
   holds, a life graph, and song title / artist / BPM with the banner.
   - PACE: the projected final % = dance points / dance points possible so far.

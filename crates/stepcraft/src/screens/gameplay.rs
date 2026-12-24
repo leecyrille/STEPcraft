@@ -276,6 +276,10 @@ fn combo_milestone(prev: u32, cur: u32) -> Option<u32> {
     (top > prev && top <= cur && top >= 50).then_some(top)
 }
 
+/// How solid the 1P stats panel's black is: see-through, as the stats matter
+/// less than the arrows (Lee, Dec 24), but dark enough to read white text on.
+const SOLO_PANEL_ALPHA: f32 = 0.5;
+
 /// How black the lanes get at the height of a combo milestone.
 const BURST_LANE_DIM: f32 = 0.94;
 
@@ -2670,7 +2674,7 @@ impl GameplayScreen {
         let song_w = 420.0;
         let pw = gx1 - gx0 - song_w - 28.0;
         let r = Rect::new(gx0, top, pw, bottom - top);
-        frame.round_rect(r, 18.0, Color::rgba(0.0, 0.0, 0.0, 0.8));
+        frame.round_rect(r, 18.0, Color::BLACK.with_alpha(SOLO_PANEL_ALPHA));
         let (lx, rx) = (r.x + 32.0, r.x + r.w - 32.0);
         let iw = rx - lx;
         let mut y = r.y + 28.0;
