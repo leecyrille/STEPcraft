@@ -24,7 +24,7 @@ pub fn events(song: &Song) -> Vec<Event> {
     for chart in &song.charts {
         let own = chart.timing(song);
         // Split timing: use the charts that agree with the first one.
-        if *timing.get_or_insert(own) != *own {
+        if **timing.get_or_insert(own) != *own {
             continue;
         }
         for n in chart.notes.iter().filter(|n| n.kind.is_scored_step()) {
