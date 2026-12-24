@@ -38,9 +38,9 @@ https://github.com/user-attachments/assets/777e310e-2f03-48c7-8af4-66986d71416b
   <img src="docs/screenshots/home/song-wheel.jpg" alt="The song wheel over a projectM visualizer" width="100%">
 </p>
 
-| Pick who's playing and a play mode | Play (1 player, Cyber note skin) | Up to 4 players on one screen |
+| Pick how many are playing, then who | Play (1 player, Cyber note skin) | Up to 4 players on one screen |
 |:---:|:---:|:---:|
-| ![Launcher](docs/screenshots/home/launcher.jpg) | ![Gameplay](docs/screenshots/home/gameplay.jpg) | ![Two players](docs/screenshots/home/gameplay-2p.jpg) |
+| ![How many players?](docs/screenshots/home/launcher.jpg) | ![Gameplay](docs/screenshots/home/gameplay.jpg) | ![Two players](docs/screenshots/home/gameplay-2p.jpg) |
 | **Results** | **Every chart at a glance** | **The visualizer follows the music** |
 | ![Results](docs/screenshots/home/results.jpg) | ![Song wheel](docs/screenshots/home/song-wheel-2.jpg) | ![Gameplay with the visualizer](docs/screenshots/home/gameplay-visualizer.jpg) |
 
@@ -167,7 +167,7 @@ the fastest part) really differ. Choices are saved to your profile.
 
 - **Opens instantly, even with a huge song library.** The wheel opens with the songs from the last run straight away while the song folders are checked in the background. New songs pop in as they're found, a small "Scanning songs" tag shows in the corner until it's done, and the scan pauses while you play so it can't cause a stutter. Measured with 1,000 songs on our test PC (Windows, RTX 2080 Ti): the song list is ready 20 ms after launch and the game is on screen in about 1.3 seconds; reading 1,000 new songs the first time takes 1.5 seconds, and it now happens in the background instead of holding up the start.
 - **Clean launch for front ends.** No console window, so it starts cleanly from CoinOps, LaunchBox or a desktop shortcut. The log goes to `%APPDATA%\STEPcraft\config\logs\stepcraft.log`.
-- **Boots straight to playing.** Pick a launcher preset (for example C450, 1X or a kids' C150) and you're on the song wheel. The Locked mode hides every setting, so it suits a cabinet or a kids' setup.
+- **Boots straight to playing.** Pick how many are playing, then each player's profile (for example C450, 1X or a kids' C150), and you're on the song wheel. The Locked mode hides every setting, so it suits a cabinet or a kids' setup.
 - **Songs at your level.** Each preset has a min / favourite / max difficulty. The wheel shows the songs in your range and picks your chart for you.
 - **Pads that stay put.** Dance pads are tied to their USB VID/PID, Xbox controllers keep their own slots, and the keyboard always works. Unplugging something never shuffles the players.
 - **1 to 4 players**, singles and doubles, each with their own speed, difficulty and colour.
@@ -260,17 +260,21 @@ are not covered by the MIT licence.
 <details>
 <summary>Launchers, settings, every player count, results and note skins (captured on the free Starter songs)</summary>
 
-| Launcher (Locked) | Launcher (Unlocked) | New profile |
+| Pick a profile, 1 player (Locked) | The same, Unlocked | New profile |
 |---|---|---|
-| ![launcher-locked](docs/screenshots/launcher-locked.png) | ![launcher-unlocked](docs/screenshots/launcher-unlocked.png) | ![new-preset](docs/screenshots/new-preset.png) |
+| ![launcher-locked](docs/screenshots/launcher-locked.jpg) | ![launcher-unlocked](docs/screenshots/launcher-unlocked.jpg) | ![new-preset](docs/screenshots/new-preset.png) |
 
 | Settings | Controls (with the XInput note) | Settings: display |
 |---|---|---|
 | ![settings](docs/screenshots/settings.png) | ![controls](docs/screenshots/controls.png) | ![settings-display](docs/screenshots/settings-display.png) |
 
-| Song wheel: groups | Song wheel, 2 players (P2 picked HARD with Down) | 2 players joining |
+| 2 players pick at the same time | 4 players pick at the same time | |
 |---|---|---|
-| ![wheel](docs/screenshots/wheel.jpg) | ![wheel-2p](docs/screenshots/wheel-2p.jpg) | ![launcher-2p-join](docs/screenshots/launcher-2p-join.png) |
+| ![launcher-2p](docs/screenshots/launcher-2p.jpg) | ![launcher-4p](docs/screenshots/launcher-4p.jpg) | |
+
+| Song wheel: groups | Song wheel, 2 players (P2 picked HARD with Down) | |
+|---|---|---|
+| ![wheel](docs/screenshots/wheel.jpg) | ![wheel-2p](docs/screenshots/wheel-2p.jpg) | |
 
 | Gameplay, 1 player (Cyber) | Gameplay, 2 players | Gameplay, 3 players |
 |---|---|---|
