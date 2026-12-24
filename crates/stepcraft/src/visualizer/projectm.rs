@@ -37,7 +37,7 @@ pub fn search_description() -> String {
 }
 
 /// Opens a library; on Windows its own folder is searched first for the
-/// DLLs it imports (glew32.dll beside projectM-4.dll).
+/// DLLs it imports (glew32.dll beside a projectM 4.1 build).
 ///
 /// # Safety
 /// Runs the library's initialisers.
@@ -55,20 +55,20 @@ unsafe fn open(path: &Path) -> Result<libloading::Library, libloading::Error> {
     }
 }
 
-/// The Windows projectM build reaches OpenGL through GLEW (glew32.dll,
-/// MIT / BSD licensed, shipped beside projectM-4.dll), which the host must
-/// initialise once a context is current. Call on the render thread after
-/// making the context current; does nothing elsewhere. Returns the
-/// library handle to keep it loaded.
+/// projectM 4.1 for Windows reaches OpenGL through GLEW (glew32.dll beside
+/// it), which the host must initialise once a context is current. projectM
+/// 4.2, the one STEPcraft ships, finds OpenGL itself, so this only acts when
+/// the library brought GLEW in (a 4.1 build put there by the user). Call on
+/// the render thread after making the context current; does nothing
+/// elsewhere. Returns the library handle to keep it loaded.
 #[cfg(windows)]
-pub fn init_glew(projectm_lib: &Path) -> Result<Option<libloading::Library>, String> {
-    let dir = projectm_lib.parent().unwrap_or(Path::new("."));
-    let path = dir.join("glew32.dll");
-    // SAFETY: glew32.dll has no initialisers of note; it was already
-    // loaded as projectM's import, so this just takes a reference.
-    let lib = unsafe { open(&path) }
-        .or_else(|_| unsafe { libloading::Library::new("glew32.dll") })
-        .map_err(|e| format!("loading glew32.dll: {e}"))?;
+pub fn init_glew() -> Result<Option<libloading::Library>, String> {
+    // Only if already loaded, as projectM's import: a glew32.dll left over
+    // from an older version stays unused.
+    let Ok(lib) = libloading::os::windows::Library::open_already_loaded("glew32.dll") else {
+        return Ok(None);
+    };
+    let lib: libloading::Library = lib.into();
     // SAFETY: GLEW 2.x exports `GLboolean glewExperimental` and
     // `GLenum glewInit(void)`; the context is current on this thread.
     unsafe {
@@ -89,7 +89,7 @@ pub fn init_glew(projectm_lib: &Path) -> Result<Option<libloading::Library>, Str
 
 /// See the Windows version: nothing to do on other systems.
 #[cfg(not(windows))]
-pub fn init_glew(_projectm_lib: &Path) -> Result<Option<libloading::Library>, String> {
+pub fn init_glew() -> Result<Option<libloading::Library>, String> {
     Ok(None)
 }
 

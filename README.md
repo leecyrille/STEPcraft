@@ -244,7 +244,7 @@ charts are under free licences (CC BY / CC BY-SA). Their artists and chart autho
 in the `CREDITS.md` inside that zip.
 
 **Also bundled or used:**
-- [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate library with its source and [our memory leak fixes](packaging/projectm/leaks.patch)) and [GLEW](https://github.com/nigels-com/glew), and the MilkDrop preset format by Ryan Geiss.
+- [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate library with its source), and the MilkDrop preset format by Ryan Geiss.
 - Menu sounds from [Kenney](https://kenney.nl)'s Interface Sounds (CC0); the mine explosion is qubodup's [Synthesized Explosion](https://opengameart.org/content/synthesized-explosion) (CC0).
 - The fit faces (Snooze, Comfy, Solid, Spicy, Long Shot) are [Twemoji](https://github.com/jdecked/twemoji) graphics by Twitter, Inc and other contributors (CC BY 4.0; [credits](assets/fit/CREDITS.md)).
 - Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
@@ -551,7 +551,7 @@ or for a video that won't decode, the fallback is shown (logged once).
 
 Visualizer: on the High tier STEPcraft uses projectM (MilkDrop presets) when it is
 installed, else its built-in lines. projectM is optional and LGPL, so it is a
-separate download: put `projectM-4.dll` and `glew32.dll` next to `stepcraft.exe`
+separate download: put `projectM-4.dll` next to `stepcraft.exe`
 (Linux: `libprojectM-4.so` next to the binary, or set `STEPCRAFT_PROJECTM`), and
 `.milk` presets (e.g. projectM's "Cream of the Crop" pack) in
 `<config>/Visualizer/`. A `curated.txt` there picks which presets play; without

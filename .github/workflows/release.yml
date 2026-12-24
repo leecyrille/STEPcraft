@@ -74,7 +74,7 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }} -p stepcraft -p stepcraft-pack-optimizer -p stepcraft-visualizer
-      # The projectM library from its release tag plus our leak fixes.
+      # The projectM library from its pinned commit.
       - name: projectM
         run: |
           case "${{ matrix.platform }}" in windows-*) os=windows ;; *) os=linux ;; esac
@@ -104,6 +104,9 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: sha256sum *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt
+      # The LGPL's source offer for the projectM library in the zips.
+      - name: projectM source
+        run: packaging/projectm/build.sh source dist
       - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}

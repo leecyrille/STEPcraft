@@ -754,9 +754,9 @@ How it works (`crates/stepcraft/src/visualizer/`):
 - projectM 4's C API is opened at run time with `libloading` (never linked, no
   projectm-rs build dependency): `projectM-4.dll` (or `libprojectM-4.dll`) next to
   `stepcraft.exe` on Windows, `libprojectM-4.so` / `.so.4` next to the binary on
-  Linux; `STEPCRAFT_PROJECTM=<file>` overrides the path. On Windows the DLL reaches
-  OpenGL through GLEW, so `glew32.dll` sits beside it and STEPcraft calls its
-  `glewInit` on the render thread.
+  Linux; `STEPCRAFT_PROJECTM=<file>` overrides the path. projectM 4.2 finds
+  OpenGL by itself; a 4.1 DLL that a user puts there reaches it through GLEW, and
+  then STEPcraft calls `glewInit` of the `glew32.dll` it loaded on the render thread.
 - projectM draws with OpenGL; the renderer is wgpu. A hidden SDL OpenGL 3.3 core
   window and context are made on the main thread and handed to a `projectM` thread
   that renders at the quality plan's size (see "Visualizer quality" below, at most
@@ -821,10 +821,11 @@ Decided with Lee (Dec 2026); the reasons are kept in
 - Costs: measured live with GPU timer queries per preset and size (kept in
   `<config>/visualizer-costs.json`, per GPU), else the shipped reference table
   `assets/visualizer/preset-costs.csv` (every Cream of the Crop preset at 540p on an
-  RTX 2080 Ti) scaled by this machine's factor per size. A preset that runs over
+  RTX 2080 Ti) scaled by this machine's factor per size. Costs measured with an older table
+  (`COST_TABLE`, bumped when the shipped projectM changes speed) start over. A preset that runs over
   1.5x the budget while showing is re-planned at once.
 - Benchmark: offered on the first run on a GPU ("Tune the visualizer for this
-  PC?", Run it now / Later) and again when the largest useful size changes; Settings
+  PC?", Run it now / Later) and again when the largest useful size or the cost table changes; Settings
   > Display "Benchmark visualizer" any time. It runs `stepcraft visualizer-bench
   --calibrate` as a child process (24 presets from cheap to heavy at 540p, 720p and
   1080p, about 30 s) while the game's visualizer pauses.
@@ -844,14 +845,15 @@ screen width within 5 s shows a bar with the SOUND menu, the VISUAL menu (Random
 hold any one preset) and a close button; it hides 10 s after the mouse stops. Here
 projectM may use 80% of the frame.
 
-Shipping (Windows): `projectM-4.dll` (projectM 4.1.8, LGPL-2.1, built with
-mingw-w64, libgcc / libstdc++ / winpthread linked statically, so it needs only
-`glew32.dll`, `opengl32.dll`, `kernel32.dll` and `msvcrt.dll`) and `glew32.dll`
-(GLEW 2.2.0, Modified BSD / MIT) go next to `stepcraft.exe` as separate files,
-with `LICENSE-projectM.txt` (the LGPL-2.1 text), the GLEW licence and a note on
-where the projectM source is (https://github.com/projectM-visualizer/projectm, tag
-v4.1.8, plus our memory leak fixes in `packaging/projectm/leaks.patch`; that folder's
-`build.sh` builds it for Windows and Linux). Users may replace the DLL with their own projectM 4 build
+Shipping (Windows): `projectM-4.dll` (LGPL-2.1, built with mingw-w64, libgcc /
+libstdc++ / winpthread linked statically, so it needs only Windows' own DLLs) goes
+next to `stepcraft.exe` as a separate file, with `LICENSE-projectM.txt` (the LGPL-2.1
+text) and `README-projectM.txt` (version and source). It is an unmodified development
+version of projectM 4.2, pinned to one commit in `packaging/projectm/build.sh`, which
+builds it for Windows and Linux; every release carries that commit's source as
+`projectm-*-src.tar.gz`. Why not a release (Lee, Dec 2026): 4.2 isn't out yet, but it
+needs less than half the GPU time of 4.1.8 and frees the memory 4.1.8 leaks on every
+preset. Move to the 4.2.0 tag once it exists. Users may replace the DLL with their own projectM 4 build
 (the LGPL's relinking right: STEPcraft only uses the public C API). The exe never
 links it, so STEPcraft stays MIT; leaving the DLLs out just gives the built-in
 visualizer. See `NOTICE`.
@@ -906,7 +908,7 @@ plus a smoke test), and by `.github/workflows/release.yml` for releases (see
 "Updates"). SDL3 and
 libopus are built from source and linked statically; SDL loads X11 / Wayland /
 ALSA / PulseAudio / PipeWire / udev at run time, so the only hard runtime
-libraries are glibc, libasound and libgcc. projectM 4 (same tag as Windows) is
+libraries are glibc, libasound and libgcc. projectM 4 (same commit as Windows) is
 built from source as one file, `libprojectM-4.so` (no soname links, so zips and
 SMB shares can't break it), with libstdc++ linked into it.
 Packages:
@@ -1212,8 +1214,8 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
 - Install, at the next start before anything loads (or from Settings > Updates
   "Restart to install X"): every staged file replaces the one in the folder the
   game runs from. A file in the way is first renamed `<name>.old` (Windows allows
-  this for the running exe); `projectM-4.dll` and `glew32.dll` are only replaced
-  when still there (deleting them picks the built-in visualizer). Files the new
+  this for the running exe); `projectM-4.dll` is only replaced when still
+  there (deleting it picks the built-in visualizer). Files the new
   version doesn't have are left alone, and nothing in the config folder (settings,
   scores, songs) is touched. Any error puts every file back. The new game then
   starts with the same arguments in the old one's place (Unix `exec`; Windows runs

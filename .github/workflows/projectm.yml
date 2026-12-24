@@ -1,4 +1,4 @@
-# Builds the Windows projectM DLL (packaging/projectm) when its patch or
+# Builds the Windows projectM DLL (packaging/projectm) when its
 # script changes, for trying it before a release. Linux builds it in linux.yml.
 name: projectM
 

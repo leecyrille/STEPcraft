@@ -1,30 +1,45 @@
 #!/usr/bin/env bash
 # Builds projectM (the optional visualizer library, LGPL-2.1, never linked
-# into STEPcraft) from its release tag plus leaks.patch.
+# into STEPcraft) from a pinned commit, unmodified.
 #
-# Usage: packaging/projectm/build.sh linux|windows <out-dir>
+# Usage: packaging/projectm/build.sh linux|windows|source <out-dir>
 #   linux    out-dir gets libprojectM-4.so (built for this machine)
-#   windows  out-dir gets projectM-4.dll and glew32.dll (mingw-w64 cross build)
-# Both get the licences and README-projectM.txt. Needs git, cmake, ninja and
-# scripts/ci-deps.sh [windows]. Builds in $PM_WORK (default: a temp folder).
+#   windows  out-dir gets projectM-4.dll (mingw-w64 cross build)
+#   source   out-dir gets projectm-<version>-src.tar.gz, the source we ship
+#            beside every release (the LGPL's source offer); needs only git
+# The builds also get the licence and README-projectM.txt, and need git, cmake,
+# ninja and scripts/ci-deps.sh [windows]. Works in $PM_WORK (default: a temp
+# folder).
+#
+# Why a development commit and not a release: 4.2 isn't out yet, but it draws
+# the MilkDrop presets with less than half the GPU time of 4.1.8 and frees the
+# memory 4.1.8 leaks on every preset (decided with Lee, Dec 2026). Move to the
+# 4.2.0 tag when it is released; when COMMIT changes, measure the presets again
+# (assets/visualizer/README.md) and bump COST_TABLE in
+# crates/stepcraft/src/visualizer/quality.rs.
 set -euo pipefail
 
-TAG=v4.1.8
-GLEW=2.2.0
-GLEW_SHA256=d4fc82893cfb00109578d0a1a2337fb8ca335b3ceccf97b97e5cc7f08e4353e1
+COMMIT=666e06826a44817cf593e86b6a18e9b66394a566
+VERSION=4.2.0-dev-${COMMIT:0:8}
 
-platform=${1:?linux or windows}
-here=$(cd "$(dirname "$0")" && pwd)
+platform=${1:?linux, windows or source}
 mkdir -p "${2:?output folder}"
 out=$(cd "$2" && pwd)
 work=${PM_WORK:-$(mktemp -d)}
 mkdir -p "$work"
 cd "$work"
 
-git clone --depth 1 --branch "$TAG" --recurse-submodules --shallow-submodules \
-  https://github.com/projectM-visualizer/projectm.git pm-src
-commit=$(git -C pm-src rev-parse HEAD)
-git -C pm-src apply "$here/leaks.patch"
+git init -q pm-src
+git -C pm-src fetch -q --depth 1 https://github.com/projectM-visualizer/projectm.git "$COMMIT"
+git -C pm-src -c advice.detachedHead=false checkout -q FETCH_HEAD
+git -C pm-src submodule update --init --recursive --depth 1
+
+if [[ "$platform" == source ]]; then
+  tar -czf "$out/projectm-$VERSION-src.tar.gz" --exclude=.git \
+    --transform "s,^pm-src,projectm-$VERSION," pm-src
+  ls -l "$out"
+  exit 0
+fi
 
 args=(-G Ninja -S pm-src -B pm-build -DCMAKE_BUILD_TYPE=Release
   -DBUILD_SHARED_LIBS=ON -DENABLE_PLAYLIST=OFF -DENABLE_SDL_UI=OFF -DBUILD_TESTING=OFF
@@ -47,29 +62,17 @@ set(CMAKE_SYSTEM_PROCESSOR x86_64)
 set(CMAKE_C_COMPILER $host-gcc)
 set(CMAKE_CXX_COMPILER $host-g++)
 set(CMAKE_RC_COMPILER $host-windres)
-set(CMAKE_FIND_ROOT_PATH /usr/$host $work/glew-install)
+set(CMAKE_FIND_ROOT_PATH /usr/$host)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 EOF
-    # projectM reaches OpenGL through GLEW on Windows.
-    curl -fsSL -o glew.tgz \
-      "https://github.com/nigels-com/glew/releases/download/glew-$GLEW/glew-$GLEW.tgz"
-    echo "$GLEW_SHA256  glew.tgz" | sha256sum -c -
-    tar xzf glew.tgz
-    cmake -G Ninja -S "glew-$GLEW/build/cmake" -B glew-build \
-      -DCMAKE_TOOLCHAIN_FILE="$work/toolchain.cmake" -DCMAKE_BUILD_TYPE=Release \
-      -DBUILD_UTILS=OFF -DBUILD_SHARED_LIBS=ON -DCMAKE_INSTALL_PREFIX="$work/glew-install"
-    ninja -C glew-build install
-    # Static runtimes: the DLL needs only Windows' own libraries and GLEW.
+    # Static runtimes: the DLL needs only Windows' own libraries.
     cmake "${args[@]}" -DCMAKE_TOOLCHAIN_FILE="$work/toolchain.cmake" \
-      -DCMAKE_PREFIX_PATH="$work/glew-install" \
       "-DCMAKE_SHARED_LINKER_FLAGS=-static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic"
     ninja -C pm-build install
     "$host-strip" -o "$out/$file" pm-install/bin/libprojectM-4.dll
-    "$host-strip" -o "$out/glew32.dll" glew-install/bin/glew32.dll
-    cp "glew-$GLEW/LICENSE.txt" "$out/LICENSE-GLEW.txt"
     ;;
   *)
     echo "unknown platform: $platform" >&2
@@ -78,18 +81,14 @@ EOF
 esac
 
 cp pm-src/LICENSE.txt "$out/LICENSE-projectM.txt"
-{
-  cat <<EOF
-$file: projectM ${TAG#v} (LGPL-2.1, LICENSE-projectM.txt) with the memory leak
-fixes at the end of this file, built from
-https://github.com/projectM-visualizer/projectm tag $TAG (commit
-$commit) by packaging/projectm/build.sh in
+cat > "$out/README-projectM.txt" <<EOF
+$file: projectM $VERSION (LGPL-2.1, LICENSE-projectM.txt), an unmodified
+development version of projectM 4.2, built from
+https://github.com/projectM-visualizer/projectm commit
+$COMMIT by packaging/projectm/build.sh in
 https://github.com/leecyrille/STEPcraft. STEPcraft loads it at run time and
 never links it; replace it with your own projectM 4 build (same file name) if
-you like. Source: the tag above, or projectm-4.1.8-src.tar.gz on the
-STEPcraft v0.1.0 release, plus this patch:
-
+you like. Source: the commit above, or projectm-$VERSION-src.tar.gz
+beside this STEPcraft release on GitHub.
 EOF
-  cat "$here/leaks.patch"
-} > "$out/README-projectM.txt"
 ls -l "$out"

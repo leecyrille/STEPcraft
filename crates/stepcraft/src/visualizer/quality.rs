@@ -62,6 +62,11 @@ use stepcraft_config::{HeavyPresets, VisualizerResolution};
 
 /// Share of one frame period a projectM frame may take.
 pub const BUDGET_SHARE: f32 = 1.0 / 3.0;
+/// Which measurement of the presets the shipped reference table is. Bump it
+/// whenever the table is measured again for another projectM: costs and
+/// factors measured with the old one no longer fit and start over.
+/// 1 (or missing): projectM 4.1.8. 2: projectM 4.2 (Dec 2026).
+pub const COST_TABLE: u32 = 2;
 /// More presets than this too heavy at a size: use a smaller size.
 pub const MAX_HEAVY_SHARE: f32 = 0.30;
 
@@ -301,6 +306,9 @@ pub struct Measured {
     /// The OpenGL renderer string the numbers belong to (a new GPU starts
     /// over).
     pub gpu: String,
+    /// The [`COST_TABLE`] the numbers belong to.
+    #[serde(default)]
+    pub table: u32,
     /// The benchmark's factors per size (measured / reference).
     #[serde(default)]
     pub factor: HashMap<Res, f32>,
@@ -317,15 +325,26 @@ pub struct Measured {
 }
 
 impl Measured {
+    /// The numbers kept for this GPU; empty ones for another GPU or an older
+    /// [`COST_TABLE`] (which offers the benchmark again, unless the player
+    /// turned it down).
     pub fn load(path: &Path, gpu: &str) -> Self {
-        std::fs::read(path)
+        let old = std::fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Measured>(&b).ok())
-            .filter(|m| m.gpu == gpu)
-            .unwrap_or_else(|| Measured {
-                gpu: gpu.to_string(),
-                ..Measured::default()
-            })
+            .filter(|m| m.gpu == gpu);
+        let declined = match old {
+            Some(m) if m.table == COST_TABLE => return m,
+            Some(m) if m.declined => m.offered_for,
+            _ => None,
+        };
+        Measured {
+            gpu: gpu.to_string(),
+            table: COST_TABLE,
+            offered_for: declined,
+            declined: declined.is_some(),
+            ..Measured::default()
+        }
     }
 
     pub fn save(&self, path: &Path) {
@@ -503,6 +522,35 @@ mod tests {
             720,
         );
         assert_eq!(p.res, Res::P720);
+    }
+
+    #[test]
+    fn costs_of_an_older_table_start_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("visualizer-costs.json");
+        // Written before the table had a number, i.e. with projectM 4.1.8.
+        std::fs::write(
+            &p,
+            r#"{"gpu":"x","factor":{"540p":2.0},"presets":{"a":{"540p":9.0}},"offered_for":"1080p"}"#,
+        )
+        .unwrap();
+        let m = Measured::load(&p, "x");
+        assert!(m.factor.is_empty() && m.presets.is_empty());
+        assert!(m.offer_due(Res::P1080));
+        // "Later" still counts, but the numbers don't.
+        std::fs::write(
+            &p,
+            r#"{"gpu":"x","presets":{"a":{"540p":9.0}},"offered_for":"1080p","declined":true}"#,
+        )
+        .unwrap();
+        let mut m = Measured::load(&p, "x");
+        assert!(m.presets.is_empty());
+        assert!(!m.offer_due(Res::P1080));
+        // Numbers of the current table stay.
+        m.record("a", Res::P540, 1.0);
+        m.save(&p);
+        assert_eq!(Measured::load(&p, "x").presets.len(), 1);
+        assert!(Measured::load(&p, "y").presets.is_empty());
     }
 
     #[test]
