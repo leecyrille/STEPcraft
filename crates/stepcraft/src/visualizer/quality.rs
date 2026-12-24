@@ -23,8 +23,12 @@
 //!   4K one is 33 MB each way, whatever the preset. That time grows with the
 //!   pixels even where projectM's own doesn't, so the benchmark measures it
 //!   per size ([`CostModel::transfer`]) and Auto goes above 1080p only where
-//!   both ways together fit in another budget's worth of time. Without a
-//!   benchmark Auto stays at 1080p or below.
+//!   copying a frame out fits in the same budget as drawing it. Without a
+//!   benchmark Auto stays at 1080p or below. Lee's RTX 2080 Ti at 144 Hz
+//!   (Dec 24 2026, budget 2.3 ms): 0.8 ms at 1080p, 1.3 at 1440p, 2.8 at
+//!   4K, so Auto picks 1440p. Forced to 4K a song still held 144 fps, but
+//!   8 of the 20 or so presets shown went over budget and were drawn
+//!   every other frame (4 at 1440p, 2 at 1080p): sharper, less smooth.
 //! - **Heavy presets first, resolution second (the 30% rule).** Heavy
 //!   presets are a small minority, so when only a few blow the budget it is
 //!   better to treat those few than to make every preset blurrier. When more
@@ -190,7 +194,6 @@ pub struct CostModel {
     /// Measured on this machine: ms per frame by (preset, size).
     pub live: HashMap<(String, Res), f32>,
     /// ms to copy one frame out of OpenGL, per size (from the benchmark).
-    /// Copying it into the game's renderer takes about as long again.
     pub transfer: HashMap<Res, f32>,
 }
 
@@ -224,7 +227,7 @@ impl CostModel {
     /// Whether frames of `res` can travel to the game within `budget` ms.
     /// Only sizes above 1080p are in question (see the module docs).
     fn transfer_fits(&self, res: Res, budget: f32) -> bool {
-        res >= Res::P1080 || self.transfer.get(&res).is_some_and(|ms| 2.0 * ms <= budget)
+        res >= Res::P1080 || self.transfer.get(&res).is_some_and(|ms| *ms <= budget)
     }
 
     fn factor_540(&self) -> f32 {
@@ -566,15 +569,15 @@ mod tests {
         };
         // Never benchmarked: as before.
         assert_eq!(auto(&m, 60.0, 2160), Res::P1080);
-        // A desktop card: 4K at 60 fps, 1440p at 144.
-        m.transfer = [(Res::P2160, 2.6), (Res::P1440, 1.1), (Res::P1080, 0.6)].into();
+        // Measured on an RTX 2080 Ti: 4K at 60 fps, 1440p at 144.
+        m.transfer = [(Res::P2160, 2.78), (Res::P1440, 1.32), (Res::P1080, 0.77)].into();
         assert_eq!(auto(&m, 60.0, 2160), Res::P2160);
         assert_eq!(auto(&m, 144.0, 2160), Res::P1440);
         // Never above the display.
         assert_eq!(auto(&m, 60.0, 1440), Res::P1440);
         assert_eq!(auto(&m, 60.0, 1080), Res::P1080);
         // A slow bus stays at 1080p.
-        m.transfer = [(Res::P2160, 12.0), (Res::P1440, 5.0)].into();
+        m.transfer = [(Res::P2160, 20.0), (Res::P1440, 9.0)].into();
         assert_eq!(auto(&m, 60.0, 2160), Res::P1080);
         // Presets too heavy at the bigger sizes count there too.
         m.transfer = [(Res::P2160, 1.0), (Res::P1440, 1.0)].into();

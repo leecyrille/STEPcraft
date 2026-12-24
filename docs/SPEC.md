@@ -1005,7 +1005,7 @@ Decided with Lee (Dec 2026); the reasons are kept in
   `720p`, `540p`. Auto picks the largest size, up to the window's, where at most 30%
   of the presets are over budget (more than that means the machine is slow for that
   size). Above 1080p it also needs the benchmark's word that copying a frame of that
-  size to the game's renderer (both ways) fits in one more budget; without a
+  size out of OpenGL fits in the same budget; without a
   benchmark it stays at 1080p or below.
 - Heavy presets (`settings.video.visualizer_heavy`): `auto` (default) shows a lite
   version (every other frame, one size smaller) and leaves a preset out only if even
