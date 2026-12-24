@@ -639,7 +639,7 @@ impl PresetScreen {
         ui::spaced(
             frame,
             f.xbold,
-            "PREVIEW \u{b7} HOW IT SHOWS ON THE LAUNCHER",
+            "PREVIEW",
             X0,
             TILE_Y - 49.0,
             16.0,
