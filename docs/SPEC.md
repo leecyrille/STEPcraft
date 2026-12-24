@@ -670,7 +670,7 @@ right after the title of every favourited song on the wheel.
 
 ### Up Next
 Tiles left to right: up to four songs (Comfy, Solid, Solid, Spicy), Browse (the song
-wheel), Try again (the same song and charts), Favorite (the song just played) and Switch
+wheel), Try again (the same song), Favorite (the song just played) and Switch
 profile(s) (the launcher; left out without one). The highlighted tile is wider and raised with a pulsing pink
 border, and UP NEXT sits beside it with an arrow pointing at it. Each song tile has a
 fit strip (face + COMFY / SOLID / SPICY in cyan / green / orange), title over artist,
@@ -686,14 +686,17 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
   (since the players were picked) or just now is suggested. When a band has no song,
   the nearest chart within 1 level outside it is used and the tile shows the fit it
   really has.
+- Try again shows each player's difficulty and level, starting on the chart just
+  played, and Up/Down change it there as on a song tile (Lee, Dec 24). With 3-4 players
+  the chips sit two to a row and show only the level.
 - Left/Right (P1) move the highlight; Up/Down change that player's level on the
   highlighted song (Up easier, as on the wheel). The highlighted song's preview plays
   (from its sample start, looping); Browse / Try again / Switch replay the song just
   played (`results_music_*` settings).
-- START: in 1P plays the highlighted tile. In multiplayer P1's START on a song picks
-  it and starts a 10 s countdown in which the others pick their level and press
-  START to ready up; it plays when all are ready or the countdown ends. Side tiles
-  act at once.
+- START: in 1P plays the highlighted tile. In multiplayer P1's START on a song
+  or Try again picks it and starts a 10 s countdown in which the others pick their level and press
+  START to ready up; it plays when all are ready or the countdown ends. The other
+  tiles act at once.
 - The highlight starts on the profile's last choice (`profile.toml`
   `[players.<name>] up_next`; Favorite isn't remembered), Solid at first. Results
   waits as long as you like (Lee, Dec 24: "you can wait there forever"); only

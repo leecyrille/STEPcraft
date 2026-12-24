@@ -387,7 +387,8 @@ bindings). Back + Start quits from anywhere.
   right panel shows score, PACE (the % you are on course for), BEST (your best for
   this preset) and EX (ITG-style score), judgment counts, combo, holds and life.
 - **Results:** Left / Right picks what's next (a suggested song, Browse, Try again,
-  Favorite or Switch profile) and Start does it; Back goes to the launcher. Each player's score is saved as the best
+  Favorite or Switch profile), Up / Down changes the difficulty of a song or of
+  Try again, and Start does it; Back goes to the launcher. Each player's score is saved as the best
   for their preset (shown as BEST on the wheel); beating every preset's best is a
   NEW RECORD. `scores_get` over MCP reads both.
 - **Settings (Unlocked):** Up/Down picks a section, Right / Start opens it;

@@ -19,8 +19,8 @@
 //!   player ([`super::upnext`]), then Browse (the song wheel), Try again,
 //!   Favorite and Switch profile(s). The highlighted tile grows; its song's preview plays
 //!   (a side tile replays the song just played). Left/Right move it,
-//!   Up/Down change each player's level on it, and START plays it. In
-//!   multiplayer P1's START picks the song and starts a 10 s countdown in
+//!   Up/Down change each player's level on it (Try again too), and START
+//!   plays it. In multiplayer P1's START picks the song and starts a 10 s countdown in
 //!   which the others choose their level and ready up with START. The
 //!   highlight starts on the profile's last choice (Solid at first). The
 //!   screen waits as long as you like; Back goes to the launcher.
@@ -326,6 +326,8 @@ pub struct ResultsScreen {
     /// The song just played, for the Try again tile's replay.
     replay: Option<Arc<Sound>>,
     next: Vec<NextSong>,
+    /// Try again, per player: (chart index, meter), changed with Up/Down.
+    retry: Vec<(usize, i32)>,
     tiles: Vec<Tile>,
     sel: usize,
     /// Per tile, 0 (resting) to 1 (highlighted), eased.
@@ -506,6 +508,12 @@ impl ResultsScreen {
             chord_skip: None,
             fav_rect: std::cell::Cell::new(None),
             replay: data.song.clone(),
+            retry: data
+                .request
+                .charts
+                .iter()
+                .map(|&c| (c, meter_of(&data.meta, c)))
+                .collect(),
             data,
             entered: ctx.now,
             last_input: ctx.now,
@@ -577,21 +585,33 @@ impl ResultsScreen {
         }
     }
 
+    /// The highlighted tile plays a song (Up Next or Try again), so it has
+    /// levels to choose and, in multiplayer, players to wait for.
+    fn sel_plays(&self) -> bool {
+        matches!(self.tiles.get(self.sel), Some(Tile::Song(_) | Tile::Retry))
+    }
+
     /// Player `p` (0-based) steps their level on the highlighted song.
     fn change_level(&mut self, ctx: &Ctx, p: usize, dir: isize) {
-        let Some(i) = self.sel_song() else { return };
         if self.ready.get(p).copied().unwrap_or(false) {
             return;
         }
-        let song = &mut self.next[i];
-        let Some(m) = ctx.library.songs.get(song.pick.song) else {
+        let (m, charts) = match self.tiles.get(self.sel) {
+            Some(&Tile::Song(i)) => {
+                let song = &mut self.next[i];
+                let Some(m) = ctx.library.songs.get(song.pick.song) else {
+                    return;
+                };
+                (m, &mut song.charts)
+            }
+            Some(Tile::Retry) => (&self.data.meta, &mut self.retry),
+            _ => return,
+        };
+        let Some(chart) = charts.get_mut(p) else {
             return;
         };
-        let Some(cur) = song.charts.get(p).map(|c| c.0) else {
-            return;
-        };
-        if let Some(c) = upnext::step_chart(&m.summary.charts, self.style, cur, dir) {
-            song.charts[p] = (c, meter_of(m, c));
+        if let Some(c) = upnext::step_chart(&m.summary.charts, self.style, chart.0, dir) {
+            *chart = (c, meter_of(m, c));
         }
     }
 
@@ -621,24 +641,35 @@ impl ResultsScreen {
             }
         }
         match tile {
-            Tile::Song(i) => {
+            Tile::Song(_) | Tile::Retry => {
                 if self.multi() && self.picked_at.is_none() && !self.nonstop {
                     self.picked_at = Some(ctx.now);
                     self.ready[0] = true;
                     if self.ready.iter().all(|r| *r) {
-                        return self.play(ctx, i);
+                        return self.play_selected(ctx);
                     }
                     return Next::Stay;
                 }
-                self.play(ctx, i)
+                self.play_selected(ctx)
             }
             Tile::Wheel => {
                 ctx.nonstop = None;
                 Next::Wheel
             }
-            Tile::Retry => Next::Play(self.data.request.clone()),
             Tile::Favorite => Next::Stay,
             Tile::Switch => Next::Menu,
+        }
+    }
+
+    /// Starts the highlighted tile's song with the levels chosen on it.
+    fn play_selected(&self, ctx: &mut Ctx) -> Next {
+        match self.tiles.get(self.sel) {
+            Some(&Tile::Song(i)) => self.play(ctx, i),
+            Some(Tile::Retry) => Next::Play(PlayRequest {
+                song: self.data.request.song,
+                charts: self.retry.iter().map(|c| c.0).collect(),
+            }),
+            _ => Next::Stay,
         }
     }
 
@@ -730,14 +761,12 @@ impl ResultsScreen {
                     }
                 }
                 // P2-4 lock in their level on the highlighted song.
-                Action::Start if self.sel_song().is_some() => {
+                Action::Start if self.sel_plays() => {
                     if let Some(r) = self.ready.get_mut(p) {
                         *r = true;
                     }
-                    if let (Some(_), Some(s)) = (self.picked_at, self.sel_song()) {
-                        if self.ready.iter().all(|r| *r) {
-                            return self.play(ctx, s);
-                        }
+                    if self.picked_at.is_some() && self.ready.iter().all(|r| *r) {
+                        return self.play_selected(ctx);
                     }
                 }
                 _ => {}
@@ -757,9 +786,9 @@ impl ResultsScreen {
                     return self.play(ctx, s);
                 }
             }
-        } else if let (Some(at), Some(s)) = (self.picked_at, self.sel_song()) {
+        } else if let Some(at) = self.picked_at {
             if ctx.now - at >= PICK_COUNTDOWN {
-                return self.play(ctx, s);
+                return self.play_selected(ctx);
             }
         } else if self.data.autoplay && ctx.now - self.last_input >= AUTOPLAY_RETURN {
             return Next::Wheel;
@@ -2045,7 +2074,7 @@ impl ResultsScreen {
                 }
                 Tile::Retry => {
                     side_head(frame, f, *r, "TRY AGAIN");
-                    self.retry_icon(frame, [r.x + r.w * 0.5, r.y + 40.0 + (r.h - 40.0) * 0.5]);
+                    self.draw_retry_tile(ctx, frame, *r, on);
                 }
                 Tile::Favorite => {
                     side_head(frame, f, *r, "FAVORITE");
@@ -2309,39 +2338,131 @@ impl ResultsScreen {
         }
     }
 
-    /// Try again: the song's banner over a pink retry button.
-    fn retry_icon(&self, frame: &mut Frame<'_>, c: [f32; 2]) {
-        let thumb = Rect::new(c[0] - 60.0, c[1] - 66.0, 120.0, 38.0);
+    /// Try again: the song's banner over a pink retry button (the countdown
+    /// once P1 picked it), then each player's difficulty and level.
+    fn draw_retry_tile(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, on: bool) {
+        // One or two players get a full-width chip each, 3-4 two a row.
+        let n = self.retry.len().max(1);
+        let cols = if n > 2 { 2 } else { 1 };
+        let rows = n.div_ceil(cols) as f32;
+        let (chip_h, gap) = (28.0, 6.0);
+        let chips_y = r.y + r.h - 12.0 - rows * chip_h - (rows - 1.0) * gap;
+        let cw = (r.w - 24.0 - gap * (cols as f32 - 1.0)) / cols as f32;
+        for (p, &chart) in self.retry.iter().enumerate() {
+            let (col, row) = ((p % cols) as f32, (p / cols) as f32);
+            let cr = Rect::new(
+                r.x + 12.0 + col * (cw + gap),
+                chips_y + row * (chip_h + gap),
+                cw,
+                chip_h,
+            );
+            self.draw_retry_chip(ctx, frame, cr, p, chart, on);
+        }
+        // The banner and the button share what's left above the chips.
+        let cx = r.x + r.w * 0.5;
+        let top = r.y + 40.0 + 10.0;
+        let thumb = Rect::new(cx - 55.0, top, 110.0, 34.0);
         frame.round_rect(thumb, 6.0, Color::BLACK);
         if let Some((t, size)) = self.banner {
             let crop = self.data.meta.banner.is_none();
             ui::banner_sprite(frame, t, size, thumb, 1.0, crop);
         }
         frame.round_border(thumb, 6.0, 1.5, LAVENDER);
-        let bc = [c[0], c[1] + 28.0];
-        let b = Rect::new(bc[0] - 42.0, bc[1] - 42.0, 84.0, 84.0);
-        ui::glow(frame, b, 42.0, [0.0, 0.0], 14.0, pal().accent, 0.7);
-        frame.round_rect(b, 42.0, pal().accent);
-        // A circular arrow: most of a circle, the head at its top right.
-        let rr = 15.6;
-        let pts: Vec<[f32; 2]> = (0..=40)
-            .map(|k| {
-                let a = (-50.0 + k as f32 * 7.6_f32).to_radians();
-                [bc[0] + a.cos() * rr, bc[1] + a.sin() * rr]
-            })
-            .collect();
-        ui::polyline(frame, &pts, 5.4, Color::WHITE);
-        let tip = [bc[0] + 15.6, bc[1] - 19.2];
-        ui::polyline(
+        let (a, b) = (thumb.y + thumb.h + 8.0, chips_y - 8.0);
+        let d = (b - a).clamp(30.0, 84.0);
+        let c = [cx, (a + b) * 0.5];
+        match self.picked_at.filter(|_| on) {
+            Some(at) => countdown_dial(
+                frame,
+                &ctx.fonts,
+                c,
+                d * 0.5,
+                PICK_COUNTDOWN - (ctx.now - at),
+                PICK_COUNTDOWN,
+            ),
+            None => retry_button(frame, c, d),
+        }
+    }
+
+    /// A player's chip on the Try again tile: their tag (multiplayer), the
+    /// difficulty's name where it fits, and the level.
+    fn draw_retry_chip(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        cr: Rect,
+        p: usize,
+        (chart, meter): (usize, i32),
+        on: bool,
+    ) {
+        let f = &ctx.fonts;
+        let pc = player_color(p + 1);
+        let ready = on && self.ready.get(p).copied().unwrap_or(false);
+        let adj = on && !ready;
+        let strong = adj && self.picked_at.is_some();
+        if strong {
+            ui::glow(frame, cr, 7.0, [0.0, 0.0], 8.0, pc, 0.6);
+        }
+        frame.round_rect(cr, 7.0, pc.with_alpha(if on { 0.25 } else { 0.15 }));
+        frame.round_border(cr, 7.0, if strong { 2.5 } else { 1.5 }, pc);
+        let cy = cr.y + cr.h * 0.5;
+        let pad = 7.0;
+        let lvl = meter.to_string();
+        let right = cr.x + cr.w - pad;
+        ui::label(
             frame,
-            &[
-                [tip[0], tip[1] - 2.4],
-                [tip[0], tip[1] + 9.6],
-                [tip[0] - 12.0, tip[1] + 9.6],
-            ],
-            5.4,
-            Color::WHITE,
+            f.heavy,
+            &lvl,
+            right,
+            cy,
+            18.0,
+            pal().text,
+            Align::Right,
         );
+        let mut end = right - frame.measure_text(f.heavy, &lvl, 18.0)[0];
+        if adj {
+            let ax = end - 8.0;
+            ui::tri(frame, [ax, cy - 5.0], 7.0, Dir::Up, pal().text);
+            ui::tri(frame, [ax, cy + 5.0], 7.0, Dir::Down, pal().text);
+            end = ax - 5.0;
+        } else if ready {
+            let x = end - 18.0;
+            ui::polyline(
+                frame,
+                &[[x, cy], [x + 4.0, cy + 4.0], [x + 11.0, cy - 5.0]],
+                2.5,
+                Color::hex(0x5BE37A),
+            );
+            end = x - 2.0;
+        }
+        let mut x = cr.x + pad;
+        if self.multi() {
+            let tag = format!("P{}", p + 1);
+            ui::spaced(frame, f.heavy, &tag, x, cy, 13.0, 0.0, pc, Align::Left);
+            x += ui::spaced_width(frame, f.heavy, &tag, 13.0, 0.0) + 7.0;
+        }
+        let charts = &self.data.meta.summary.charts;
+        if let Some(c) = charts.iter().find(|c| c.index == chart) {
+            let name = c.difficulty.as_str().to_uppercase();
+            // The longest name (CHALLENGE) shrinks a little; two to a row
+            // there's no room for names.
+            let px = [13.0, 12.0, 11.0]
+                .into_iter()
+                .find(|&px| ui::spaced_width(frame, f.xbold, &name, px, 0.5) <= end - 4.0 - x);
+            if let Some(px) = px {
+                ui::spaced(
+                    frame,
+                    f.xbold,
+                    &name,
+                    x,
+                    cy,
+                    px,
+                    0.5,
+                    pal().text,
+                    Align::Left,
+                );
+            }
+        }
     }
 
     fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
@@ -2488,8 +2609,11 @@ impl ResultsScreen {
         let multi = self.multi();
         match self.tiles.get(self.sel) {
             Some(Tile::Song(_)) if !multi => "Play highlighted song",
-            Some(Tile::Song(_)) if self.picked_at.is_some() => "Lock in your difficulty",
+            Some(Tile::Song(_) | Tile::Retry) if self.picked_at.is_some() => {
+                "Lock in your difficulty"
+            }
             Some(Tile::Song(_)) => "P1: pick this song",
+            Some(Tile::Retry) if multi => "P1: play this song again",
             Some(Tile::Switch) if multi => "Switch profiles",
             Some(Tile::Switch) => "Switch profile",
             Some(Tile::Retry) => "Play this song again",
@@ -2545,6 +2669,34 @@ struct Layout {
     judg_px: f32,
     pct_px: f32,
     pct_w: f32,
+}
+
+/// The pink retry button, `d` wide: a circular arrow.
+fn retry_button(frame: &mut Frame<'_>, c: [f32; 2], d: f32) {
+    let k = d / 84.0;
+    let b = Rect::new(c[0] - d * 0.5, c[1] - d * 0.5, d, d);
+    ui::glow(frame, b, d * 0.5, [0.0, 0.0], 14.0 * k, pal().accent, 0.7);
+    frame.round_rect(b, d * 0.5, pal().accent);
+    // Most of a circle, the head at its top right.
+    let rr = 15.6 * k;
+    let pts: Vec<[f32; 2]> = (0..=40)
+        .map(|i| {
+            let a = (-50.0 + i as f32 * 7.6_f32).to_radians();
+            [c[0] + a.cos() * rr, c[1] + a.sin() * rr]
+        })
+        .collect();
+    ui::polyline(frame, &pts, 5.4 * k, Color::WHITE);
+    let tip = [c[0] + 15.6 * k, c[1] - 19.2 * k];
+    ui::polyline(
+        frame,
+        &[
+            [tip[0], tip[1] - 2.4 * k],
+            [tip[0], tip[1] + 9.6 * k],
+            [tip[0] - 12.0 * k, tip[1] + 9.6 * k],
+        ],
+        5.4 * k,
+        Color::WHITE,
+    );
 }
 
 /// A big countdown: the whole seconds left in neon, jumping on each second
