@@ -34,6 +34,7 @@ mod shapes;
 pub mod skin;
 pub mod smskin;
 mod sprite;
+mod stream;
 mod text;
 mod tonemap;
 
@@ -53,6 +54,7 @@ pub use shapes::{
     ARROW_POLYGON, BODY_TILE, BODY_WIDTH, NOTE_TEX,
 };
 pub use sprite::{Batch, BatchKind, Blend, DrawList, Instance, Sprite, TextureId};
+pub use stream::FrameStream;
 pub use text::{measure as measure_text, Align, FallbackSource, FontId, Soft, TextStyle};
 pub use tonemap::{linear_to_srgb, srgb_to_linear, ToneMap};
 pub use wgpu;

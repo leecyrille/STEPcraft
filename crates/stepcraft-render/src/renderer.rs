@@ -60,7 +60,11 @@ pub struct RenderConfig {
     /// Colour of the letterbox bars and the cleared canvas.
     pub clear_color: Color,
     /// Side of the shared shape + glyph atlas (2048 works everywhere, incl. GLES).
+    /// Doubled for screens well above the canvas size, whose letters are bigger.
     pub atlas_size: u32,
+    /// Size of the frames a headless renderer draws (default: the canvas),
+    /// as if on a screen that big.
+    pub headless_size: Option<[u32; 2]>,
 }
 
 impl Default for RenderConfig {
@@ -73,6 +77,7 @@ impl Default for RenderConfig {
             low_power: false,
             clear_color: Color::BLACK,
             atlas_size: 2048,
+            headless_size: None,
         }
     }
 }
@@ -107,6 +112,13 @@ struct GpuTexture {
     bind_group: wgpu::BindGroup,
     size: [u32; 2],
     levels: u32,
+}
+
+/// What size a screenshot is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Capture {
+    Canvas,
+    Screen,
 }
 
 struct SurfaceState {
@@ -179,7 +191,9 @@ pub struct Renderer {
     packer: ShelfPacker,
     text: TextSystem,
     offscreen: Option<Offscreen>,
-    screenshot_requested: bool,
+    screenshot_requested: Option<Capture>,
+    /// Screen pixels per canvas pixel text is rasterized for this frame.
+    text_scale: f32,
     screenshot: Option<Image>,
 }
 
@@ -229,7 +243,8 @@ impl Renderer {
     /// texture (tests, thumbnails, the MCP screenshot tool on a headless box).
     pub fn new_headless(config: RenderConfig) -> Result<Self> {
         let instance = make_instance(&config, None);
-        Self::init(instance, None, config.canvas, config)
+        let size = config.headless_size.unwrap_or(config.canvas);
+        Self::init(instance, None, size, config)
     }
 
     fn init(
@@ -408,13 +423,14 @@ impl Renderer {
             packer: ShelfPacker::new(atlas_size, atlas_size, ATLAS_PADDING),
             text: TextSystem::new(),
             offscreen: None,
-            screenshot_requested: false,
+            screenshot_requested: None,
+            text_scale: 1.0,
             screenshot: None,
         };
 
         // The atlas: procedural shapes now, glyphs later.
         let mut atlas = Image::new(atlas_size, atlas_size);
-        r.shapes = build_shapes(&mut atlas, &mut r.packer);
+        r.shapes = build_shapes(&mut atlas, &mut r.packer, false);
         r.text.set_mark(r.packer.mark());
         let id = r.create_texture(&atlas);
         debug_assert_eq!(id, TextureId::ATLAS);
@@ -452,7 +468,36 @@ impl Renderer {
                 config: surface_config,
             });
         }
+        r.fit_atlas();
         Ok(r)
+    }
+
+    /// Screen pixels per canvas pixel: 2 on a 4K screen.
+    pub fn screen_scale(&self) -> f32 {
+        let [cw, _] = self.canvas_size();
+        self.letterbox().viewport.w / cw
+    }
+
+    /// Moves to a bigger atlas when the screen needs bigger letters and
+    /// shapes than the current one has room for (kept from then on).
+    fn fit_atlas(&mut self) {
+        let most = self.device.limits().max_texture_dimension_2d;
+        let want = if self.screen_scale() > 1.25 {
+            (self.config.atlas_size * 2).min(most)
+        } else {
+            self.config.atlas_size.min(most)
+        };
+        if want <= self.packer.size()[0] {
+            return;
+        }
+        log::debug!("glyph atlas: {want} px");
+        let mut atlas = Image::new(want, want);
+        self.packer = ShelfPacker::new(want, want, ATLAS_PADDING);
+        self.shapes = build_shapes(&mut atlas, &mut self.packer, want >= 4096);
+        self.text.glyphs.clear();
+        self.text.set_mark(self.packer.mark());
+        let id = self.create_texture(&atlas);
+        self.textures[TextureId::ATLAS.0 as usize] = self.textures[id.0 as usize].take();
     }
 
     // ---- configuration --------------------------------------------------------------------
@@ -467,6 +512,15 @@ impl Renderer {
             s.config.width = width;
             s.config.height = height;
             s.surface.configure(&self.device, &s.config);
+        }
+        self.fit_atlas();
+        // Dragging a window's edge asks for every letter at many sizes:
+        // drop the old ones here, between frames, before they fill the atlas.
+        if self.packer.fill_ratio() > 0.6 {
+            if let Some(mark) = self.text.glyphs.mark().cloned() {
+                self.packer.reset_to(&mark);
+                self.text.glyphs.clear();
+            }
         }
     }
 
@@ -510,7 +564,7 @@ impl Renderer {
         if self.surface.is_some() {
             self.window_size
         } else {
-            self.config.canvas
+            self.config.headless_size.unwrap_or(self.config.canvas)
         }
     }
 
@@ -729,6 +783,55 @@ impl Renderer {
         true
     }
 
+    /// A stream another thread can push frames into without holding up the
+    /// drawing; show them with [`update_from_stream`](Self::update_from_stream).
+    pub fn frame_stream(&self) -> crate::FrameStream {
+        crate::FrameStream::new(self.device.clone())
+    }
+
+    /// Copies the newest frame of `stream`, if there is a new one, into
+    /// `texture` (made on the first frame and again when the size changes).
+    /// Returns the frame's size then.
+    pub fn update_from_stream(
+        &mut self,
+        stream: &crate::FrameStream,
+        texture: &mut Option<TextureId>,
+    ) -> Option<[u32; 2]> {
+        let f = stream.take()?;
+        let same = texture.is_some_and(|t| self.texture_size(t) == Some(f.size));
+        if !same {
+            if let Some(t) = texture.take() {
+                self.free_texture(t);
+            }
+            *texture = Some(self.create_texture(&Image::new(f.size[0], f.size[1])));
+        }
+        let gpu = self.textures.get(texture.as_ref()?.0 as usize)?.as_ref()?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame stream"),
+            });
+        encoder.copy_buffer_to_texture(
+            wgpu::TexelCopyBufferInfo {
+                buffer: &f.buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(f.row),
+                    rows_per_image: Some(f.size[1]),
+                },
+            },
+            gpu._texture.as_image_copy(),
+            wgpu::Extent3d {
+                width: f.size[0],
+                height: f.size[1],
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+        stream.recycle(f.buffer);
+        Some(f.size)
+    }
+
     /// Free a texture. The atlas cannot be freed.
     pub fn free_texture(&mut self, id: TextureId) {
         if id != TextureId::ATLAS {
@@ -772,13 +875,25 @@ impl Renderer {
     pub fn begin_frame(&mut self) -> Frame<'_> {
         self.text.poll_loaded();
         self.draw.clear();
+        self.text_scale = self.screen_scale().clamp(0.25, 4.0);
+        if self.screenshot_requested == Some(Capture::Canvas) {
+            // Also drawn at the canvas size: never blurrier than that.
+            self.text_scale = self.text_scale.max(1.0);
+        }
         Frame { r: self }
     }
 
-    /// Capture the next finished frame (at canvas resolution); fetch it with
+    /// Capture the next finished frame at the canvas size, whatever the
+    /// window's (recordings); fetch it with
     /// [`take_screenshot`](Self::take_screenshot) after [`Frame::end`].
     pub fn request_screenshot(&mut self) {
-        self.screenshot_requested = true;
+        self.screenshot_requested = Some(Capture::Canvas);
+    }
+
+    /// Capture the next finished frame as it is on screen, pixel for pixel
+    /// (without letterbox bars).
+    pub fn request_screen_screenshot(&mut self) {
+        self.screenshot_requested = Some(Capture::Screen);
     }
 
     /// The captured screenshot (straight RGBA, opaque), if one is ready.
@@ -812,7 +927,8 @@ impl Renderer {
         fragment: &str,
     ) -> wgpu::RenderPipeline {
         let attributes = wgpu::vertex_attr_array![
-            0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x2
+            0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x2,
+            5 => Float32x4
         ];
         self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -849,9 +965,31 @@ impl Renderer {
             })
     }
 
-    /// The tone layer canvas (created or resized to the canvas size).
-    fn ensure_layer(&mut self) {
-        let size = self.config.canvas;
+    /// The size to draw the tone layer at: the canvas size, or up to the
+    /// screen's when a picture in it (a sharp visualizer frame) has more
+    /// detail than the canvas would keep.
+    fn layer_size(&self) -> [u32; 2] {
+        let canvas = self.config.canvas;
+        let widest = self
+            .draw
+            .batches
+            .iter()
+            .filter(|b| b.kind == BatchKind::Layer && b.texture != TextureId::ATLAS)
+            .filter_map(|b| self.texture_size(b.texture))
+            .map(|s| s[0])
+            .max()
+            .unwrap_or(0);
+        let screen = self.letterbox().viewport;
+        if widest <= canvas[0] || screen.w as u32 <= canvas[0] {
+            return canvas;
+        }
+        let w = widest.min(screen.w as u32);
+        let h = (u64::from(w) * u64::from(canvas[1]) / u64::from(canvas[0])) as u32;
+        [w, h.max(1)]
+    }
+
+    /// The tone layer texture (created or resized to `size`).
+    fn ensure_layer(&mut self, size: [u32; 2]) {
         if self.layer.as_ref().is_some_and(|l| l.size == size) {
             return;
         }
@@ -1047,8 +1185,7 @@ impl Renderer {
         calls
     }
 
-    fn ensure_offscreen(&mut self) {
-        let size = self.config.canvas;
+    fn ensure_offscreen(&mut self, size: [u32; 2]) {
         if self.offscreen.as_ref().is_some_and(|o| o.size == size) {
             return;
         }
@@ -1081,12 +1218,7 @@ impl Renderer {
             instances: self.draw.instances.len() as u32,
             ..Default::default()
         };
-        let canvas_viewport = Rect::new(
-            0.0,
-            0.0,
-            self.config.canvas[0] as f32,
-            self.config.canvas[1] as f32,
-        );
+        let whole = |s: [u32; 2]| Rect::new(0.0, 0.0, s[0] as f32, s[1] as f32);
 
         // Window.
         let mut frame_tex = None;
@@ -1122,7 +1254,8 @@ impl Renderer {
             .iter()
             .any(|b| b.kind == BatchKind::Composite);
         if has_layer {
-            self.ensure_layer();
+            let size = self.layer_size();
+            self.ensure_layer(size);
             let p = self.pipeline(OFFSCREEN_FORMAT);
             let layer = self.layer.as_ref().expect("layer");
             stats.draw_calls += self.encode_pass(
@@ -1130,7 +1263,7 @@ impl Renderer {
                 &layer.view,
                 p,
                 None,
-                canvas_viewport,
+                whole(size),
                 BatchKind::Layer,
                 wgpu::Color::TRANSPARENT,
             );
@@ -1153,10 +1286,17 @@ impl Renderer {
         }
 
         // Offscreen canvas (headless, or a screenshot was asked for).
-        let want_capture = self.screenshot_requested;
+        let capture = self.screenshot_requested;
+        let want_capture = capture.is_some();
         let mut readback = None;
         if self.surface.is_none() || want_capture {
-            self.ensure_offscreen();
+            let size = if self.surface.is_some() && capture == Some(Capture::Canvas) {
+                self.config.canvas
+            } else {
+                let screen = self.letterbox().viewport;
+                [(screen.w as u32).max(1), (screen.h as u32).max(1)]
+            };
+            self.ensure_offscreen(size);
             let p = self.pipeline(OFFSCREEN_FORMAT);
             let tp = has_layer.then(|| self.tone_pipeline(OFFSCREEN_FORMAT));
             let off = self.offscreen.as_ref().expect("offscreen");
@@ -1165,7 +1305,7 @@ impl Renderer {
                 &off.view,
                 p,
                 tp,
-                canvas_viewport,
+                whole(size),
                 BatchKind::Main,
                 clear,
             );
@@ -1215,7 +1355,7 @@ impl Renderer {
         }
 
         if let Some((buf, w, h, row)) = readback {
-            self.screenshot_requested = false;
+            self.screenshot_requested = None;
             self.screenshot = Some(self.read_back(&buf, w, h, row)?);
         }
         Ok(stats)
@@ -1282,6 +1422,18 @@ fn align_up(v: u32, a: u32) -> u32 {
     v.div_ceil(a) * a
 }
 
+/// A text style's halo and the scale to rasterize it for, on a screen with
+/// `scale` pixels per canvas pixel.
+fn on_screen(soft: Option<text::Soft>, scale: f32) -> (Option<text::Soft>, f32) {
+    match soft {
+        Some(s) => {
+            let (s, scale) = s.on_screen(scale);
+            (Some(s), scale)
+        }
+        None => (None, scale),
+    }
+}
+
 /// A frame being recorded. Everything is in canvas pixels (origin top-left, y down),
 /// drawn in call order. Finish with [`Frame::end`]; dropping it discards the frame.
 pub struct Frame<'a> {
@@ -1313,11 +1465,34 @@ impl Frame<'_> {
         color: Color,
         blend: Blend,
     ) {
-        let uv = self.r.shapes.uv(shape);
-        self.r.draw.push(
-            TextureId::ATLAS,
-            Instance::new(center, size, rotation, uv, color, blend),
-        );
+        let inst = match shape {
+            // Slanted bars and circles from their geometry, so their edges
+            // are smooth at any size.
+            Shape::White if rotation != 0.0 => {
+                Instance::smooth_box(center, size, rotation, 0.0, color, blend)
+            }
+            Shape::Circle if (size[0] - size[1]).abs() < 0.01 => {
+                // (The texture's circle has radius 31 in a 64 px cell.)
+                let d = size[0] * 31.0 / 32.0;
+                Instance::smooth_box(center, [d, d], 0.0, d * 0.5, color, blend)
+            }
+            _ => Instance::new(
+                center,
+                size,
+                rotation,
+                self.r.shapes.uv(shape),
+                color,
+                blend,
+            ),
+        };
+        self.r.draw.push(TextureId::ATLAS, inst);
+    }
+
+    /// Fill a triangle.
+    pub fn triangle(&mut self, points: [[f32; 2]; 3], color: Color) {
+        self.r
+            .draw
+            .push(TextureId::ATLAS, Instance::triangle(points, color));
     }
 
     /// Fill a rectangle.
@@ -1338,87 +1513,17 @@ impl Frame<'_> {
     }
 
     /// Fill a rectangle with rounded corners of `radius` (clamped to half
-    /// the shorter side). Corners are quarter circles from the shape atlas
-    /// and the pieces never overlap, so translucent colours blend evenly.
+    /// the shorter side), smooth at any screen resolution.
     pub fn round_rect(&mut self, rect: Rect, radius: f32, color: Color) {
         let r = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
         if r < 0.5 {
             return self.rect(rect, color);
         }
-        // Centre column, then the two side strips between the corners.
-        self.rect(
-            Rect::new(rect.x + r, rect.y, rect.w - 2.0 * r, rect.h),
-            color,
+        let size = [rect.w, rect.h];
+        self.r.draw.push(
+            TextureId::ATLAS,
+            Instance::smooth_box(rect.center(), size, 0.0, r, color, Blend::Alpha),
         );
-        self.rect(Rect::new(rect.x, rect.y + r, r, rect.h - 2.0 * r), color);
-        self.rect(
-            Rect::new(rect.x + rect.w - r, rect.y + r, r, rect.h - 2.0 * r),
-            color,
-        );
-        let uv = self.r.shapes.uv(Shape::Circle);
-        let (mu, mv) = ((uv.u0 + uv.u1) * 0.5, (uv.v0 + uv.v1) * 0.5);
-        // The atlas circle has radius 31 in a 64 px cell: stretch so the
-        // arc meets the strips.
-        let k = 32.0 / 31.0;
-        let corners = [
-            (
-                rect.x,
-                rect.y,
-                UvRect {
-                    u0: uv.u0,
-                    v0: uv.v0,
-                    u1: mu,
-                    v1: mv,
-                },
-                [-1.0, -1.0],
-            ),
-            (
-                rect.x + rect.w - r,
-                rect.y,
-                UvRect {
-                    u0: mu,
-                    v0: uv.v0,
-                    u1: uv.u1,
-                    v1: mv,
-                },
-                [1.0, -1.0],
-            ),
-            (
-                rect.x,
-                rect.y + rect.h - r,
-                UvRect {
-                    u0: uv.u0,
-                    v0: mv,
-                    u1: mu,
-                    v1: uv.v1,
-                },
-                [-1.0, 1.0],
-            ),
-            (
-                rect.x + rect.w - r,
-                rect.y + rect.h - r,
-                UvRect {
-                    u0: mu,
-                    v0: mv,
-                    u1: uv.u1,
-                    v1: uv.v1,
-                },
-                [1.0, 1.0],
-            ),
-        ];
-        for (x, y, cuv, dir) in corners {
-            // The quarter's inner corner (the circle centre) stays put.
-            let inner = [
-                x + if dir[0] < 0.0 { r } else { 0.0 },
-                y + if dir[1] < 0.0 { r } else { 0.0 },
-            ];
-            let s = r * k;
-            let center = [inner[0] + dir[0] * s * 0.5, inner[1] + dir[1] * s * 0.5];
-            self.r.draw.push(
-                TextureId::ATLAS,
-                Instance::new(center, [s, s], 0.0, cuv, color, Blend::Alpha),
-            );
-        }
     }
 
     /// A soft glow (CSS box-shadow): full `color` inside `rect`, fading
@@ -1483,67 +1588,47 @@ impl Frame<'_> {
     }
 
     /// A rounded-rectangle outline `thickness` thick drawn inside `rect`
-    /// (straight edges plus short segments along each corner arc).
+    /// (four edges and four corners that never overlap, so translucent
+    /// colours blend evenly), smooth at any screen resolution.
     pub fn round_border(&mut self, rect: Rect, radius: f32, thickness: f32, color: Color) {
         let t = thickness;
         let r = radius.min(rect.w * 0.5).min(rect.h * 0.5).max(0.0);
-        self.rect(Rect::new(rect.x + r, rect.y, rect.w - 2.0 * r, t), color);
-        self.rect(
-            Rect::new(rect.x + r, rect.y + rect.h - t, rect.w - 2.0 * r, t),
-            color,
-        );
-        self.rect(Rect::new(rect.x, rect.y + r, t, rect.h - 2.0 * r), color);
-        self.rect(
-            Rect::new(rect.x + rect.w - t, rect.y + r, t, rect.h - 2.0 * r),
-            color,
-        );
         if r < 0.5 {
-            // Square corners: fill the corner cells the edges left open.
-            for (x, y) in [
-                (rect.x, rect.y),
-                (rect.x + rect.w - t, rect.y),
-                (rect.x, rect.y + rect.h - t),
-                (rect.x + rect.w - t, rect.y + rect.h - t),
-            ] {
-                self.rect(Rect::new(x, y, t, t), color);
-            }
+            self.rect(Rect::new(rect.x, rect.y, rect.w, t), color);
+            self.rect(Rect::new(rect.x, rect.y + rect.h - t, rect.w, t), color);
+            let side = rect.h - 2.0 * t;
+            self.rect(Rect::new(rect.x, rect.y + t, t, side), color);
+            self.rect(Rect::new(rect.x + rect.w - t, rect.y + t, t, side), color);
             return;
         }
-        let rm = (r - t * 0.5).max(0.0);
-        let steps = ((r * 0.35).ceil() as usize).clamp(3, 16);
-        let centers = [
-            ([rect.x + r, rect.y + r], std::f32::consts::PI),
-            (
-                [rect.x + rect.w - r, rect.y + r],
-                1.5 * std::f32::consts::PI,
-            ),
-            ([rect.x + rect.w - r, rect.y + rect.h - r], 0.0),
-            (
-                [rect.x + r, rect.y + rect.h - r],
-                0.5 * std::f32::consts::PI,
-            ),
-        ];
-        let uv = self.r.shapes.uv(Shape::White);
-        let seg = std::f32::consts::FRAC_PI_2 / steps as f32;
-        let len = 2.0 * rm * (seg * 0.5).sin() + 1.0;
-        for (c, a0) in centers {
-            for i in 0..steps {
-                let a = a0 + seg * (i as f32 + 0.5);
-                let p = [c[0] + a.cos() * rm, c[1] + a.sin() * rm];
-                // Segment runs along the tangent.
+        // Only the strips the outline runs through are drawn, not the empty
+        // middle: a card's border would cover most of the screen.
+        let (e, x1, y1) = (crate::sprite::EDGE, rect.x + rect.w, rect.y + rect.h);
+        let cx = r.max(t + e).min(rect.w * 0.5);
+        let cy = r.max(t + e).min(rect.h * 0.5);
+        let xs = [rect.x - e, rect.x + cx, x1 - cx, x1 + e];
+        let ys = [rect.y - e, rect.y + cy, y1 - cy, y1 + e];
+        let tx = (t + e).min(rect.w * 0.5);
+        let ty = (t + e).min(rect.h * 0.5);
+        let mut part = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            if x1 - x0 > 0.0 && y1 - y0 > 0.0 {
+                let quad = Rect::new(x0, y0, x1 - x0, y1 - y0);
                 self.r.draw.push(
                     TextureId::ATLAS,
-                    Instance::new(
-                        p,
-                        [len, t],
-                        a + std::f32::consts::FRAC_PI_2,
-                        uv,
-                        color,
-                        Blend::Alpha,
-                    ),
+                    Instance::rounded(quad, rect, r, Some(t), color, Blend::Alpha),
                 );
             }
+        };
+        // Corners, then top, bottom, left and right.
+        for (x0, x1) in [(xs[0], xs[1]), (xs[2], xs[3])] {
+            for (y0, y1) in [(ys[0], ys[1]), (ys[2], ys[3])] {
+                part(x0, y0, x1, y1);
+            }
         }
+        part(xs[1], ys[0], xs[2], rect.y + ty);
+        part(xs[1], y1 - ty, xs[2], ys[3]);
+        part(xs[0], ys[1], rect.x + tx, ys[2]);
+        part(x1 - tx, ys[1], xs[3], ys[2]);
     }
 
     /// Draw `texture` covering the whole canvas (cropped to keep its aspect ratio),
@@ -1648,13 +1733,15 @@ impl Frame<'_> {
     /// Rasterize `text`'s glyphs now, drawing nothing, so their first real
     /// use costs no time (blurred ones take a while).
     pub fn warm_text(&mut self, font: FontId, text: &str, style: &TextStyle) {
+        let (soft, scale) = on_screen(style.soft, self.r.text_scale);
+        let (px, _) = text::screen_raster(style.px, scale);
         let Renderer {
             text: ts, packer, ..
         } = &mut *self.r;
         if let Some(f) = ts.fonts.get(font.0 as usize) {
             for c in text.chars() {
                 let g = f.lookup_glyph_index(c);
-                ts.glyphs.get(packer, font, f, g, style.px, style.soft);
+                ts.glyphs.get(packer, font, f, g, px, soft);
             }
         }
     }
@@ -1670,6 +1757,8 @@ impl Frame<'_> {
         color: Color,
         angle: f32,
     ) {
+        let (soft, scale) = on_screen(style.soft, self.r.text_scale);
+        let (px, k) = text::screen_raster(style.px, scale);
         let Renderer {
             text: ts,
             packer,
@@ -1703,9 +1792,10 @@ impl Frame<'_> {
             pos,
             style.px,
             style.align,
-            |fi, g, x, baseline, k| {
+            scale,
+            |fi, g, x, baseline| {
                 let f = &fonts[fi as usize];
-                if let Some(gl) = glyphs.get(packer, FontId(fi), f, g, style.px, style.soft) {
+                if let Some(gl) = glyphs.get(packer, FontId(fi), f, g, px, soft) {
                     let z = style.zoom;
                     let (gw, gh) = (gl.w * k * z, gl.h * k * z);
                     let local = [

@@ -52,7 +52,11 @@ pub struct Job {
 
 impl Job {
     /// Starts `stepcraft --config-dir <dir> visualizer-bench --calibrate`.
-    pub fn spawn(config_dir: &Path, presets: stepcraft_config::VisualizerPresets) -> Result<Self> {
+    pub fn spawn(
+        config_dir: &Path,
+        presets: stepcraft_config::VisualizerPresets,
+        largest: Res,
+    ) -> Result<Self> {
         let exe = std::env::current_exe().context("finding the game program")?;
         let logs = config_dir.join("logs");
         std::fs::create_dir_all(&logs).ok();
@@ -69,6 +73,8 @@ impl Job {
             .arg("--calibrate")
             .arg("--presets")
             .arg(mode)
+            .arg("--max-height")
+            .arg(largest.size()[1].to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(err)
@@ -169,8 +175,8 @@ pub fn draw_offer(
         pal().text,
         Align::Center,
     );
-    let body = "A 30 second test measures the MilkDrop presets on your graphics \
-                card, so the backgrounds never slow the game down. You can run it \
+    let body = "A test of under a minute finds the sharpest visualizer your graphics \
+                card can draw without slowing the game down. You can run it \
                 later from Settings > Display.";
     for (i, line) in ui::wrap(frame, fonts.body, body, 26.0, cw - 140.0)
         .iter()

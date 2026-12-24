@@ -41,6 +41,9 @@ pub enum SkinStatus {
 #[derive(Default)]
 pub struct Skins {
     entries: HashMap<String, Entry>,
+    /// Baked size of a note, for the screen's resolution (see
+    /// [`skin::tile_for`]).
+    tile: u32,
     /// Asked for by a screen (Settings preview) besides the players' skins.
     pub preview: Option<String>,
 }
@@ -94,7 +97,8 @@ impl Skins {
         let dir = store.dir().to_path_buf();
         let extra = store.machine().library.noteskin_dirs;
         let name = name.to_string();
-        log::info!("note skin {name}: loading");
+        let tile = self.tile.max(skin::TILE);
+        log::info!("note skin {name}: loading ({tile} px notes)");
         let handle = std::thread::spawn(move || {
             let info = assets::find_skin(&dir, &extra, &name)
                 .ok_or_else(|| format!("no note skin named {name:?}"))?;
@@ -103,7 +107,15 @@ impl Skins {
             let mut roots: Vec<PathBuf> = assets::skin_roots(&dir, &extra);
             roots.extend(bundled.clone());
             let last = bundled.map(|b| b.join(assets::DEFAULT_SKIN));
-            SkinImages::load(&path, &roots, last.as_deref(), skin::TILE)
+            let load = |tile| SkinImages::load(&path, &roots, last.as_deref(), tile);
+            // A skin whose parts are too big at the finer size still loads.
+            load(tile).or_else(|e| {
+                if tile > skin::TILE {
+                    load(skin::TILE)
+                } else {
+                    Err(e)
+                }
+            })
         });
         self.entries.insert(key, Entry::Baking(handle));
     }
@@ -117,6 +129,16 @@ impl Skins {
         session: &[Option<String>],
         renderer: &mut Renderer,
     ) {
+        // A bigger screen (the window went full screen): bake sharper notes.
+        let tile = skin::tile_for(renderer.screen_scale());
+        if tile > self.tile {
+            self.tile = tile;
+            for (_, e) in self.entries.drain() {
+                if let Entry::Ready(id, _) = e {
+                    renderer.free_skin(id);
+                }
+            }
+        }
         let g = &store.settings().gameplay;
         let mut wanted: Vec<String> = (1..=4).map(|p| g.noteskin_for(p).to_string()).collect();
         wanted.extend(session.iter().flatten().cloned());

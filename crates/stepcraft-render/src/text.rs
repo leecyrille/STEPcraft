@@ -251,6 +251,43 @@ pub(crate) fn raster(px: f32) -> (f32, f32) {
     }
 }
 
+/// The whole-pixel size to rasterize text at `px` canvas pixels for a screen
+/// with `scale` pixels per canvas pixel, and the canvas pixels one bitmap
+/// pixel covers. Text at a whole canvas size is still: its bitmaps land 1:1
+/// on screen pixels (the size rounded to a whole one). Fractional sizes are
+/// text that grows or shrinks, scaled smoothly from the next size up.
+pub(crate) fn screen_raster(px: f32, scale: f32) -> (f32, f32) {
+    let px = px.clamp(1.0, 1024.0);
+    if raster(px).1 == 1.0 {
+        let r = (px * scale).round().max(1.0);
+        if r <= 1024.0 {
+            return (r, 1.0 / scale);
+        }
+    }
+    let r = f32::from(size_key(px * scale));
+    (r, px / r)
+}
+
+impl Soft {
+    /// Halos blurred at least this much are drawn at canvas resolution and
+    /// stretched: nobody can tell, and blurring them at 4K takes 8x as long.
+    const WIDE: u8 = 4;
+
+    /// This halo for a screen with `scale` pixels per canvas pixel, and the
+    /// scale to rasterize it for.
+    pub(crate) fn on_screen(self, scale: f32) -> (Soft, f32) {
+        if self.blur >= Self::WIDE {
+            return (self, 1.0);
+        }
+        let k = |v: u8| (f32::from(v) * scale).round().min(255.0) as u8;
+        let s = Soft {
+            grow: k(self.grow),
+            blur: k(self.blur),
+        };
+        (s, scale)
+    }
+}
+
 impl TextSystem {
     pub fn new() -> Self {
         let (tx, rx) = channel();
@@ -388,6 +425,18 @@ impl TextSystem {
 }
 
 impl GlyphCache {
+    /// Forget every glyph (the atlas was rebuilt, or the caller rolls the
+    /// packer back too).
+    pub fn clear(&mut self) {
+        self.map.clear();
+        self.pending.clear();
+    }
+
+    /// Where the permanent atlas content ends.
+    pub fn mark(&self) -> Option<&PackerMark> {
+        self.mark.as_ref()
+    }
+
     /// Look up (rasterizing on a miss) a glyph. `None` for blank glyphs (space).
     pub fn get(
         &mut self,
@@ -607,19 +656,26 @@ pub fn layout_line(
 }
 
 /// Lay out text with its top-left/centre/right anchor at `pos`; calls
-/// `emit(font_index, glyph_index, pen_x, baseline_y, scale)` for every
-/// character. Glyphs are rasterized at [`raster`]'s whole size and drawn
-/// at `scale` (1 for whole sizes, which also snap to pixels).
+/// `emit(font_index, glyph_index, pen_x, baseline_y)` for every character,
+/// in canvas pixels. Still text (whole sizes, see [`screen_raster`]) snaps to
+/// the pixels of a screen with `scale` of them per canvas pixel.
 pub fn layout(
     chain: FontChain<'_>,
     text: &str,
     pos: [f32; 2],
     px: f32,
     align: Align,
-    mut emit: impl FnMut(u16, u16, f32, f32, f32),
+    scale: f32,
+    mut emit: impl FnMut(u16, u16, f32, f32),
 ) {
     let (px, k) = raster(px);
-    let snap = |v: f32| if k == 1.0 { v.round() } else { v };
+    let snap = |v: f32| {
+        if k == 1.0 {
+            (v * scale).round() / scale
+        } else {
+            v
+        }
+    };
     let font = chain.primary();
     let lh = line_height(font, px);
     let mut baseline = ascent(font, px);
@@ -635,7 +691,7 @@ pub fn layout(
             chain,
             line,
             px,
-            |f, g, x| emit(f, g, snap(pos[0] + (x0 + x) * k), y, k),
+            |f, g, x| emit(f, g, snap(pos[0] + (x0 + x) * k), y),
             &mut w,
         );
         baseline += lh;
@@ -703,6 +759,38 @@ mod tests {
     }
 
     #[test]
+    fn still_text_lands_on_screen_pixels() {
+        // 4K: twice the size, half a canvas pixel per bitmap pixel.
+        assert_eq!(screen_raster(64.0, 2.0), (128.0, 0.5));
+        assert_eq!(screen_raster(27.0, 1.0), raster(27.0));
+        // 1440p: the nearest whole size, still 1:1 on the screen.
+        let (r, k) = screen_raster(26.0, 4.0 / 3.0);
+        assert!(r == 35.0 && (k - 0.75).abs() < 1e-5);
+        // Growing text scales smoothly instead.
+        let (r, k) = screen_raster(27.5, 2.0);
+        assert!(r == 55.0 && (k * r - 27.5).abs() < 1e-4);
+        let (r, k) = screen_raster(1000.0, 2.0);
+        assert!(r == 1024.0 && (k * r - 1000.0).abs() < 1e-2);
+        let f = titan();
+        layout(
+            FontChain::single(&f),
+            "PAUSED",
+            [100.3, 50.2],
+            64.0,
+            Align::Left,
+            2.0,
+            |_, _, x, y| {
+                assert_eq!((x * 2.0).fract(), 0.0);
+                assert_eq!((y * 2.0).fract(), 0.0);
+            },
+        );
+        // Wide halos stay at canvas resolution, tight ones don't.
+        let s = |grow, blur| Soft { grow, blur };
+        assert_eq!(s(3, 26).on_screen(2.0), (s(3, 26), 1.0));
+        assert_eq!(s(2, 0).on_screen(2.0), (s(4, 0), 2.0));
+    }
+
+    #[test]
     fn alignment_positions_lines() {
         let f = titan();
         let w = chain_line_width(FontChain::single(&f), "MARVELOUS", 64.0);
@@ -713,7 +801,8 @@ mod tests {
             [960.0, 0.0],
             64.0,
             Align::Center,
-            |_, _, x, _, _| xs.push(x),
+            1.0,
+            |_, _, x, _| xs.push(x),
         );
         assert!((xs[0] - (960.0 - w * 0.5)).abs() <= 1.0);
         let mut xs = Vec::new();
@@ -723,7 +812,8 @@ mod tests {
             [960.0, 0.0],
             64.0,
             Align::Right,
-            |_, _, x, _, _| xs.push(x),
+            1.0,
+            |_, _, x, _| xs.push(x),
         );
         assert!(xs.iter().all(|&x| x < 960.0));
         let mut ys = Vec::new();
@@ -733,7 +823,8 @@ mod tests {
             [0.0, 100.0],
             40.0,
             Align::Left,
-            |_, _, _, y, _| ys.push(y),
+            1.0,
+            |_, _, _, y| ys.push(y),
         );
         assert!(ys[0] > 100.0 && ys[1] > ys[0]);
     }

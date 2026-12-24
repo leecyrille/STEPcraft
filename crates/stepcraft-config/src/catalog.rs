@@ -271,9 +271,16 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "video.visualizer_resolution",
         || ValueKind::Choice {
-            values: vec!["auto".into(), "1080p".into(), "720p".into(), "540p".into()],
+            values: vec![
+                "auto".into(),
+                "2160p".into(),
+                "1440p".into(),
+                "1080p".into(),
+                "720p".into(),
+                "540p".into(),
+            ],
         },
-        "projectM render size: \"auto\" (the highest that fits the frame budget, at most 1080p; default), \"1080p\", \"720p\" or \"540p\". It is shown dimmed behind everything, so 1080p looks the same as 4K.",
+        "projectM render size: \"auto\" (the highest that fits the frame budget, up to the display's resolution, and above 1080p only once the visualizer benchmark has run; default), \"2160p\", \"1440p\", \"1080p\", \"720p\" or \"540p\". Text and the rest of the interface always draw at the display's resolution.",
     ),
     d(
         "video.visualizer_heavy",
