@@ -372,7 +372,7 @@ fn run_inner(
     if (v.major, v.minor) < (3, 3) || v.is_embedded {
         return Err(format!("projectM needs OpenGL 3.3 core; got {gl_version}"));
     }
-    let _glew = projectm::init_glew(lib)?;
+    let _glew = projectm::init_glew()?;
 
     // The largest size the hidden window's drawable allows (render sizes
     // above it are capped).

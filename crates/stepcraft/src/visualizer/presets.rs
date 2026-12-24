@@ -136,13 +136,49 @@ pub fn scan(dirs: &[PathBuf], mode: VisualizerPresets) -> Vec<Preset> {
         .collect()
 }
 
-/// Texture folders for presets that use images: each preset folder and
-/// its `textures` subfolder.
+/// Image files projectM loads as textures.
+const IMAGE_EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "dds", "png", "tga", "bmp", "dib"];
+
+/// Texture folders for presets that use images: only the folders that hold
+/// images. projectM goes through every file below these folders again for each
+/// preset that uses an image, which took 0.6 s a time when they included the
+/// 9,795 presets of Cream of the Crop.
 pub fn texture_dirs(dirs: &[PathBuf]) -> Vec<PathBuf> {
-    dirs.iter()
-        .flat_map(|d| [d.clone(), d.join("textures")])
-        .filter(|d| d.is_dir())
-        .collect()
+    let mut out = Vec::new();
+    for d in dirs {
+        image_folders(d, 0, &mut out);
+    }
+    out
+}
+
+/// Adds the topmost folders at or below `dir` that hold images (projectM
+/// searches their subfolders itself).
+fn image_folders(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut subfolders = Vec::new();
+    for e in rd.flatten() {
+        let Ok(ft) = e.file_type() else { continue };
+        let path = e.path();
+        // A linked folder counts as a folder.
+        if ft.is_dir() || (ft.is_symlink() && path.is_dir()) {
+            subfolders.push(path);
+        } else if path.extension().is_some_and(|x| {
+            IMAGE_EXTENSIONS
+                .iter()
+                .any(|known| x.eq_ignore_ascii_case(known))
+        }) {
+            out.push(dir.to_path_buf());
+            return;
+        }
+    }
+    if depth < MAX_DEPTH {
+        subfolders.sort();
+        for s in subfolders {
+            image_folders(&s, depth + 1, out);
+        }
+    }
 }
 
 /// Which preset comes next: shuffled (no repeats until all have shown) or
@@ -278,8 +314,28 @@ mod tests {
         // A curated list naming nothing installed falls back to the lighter half.
         std::fs::write(a.join(CURATED_FILE), "gone.milk\n").unwrap();
         assert_eq!(scan(&dirs, VisualizerPresets::Curated).len(), 2);
+    }
 
-        assert_eq!(texture_dirs(&dirs), vec![a, b]);
+    #[test]
+    fn texture_folders_are_only_those_with_images() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(DIR_NAME);
+        for f in [
+            "pack/Dancer/one.milk",
+            "pack/Geo/two.milk",
+            "pack/images/deep/a.PNG",
+            "textures/b.jpg",
+            "textures/more/c.jpg",
+        ] {
+            let p = root.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        }
+        let missing = tmp.path().join("missing");
+        assert_eq!(
+            texture_dirs(&[root.clone(), missing]),
+            vec![root.join("pack/images/deep"), root.join("textures")]
+        );
     }
 
     #[test]

@@ -208,15 +208,14 @@ fn measure(
     (load_ms, cpu, gpu)
 }
 
-fn load_api() -> Result<(PathBuf, Api)> {
+fn load_api() -> Result<Api> {
     let lib = projectm::find_library().ok_or_else(|| {
         anyhow!(
             "projectM is not installed ({})",
             projectm::search_description()
         )
     })?;
-    let api = Api::load(&lib).map_err(|e| anyhow!(e))?;
-    Ok((lib, api))
+    Api::load(&lib).map_err(|e| anyhow!(e))
 }
 
 /// Runs the benchmark; returns the rows written.
@@ -225,7 +224,7 @@ pub fn run(
     opts: &Options,
     mut progress: impl FnMut(usize, usize, &Row),
 ) -> Result<Vec<Row>> {
-    let (lib, api) = load_api()?;
+    let api = load_api()?;
     let mut list = presets::scan(&opts.dirs, opts.mode);
     if list.is_empty() {
         bail!("no presets in {:?}", opts.dirs);
@@ -237,7 +236,7 @@ pub fn run(
             .collect();
     }
     let g = Gl::open(video, opts.size)?;
-    let _glew = projectm::init_glew(&lib).map_err(|e| anyhow!(e))?;
+    let _glew = projectm::init_glew().map_err(|e| anyhow!(e))?;
     let size = g.fit(opts.size);
     log::info!(
         "visualizer bench: projectM {} on {}, {}x{} ({} presets, {} + {} frames each)",
@@ -324,7 +323,7 @@ pub fn calibrate(
     largest: Res,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<quality::Measured> {
-    let (lib, api) = load_api()?;
+    let api = load_api()?;
     let reference = super::worker::reference_costs();
     let installed = presets::scan(dirs, mode);
     if installed.is_empty() {
@@ -354,7 +353,7 @@ pub fn calibrate(
     // is still changing clocks skews every size alike (measured one size
     // after another, Lee's RTX 2080 Ti read 540p dearer than 1080p).
     let g = Gl::open(video, largest.size())?;
-    let _glew = projectm::init_glew(&lib).map_err(|e| anyhow!(e))?;
+    let _glew = projectm::init_glew().map_err(|e| anyhow!(e))?;
     let mut measured = quality::Measured::load(&path, &g.renderer);
     let pm = projectm::Instance::new(&api, g.fit(largest.size()), 60)
         .ok_or_else(|| anyhow!("projectm_create failed"))?;

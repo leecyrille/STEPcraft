@@ -175,25 +175,30 @@ the fastest part) really differ. Choices are saved to your profile.
 - **Looks good:** a live projectM visualizer (MilkDrop, the classic from Winamp) behind everything, song videos, whole-song previews and an idle jukebox, and a clean neon theme where every colour can be changed.
 - **Cabinet lights:** StepMania's SextetStream (file, pipe or serial), WLED and E1.31 / sACN.
 - **Scriptable:** a built-in MCP server lets a local AI agent change any setting, and `.stepcraft` files move all settings (and songs) between machines.
-- **Light on memory, and it stays that way.** About 200 MB of RAM on the song wheel and in a song, or about 300 MB with the visualizer on ([numbers](#memory-use)). It doesn't creep up while you play.
+- **Light on memory, and it stays that way.** About 215 MB of RAM on the song wheel and in a song, or about 290 MB with the visualizer on ([numbers](#memory-use)). It doesn't creep up while you play.
 - **Fast:** written in Rust on wgpu and SDL3, aimed at low-end PCs and a Raspberry Pi 4 later.
 
 ### Memory use
 
-RAM as Task Manager shows it, at 1080p with the free starter songs on our test PC (Windows 11, RTX 2080 Ti):
+RAM as Task Manager shows it, with the free starter songs on our test PC (Windows 11, RTX 2080 Ti):
 
-| | Visualizer off | Visualizer on |
-|---|---|---|
-| Song wheel | 197 MB | 311 MB |
-| Playing a song | 196 MB | 291 MB |
-| Video memory | 230 to 240 MB | 310 to 330 MB |
+| | Song wheel | Playing a song | Video memory |
+|---|---|---|---|
+| 1080p screen, visualizer off | 213 MB | 216 MB | 230 MB |
+| 1080p screen, visualizer on | 285 MB | 287 MB | 380 MB |
+| 4K screen, visualizer off | 217 MB | 211 MB | 350 to 605 MB |
+| 4K screen, visualizer at 1080p | 284 MB | 291 MB | 565 to 825 MB |
+| 4K screen, visualizer at 1440p | 306 MB | 305 MB | 860 MB |
+| 4K screen, visualizer at 4K | 454 MB | 460 MB | 890 to 970 MB |
+
+The visualizer has its own resolution. On a 4K screen it is 1080p until you run the benchmark, which picks a higher one if your PC can keep up; you can also choose it yourself. Each number is the average over about a minute.
 
 Song titles in Japanese add about 200 MB once the first one is on screen, because the system's Japanese font is loaded then.
 
 We also left it running to look for leaks, watching all the memory the game had reserved:
 
 - **Songs:** 93 plays in a row over 50 minutes, visualizer off, stayed between 395 and 428 MB and ended at 408 MB.
-- **Visualizer:** all 9,795 Cream of the Crop presets, one after another, stayed between 200 and 255 MB from start to finish. Getting there took [fixes for memory leaks in projectM](packaging/projectm/leaks.patch), which ship with STEPcraft.
+- **Visualizer:** all 9,795 Cream of the Crop presets, one after another, went from 213 to 269 MB. At the normal 30 seconds per preset that is less than 1 MB per hour.
 
 ## Brought to you by PactoTech
 
@@ -245,7 +250,7 @@ charts are under free licences (CC BY / CC BY-SA). Their artists and chart autho
 in the `CREDITS.md` inside that zip.
 
 **Also bundled or used:**
-- [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate library with its source and [our memory leak fixes](packaging/projectm/leaks.patch)) and [GLEW](https://github.com/nigels-com/glew), and the MilkDrop preset format by Ryan Geiss.
+- [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate library with its source), and the MilkDrop preset format by Ryan Geiss.
 - Menu sounds from [Kenney](https://kenney.nl)'s Interface Sounds (CC0); the mine explosion is qubodup's [Synthesized Explosion](https://opengameart.org/content/synthesized-explosion) (CC0).
 - The fit faces (Snooze, Comfy, Solid, Spicy, Long Shot) are [Twemoji](https://github.com/jdecked/twemoji) graphics by Twitter, Inc and other contributors (CC BY 4.0; [credits](assets/fit/CREDITS.md)).
 - Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
@@ -572,7 +577,7 @@ or for a video that won't decode, the fallback is shown (logged once).
 
 Visualizer: on the High tier STEPcraft uses projectM (MilkDrop presets) when it is
 installed, else its built-in lines. projectM is optional and LGPL, so it is a
-separate download: put `projectM-4.dll` and `glew32.dll` next to `stepcraft.exe`
+separate download: put `projectM-4.dll` next to `stepcraft.exe`
 (Linux: `libprojectM-4.so` next to the binary, or set `STEPCRAFT_PROJECTM`), and
 `.milk` presets (e.g. projectM's "Cream of the Crop" pack) in
 `<config>/Visualizer/`. A `curated.txt` there picks which presets play; without

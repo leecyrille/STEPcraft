@@ -31,8 +31,8 @@ Optional extras
 ---------------
 - Visualizer: put MilkDrop presets (.milk) in %APPDATA%\STEPcraft\config\Visualizer,
   e.g. https://github.com/projectM-visualizer/presets-cream-of-the-crop
-  projectM-4.dll and glew32.dll in this folder run them; delete both to use the
-  built-in visualizer instead (updates won't bring them back).
+  projectM-4.dll in this folder runs them; delete it to use the built-in
+  visualizer instead (updates won't bring it back).
 - Song videos and the pack optimizer (stepcraft-pack-optimizer.exe) need FFmpeg:
   put ffmpeg.exe and ffprobe.exe next to stepcraft.exe or on PATH.
 
@@ -40,5 +40,4 @@ Licences
 --------
 STEPcraft is MIT licensed (LICENSE). Bundled third-party parts and their
 licences are listed in NOTICE. projectM is LGPL 2.1 and is a separate,
-DLL with small memory leak fixes: README-projectM.txt lists them and says where
-its source is.
+DLL: README-projectM.txt says which version it is and where its source is.

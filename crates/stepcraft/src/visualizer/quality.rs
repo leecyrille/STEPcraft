@@ -35,14 +35,15 @@
 //!   than [`MAX_HEAVY_SHARE`] (30%) of the presets are too heavy at a size,
 //!   the machine is simply slow for that size: drop to the next size
 //!   (from the display's down to 540p) before touching presets.
-//! - **What we measured (Lee's RTX 2080 Ti, Dec 20 2026, all 9,795 presets
-//!   of Cream of the Crop at 540p, plus 600 of them at 720p and 1080p).**
-//!   The median preset costs 0.49 ms a frame; 9.7% go over the 60 fps
-//!   budget (5.6 ms) and 14.6% over the 120 fps one (2.8 ms); only 1.1% are
-//!   over twice the 60 fps budget, and the worst take about 30 ms. So far
-//!   below 30% at any common target: the heavy few get treated and the size
-//!   stays. On a fast GPU size hardly matters anyway: going from 540p to
-//!   1080p (4x the pixels) costs the median preset only 1.27x, and the
+//! - **What we measured (Lee's RTX 2080 Ti, projectM 4.2, Dec 24 2026, all
+//!   9,795 presets of Cream of the Crop at 540p, plus 600 of them at 720p
+//!   and 1080p).** The median preset costs 0.36 ms a frame; 2.2% go over the
+//!   60 fps budget (5.6 ms) and 3.2% over the 120 fps one (2.8 ms); only
+//!   0.3% are over twice the 60 fps budget, and the worst take about 32 ms.
+//!   (projectM 4.1.8: 9.7%, 14.6% and 1.1%.) So far below 30% at any common
+//!   target: the heavy few get treated and the size stays. On a fast GPU
+//!   size matters little anyway: going from 540p to 1080p (4x the pixels)
+//!   costs the median preset only 1.6x (0.15 ms), and the
 //!   heaviest ones nothing (their cost is per-vertex and per-shape work
 //!   that doesn't grow with pixels), so a smaller size couldn't fix them. A
 //!   slow, fill-rate-bound GPU gains more from a smaller size, which the
@@ -75,6 +76,11 @@ use stepcraft_config::{HeavyPresets, VisualizerResolution};
 
 /// Share of one frame period a projectM frame may take.
 pub const BUDGET_SHARE: f32 = 1.0 / 3.0;
+/// Which measurement of the presets the shipped reference table is. Bump it
+/// whenever the table is measured again for another projectM: costs and
+/// factors measured with the old one no longer fit and start over.
+/// 1 (or missing): projectM 4.1.8. 2: projectM 4.2 (Dec 2026).
+pub const COST_TABLE: u32 = 2;
 /// More presets than this too heavy at a size: use a smaller size.
 pub const MAX_HEAVY_SHARE: f32 = 0.30;
 
@@ -347,6 +353,9 @@ pub struct Measured {
     /// The OpenGL renderer string the numbers belong to (a new GPU starts
     /// over).
     pub gpu: String,
+    /// The [`COST_TABLE`] the numbers belong to.
+    #[serde(default)]
+    pub table: u32,
     /// The benchmark's factors per size (measured / reference).
     #[serde(default)]
     pub factor: HashMap<Res, f32>,
@@ -366,15 +375,28 @@ pub struct Measured {
 }
 
 impl Measured {
+    /// The numbers kept for this GPU; empty ones for another GPU or an older
+    /// [`COST_TABLE`] (which offers the benchmark again, unless the player
+    /// turned it down).
     pub fn load(path: &Path, gpu: &str) -> Self {
-        std::fs::read(path)
+        let old = std::fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Measured>(&b).ok())
-            .filter(|m| m.gpu == gpu)
-            .unwrap_or_else(|| Measured {
-                gpu: gpu.to_string(),
-                ..Measured::default()
-            })
+            .filter(|m| m.gpu == gpu);
+        let (declined, transfer) = match old {
+            Some(m) if m.table == COST_TABLE => return m,
+            // Copying a frame costs the same with any projectM.
+            Some(m) => (m.offered_for.filter(|_| m.declined), m.transfer),
+            None => (None, HashMap::new()),
+        };
+        Measured {
+            gpu: gpu.to_string(),
+            table: COST_TABLE,
+            offered_for: declined,
+            declined: declined.is_some(),
+            transfer,
+            ..Measured::default()
+        }
     }
 
     pub fn save(&self, path: &Path) {
@@ -593,6 +615,37 @@ mod tests {
             2160,
         );
         assert_eq!(p.res, Res::P2160);
+    }
+
+    #[test]
+    fn costs_of_an_older_table_start_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("visualizer-costs.json");
+        // Written before the table had a number, i.e. with projectM 4.1.8.
+        std::fs::write(
+            &p,
+            r#"{"gpu":"x","factor":{"540p":2.0},"presets":{"a":{"540p":9.0}},"transfer":{"1440p":1.3},"offered_for":"1080p"}"#,
+        )
+        .unwrap();
+        let m = Measured::load(&p, "x");
+        assert!(m.factor.is_empty() && m.presets.is_empty());
+        // Copying a frame doesn't depend on projectM.
+        assert_eq!(m.transfer.get(&Res::P1440), Some(&1.3));
+        assert!(m.offer_due(Res::P1080));
+        // "Later" still counts, but the numbers don't.
+        std::fs::write(
+            &p,
+            r#"{"gpu":"x","presets":{"a":{"540p":9.0}},"offered_for":"1080p","declined":true}"#,
+        )
+        .unwrap();
+        let mut m = Measured::load(&p, "x");
+        assert!(m.presets.is_empty());
+        assert!(!m.offer_due(Res::P1080));
+        // Numbers of the current table stay.
+        m.record("a", Res::P540, 1.0);
+        m.save(&p);
+        assert_eq!(Measured::load(&p, "x").presets.len(), 1);
+        assert!(Measured::load(&p, "y").presets.is_empty());
     }
 
     #[test]
