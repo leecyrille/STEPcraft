@@ -38,8 +38,9 @@ impl Envelope {
                 continue;
             }
             let log = |f: usize| (1.0 + 4.0 * levels[f * BANDS + b] / mean).ln();
-            for f in RISE..frames.saturating_sub(RISE) {
-                raw[f] += (log(f + RISE) - log(f - RISE)).max(0.0);
+            let end = frames.saturating_sub(RISE);
+            for (f, r) in raw.iter_mut().enumerate().take(end).skip(RISE) {
+                *r += (log(f + RISE) - log(f - RISE)).max(0.0);
             }
         }
         Self {

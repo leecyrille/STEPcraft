@@ -261,7 +261,7 @@ mod tests {
             for i in 0..4000 {
                 if let Some(s) = x.get_mut(at + i) {
                     let k = i as f32 / RATE as f32;
-                    *s += 0.6 * (k * 6.283 * 180.0).cos() * (-k * 50.0).exp();
+                    *s += 0.6 * (k * std::f32::consts::TAU * 180.0).cos() * (-k * 50.0).exp();
                 }
             }
         }
