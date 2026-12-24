@@ -21,7 +21,8 @@
 //!   (a side tile replays the song just played). Left/Right move it,
 //!   Up/Down change each player's level on it (Try again too), and START
 //!   plays it. In multiplayer P1's START picks the song and starts a 10 s countdown in
-//!   which the others choose their level and ready up with START. The
+//!   which the others choose their level and ready up with START. P1's START twice
+//!   opens Modifiers for the song first, as on the wheel. The
 //!   highlight starts on the profile's last choice (Solid at first). The
 //!   screen waits as long as you like; Back goes to the launcher.
 
@@ -334,6 +335,10 @@ pub struct ResultsScreen {
     grow: Vec<f32>,
     /// Multiplayer: when P1 picked the highlighted song.
     picked_at: Option<f64>,
+    /// P1's START on a song, waiting to see if a second one follows within
+    /// `double_tap` (it opens the Modifiers screen, else the first acts).
+    pending: Option<f64>,
+    double_tap: f64,
     /// Multiplayer: players locked in on the highlighted song.
     ready: Vec<bool>,
     preview: PreviewState,
@@ -523,6 +528,8 @@ impl ResultsScreen {
             sel,
             grow,
             picked_at: None,
+            pending: None,
+            double_tap: f64::from(ctx.store.settings().gameplay.double_tap_ms) / 1000.0,
             ready: vec![false; n],
             preview: PreviewState::default(),
             loader,
@@ -626,6 +633,7 @@ impl ResultsScreen {
 
     /// Plays the highlighted tile (P1's START, or a click on it).
     fn activate(&mut self, ctx: &mut Ctx) -> Next {
+        self.pending = None;
         let Some(&tile) = self.tiles.get(self.sel) else {
             return Next::Wheel;
         };
@@ -634,12 +642,7 @@ impl ResultsScreen {
             self.toggle_fav(ctx);
             return Next::Stay;
         }
-        if !self.p1_name.is_empty() && !self.data.autoplay && !self.nonstop {
-            let picks: Vec<Pick> = self.next.iter().map(|s| s.pick.clone()).collect();
-            if let Err(e) = ctx.store.set_up_next(&self.p1_name, tile.key(&picks)) {
-                log::warn!("up next pick: {e}");
-            }
-        }
+        self.remember_pick(ctx, tile);
         match tile {
             Tile::Song(_) | Tile::Retry => {
                 if self.multi() && self.picked_at.is_none() && !self.nonstop {
@@ -658,6 +661,32 @@ impl ResultsScreen {
             }
             Tile::Favorite => Next::Stay,
             Tile::Switch => Next::Menu,
+        }
+    }
+
+    /// Saves the tile as the profile's last pick (where the highlight starts
+    /// next time).
+    fn remember_pick(&self, ctx: &mut Ctx, tile: Tile) {
+        if self.p1_name.is_empty() || self.data.autoplay || self.nonstop {
+            return;
+        }
+        let picks: Vec<Pick> = self.next.iter().map(|s| s.pick.clone()).collect();
+        if let Err(e) = ctx.store.set_up_next(&self.p1_name, tile.key(&picks)) {
+            log::warn!("up next pick: {e}");
+        }
+    }
+
+    /// The second START of a double tap: Modifiers for the highlighted song,
+    /// with the levels chosen so far. Back there goes to the song wheel, on
+    /// this song.
+    fn options(&mut self, ctx: &mut Ctx) -> Next {
+        self.pending = None;
+        if let Some(&tile) = self.tiles.get(self.sel) {
+            self.remember_pick(ctx, tile);
+        }
+        match self.play_selected(ctx) {
+            Next::Play(req) => Next::PlayerOptions(req),
+            n => n,
         }
     }
 
@@ -738,6 +767,16 @@ impl ResultsScreen {
             }
             let p = usize::from(i.player.max(1)) - 1;
             let p1 = !self.multi() || p == 0;
+            // Between P1's two taps: a second START opens Modifiers, Back
+            // cancels, P1's other presses wait.
+            if let Some(t) = self.pending.filter(|_| p1) {
+                match i.action {
+                    Action::Start if i.time - t <= self.double_tap => return self.options(ctx),
+                    Action::Back => self.pending = None,
+                    _ => {}
+                }
+                continue;
+            }
             match i.action {
                 Action::Back if self.nonstop => {
                     log::info!("nonstop: run ended by Back");
@@ -753,7 +792,9 @@ impl ResultsScreen {
                 Action::Down => self.change_level(ctx, p, 1),
                 Action::Start if p1 && !self.show_next() => return Next::Wheel,
                 Action::Start if p1 => {
-                    if self.picked_at.is_none() || !self.multi() {
+                    if self.picked_at.is_none() && self.sel_plays() && self.double_tap > 0.0 {
+                        self.pending = Some(i.time);
+                    } else if self.picked_at.is_none() || !self.multi() {
                         let n = self.activate(ctx);
                         if !matches!(n, Next::Stay) {
                             return n;
@@ -770,6 +811,13 @@ impl ResultsScreen {
                     }
                 }
                 _ => {}
+            }
+        }
+        // No second tap: the first one acts.
+        if self.pending.is_some_and(|t| ctx.now - t > self.double_tap) {
+            let n = self.activate(ctx);
+            if !matches!(n, Next::Stay) {
+                return n;
             }
         }
         if ready {
@@ -2606,11 +2654,19 @@ impl ResultsScreen {
         if !self.show_next() {
             return "Next song".into();
         }
+        if self.pending.is_some() {
+            return "START again for modifiers".into();
+        }
         let multi = self.multi();
+        let twice = self.double_tap > 0.0;
         match self.tiles.get(self.sel) {
+            Some(Tile::Song(_) | Tile::Retry) if !multi && twice => "Play \u{b7} twice: Modifiers",
             Some(Tile::Song(_)) if !multi => "Play highlighted song",
             Some(Tile::Song(_) | Tile::Retry) if self.picked_at.is_some() => {
                 "Lock in your difficulty"
+            }
+            Some(Tile::Song(_) | Tile::Retry) if multi && twice => {
+                "P1: pick \u{b7} twice: Modifiers"
             }
             Some(Tile::Song(_)) => "P1: pick this song",
             Some(Tile::Retry) if multi => "P1: play this song again",

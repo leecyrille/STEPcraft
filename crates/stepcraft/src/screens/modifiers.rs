@@ -1,4 +1,5 @@
-//! Modifiers: opened by pressing Start twice on a song (see the wheel).
+//! Modifiers: opened by pressing Start twice on a song (see the wheel
+//! and results).
 //!
 //! One player gets the full board: a COMMON section (Speed, When you fail,
 //! Music rate, Remove), an "Advanced modifiers" row that opens the other

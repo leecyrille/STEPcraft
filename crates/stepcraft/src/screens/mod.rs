@@ -54,7 +54,7 @@ pub enum Next {
     Offset,
     Wheel,
     Play(PlayRequest),
-    /// Modifiers (Start twice on the wheel), then this song.
+    /// Modifiers (Start twice on the wheel or on a song on results), then this song.
     PlayerOptions(PlayRequest),
     Results(Box<ResultsData>),
     Quit,
@@ -71,7 +71,7 @@ pub enum Screen {
     Offset(Box<OffsetScreen>),
     /// Traditional menu: play style.
     Style(Box<StyleScreen>),
-    /// Modifiers, opened from the wheel.
+    /// Modifiers, opened from the wheel or results.
     Options(Box<ModifiersScreen>),
 }
 
