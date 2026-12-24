@@ -1314,7 +1314,7 @@ impl ModifiersScreen {
         ui::label(
             frame,
             f.body,
-            "Opened with START twice on the song wheel",
+            "Opened with START twice on a song",
             W - 64.0,
             br.y + 32.0,
             18.0,
