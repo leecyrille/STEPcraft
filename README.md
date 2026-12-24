@@ -135,8 +135,9 @@ fastest steps into a level. Plain streams stay moderate; dense jumps raise the l
 lot, spaced-out ones barely.
 
 On the official charts it rates, the rounded number is within one level of the official
-rating 98.8% of the time for In The Groove singles and 96.8% for DDR A (cross-validated),
-and 95.4% on community contest charts it never saw. The wheel shows it next to the
+rating 98.5% of the time for In The Groove singles and 96.6% for DDR A (cross-validated).
+A song with a long section much harder than the rest is rated higher on purpose, because
+that section is what you have to get through. The wheel shows it next to the
 pack's own number, and the fit faces, skill profiles and Nonstop all use it.
 How it's built and tested: [docs/RATING.md](docs/RATING.md).
 
