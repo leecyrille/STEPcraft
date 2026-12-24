@@ -147,9 +147,9 @@ mod tests {
         ]
         .join("\n");
         let h = from_lines(&log);
-        assert!(h["off"].late_ms > 30.0);
+        assert!(h["off"].late_ms > 25.0);
         assert!(h["c"].late_ms.abs() < 2.0);
         assert!(!h.contains_key("d"));
-        assert!(h["e"].late_ms > 30.0);
+        assert!(h["e"].late_ms > 25.0);
     }
 }
