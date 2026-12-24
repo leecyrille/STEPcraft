@@ -9,6 +9,8 @@
 //!   <https://claude.ai/artifact/WPspus6XFCSD1swzPZKLip>
 //! - Rebuilt on official packs with learned per-step costs by Claude Opus 5.5,
 //!   21 December 2026 (docs/RATING.md).
+//! - Hard section bonus (`hard_section_gap`) added by Claude Opus 5.6,
+//!   24 December 2026 (docs/RATING.md, "Hard sections").
 //!
 //! These numbers are estimates, not exact rules. A significantly newer or more
 //! capable model, or anyone with a much larger set of play data, should offer
@@ -44,6 +46,10 @@ pub(super) struct Model {
     pub fitness: [f64; N_FEATURES],
     pub technical_c: f64,
     pub technical: [f64; N_FEATURES],
+    /// How far a chart's hardest 12 seconds usually rate above the chart: about
+    /// the 90th percentile of official charts. Set, not fitted; see
+    /// `hard_section_bonus`.
+    pub hard_section_gap: f64,
 }
 
 /// The model for a chart with `columns` panels (8 = doubles).
@@ -69,18 +75,19 @@ pub(super) const SINGLE: Model = Model {
     overall_c: 1.23803,
     overall: [
         1.83476, 1.06965, 2.0621, 0.848147, -0.469652, 0.205089, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0,
     ],
     fitness_c: 1.38053,
     fitness: [
         0.0, 0.0, 0.0, 0.0, -0.499321, 0.262366, 2.11824, 0.988298, 2.18453, 0.817139, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
     ],
     technical_c: 0.116052,
     technical: [
         0.0, 0.0, 0.0, 0.0, -0.743284, 0.200918, 0.0, 0.0, 0.0, 0.0, 2.04596, 0.728312, -0.853727,
-        -0.0196563, -0.0663032, 3.82096, 1.3931,
+        -0.0196563, -0.0663032, 3.82096, 1.3931, 0.0,
     ],
+    hard_section_gap: 0.7,
 };
 
 pub(super) const DOUBLE: Model = Model {
@@ -97,16 +104,17 @@ pub(super) const DOUBLE: Model = Model {
     overall_c: 2.00172,
     overall: [
         1.37731, 1.07794, 2.70399, -0.189659, -0.68892, 0.102952, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
     ],
     fitness_c: 1.72783,
     fitness: [
         0.0, 0.0, 0.0, 0.0, -0.691945, 0.189266, 2.25149, 0.882465, 2.74529, 0.217815, 0.0, 0.0,
-        0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
     ],
     technical_c: -0.0908965,
     technical: [
         0.0, 0.0, 0.0, 0.0, -1.16083, 0.278961, 0.0, 0.0, 0.0, 0.0, 2.36733, 0.402209, -0.826999,
-        -0.0134267, -0.0398584, 4.55704, 1.7373,
+        -0.0134267, -0.0398584, 4.55704, 1.7373, 0.0,
     ],
+    hard_section_gap: 1.2,
 };
