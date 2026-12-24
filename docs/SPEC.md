@@ -845,6 +845,14 @@ How it works (`crates/stepcraft/src/visualizer/`):
 - Wheel: the visualizer replaces the song's dark background (darker than in a
   song, so the list reads). Song: behind the notefields per `video.song_background`.
   It runs only while a screen shows it (paused elsewhere).
+- Neon glow from the visualizer (Lee, Dec 24): on the wheel, the selected row's glow and
+  outline (songs and groups) take the visualizer's colours, the lower-left glow from the
+  frame's lower-left half and the upper-right glow from the other half. Each is the
+  half's strongest hue, not its average, and follows in about 0.35 s without jumping.
+  It is always neon: brightest channel at least 85%, saturation at least 60%, perceived
+  brightness at least 30% (blue gets some white). Where the picture has no colour to
+  take (black, grey, white), and with the line stand-in, it fades to the theme's pink
+  and cyan. `visualizer/tint.rs`.
 - Tone map: `stepcraft_render::ToneMap` (exposure b^1.5, gamma 1 + 0.6(1 - b),
   black point 0.03(1 - b), saturation 1 + 0.35(1 - b), in linear light). Still
   images get it once on the CPU at load. The live backdrop is drawn between

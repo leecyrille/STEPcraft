@@ -652,12 +652,18 @@ pub fn gradient_at(stops: &[(f32, Color)], t: f32) -> Color {
 /// The selection ring gradient (accent, highlight_mid, highlight_end):
 /// selected song row, best results panel, selected settings section.
 pub fn ring_hot() -> [(f32, Color); 3] {
+    ring_of(hot_colors())
+}
+
+/// The selection's colours, left to right.
+pub fn hot_colors() -> [Color; 3] {
     let p = pal();
-    [
-        (0.45, p.accent),
-        (0.75, p.highlight_mid),
-        (1.0, p.highlight_end),
-    ]
+    [p.accent, p.highlight_mid, p.highlight_end]
+}
+
+/// The selection ring in other colours.
+pub fn ring_of([a, b, c]: [Color; 3]) -> [(f32, Color); 3] {
+    [(0.45, a), (0.75, b), (1.0, c)]
 }
 
 /// The quiet row outline: the outline colour, darker at the left.
