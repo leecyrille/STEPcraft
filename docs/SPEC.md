@@ -288,10 +288,10 @@ the lanes dim for 0.35 s.
 |---|---|---|---|
 | Tap Start | Play song | Pause | Unpause |
 | Hold Start 0.5 s | Open the Start menu | - | - |
-| Hold Start 3 s | - | Exit to wheel | Exit to wheel |
+| Hold Start 2 s | - | Exit to wheel | Exit to wheel |
 | Tap Back (Esc) | Back to the launcher (nothing when started with `--profile`, i.e. no launcher shown) | - | Exit to wheel |
 | Hold Back (Esc) 1 s | Quit game (also on the launcher) | - | - |
-| Hold Back (Esc) 3 s | - | Exit to wheel | - |
+| Hold Back (Esc) 2 s | - | Exit to wheel | - |
 | Back + Start | Quit game | Quit game | Quit game |
 
 #### Pause card
@@ -316,7 +316,7 @@ difficulty (Lee, Dec 24: "Make pause have option to change difficulty mid song")
 
 Nobody stepping (Lee, Dec 24): once steps have gone by missed for 10 s with no arrow
 pressed by any player, the song pauses by itself. That card says "Hold BACK to exit song"
-and "Press any other button to continue": there Back must be held (3 s, as mid-song), and
+and "Press any other button to continue": there Back must be held (2 s, as mid-song), and
 any other button resumes on the press. Only time with arrows counts (at most 2 s between
 two missed steps), so a break in the chart never triggers it. Never in scripted runs.
 Out of focus (Lee, Dec 24): when the game window loses the focus, a playing song pauses
@@ -325,7 +325,8 @@ paused until someone taps Start, and can't be resumed from a pad while the windo
 out of focus. A song that starts meanwhile (Nonstop) starts paused. Menus carry on, muted.
 A window that never had the focus isn't "out of focus", and scripted runs (autoplay,
 recordings, injected input, timed screenshots or quit) ignore it.
-Mid-song Back must be held (Lee, Dec 20: 3 s, `gameplay.hold_back_exit_ms`) so a stray
+Mid-song Back must be held (Lee, Dec 20; 2 s since Dec 24, was 3 s; `gameplay.hold_back_exit_ms`, and
+`gameplay.hold_start_exit_ms` for Start) so a stray
 press can't end a song; after a moment a "KEEP HOLDING TO EXIT SONG" bar fills.
 The wheel shows a footer built from live bindings, e.g.
 `Quit: Hold Esc  |  Pad/XInput: Back + Start` (Xbox names View + Menu).

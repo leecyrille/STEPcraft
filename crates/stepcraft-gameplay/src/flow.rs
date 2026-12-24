@@ -4,10 +4,10 @@
 //! |----------------|---------------|---------------|---------------|
 //! | Tap Start      | Play song     | Pause         | Unpause       |
 //! | Hold Start 0.5 s | Open menu (song wheel) | -  | -             |
-//! | Hold Start 3 s | -             | Exit to wheel | Exit to wheel |
+//! | Hold Start 2 s | -             | Exit to wheel | Exit to wheel |
 //! | Tap Back       | Back          | -             | Exit to wheel |
 //! | Hold Back 1 s  | Quit game     | -             | (exited)      |
-//! | Hold Back 3 s  | -             | Exit to wheel | (exited)      |
+//! | Hold Back 2 s  | -             | Exit to wheel | (exited)      |
 //! | Back + Start   | Quit game     | Quit game     | Quit game     |
 //!
 //! [`Screen::Idle`] is the pause the game makes by itself when nobody has
@@ -18,7 +18,7 @@
 //! Start acts on release (so a tap can be told from a hold); Back acts on
 //! press. On menus a lone Back is [`FlowCommand::Back`] (the screen decides:
 //! back to the launcher, undo a pick, or nothing) and holding it quits, so
-//! a tap of Esc never quits by accident. In a song Back must be held (3 s by
+//! a tap of Esc never quits by accident. In a song Back must be held (2 s by
 //! default) to exit, so a stray press can't end it; paused, a tap exits.
 //! Pressing the second button of Back + Start while the first is down
 //! quits, whichever came first (if Back came first it has already exited to
@@ -72,9 +72,9 @@ pub struct FlowConfig {
 impl Default for FlowConfig {
     fn default() -> Self {
         Self {
-            hold_to_exit_seconds: 3.0,
+            hold_to_exit_seconds: 2.0,
             hold_to_quit_seconds: 1.0,
-            hold_back_exit_seconds: 3.0,
+            hold_back_exit_seconds: 2.0,
             hold_menu_seconds: 0.0,
         }
     }
@@ -383,7 +383,7 @@ mod tests {
         // In a song a hold still exits.
         f.input(Playing, 1, Start, true, 5.0);
         assert_eq!(f.update(Playing, 6.0), None);
-        assert_eq!(f.update(Playing, 8.0), Some(ExitToWheel));
+        assert_eq!(f.update(Playing, 7.0), Some(ExitToWheel));
     }
 
     #[test]
@@ -396,23 +396,23 @@ mod tests {
     }
 
     #[test]
-    fn hold_start_three_seconds_exits() {
+    fn hold_start_two_seconds_exits() {
         let mut f = FlowController::default();
         f.input(Paused, 1, Start, true, 10.0);
-        assert_eq!(f.update(Paused, 11.5), None);
-        assert!((f.hold_progress(Paused, 11.5) - 0.5).abs() < 1e-6);
-        assert_eq!(f.update(Paused, 13.0), Some(ExitToWheel));
-        assert_eq!(f.update(Paused, 13.1), None);
-        assert_eq!(f.hold_progress(Paused, 13.1), 0.0);
-        assert_eq!(f.input(Paused, 1, Start, false, 13.5), None);
+        assert_eq!(f.update(Paused, 11.0), None);
+        assert!((f.hold_progress(Paused, 11.0) - 0.5).abs() < 1e-6);
+        assert_eq!(f.update(Paused, 12.0), Some(ExitToWheel));
+        assert_eq!(f.update(Paused, 12.1), None);
+        assert_eq!(f.hold_progress(Paused, 12.1), 0.0);
+        assert_eq!(f.input(Paused, 1, Start, false, 12.5), None);
 
-        // Release after 3 s without an update in between still exits.
+        // Release after 2 s without an update in between still exits.
         f.input(Playing, 1, Start, true, 20.0);
-        assert_eq!(f.input(Playing, 1, Start, false, 23.2), Some(ExitToWheel));
+        assert_eq!(f.input(Playing, 1, Start, false, 22.2), Some(ExitToWheel));
     }
 
     #[test]
-    fn back_held_three_seconds_exits_song() {
+    fn back_held_two_seconds_exits_song() {
         let mut f = FlowController::default();
         // A tap mid-song does nothing.
         assert_eq!(f.input(Playing, 1, BACK, true, 0.0), None);
@@ -421,11 +421,11 @@ mod tests {
         assert_eq!(f.update(Playing, 9.0), None);
         // Held: the bar fills, then the song exits once.
         f.input(Playing, 1, BACK, true, 10.0);
-        assert!((f.back_exit_progress(Playing, 11.5) - 0.5).abs() < 1e-6);
-        assert_eq!(f.update(Playing, 12.9), None);
-        assert_eq!(f.update(Playing, 13.0), Some(ExitToWheel));
-        assert_eq!(f.update(Playing, 13.1), None);
-        assert_eq!(f.back_exit_progress(Playing, 13.1), 0.0);
+        assert!((f.back_exit_progress(Playing, 11.0) - 0.5).abs() < 1e-6);
+        assert_eq!(f.update(Playing, 11.9), None);
+        assert_eq!(f.update(Playing, 12.0), Some(ExitToWheel));
+        assert_eq!(f.update(Playing, 12.1), None);
+        assert_eq!(f.back_exit_progress(Playing, 12.1), 0.0);
         // Still held on the wheel: no quit, no Back.
         assert_eq!(f.update(Wheel, 17.0), None);
         // Paused, a tap exits.
@@ -444,8 +444,8 @@ mod tests {
         assert_eq!(f.input(Idle, 1, BACK, false, 1.2), None);
         assert_eq!(f.update(Idle, 9.0), None);
         f.input(Idle, 1, BACK, true, 10.0);
-        assert!((f.back_exit_progress(Idle, 11.5) - 0.5).abs() < 1e-6);
-        assert_eq!(f.update(Idle, 13.0), Some(ExitToWheel));
+        assert!((f.back_exit_progress(Idle, 11.0) - 0.5).abs() < 1e-6);
+        assert_eq!(f.update(Idle, 12.0), Some(ExitToWheel));
     }
 
     #[test]

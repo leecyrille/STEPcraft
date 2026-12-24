@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! (no --profile) Menu --Start--> Wheel --Start--> Gameplay --end--> Results --Start--> Wheel
-//!                 ^                |  ^              |  Back / hold Start 3 s   |
+//!                 ^                |  ^              |  Back / hold Start 2 s   |
 //!                 +------Back------+  +--------------+--------------------------+
 //! Unlocked: Menu -> Preset (new / edit) -> Menu; Menu -> Settings <-> Offset tester.
 //! Back on the menu (or on the wheel without a menu), or Back + Start anywhere: quit.
