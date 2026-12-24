@@ -2663,6 +2663,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stepcraft-sync"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "stepcraft-audio",
+ "stepcraft-chart",
+]
+
+[[package]]
 name = "stepcraft-visualizer"
 version = "0.3.0"
 
