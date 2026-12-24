@@ -37,8 +37,25 @@ jobs:
             exit 1
           fi
 
-  build:
+  # The Windows projectM is built with Visual C++ (see build.sh), so on Windows.
+  projectm-windows:
+    name: projectM for Windows
     needs: version
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - run: packaging/projectm/build.sh windows pm-out
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: projectm-windows
+          path: pm-out/*
+          if-no-files-found: error
+
+  build:
+    needs: [version, projectm-windows]
     strategy:
       fail-fast: false
       matrix:
@@ -75,12 +92,16 @@ jobs:
           key: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }} -p stepcraft -p stepcraft-pack-optimizer -p stepcraft-visualizer
       # The projectM library from its pinned commit.
-      - name: projectM
-        run: |
-          case "${{ matrix.platform }}" in windows-*) os=windows ;; *) os=linux ;; esac
-          packaging/projectm/build.sh "$os" pm-out
-          echo "EXTRAS=$PWD/pm-out" >> "$GITHUB_ENV"
-      - run: scripts/package.sh ${{ matrix.platform }} target/${{ matrix.target }}/release "${EXTRAS:-}"
+      - name: projectM (Linux)
+        if: startsWith(matrix.platform, 'linux-')
+        run: packaging/projectm/build.sh linux pm-out
+      - name: projectM (Windows)
+        if: startsWith(matrix.platform, 'windows-')
+        uses: actions/download-artifact@v4
+        with:
+          name: projectm-windows
+          path: pm-out
+      - run: scripts/package.sh ${{ matrix.platform }} target/${{ matrix.target }}/release "$PWD/pm-out"
       - name: Batocera zip
         if: startsWith(matrix.platform, 'linux-')
         run: packaging/linux/package.sh ${{ matrix.arch }} target/${{ matrix.target }}/release pm-out
@@ -100,6 +121,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: STEPcraft-*
           merge-multiple: true
       - name: Checksums
         working-directory: dist

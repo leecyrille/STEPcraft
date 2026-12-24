@@ -4,11 +4,12 @@
 #
 # Usage: packaging/projectm/build.sh linux|windows|source <out-dir>
 #   linux    out-dir gets libprojectM-4.so (built for this machine)
-#   windows  out-dir gets projectM-4.dll (mingw-w64 cross build)
+#   windows  out-dir gets projectM-4.dll (run it in Git Bash on Windows with
+#            Visual Studio 2022)
 #   source   out-dir gets projectm-<version>-src.tar.gz, the source we ship
 #            beside every release (the LGPL's source offer); needs only git
-# The builds also get the licence and README-projectM.txt, and need git, cmake,
-# ninja and scripts/ci-deps.sh [windows]. Works in $PM_WORK (default: a temp
+# The builds also get the licence and README-projectM.txt, and need git and
+# cmake; Linux also ninja and scripts/ci-deps.sh. Works in $PM_WORK (default: a temp
 # folder).
 #
 # Why a development commit and not a release: 4.2 isn't out yet, but it draws
@@ -41,7 +42,7 @@ if [[ "$platform" == source ]]; then
   exit 0
 fi
 
-args=(-G Ninja -S pm-src -B pm-build -DCMAKE_BUILD_TYPE=Release
+args=(-S pm-src -B pm-build -DCMAKE_BUILD_TYPE=Release
   -DBUILD_SHARED_LIBS=ON -DENABLE_PLAYLIST=OFF -DENABLE_SDL_UI=OFF -DBUILD_TESTING=OFF
   -DCMAKE_INSTALL_PREFIX="$work/pm-install")
 
@@ -51,7 +52,7 @@ case "$platform" in
     # Our own libstdc++ inside, with none of it visible outside: Mesa's
     # drivers load the system's libstdc++ into the game, and the two mixed
     # crash projectM as it starts.
-    cmake "${args[@]}" -DCMAKE_CXX_FLAGS=-fno-gnu-unique \
+    cmake "${args[@]}" -G Ninja -DCMAKE_CXX_FLAGS=-fno-gnu-unique \
       "-DCMAKE_SHARED_LINKER_FLAGS=-static-libgcc -static-libstdc++ -Wl,--exclude-libs,ALL"
     ninja -C pm-build install
     cp -L pm-install/lib*/libprojectM-4.so "$out/$file"
@@ -59,24 +60,13 @@ case "$platform" in
     ;;
   windows)
     file=projectM-4.dll
-    host=x86_64-w64-mingw32
-    cat > toolchain.cmake <<EOF
-set(CMAKE_SYSTEM_NAME Windows)
-set(CMAKE_SYSTEM_PROCESSOR x86_64)
-set(CMAKE_C_COMPILER $host-gcc)
-set(CMAKE_CXX_COMPILER $host-g++)
-set(CMAKE_RC_COMPILER $host-windres)
-set(CMAKE_FIND_ROOT_PATH /usr/$host)
-set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
-set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
-set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
-set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
-EOF
-    # Static runtimes: the DLL needs only Windows' own libraries.
-    cmake "${args[@]}" -DCMAKE_TOOLCHAIN_FILE="$work/toolchain.cmake" \
-      "-DCMAKE_SHARED_LINKER_FLAGS=-static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic"
-    ninja -C pm-build install
-    "$host-strip" -o "$out/$file" pm-install/bin/libprojectM-4.dll
+    # Visual C++, not mingw-w64: the same code draws a preset with about 2/3
+    # of the CPU time. Static runtime: the DLL needs only Windows' own
+    # libraries.
+    cmake "${args[@]}" -G "Visual Studio 17 2022" -A x64 \
+      -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+    cmake --build pm-build --config Release --target install --parallel
+    cp pm-install/bin/projectM-4.dll "$out/$file"
     ;;
   *)
     echo "unknown platform: $platform" >&2

@@ -790,7 +790,9 @@ How it works (`crates/stepcraft/src/visualizer/`):
 
 Presets: MilkDrop `.milk` files are user-installed (their licences are unclear,
 so none ship): anywhere under `<config>/Visualizer/` or a `Visualizer` folder next
-to the executable (textures from those folders and their `textures/` subfolders).
+to the executable. Images for presets are found in any folder below those; projectM only
+gets the folders that hold images, because it searches them again for every preset that
+uses one (0.6 s each with 9,795 presets in the way).
 "Curated" (default) uses the names in a `curated.txt` at either folder's root (one
 per line: a file name with or without `.milk`, a path below the folder, or
 `Folder/` for a whole folder; `#` lines are comments), or without one the lighter
@@ -845,8 +847,9 @@ screen width within 5 s shows a bar with the SOUND menu, the VISUAL menu (Random
 hold any one preset) and a close button; it hides 10 s after the mouse stops. Here
 projectM may use 80% of the frame.
 
-Shipping (Windows): `projectM-4.dll` (LGPL-2.1, built with mingw-w64, libgcc /
-libstdc++ / winpthread linked statically, so it needs only Windows' own DLLs) goes
+Shipping (Windows): `projectM-4.dll` (LGPL-2.1, built with Visual C++ and
+its runtime linked statically, so it needs only Windows' own DLLs; a mingw-w64 build
+needs about 1.5x the CPU time per frame) goes
 next to `stepcraft.exe` as a separate file, with `LICENSE-projectM.txt` (the LGPL-2.1
 text) and `README-projectM.txt` (version and source). It is an unmodified development
 version of projectM 4.2, pinned to one commit in `packaging/projectm/build.sh`, which
@@ -1238,7 +1241,8 @@ Releasing: bump `version` in the root `Cargo.toml`, merge, push the tag
 `v<version>`. `.github/workflows/release.yml` checks the tag matches the crate
 version (else the updated game would think it is still old and update forever),
 builds the three updater zips (`scripts/package.sh`; Windows is cross-built with
-mingw-w64; projectM comes from `packaging/projectm/build.sh`) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
+mingw-w64; projectM comes from `packaging/projectm/build.sh`, for Windows in a job of its
+own on a Windows runner) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
 publishes them, with `docs/releases/<tag>.md` as the notes when it exists. Other
 assets (starter songs, videos) are added to the release by hand.
 `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux and the Windows
