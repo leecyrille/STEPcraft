@@ -556,7 +556,11 @@ Opus is the recommended format for exported bundles and optimized packs.
   needs), behind the default-on `opus` feature of stepcraft-audio. Mono and stereo
   Opus only; multichannel Opus is rejected with a clear error.
 - Opus pre-skip is dropped from the start (Ogg via the header, WebM/MKV via the
-  negative first timestamp); Ogg end trim is honoured.
+  negative first timestamp). Ogg end trim is honoured at the end of the stream only.
+  FFmpeg's Ogg files (the pack optimizer's too) stamp some middle pages a few hundred
+  samples short; trimming there (every build before Dec 24) cut about 10 ms each time,
+  so the music ran up to 75 ms ahead of the steps by the end of a song. The song timing
+  check found it: about two thirds of a 1,400 song Opus library was affected.
 - Known gap: symphonia ignores the MP4 edit list, so AAC in M4A starts with ~1024
   frames (about 23 ms) of encoder priming. The optimizer's Opus conversion removes it;
   otherwise fix with #OFFSET.

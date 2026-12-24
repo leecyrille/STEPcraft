@@ -190,6 +190,11 @@ pub(crate) fn decode_raw(
     // Number of frames still to drop before `start`, and frames still wanted.
     let mut skip: Option<u64> = None;
     let mut want: Option<u64> = None;
+    // Frames at the end of `out` the container marks as padding. That only
+    // counts at the end of the stream: FFmpeg's Ogg files have pages a few
+    // hundred samples "short" in the middle of a song, and cutting there
+    // makes the music run ahead of the steps, a little more each time.
+    let mut padding = 0usize;
 
     loop {
         let packet = match format.next_packet() {
@@ -219,8 +224,14 @@ pub(crate) fn decode_raw(
             want = length.map(|l| (l.max(0.0) * rate as f64).round() as u64);
         }
         // Container-signalled end padding (Ogg end trim, e.g. Opus/Vorbis tails).
-        let trim_end = (packet.trim_end.get() as usize).min(scratch.len() / channels);
-        let mut frames = &scratch[..scratch.len() - trim_end * channels];
+        let decoded = scratch.len() / channels;
+        let trim_end = (packet.trim_end.get() as usize).min(decoded);
+        padding = if trim_end == decoded {
+            padding + decoded
+        } else {
+            trim_end
+        };
+        let mut frames = &scratch[..];
         if let Some(s) = skip.as_mut() {
             let n = (*s as usize).min(frames.len() / channels);
             frames = &frames[n * channels..];
@@ -228,6 +239,7 @@ pub(crate) fn decode_raw(
         }
         if let Some(w) = want.as_mut() {
             let n = (*w as usize).min(frames.len() / channels);
+            padding = padding.saturating_sub(frames.len() / channels - n);
             frames = &frames[..n * channels];
             *w -= n as u64;
         }
@@ -238,6 +250,9 @@ pub(crate) fn decode_raw(
     }
     if channels == 0 {
         return Err(err("no audio decoded".into()));
+    }
+    if want != Some(0) {
+        out.truncate(out.len().saturating_sub(padding * channels));
     }
     Ok((out, channels, rate))
 }
@@ -569,9 +584,10 @@ mod tests {
     }
 
     /// Encode `secs` of a stereo 440 Hz tone (left) and silence (right) to
-    /// Ogg Opus with libopus. Returns the pre-skip.
+    /// Ogg Opus with libopus, the `short` pages stamped 400 samples early.
+    /// Returns the pre-skip.
     #[cfg(feature = "opus")]
-    fn write_ogg_opus(path: &Path, secs: f64) -> u16 {
+    fn write_ogg_opus(path: &Path, secs: f64, short: &[usize]) -> u16 {
         const FRAME: usize = 960; // 20 ms at 48 kHz
         let mut enc =
             opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::Audio).unwrap();
@@ -605,7 +621,8 @@ mod tests {
                 .encode_vec_float(&pcm[p * FRAME * 2..(p + 1) * FRAME * 2], 4000)
                 .unwrap();
             let last = p + 1 == packets;
-            let granule = if last { total } else { (p + 1) * FRAME };
+            let early = if short.contains(&p) { 400 } else { 0 };
+            let granule = if last { total } else { (p + 1) * FRAME - early };
             ogg_page(
                 &mut ogg,
                 2 + p as u32,
@@ -622,7 +639,7 @@ mod tests {
     #[test]
     fn decodes_ogg_opus() {
         let path = temp_path("tone.opus");
-        let pre_skip = write_ogg_opus(&path, 1.0);
+        let pre_skip = write_ogg_opus(&path, 1.0, &[]);
         assert!(pre_skip > 0);
         let sound = Sound::decode_file(&path, 48_000).unwrap();
         // Pre-skip dropped from the front, padding trimmed from the end.
@@ -641,6 +658,20 @@ mod tests {
         // Previews seek into Opus too.
         let preview = Sound::decode_range(&path, 48_000, 0.5, Some(0.25)).unwrap();
         assert!((preview.frames() as i64 - 12_000).abs() <= 2);
+    }
+
+    /// Pages stamped early in the middle of a song (FFmpeg writes them)
+    /// don't cost any music; the end is still trimmed.
+    #[cfg(feature = "opus")]
+    #[test]
+    fn short_pages_keep_every_sample() {
+        let (plain, short) = (temp_path("plain.opus"), temp_path("short.opus"));
+        write_ogg_opus(&plain, 2.0, &[]);
+        write_ogg_opus(&short, 2.0, &[20, 40, 41, 60]);
+        let a = Sound::decode_file(&plain, 48_000).unwrap();
+        let b = Sound::decode_file(&short, 48_000).unwrap();
+        assert_eq!(a.frames(), b.frames());
+        assert!(a.samples() == b.samples());
     }
 
     /// Other containers and codecs, encoded with ffmpeg when it is installed.
