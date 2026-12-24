@@ -34,7 +34,7 @@ use stepcraft_chart::Difficulty;
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::ScoreOutcome;
 use stepcraft_gameplay::{ChartStyle, Grade, JudgmentCounts, TapJudgment};
-use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
+use stepcraft_render::{Align, Color, Frame, Rect, Renderer, TextureId};
 
 use super::gameplay::ring;
 use super::gameplay::PlayRequest;
@@ -271,6 +271,8 @@ struct NextSong {
     /// Per player: (chart index, meter).
     charts: Vec<(usize, i32)>,
     banner: Option<(TextureId, [u32; 2])>,
+    /// The song has no banner: `banner` is its background.
+    art_is_background: bool,
 }
 
 /// The highlighted tile's audio.
@@ -347,6 +349,9 @@ pub struct ResultsScreen {
     /// The heart's rect from the last draw (mouse).
     fav_rect: std::cell::Cell<Option<Rect>>,
 }
+
+/// A standard banner's shape (418x164), width over height.
+const BANNER_ASPECT: f32 = 418.0 / 164.0;
 
 /// Left and Right pressed this close together (both held) is a chord.
 const LR_CHORD: f64 = 0.15;
@@ -444,6 +449,7 @@ impl ResultsScreen {
                     sample_start: m.sample_start,
                     charts,
                     banner: None,
+                    art_is_background: m.banner.is_none(),
                     pick,
                 }
             })
@@ -2185,13 +2191,14 @@ impl ResultsScreen {
         );
         frame.rect(banner, Color::BLACK);
         if let Some((tex, size)) = s.banner {
-            let mut sp = Sprite::new(
-                tex,
-                [banner.x + banner.w * 0.5, banner.y + banner.h * 0.5],
-                [banner.w, banner.h],
-            );
-            sp.uv = UvRect::cover(size, [banner.w, banner.h]);
-            frame.sprite(&sp);
+            // The whole logo, however wide the tile; a background standing in
+            // for one is cropped to a banner's shape.
+            let mut art = banner;
+            if s.art_is_background {
+                art.w = art.w.min(art.h * BANNER_ASPECT);
+                art.x = banner.x + (banner.w - art.w) * 0.5;
+            }
+            ui::banner_sprite(frame, tex, size, art, 1.0, s.art_is_background);
         }
         let picked = on && self.multi() && self.picked_at.is_some();
         if picked {
