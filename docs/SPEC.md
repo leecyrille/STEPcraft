@@ -671,18 +671,20 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
 - **STEPS TODAY**: arrows hit (each arrow of a jump counts) on the local day, which
   rolls over at 4 AM; "+n" is this song.
 - **UP NEXT** (see below), then the footer: START + what it does, ◀ ▶ Song, ▲ ▼
-  Difficulty, BACK Launcher (Song wheel without one), and the idle timer.
+  Difficulty, and BACK Launcher (Song wheel without one).
 
 ### Favourite from Results
 The header has a heart pill at the top right ("ADD TO FAVORITES" / filled "FAVORITE")
 that adds the song just played to the favourites (the wheel's FAVORITES group, saved in
 the profile) or takes it out. Click it, press Tab / F / L3, or on the pad press Left and
 Right together (the first press's highlight move is undone). The footer shows the hint.
+The FAVORITE tile in the Up Next row does the same with START (Lee, Dec 24): an outlined
+heart and ADD, or a filled one and ADDED. It leaves you on Results.
 
 ### Up Next
 Tiles left to right: up to four songs (Comfy, Solid, Solid, Spicy), Browse (the song
-wheel), Try again (the same song and charts) and Switch profile(s) (the launcher;
-left out without one). The highlighted tile is wider and raised with a pulsing pink
+wheel), Try again (the same song and charts), Favorite (the song just played) and Switch
+profile(s) (the launcher; left out without one). The highlighted tile is wider and raised with a pulsing pink
 border, and UP NEXT sits beside it with an arrow pointing at it. Each song tile has a
 fit strip (face + COMFY / SOLID / SPICY in cyan / green / orange), title over artist,
 the banner (the whole logo, never cut off, on black), and one level chip per player.
@@ -706,8 +708,9 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
   START to ready up; it plays when all are ready or the countdown ends. Side tiles
   act at once.
 - The highlight starts on the profile's last choice (`profile.toml`
-  `[players.<name>] up_next`), Solid at first. Idle 20 s (6 s on autoplay) goes to
-  the song wheel; Back goes to the launcher. Mouse: click a tile to highlight it,
+  `[players.<name>] up_next`; Favorite isn't remembered), Solid at first. Results
+  waits as long as you like (Lee, Dec 24: "you can wait there forever"); only
+  autoplay goes to the song wheel by itself, after 6 s. Back goes to the launcher. Mouse: click a tile to highlight it,
   click it again to play; right click = Back.
 
 ### Player totals and the play log

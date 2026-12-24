@@ -389,8 +389,8 @@ bindings). Back + Start quits from anywhere.
   right panel shows the chart's OFFICIAL (pack) and CALCULATED (STEPcraft) ratings,
   score, PACE (the % you are on course for), BEST (your best for
   this preset) and EX (ITG-style score), judgment counts, combo, holds and life.
-- **Results:** Start goes to the next song (the wheel), Back to the launcher; after
-  20 s it goes back to the wheel by itself. Each player's score is saved as the best
+- **Results:** Left / Right picks what's next (a suggested song, Browse, Try again,
+  Favorite or Switch profile) and Start does it; Back goes to the launcher. Each player's score is saved as the best
   for their preset (shown as BEST on the wheel); beating every preset's best is a
   NEW RECORD. `scores_get` over MCP reads both.
 - **Settings (Unlocked):** Up/Down picks a section, Right / Start opens it;

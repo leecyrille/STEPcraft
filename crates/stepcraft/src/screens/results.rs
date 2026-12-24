@@ -16,15 +16,14 @@
 //!   from perfect over every hit step) and an early/late histogram. With 3
 //!   or 4 players STEPS TODAY sits beside the LIFE label instead.
 //! - UP NEXT: Comfy, Solid, Solid and Spicy songs for the most advanced
-//!   player ([`super::upnext`]), then Browse (the song wheel), Try again and
-//!   Switch profile(s). The highlighted tile grows; its song's preview plays
+//!   player ([`super::upnext`]), then Browse (the song wheel), Try again,
+//!   Favorite and Switch profile(s). The highlighted tile grows; its song's preview plays
 //!   (a side tile replays the song just played). Left/Right move it,
 //!   Up/Down change each player's level on it, and START plays it. In
 //!   multiplayer P1's START picks the song and starts a 10 s countdown in
 //!   which the others choose their level and ready up with START. The
-//!   highlight starts on the profile's last choice (Solid at first). Idle
-//!   for [`AUTO_RETURN`] seconds goes to the song wheel; Back goes to the
-//!   launcher.
+//!   highlight starts on the profile's last choice (Solid at first). The
+//!   screen waits as long as you like; Back goes to the launcher.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -50,8 +49,6 @@ use crate::visualizer;
 
 /// Autoplay returns to the wheel after this long.
 const AUTOPLAY_RETURN: f64 = 6.0;
-/// Otherwise the wheel comes back by itself after this long idle.
-pub const AUTO_RETURN: f64 = 20.0;
 /// After P1 picks a song in multiplayer, the others have this long to
 /// choose their level and ready up.
 const PICK_COUNTDOWN: f64 = 10.0;
@@ -241,6 +238,8 @@ enum Tile {
     Song(usize),
     Wheel,
     Retry,
+    /// Adds the song just played to the favourites, or takes it out.
+    Favorite,
     Switch,
 }
 
@@ -255,6 +254,7 @@ impl Tile {
             },
             Tile::Wheel => "wheel",
             Tile::Retry => "retry",
+            Tile::Favorite => "favorite",
             Tile::Switch => "switch",
         }
     }
@@ -320,7 +320,7 @@ pub struct ResultsScreen {
     /// "RESULTS · STAGE n", or "CRUISE · SONG n" in a Nonstop run.
     stage_title: String,
     entered: f64,
-    /// Last input (the idle timer runs from here).
+    /// Last input (autoplay's return to the wheel runs from here).
     last_input: f64,
     banner: Option<(TextureId, [u32; 2])>,
     /// The song just played, for the Try again tile's replay.
@@ -477,6 +477,7 @@ impl ResultsScreen {
         tiles.push(Tile::Wheel);
         if !nonstop {
             tiles.push(Tile::Retry);
+            tiles.push(Tile::Favorite);
             if ctx.has_launcher {
                 tiles.push(Tile::Switch);
             }
@@ -544,14 +545,6 @@ impl ResultsScreen {
         }
     }
 
-    fn return_after(&self) -> f64 {
-        if self.data.autoplay {
-            AUTOPLAY_RETURN
-        } else {
-            AUTO_RETURN
-        }
-    }
-
     fn players(&self) -> usize {
         self.data.players.len().max(1)
     }
@@ -616,6 +609,11 @@ impl ResultsScreen {
         let Some(&tile) = self.tiles.get(self.sel) else {
             return Next::Wheel;
         };
+        // Not a way on: the highlight stays, and it isn't remembered.
+        if tile == Tile::Favorite {
+            self.toggle_fav(ctx);
+            return Next::Stay;
+        }
         if !self.p1_name.is_empty() && !self.data.autoplay && !self.nonstop {
             let picks: Vec<Pick> = self.next.iter().map(|s| s.pick.clone()).collect();
             if let Err(e) = ctx.store.set_up_next(&self.p1_name, tile.key(&picks)) {
@@ -639,6 +637,7 @@ impl ResultsScreen {
                 Next::Wheel
             }
             Tile::Retry => Next::Play(self.data.request.clone()),
+            Tile::Favorite => Next::Stay,
             Tile::Switch => Next::Menu,
         }
     }
@@ -762,7 +761,7 @@ impl ResultsScreen {
             if ctx.now - at >= PICK_COUNTDOWN {
                 return self.play(ctx, s);
             }
-        } else if ctx.now - self.last_input >= self.return_after() {
+        } else if self.data.autoplay && ctx.now - self.last_input >= AUTOPLAY_RETURN {
             return Next::Wheel;
         }
         // Ease the tiles towards the highlight (the mockup's 0.18 s).
@@ -2047,6 +2046,22 @@ impl ResultsScreen {
                     side_head(frame, f, *r, "TRY AGAIN");
                     self.retry_icon(frame, [r.x + r.w * 0.5, r.y + 40.0 + (r.h - 40.0) * 0.5]);
                 }
+                Tile::Favorite => {
+                    side_head(frame, f, *r, "FAVORITE");
+                    let c = [r.x + r.w * 0.5, r.y + 40.0 + (r.h - 40.0) * 0.5];
+                    ui::heart(frame, [c[0], c[1] - 14.0], 72.0, pal().accent, self.fav);
+                    ui::spaced(
+                        frame,
+                        f.xbold,
+                        if self.fav { "ADDED" } else { "ADD" },
+                        c[0],
+                        c[1] + 48.0,
+                        15.0,
+                        2.0,
+                        pal().text,
+                        Align::Center,
+                    );
+                }
                 Tile::Switch => {
                     let word = if self.multi() {
                         "SWITCH PROFILES"
@@ -2477,6 +2492,8 @@ impl ResultsScreen {
             Some(Tile::Switch) if multi => "Switch profiles",
             Some(Tile::Switch) => "Switch profile",
             Some(Tile::Retry) => "Play this song again",
+            Some(Tile::Favorite) if self.fav => "Remove from favorites",
+            Some(Tile::Favorite) => "Add to favorites",
             _ => "Song wheel",
         }
         .into()
@@ -2499,21 +2516,16 @@ impl ResultsScreen {
             let left = (PICK_COUNTDOWN - (ctx.now - at)).max(0.0).ceil() as u32;
             return format!("Choose your difficulty \u{b7} starts in {left} s");
         }
-        let left = (self.return_after() - (ctx.now - self.last_input))
-            .max(0.0)
-            .ceil() as u32;
-        let wait = if self.data.autoplay {
-            "Autoplay: scores not saved \u{b7} "
-        } else if self.multi() && self.show_next() {
-            "Waiting for P1 \u{b7} "
-        } else {
-            ""
-        };
-        if self.show_next() {
-            format!("{wait}song wheel in {left} s if idle")
-        } else {
-            format!("{wait}back to the song wheel in {left} s")
+        if self.data.autoplay {
+            let left = (AUTOPLAY_RETURN - (ctx.now - self.last_input))
+                .max(0.0)
+                .ceil() as u32;
+            return format!("Autoplay: scores not saved \u{b7} song wheel in {left} s");
         }
+        if self.multi() && self.show_next() {
+            return "Waiting for P1".into();
+        }
+        String::new()
     }
 }
 
