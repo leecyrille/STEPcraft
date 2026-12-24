@@ -382,24 +382,33 @@ impl Run {
 
     /// Run header text: mode, song number and each pad player's fatigue.
     pub fn header(&self, now: f64) -> String {
-        let mut s = format!("{} \u{b7} SONG {}", self.title(), self.songs + 1);
+        let head = format!("{} \u{b7} SONG {}", self.title(), self.songs + 1);
+        match self.status(now) {
+            s if s.is_empty() => head,
+            s => format!("{head} \u{b7} {s}"),
+        }
+    }
+
+    /// Whether the next song is a rest, and each pad player's fatigue.
+    pub fn status(&self, now: f64) -> String {
+        let mut parts = Vec::new();
         if self.rest_now {
-            s.push_str(" \u{b7} +REST");
+            parts.push("+REST".to_string());
         }
         for p in self.players.iter().filter(|p| !p.keyboard) {
             let t = p.tired(now);
             if t < FRESH {
-                s.push_str(&format!(" \u{b7} {} FRESH", p.name.to_uppercase()));
+                parts.push(format!("{} FRESH", p.name.to_uppercase()));
             } else {
-                s.push_str(&format!(
-                    " \u{b7} {} TIRED {:.0}% \u{b7} fresh ~{} min",
+                parts.push(format!(
+                    "{} TIRED {:.0}% \u{b7} fresh ~{} min",
                     p.name.to_uppercase(),
                     t * 100.0,
                     p.fatigue.minutes_to_fresh(now)
                 ));
             }
         }
-        s
+        parts.join(" \u{b7} ")
     }
 }
 

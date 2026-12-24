@@ -119,6 +119,10 @@ struct Player {
     /// Combo last frame (a drop from over [`DRAIN_MIN_COMBO`] drains the
     /// visualizer).
     last_combo: u32,
+    /// Last combo milestone and when it was reached (its field effect).
+    milestone: Option<(u32, f64)>,
+    /// Last combo lost over [`BREAK_MIN_COMBO`] and when.
+    broke: Option<(u32, f64)>,
 }
 
 /// An easier chart prepared for a "Drop level" switch.
@@ -228,6 +232,40 @@ const DRAIN_MIN_COMBO: u32 = 20;
 /// come back, snapping in at the end.
 const DRAIN_SECONDS: f64 = 0.5;
 
+/// Losing a combo of at least this drops its number off the field.
+const BREAK_MIN_COMBO: u32 = 10;
+/// How long the lost number takes to fall away (s).
+const BREAK_SECONDS: f64 = 0.7;
+/// Combo milestone gold.
+const GOLD: Color = Color::rgb(1.0, 0.72, 0.18);
+
+/// The player's own milestone effect on the field: how strong (0-1) and how
+/// long (s). 50 is the small one, 100 and up the full one.
+fn field_burst(m: u32) -> (f32, f64) {
+    if m < 100 {
+        (0.6, 0.9)
+    } else {
+        (1.0, 1.5)
+    }
+}
+
+/// The field effect's envelope `t` seconds in: up in 0.05 s, held for the
+/// first quarter so it can't be missed, then eased out.
+fn field_envelope(t: f64, seconds: f64) -> f32 {
+    if !(0.0..seconds).contains(&t) {
+        return 0.0;
+    }
+    let (attack, hold) = (0.05, seconds * 0.25);
+    if t < attack {
+        (t / attack) as f32
+    } else if t < hold {
+        1.0
+    } else {
+        let k = 1.0 - (t - hold) / (seconds - hold);
+        (k * k) as f32
+    }
+}
+
 /// The combo milestone reached going from `prev` to `cur` (Lee, Dec 20:
 /// 50, 100, then every 100), if any.
 fn combo_milestone(prev: u32, cur: u32) -> Option<u32> {
@@ -266,16 +304,16 @@ impl Burst {
     fn for_milestone(m: u32) -> Burst {
         if m < 100 {
             return Burst {
-                strength: 0.45,
-                seconds: 0.45,
+                strength: 0.6,
+                seconds: 0.8,
                 zoom: 0.0,
                 next_preset: false,
             };
         }
         let k = (m.min(500) / 100 - 1) as f32; // 0 at 100 .. 4 at 500
         Burst {
-            strength: 0.75 + 0.0625 * k,
-            seconds: 0.6 + 0.1 * f64::from(k),
+            strength: 0.875 + 0.03125 * k,
+            seconds: 1.2 + 0.15 * f64::from(k),
             zoom: 1.0,
             next_preset: true,
         }
@@ -327,11 +365,11 @@ fn bg_look(d: f32, e: f32, t: f32, b: f32, bz: f32) -> BgLook {
         0.0
     };
     BgLook {
-        gain: (1.0 + 0.9 * d) * (1.0 - 0.45 * e) * (1.0 + 0.6 * b),
+        gain: (1.0 + 0.9 * d) * (1.0 - 0.45 * e) * (1.0 + 0.9 * b),
         saturation: (1.0 - 0.9 * e) * (1.0 + 0.3 * b),
         tint: Color::rgb(1.0, gb * (1.0 - 0.2 * g), gb * (1.0 - 0.65 * g)),
         glow: 0.10 * d * (1.0 - e),
-        gold: 0.14 * b,
+        gold: 0.3 * b,
         // Drain: punches in and wobbles back out (6 Hz). Burst: a pulse in.
         zoom: 1.0 + wobble + 0.06 * b * bz,
     }
@@ -583,6 +621,8 @@ impl GameplayScreen {
                 dropped_to: None,
                 fail_note: None,
                 last_combo: 0,
+                milestone: None,
+                broke: None,
                 hold: None,
                 life_trace: Vec::new(),
                 best,
@@ -1622,6 +1662,7 @@ impl GameplayScreen {
         for pl in &mut self.players {
             let c = pl.session.score.combo();
             if let Some(m) = combo_milestone(pl.last_combo, c) {
+                pl.milestone = Some((m, ctx.now));
                 let b = Burst::for_milestone(m);
                 let (cur, at) = self.burst;
                 if b.strength >= cur.at(ctx.now - at) {
@@ -1638,6 +1679,10 @@ impl GameplayScreen {
                 if s >= live {
                     self.drain = (s, ctx.now);
                 }
+            }
+            if c < pl.last_combo && pl.last_combo >= BREAK_MIN_COMBO {
+                pl.broke = Some((pl.last_combo, ctx.now));
+                pl.milestone = None;
             }
             pl.last_combo = c;
         }
@@ -1861,6 +1906,9 @@ impl GameplayScreen {
                     Rect::new(x0 - 12.0, 0.0, hud.field_w() + 24.0, H),
                     Color::rgba(0.0, 0.0, 0.0, dim),
                 );
+            }
+            if !pl.mods.hide.contains(&Hide::Blind) {
+                self.draw_combo_burst(ctx.now, frame, fi, pl);
             }
             self.draw_life(frame, fi, pl);
             let mut lanes = pl.lanes.clone();
@@ -2339,13 +2387,39 @@ impl GameplayScreen {
         if combo >= 4 && !blind {
             let ctop = top + jpx + 4.0;
             let n = combo.to_string();
-            word_neon(cpx, 0.0, pal().text, 1.0).draw(frame, f.heavy, &n, [cx, ctop + cpx * 0.5]);
-            word_neon(18.0, 4.0, pal().text, 1.0).draw(
+            // A milestone makes the number jump out in gold.
+            let e = pl.milestone.map_or(0.0, |(m, at)| {
+                let (strength, seconds) = field_burst(m);
+                strength * field_envelope(ctx.now - at, seconds)
+            });
+            let grow = 0.7 * e;
+            let ink = pal().text.lerp(GOLD, 0.75 * e);
+            let light = pal().text.lerp(GOLD, e);
+            let number = ui::Neon {
+                color: ink,
+                zoom: 1.0 + grow,
+                ..word_neon(cpx, 0.0, light, 1.0)
+            };
+            // It grows downwards, clear of the judgment word above.
+            number.draw(frame, f.heavy, &n, [cx, ctop + cpx * (0.5 + 0.36 * grow)]);
+            let label = ui::Neon {
+                color: ink,
+                zoom: 1.0 + 0.5 * e,
+                ..word_neon(18.0, 4.0, light, 1.0)
+            };
+            label.draw(
                 frame,
                 f.heavy,
                 "COMBO",
-                [cx, ctop + cpx + 4.0 + 9.0],
+                [cx, ctop + cpx * (1.0 + 0.72 * grow) + 4.0 + 9.0],
             );
+        }
+        if let Some((lost, at)) = pl.broke.filter(|_| !blind) {
+            let k = ((ctx.now - at) / BREAK_SECONDS) as f32;
+            if (0.0..1.0).contains(&k) {
+                let c = [cx, top + jpx + 4.0 + cpx * 0.5];
+                fallen_number(frame, f.heavy, lost, c, cpx, k);
+            }
         }
         if let Some((ok, at)) = pl.hold.filter(|_| !blind) {
             if (0.0..0.5).contains(&(t - at)) {
@@ -2360,6 +2434,71 @@ impl GameplayScreen {
 
         if multi {
             self.draw_bottom_bar(ctx, frame, fi, pl);
+        }
+    }
+
+    /// A combo milestone on this player's field, behind the arrows so they
+    /// stay readable: gold light down both sides and over the lanes, rings
+    /// and sparks out of the combo number. A lost combo dims the lanes for a
+    /// moment instead.
+    fn draw_combo_burst(&self, now: f64, frame: &mut Frame<'_>, fi: usize, pl: &Player) {
+        let hud = &self.hud;
+        let (x0, w, cx) = (hud.x0(fi), hud.field_w(), hud.centers[fi]);
+        if let Some((_, at)) = pl.broke {
+            let k = ((now - at) / 0.35) as f32;
+            if (0.0..1.0).contains(&k) {
+                frame.rect(
+                    Rect::new(x0 - 12.0, 0.0, w + 24.0, H),
+                    Color::BLACK.with_alpha(0.45 * (1.0 - k)),
+                );
+            }
+        }
+        let Some((m, at)) = pl.milestone else { return };
+        let (strength, seconds) = field_burst(m);
+        let t = now - at;
+        let e = strength * field_envelope(t, seconds);
+        if e <= 0.001 {
+            return;
+        }
+        let k = (t / seconds) as f32;
+        let additive = stepcraft_render::Blend::Additive;
+        frame.rect(
+            Rect::new(x0 - 12.0, 0.0, w + 24.0, H),
+            GOLD.with_alpha(0.2 * e),
+        );
+        let blur = if hud.big { 56.0 } else { 36.0 };
+        for x in [x0 - 16.0, x0 + w + 8.0] {
+            let beam = Rect::new(x, 0.0, 8.0, H);
+            frame.soft_rect(beam, 4.0, blur, GOLD.with_alpha(0.75 * e));
+            frame.rect(beam, Color::rgb(1.0, 0.9, 0.6).with_alpha(0.9 * e));
+        }
+        let (jpx, cpx) = word_sizes(hud.big);
+        let c = [cx, 440.0 + jpx + 4.0 + cpx * 0.5];
+        let out = 1.0 - (1.0 - k) * (1.0 - k);
+        let rings = if m < 100 { 1 } else { 3 };
+        for i in 0..rings {
+            let r = w * (0.2 + (0.56 - 0.14 * i as f32) * out);
+            ring(frame, c, r, 7.0, 1.0, GOLD.with_alpha(0.7 * e), additive);
+        }
+        let sparks = if m < 100 { 14 } else { 32 };
+        for i in 0..sparks {
+            // Golden-angle spread, three speeds: even, but not a pattern.
+            let a = i as f32 * 2.399_963;
+            // From just outside the number, so it stays readable.
+            let reach = w * (0.2 + (0.3 + 0.14 * (i % 3) as f32) * out);
+            let p = [
+                c[0] + a.cos() * reach,
+                c[1] + a.sin() * reach + 170.0 * k * k,
+            ];
+            let size = 44.0 - 26.0 * k;
+            frame.shape(
+                stepcraft_render::Shape::Flash,
+                p,
+                [size, size],
+                0.0,
+                GOLD.with_alpha(e),
+                additive,
+            );
         }
     }
 
@@ -2978,6 +3117,74 @@ fn word_neon(px: f32, spacing: f32, glow: Color, alpha: f32) -> ui::Neon {
     }
 }
 
+/// A circle's outline `t` thick; `part` of it (0-1), clockwise from the top.
+pub(super) fn ring(
+    frame: &mut Frame<'_>,
+    c: [f32; 2],
+    r: f32,
+    t: f32,
+    part: f32,
+    color: Color,
+    blend: stepcraft_render::Blend,
+) {
+    const N: usize = 72;
+    let step = std::f32::consts::TAU / N as f32;
+    let len = 2.0 * (r + t * 0.5) * (step * 0.5).sin();
+    let n = (part.clamp(0.0, 1.0) * N as f32).round() as usize;
+    for i in 0..n {
+        let a = (i as f32 + 0.5) * step - std::f32::consts::FRAC_PI_2;
+        frame.shape(
+            stepcraft_render::Shape::White,
+            [c[0] + a.cos() * r, c[1] + a.sin() * r],
+            [len, t],
+            a + std::f32::consts::FRAC_PI_2,
+            color,
+            blend,
+        );
+    }
+}
+
+/// A lost combo's digits coming loose: they turn grey, tumble apart and fade
+/// (`k` 0-1 through it). Not red, as with the visualizer's drain.
+fn fallen_number(
+    frame: &mut Frame<'_>,
+    font: stepcraft_render::FontId,
+    lost: u32,
+    c: [f32; 2],
+    px: f32,
+    k: f32,
+) {
+    let s = lost.to_string();
+    let fade = 1.0 - k * k;
+    let look = ui::ts(
+        px,
+        Color::rgb(0.66, 0.72, 0.82).with_alpha(fade),
+        Align::Left,
+    )
+    .outline(Color::BLACK.with_alpha(0.35 * fade), 2.0);
+    let mid = frame.cap_middle(font, px);
+    let total = frame.measure_text(font, &s, px)[0];
+    let mut x = c[0] - total * 0.5;
+    for (i, ch) in s.chars().enumerate() {
+        let mut buf = [0u8; 4];
+        let g = &*ch.encode_utf8(&mut buf);
+        let w = frame.measure_text(font, g, px)[0];
+        // -1 (leftmost) .. 1 (rightmost).
+        let side = (x + w * 0.5 - c[0]) / (total * 0.5);
+        let turn = (0.7 * side + if i % 2 == 0 { 0.25 } else { -0.25 }) * k;
+        let at = [
+            x + w * 0.5 + 46.0 * side * k,
+            c[1] + 150.0 * k * k - 24.0 * k,
+        ];
+        // Turn it about its own middle.
+        let (sin, cos) = turn.sin_cos();
+        let (dx, dy) = (-w * 0.5, -mid);
+        let pos = [at[0] + dx * cos - dy * sin, at[1] + dx * sin + dy * cos];
+        frame.text_rotated(font, g, pos, &look, turn);
+        x += w;
+    }
+}
+
 /// Mid-field judgment and combo sizes.
 fn word_sizes(big: bool) -> (f32, f32) {
     if big {
@@ -3141,7 +3348,7 @@ fn gold_glow(frame: &mut Frame<'_>, strength: f32) {
         [W * 0.5, H * 0.5],
         [W, H],
         0.0,
-        Color::rgba(1.0, 0.72, 0.18, strength),
+        GOLD.with_alpha(strength),
         stepcraft_render::Blend::Additive,
     );
 }
@@ -3207,6 +3414,19 @@ mod tests {
         assert_eq!(b500.strength, 1.0);
         assert_eq!(Burst::for_milestone(900), b500);
         assert!(b500.seconds > b100.seconds);
+    }
+
+    #[test]
+    fn field_burst_holds_then_fades_and_100_beats_50() {
+        let ((s50, d50), (s100, d100)) = (field_burst(50), field_burst(100));
+        assert!(s50 < s100 && d50 < d100);
+        assert_eq!(field_burst(700), (s100, d100));
+        // At full strength long enough to be seen, gone at the end.
+        assert_eq!(field_envelope(0.06, d100), 1.0);
+        assert_eq!(field_envelope(0.3, d100), 1.0);
+        assert!(field_envelope(1.2, d100) < 0.2);
+        assert_eq!(field_envelope(d100, d100), 0.0);
+        assert_eq!(field_envelope(-0.1, d100), 0.0);
     }
 
     #[test]

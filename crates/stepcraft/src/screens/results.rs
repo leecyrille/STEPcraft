@@ -36,6 +36,7 @@ use stepcraft_config::ScoreOutcome;
 use stepcraft_gameplay::{ChartStyle, Grade, JudgmentCounts, TapJudgment};
 use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
 
+use super::gameplay::ring;
 use super::gameplay::PlayRequest;
 use super::upnext::{self, Fit, Pick};
 use super::wheel::{pct, preset_range};
@@ -1251,29 +1252,33 @@ impl ResultsScreen {
         let mut x = tag.x + tag.w + 18.0;
         let right = lv.x - 14.0 - dw - 14.0;
         let speed_w = frame.measure_text(f.heading, &p.speed_mod, 28.0)[0];
-        let top_w = if top {
-            ui::spaced_width(frame, f.xbold, "TOP SCORE", 14.0, 2.0) + 20.0 + 14.0
-        } else {
-            0.0
-        };
-        let name = theme::fit_text(
-            frame,
-            f.semi,
-            &p.preset,
-            24.0,
-            (right - x - speed_w - 14.0 - top_w).max(40.0),
-        );
-        ui::label(frame, f.semi, &name, x, cy, 24.0, pal().text, Align::Left);
-        x += frame.measure_text(f.semi, &name, 24.0)[0] + 14.0;
-        ui::label(frame, f.heading, &p.speed_mod, x, cy, 28.0, pc, Align::Left);
-        x += speed_w + 14.0;
+        // Just "TOP" on narrow boards, where the full words would run into
+        // the difficulty.
+        let pill = |word: &str| ui::spaced_width(frame, f.xbold, word, 14.0, 2.0) + 20.0 + 14.0;
+        let mut top_word = "TOP SCORE";
+        if right - x - speed_w - 14.0 - pill(top_word) < 60.0 {
+            top_word = "TOP";
+        }
+        let top_w = if top { pill(top_word) } else { 0.0 };
+        // Four boards: the name goes when only a letter or two of it would
+        // fit, then the speed, so nothing runs into the difficulty.
+        let name_w = right - x - speed_w - 14.0 - top_w;
+        if name_w >= 40.0 {
+            let name = theme::fit_text(frame, f.semi, &p.preset, 24.0, name_w);
+            ui::label(frame, f.semi, &name, x, cy, 24.0, pal().text, Align::Left);
+            x += frame.measure_text(f.semi, &name, 24.0)[0] + 14.0;
+        }
+        if x + speed_w + top_w <= right {
+            ui::label(frame, f.heading, &p.speed_mod, x, cy, 28.0, pc, Align::Left);
+            x += speed_w + 14.0;
+        }
         if top {
             let tw = top_w - 14.0;
             gradient_pill(frame, Rect::new(x, cy - 12.0, tw, 24.0));
             ui::spaced(
                 frame,
                 f.xbold,
-                "TOP SCORE",
+                top_word,
                 x + 10.0,
                 cy,
                 14.0,
@@ -2052,6 +2057,7 @@ impl ResultsScreen {
                 frame.round_border(*r, 14.0, 1.5, TILE_BORDER);
             }
         }
+        self.draw_countdown(ctx, frame, &rects);
         // UP NEXT beside the highlighted tile, the arrow pointing at it.
         let Some(s) = rects.get(self.sel) else { return };
         let label_w = 300.0;
@@ -2087,6 +2093,39 @@ impl ResultsScreen {
                 Align::Left,
             );
         }
+    }
+
+    /// Nonstop: the seconds until the next song starts, big, in the free
+    /// space right of the tiles.
+    fn draw_countdown(&self, ctx: &Ctx, frame: &mut Frame<'_>, rects: &[Rect]) {
+        if !self.nonstop || self.sel_song().is_none() {
+            return;
+        }
+        let Some(last) = rects.last() else { return };
+        let left = crate::nonstop::COUNTDOWN - (ctx.now - self.entered);
+        let cx = (last.x + last.w + W - 32.0) * 0.5;
+        let f = &ctx.fonts;
+        let word = "NEXT SONG IN";
+        let w = ui::spaced_width(frame, f.heavy, word, 28.0, 5.0);
+        ui::spaced(
+            frame,
+            f.heavy,
+            word,
+            cx - w * 0.5,
+            H - 56.0 - 280.0 + 24.0,
+            28.0,
+            5.0,
+            pal().text,
+            Align::Left,
+        );
+        countdown_dial(
+            frame,
+            f,
+            [cx, H - 56.0 - 112.0],
+            100.0,
+            left,
+            crate::nonstop::COUNTDOWN,
+        );
     }
 
     fn draw_song_tile(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, s: &NextSong, on: bool) {
@@ -2166,6 +2205,16 @@ impl ResultsScreen {
             );
             ui::glow(frame, bar, 2.0, [0.0, 0.0], 6.0, pal().accent, 0.6);
             frame.rect(bar, pal().accent);
+            // The seconds left, big over the banner.
+            frame.rect(banner, Color::BLACK.with_alpha(0.55));
+            countdown_dial(
+                frame,
+                f,
+                [banner.x + banner.w * 0.5, banner.y + banner.h * 0.5],
+                (banner.h * 0.5 - 12.0).clamp(24.0, 60.0),
+                PICK_COUNTDOWN - (ctx.now - self.picked_at.unwrap_or(ctx.now)),
+                PICK_COUNTDOWN,
+            );
         }
         let n = s.charts.len().max(1);
         let cw = (inner - 6.0 * (n as f32 - 1.0)) / n as f32;
@@ -2363,6 +2412,7 @@ impl ResultsScreen {
         // Favourite: Left+Right on the pad, Tab / F / L3 elsewhere.
         let fx = bx + bw + 10.0 + frame.measure_text(f.body, back, px)[0] + 40.0;
         let cap = "\u{25c0}+\u{25b6} \u{b7} TAB";
+        let fav = if self.fav { "Unfavorite" } else { "Favorite" };
         let kw = frame.measure_text(f.xbold, cap, 15.0)[0] + 20.0;
         let kr = Rect::new(fx, cy - 15.0, kw, 30.0);
         frame.round_border(kr, 9.0, 2.0, Color::hex(0x3A3A44));
@@ -2379,20 +2429,30 @@ impl ResultsScreen {
         ui::label(
             frame,
             f.body,
-            if self.fav { "Unfavorite" } else { "Favorite" },
+            fav,
             kr.x + kw + 10.0,
             cy,
             px,
             pal().text,
             Align::Left,
         );
+        // The rest of the row is the status text's: smaller, then cut, when
+        // it's long (several tired players), never over the hints.
+        let hints_end = kr.x + kw + 10.0 + frame.measure_text(f.body, fav, px)[0];
+        let room = W - 32.0 - hints_end - 40.0;
+        let status = self.timer_label(ctx);
+        let mut spx = px;
+        while spx > 14.0 && frame.measure_text(f.body, &status, spx)[0] > room {
+            spx -= 1.0;
+        }
+        let status = theme::fit_text(frame, f.body, &status, spx, room);
         ui::label(
             frame,
             f.body,
-            &self.timer_label(ctx),
+            &status,
             W - 32.0,
             cy,
-            px,
+            spx,
             pal().text,
             Align::Right,
         );
@@ -2417,18 +2477,16 @@ impl ResultsScreen {
 
     fn timer_label(&self, ctx: &Ctx) -> String {
         if self.nonstop {
-            let head = ctx
+            // The mode and song number are in the header, the countdown
+            // beside the tiles, "End run" on the BACK hint.
+            if self.sel_song().is_none() {
+                return "START ends the run".into();
+            }
+            return ctx
                 .nonstop
                 .as_ref()
-                .map(|r| r.header(stepcraft_config::now_unix() as f64))
+                .map(|r| r.status(stepcraft_config::now_unix() as f64))
                 .unwrap_or_default();
-            if self.sel_song().is_none() {
-                return format!("{head} \u{b7} START ends the run");
-            }
-            let left = (crate::nonstop::COUNTDOWN - (ctx.now - self.entered))
-                .max(0.0)
-                .ceil() as u32;
-            return format!("{head} \u{b7} next song in {left} s \u{b7} BACK ends the run");
         }
         if let Some(at) = self.picked_at {
             let left = (PICK_COUNTDOWN - (ctx.now - at)).max(0.0).ceil() as u32;
@@ -2467,6 +2525,46 @@ struct Layout {
     judg_px: f32,
     pct_px: f32,
     pct_w: f32,
+}
+
+/// A big countdown: the whole seconds left in neon, jumping on each second
+/// (harder in the last three), inside a ring that empties.
+fn countdown_dial(
+    frame: &mut Frame<'_>,
+    f: &crate::theme::Fonts,
+    c: [f32; 2],
+    r: f32,
+    left: f64,
+    total: f64,
+) {
+    let left = left.clamp(0.0, total);
+    let n = left.ceil().max(1.0);
+    // 1 as a new second starts, 0 by a third of the way through it.
+    let beat = (1.0 - (n - left) * 3.0).clamp(0.0, 1.0) as f32;
+    let hot = n <= 3.0;
+    let accent = pal().accent;
+    let disc = Rect::new(c[0] - r, c[1] - r, 2.0 * r, 2.0 * r);
+    let glow = if hot { 0.5 + 0.5 * beat } else { 0.5 };
+    // A round glow (a soft rectangle's corners show around a circle).
+    frame.shape(
+        stepcraft_render::Shape::Flash,
+        c,
+        [3.6 * r, 3.6 * r],
+        0.0,
+        accent.with_alpha(glow),
+        stepcraft_render::Blend::Additive,
+    );
+    frame.round_rect(disc, r, Color::hex(0x101014));
+    let t = r * 0.13;
+    let blend = stepcraft_render::Blend::Alpha;
+    let rr = r - t * 0.5;
+    ring(frame, c, rr, t, 1.0, Color::hex(0x34343E), blend);
+    ring(frame, c, rr, t, (left / total) as f32, accent, blend);
+    let number = ui::Neon {
+        zoom: 1.0 + if hot { 0.28 } else { 0.12 } * beat,
+        ..ui::Neon::new((r * 1.1).round(), pal().text, accent)
+    };
+    number.draw(frame, f.heavy, &format!("{n:.0}"), c);
 }
 
 /// A chart's meter (0 if it's gone).

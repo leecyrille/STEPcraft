@@ -7,7 +7,8 @@
 //! Menus only: the song and the pause screen never make these sounds (the
 //! app routes no menu input there, see [`menu_sound_for`]). The one sound
 //! a song makes is [`UiSound::Mine`], the explosion when a mine is hit
-//! (`mine.ogg`, qubodup's Synthesized Explosion, CC0).
+//! (`mine.ogg`, qubodup's Synthesized Explosion, CC0). Each one plays to its end,
+//! over the song and over other mines.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -186,7 +187,13 @@ mod tests {
         };
         for s in UiSound::ALL {
             let sound = Sound::decode_file(dir.join(s.file()), 48_000).expect("decodes");
-            assert!(sound.duration() < 1.0, "{:?} is short", s);
+            // Menu clicks stay short; the explosion rings out (Lee, Dec 23:
+            // "too short" when cut at 0.32 s).
+            let ok = match s {
+                UiSound::Mine => 1.0..1.5,
+                _ => 0.0..1.0,
+            };
+            assert!(ok.contains(&sound.duration()), "{s:?}");
         }
     }
 }

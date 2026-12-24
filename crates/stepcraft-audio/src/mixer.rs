@@ -18,6 +18,9 @@ use crate::synth::Metronome;
 /// Maximum simultaneous one-shot sound effects; the oldest is dropped beyond this.
 pub const MAX_SFX_VOICES: usize = 32;
 
+/// How fast the output limiter lets go again (s).
+const LIMIT_RELEASE: f32 = 0.08;
+
 /// Timing information the backend passes with every callback.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CallbackTiming {
@@ -330,6 +333,8 @@ pub(crate) struct Mixer {
     sfx: Vec<SfxVoice>,
     preview: Option<PreviewVoice>,
     volumes: Volumes,
+    /// The limiter's gain now (1 = not limiting).
+    limit: f32,
     analyzer: Analyzer,
 }
 
@@ -347,6 +352,7 @@ impl Mixer {
             sfx: Vec::with_capacity(MAX_SFX_VOICES),
             preview: None,
             volumes: Volumes::default(),
+            limit: 1.0,
             analyzer: Analyzer::new(sample_rate),
         }
     }
@@ -504,8 +510,19 @@ impl Mixer {
         self.shared.pcm.push(out);
 
         let m = v.master;
-        for s in out.iter_mut() {
-            *s = (*s * m).clamp(-1.0, 1.0);
+        // An effect on top of a loud song goes over full scale. Turn the mix
+        // down for that moment instead of cutting the peaks off, which broke
+        // the explosion up.
+        let release = 1.0 - (-1.0 / (LIMIT_RELEASE * self.sample_rate as f32)).exp();
+        for f in out.chunks_exact_mut(2) {
+            let (l, r) = (f[0] * m, f[1] * m);
+            let peak = l.abs().max(r.abs());
+            self.limit += (1.0 - self.limit) * release;
+            if peak * self.limit > 1.0 {
+                self.limit = 1.0 / peak;
+            }
+            f[0] = (l * self.limit).clamp(-1.0, 1.0);
+            f[1] = (r * self.limit).clamp(-1.0, 1.0);
         }
     }
 }
@@ -592,6 +609,33 @@ mod tests {
         // 32 voices at 0.01 plus the song at 0.1.
         assert!((buf[0] - (0.1 + 0.32)).abs() < 1e-5, "{}", buf[0]);
         assert!(mixer.sfx.is_empty());
+    }
+
+    #[test]
+    fn effects_over_a_loud_song_are_turned_down_not_clipped() {
+        let (tx, mut mixer, _) = setup();
+        tx.send(Command::Play {
+            song: Some(dc(0.9, 100_000)),
+            start_frame: 0,
+            epoch: 1,
+        })
+        .unwrap();
+        // Two effect levels, both over full scale on top of the song: they
+        // must keep their ratio (clipping would make them equal).
+        let steps = Arc::new(Sound::from_stereo(vec![0.9, 0.9, 0.45, 0.45], 1000));
+        tx.send(Command::Sfx {
+            sound: steps,
+            volume: 1.0,
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 2_000];
+        mixer.render(&mut buf, timing());
+        assert!((buf[0] - 1.0).abs() < 1e-5, "{}", buf[0]);
+        assert!((buf[2] / buf[0] - 1.35 / 1.8).abs() < 0.02, "{}", buf[2]);
+        assert!(buf.iter().all(|s| s.abs() <= 1.0));
+        // The effect over, the song comes back to its own level.
+        let end = buf[buf.len() - 1];
+        assert!((end - 0.9).abs() < 1e-2, "{end}");
     }
 
     #[test]
