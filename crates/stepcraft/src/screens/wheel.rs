@@ -52,12 +52,15 @@ use stepcraft_gameplay::{
     charts_by_meter, nearest_chart, pick_chart, ChartStyle, DifficultyRange, FlowCommand,
     FlowConfig, FlowController, GroupKind, Screen as FlowScreen, Wheel, WheelConfig, WheelEntry,
 };
-use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
+use stepcraft_render::{
+    srgb_to_linear, Align, Color, Frame, Rect, Renderer, Sprite, TextureId, ToneMap, UvRect,
+};
 
 use super::{Next, PlayRequest};
 use crate::app::{Ctx, Input, Session, TextKey};
 use crate::images::{Decode, ImageLoader, Job, TextureCache};
 use crate::library::SongMeta;
+use crate::logo_colors::{LogoColors, LogoFade};
 use crate::songart;
 use crate::theme::{self, pal, player_color, rgb8, H, W};
 use crate::ui::{self, hit, Cap};
@@ -383,6 +386,13 @@ pub struct WheelScreen {
     loader: ImageLoader<ImgKey>,
     textures: TextureCache<ImgKey>,
     backdrop: Backdrop,
+    /// The highlighted logo's colours, on the visualizer.
+    logo: LogoFade,
+    /// The highlighted row they are from: the group list's, or the song's
+    /// place in the wheel.
+    logo_row: Option<(Option<Folder>, usize)>,
+    /// Colours of every image loaded so far (`None`: it has none).
+    logo_colors: HashMap<ImgKey, Option<LogoColors>>,
     now: f64,
     hits: RefCell<Hits>,
     /// Songs per group, keyed by the range and filter they were counted for.
@@ -554,6 +564,9 @@ impl WheelScreen {
             loader: ImageLoader::new(2),
             textures: TextureCache::new(BANNER_CACHE),
             backdrop: Backdrop::default(),
+            logo: LogoFade::default(),
+            logo_row: None,
+            logo_colors: HashMap::new(),
             now: ctx.now,
             hits: RefCell::default(),
             counts: RefCell::default(),
@@ -1501,6 +1514,7 @@ impl WheelScreen {
         self.check_selected(ctx, settled, false);
         self.update_preview(ctx);
         self.update_images(ctx, renderer);
+        self.update_logo(ctx);
         ctx.update_visualizer(renderer);
         if ctx.args.autoplay && self.folders.is_some() {
             self.folders = None;
@@ -1647,7 +1661,14 @@ impl WheelScreen {
         self.loader.set_jobs(jobs);
         for (key, res) in self.loader.finished().into_iter().take(UPLOADS_PER_FRAME) {
             match res {
-                Ok(img) => self.textures.insert(renderer, key, &img),
+                Ok(img) => {
+                    if !matches!(key, ImgKey::Background(_)) {
+                        self.logo_colors
+                            .entry(key.clone())
+                            .or_insert_with(|| LogoColors::of(&img));
+                    }
+                    self.textures.insert(renderer, key, &img);
+                }
                 Err(e) => {
                     log::debug!("image {key:?}: {e:#}");
                     self.textures.mark_failed(key);
@@ -1661,6 +1682,45 @@ impl WheelScreen {
                 *since = ctx.now;
             }
         }
+    }
+
+    /// Turns the visualizer to the highlighted row's logo as soon as its
+    /// colours are known (the last logo's stay until then).
+    fn update_logo(&mut self, ctx: &Ctx) {
+        let row = (self.folders, self.wheel.selected_index());
+        if self.logo_row == Some(row) {
+            return;
+        }
+        let keys = match self.folders {
+            Some(f) => match self.folder_art(ctx, f) {
+                FolderArt::Banner(k) => vec![k],
+                FolderArt::Collage(ks) => ks,
+                FolderArt::Card => Vec::new(),
+            },
+            None => self
+                .selected_song()
+                .and_then(|s| ImgKey::row_art(ctx, s))
+                .into_iter()
+                .collect(),
+        };
+        if !keys.iter().all(|k| self.textures.settled(k)) {
+            return;
+        }
+        self.logo_row = Some(row);
+        let known: Vec<&LogoColors> = keys
+            .iter()
+            .filter_map(|k| self.logo_colors.get(k)?.as_ref())
+            .collect();
+        let logo = match (keys.len(), known.as_slice()) {
+            // A drawn STEPcraft card, or a song without art: our own colours.
+            (0, _) => Some(LogoColors::plain(
+                &ui::hot_colors().map(|c| [c.r, c.g, c.b].map(srgb_to_linear)),
+            )),
+            (_, []) => None,
+            (_, [one]) => Some((*one).clone()),
+            (_, many) => Some(LogoColors::main_of(many.iter().copied())),
+        };
+        self.logo.show(logo.as_ref(), ctx.now);
     }
 
     /// Jukebox (docs/SPEC.md "Song wheel"): after [`JUKEBOX_IDLE`] with no
@@ -1929,12 +1989,17 @@ impl WheelScreen {
     /// Dark background: the projectM visualizer reacting to the preview
     /// (High tier, when installed), else the selected song's background
     /// tone-mapped dark under the line stand-in. Both go through the tone
-    /// layer, driven by the preset's background brightness.
+    /// layer, driven by the preset's background brightness, and turn to the
+    /// highlighted logo's colours (see [`crate::logo_colors`]).
     fn draw_backdrop(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         theme::backdrop(frame);
+        let logo = self.logo.tint(ctx.now);
         let b = self.session.p1().background_brightness;
         if let Some((tex, size)) = ctx.visualizer.texture(ctx.now) {
-            frame.begin_tone_layer(visualizer::projectm_tone(VIZ_BRIGHTNESS * b));
+            frame.begin_tone_layer(ToneMap {
+                logo,
+                ..visualizer::projectm_tone(VIZ_BRIGHTNESS * b)
+            });
             visualizer::draw_frame(frame, tex, size, 1.0);
             frame.end_tone_layer();
             return;
@@ -1953,7 +2018,10 @@ impl WheelScreen {
         if let Some((Some(key), _)) = &self.backdrop.shown {
             self.draw_cover(frame, key, alpha_now);
         }
-        frame.begin_tone_layer(visualizer::stand_in_tone(b));
+        frame.begin_tone_layer(ToneMap {
+            logo,
+            ..visualizer::stand_in_tone(b)
+        });
         ui::visualizer_lines(frame, [560.0, 560.0], 1.0, [820.0, 870.0]);
         frame.end_tone_layer();
     }
@@ -3021,22 +3089,14 @@ impl WheelScreen {
         (r, s, fade)
     }
 
-    /// A row's glow: pink low-left and cyan high-right on the selection, a
-    /// faint lavender halo on the others, cross-faded by `s` (how selected
+    /// A row's glow: `neon`'s first colour low-left and its last high-right
+    /// (the visualizer's, or pink and cyan) on the selection, a faint lavender halo on the others, cross-faded by `s` (how selected
     /// the row looks) so nothing pops while a row grows or shrinks.
-    fn row_glow(frame: &mut Frame<'_>, r: Rect, radius: f32, s: f32, al: f32) {
+    fn row_glow(frame: &mut Frame<'_>, r: Rect, radius: f32, s: f32, al: f32, neon: [Color; 3]) {
         if s > 0.01 {
             let a = al * s;
-            ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, pal().accent, 0.5 * a);
-            ui::glow(
-                frame,
-                r,
-                radius,
-                [6.0, -6.0],
-                18.0,
-                pal().highlight_end,
-                0.4 * a,
-            );
+            ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, neon[0], 0.5 * a);
+            ui::glow(frame, r, radius, [6.0, -6.0], 18.0, neon[2], 0.4 * a);
         }
         if s < 0.99 {
             let a = 0.3 * al * (1.0 - s);
@@ -3044,15 +3104,23 @@ impl WheelScreen {
         }
     }
 
-    /// A row's border: the hot gradient ring on the selection, the quiet
+    /// A row's border: a gradient ring of `neon` on the selection, the quiet
     /// one (white under the pointer) on the others, blended by `s`.
-    fn row_border(frame: &mut Frame<'_>, r: Rect, radius: f32, s: f32, al: f32, hot: bool) {
+    fn row_border(
+        frame: &mut Frame<'_>,
+        r: Rect,
+        radius: f32,
+        s: f32,
+        al: f32,
+        hot: bool,
+        neon: [Color; 3],
+    ) {
         let quiet = if hot {
             [(0.0, pal().text); 3]
         } else {
             ui::ring_quiet()
         };
-        let ring = ui::ring_hot();
+        let ring = ui::ring_of(neon);
         let stops: [(f32, Color); 3] = std::array::from_fn(|i| {
             let (qp, qc) = quiet[i];
             let (hp, hc) = ring[i];
@@ -3067,6 +3135,9 @@ impl WheelScreen {
         let mut rows = self.visible_rows();
         // Selected last so its ring and glow sit on top.
         rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
+        let neon = ctx
+            .visualizer
+            .tinted(ui::hot_colors(), self.logo.tint(ctx.now).as_ref());
         for (k, idx) in rows {
             let (r, s, al) = Self::row_rect(k as f32 + self.anim);
             if al <= 0.0 {
@@ -3074,7 +3145,7 @@ impl WheelScreen {
             }
             let radius = 12.0;
             let hot = hit(ctx.pointer.pos, r);
-            Self::row_glow(frame, r, radius, s, al);
+            Self::row_glow(frame, r, radius, s, al, neon);
             let fill = pal().row.lerp(pal().accent, 0.03 * s);
             frame.round_rect(r, radius, fill.with_alpha(0.8 * al));
             match entries[idx] {
@@ -3110,7 +3181,7 @@ impl WheelScreen {
                 }
                 WheelEntry::Nonstop(m) => self.draw_nonstop_row(ctx, frame, r, s, al, m),
             }
-            Self::row_border(frame, r, radius, s, al, hot);
+            Self::row_border(frame, r, radius, s, al, hot, neon);
             if let WheelEntry::Suggested { slot, .. } = entries[idx] {
                 self.draw_suggest_tag(ctx, frame, r, al, slot);
             }
@@ -3812,13 +3883,16 @@ impl WheelScreen {
         let f = &ctx.fonts;
         let mut rows = self.folder_visible();
         rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
+        let neon = ctx
+            .visualizer
+            .tinted(ui::hot_colors(), self.logo.tint(ctx.now).as_ref());
         for (k, row) in rows {
             let (r, s, al) = Self::row_rect(k as f32 + self.anim);
             if al <= 0.0 {
                 continue;
             }
             let radius = 12.0;
-            Self::row_glow(frame, r, radius, s, al);
+            Self::row_glow(frame, r, radius, s, al, neon);
             let fill = pal().row.lerp(pal().accent, 0.03 * s);
             frame.round_rect(r, radius, fill.with_alpha(0.8 * al));
             let (name, line) = self.folder_text(row);
@@ -3880,7 +3954,7 @@ impl WheelScreen {
                 );
             }
             self.draw_folder_art(ctx, frame, art, row, al);
-            Self::row_border(frame, r, radius, s, al, false);
+            Self::row_border(frame, r, radius, s, al, false, neon);
         }
     }
 

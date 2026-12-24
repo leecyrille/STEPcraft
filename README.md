@@ -403,7 +403,7 @@ bindings). Back + Start quits from anywhere.
   this preset) and EX (ITG-style score), judgment counts, combo, holds and life.
 - **Results:** Left / Right picks what's next (a suggested song, Browse, Try again,
   Favorite or Switch profile), Up / Down changes the difficulty of a song or of
-  Try again, and Start does it (F also favorites the song); Back goes to the launcher.
+  Try again, and Start does it (F also favorites the song); Back goes to the song wheel.
   Each player's score is saved as the best
   for their preset (shown as BEST on the wheel); beating every preset's best is a
   NEW RECORD. `scores_get` over MCP reads both.

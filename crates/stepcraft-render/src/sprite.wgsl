@@ -103,13 +103,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 // ---- tone layer composite --------------------------------------------------
 // The background layer (premultiplied, sRGB-encoded like everything else)
 // through the tone map of tonemap.rs: black crush + gamma in linear light,
-// saturation around luminance, exposure, then the turn to red.
+// saturation around luminance, exposure, the logo's colours (logo_tint.rs),
+// then the turn to red.
 
 struct Tone {
     // x: exposure, y: gamma, z: black, w: saturation.
     params: vec4<f32>,
     // xyz: the warning red (linear), w: how far colours turn to it.
     red: vec4<f32>,
+    // x: how far to turn to the logo's colours, y: phase.
+    logo: vec4<f32>,
+    // Dark and light end of each colour.
+    slots: array<vec4<f32>, 12>,
 };
 
 @group(2) @binding(0) var<uniform> tone: Tone;
@@ -127,6 +132,32 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, x <= vec3<f32>(0.0031308));
 }
 
+// LogoTint::apply.
+fn logo_color(rgb: vec3<f32>, shade: f32, uv: vec2<f32>) -> vec3<f32> {
+    let top = max(rgb.r, max(rgb.g, rgb.b));
+    if (top <= 0.0) {
+        return rgb;
+    }
+    let tau = 6.283185307;
+    let n = rgb / top;
+    let turn = tone.logo.y + tau * dot(vec2<f32>(0.55, 0.4), uv);
+    let v = vec2<f32>(n.r - 0.5 * (n.g + n.b), 0.8660254 * (n.g - n.b))
+        + vec2<f32>(cos(turn), sin(turn));
+    let dir = v / max(length(v), 0.15);
+    var sum = vec3<f32>(0.0);
+    var total = 0.0;
+    for (var i = 0u; i < 6u; i = i + 1u) {
+        let a = tau * f32(i) / 6.0;
+        let w = exp(6.0 * dot(dir, vec2<f32>(cos(a), sin(a))));
+        sum = sum + mix(tone.slots[2u * i].rgb, tone.slots[2u * i + 1u].rgb, shade) * w;
+        total = total + w;
+    }
+    let c = sum / total;
+    let weights = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let gain = clamp(sqrt(dot(n, weights) / max(dot(c, weights), 0.0001)), 0.45, 1.0);
+    return mix(rgb, c * top * gain, tone.logo.x);
+}
+
 @fragment
 fn fs_tone(in: VsOut) -> @location(0) vec4<f32> {
     let s = textureSample(tex, samp, in.uv);
@@ -141,6 +172,10 @@ fn fs_tone(in: VsOut) -> @location(0) vec4<f32> {
     lin = pow(max(lin - vec3<f32>(black), vec3<f32>(0.0)) / (1.0 - black), vec3<f32>(gamma));
     let l = dot(lin, vec3<f32>(0.2126, 0.7152, 0.0722));
     lin = max(vec3<f32>(l) + (lin - vec3<f32>(l)) * sat, vec3<f32>(0.0)) * exposure;
+    if (tone.logo.x > 0.0) {
+        let raw = s.rgb / s.a;
+        lin = logo_color(lin, clamp(max(raw.r, max(raw.g, raw.b)), 0.0, 1.0), in.uv);
+    }
     let top = max(lin.r, max(lin.g, lin.b));
     lin = mix(lin, top * tone.red.rgb, tone.red.w);
     return vec4<f32>(linear_to_srgb(lin) * s.a, s.a) * in.color;

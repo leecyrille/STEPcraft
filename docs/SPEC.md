@@ -779,7 +779,7 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
 - **STEPS TODAY**: arrows hit (each arrow of a jump counts) on the local day, which
   rolls over at 4 AM; "+n" is this song.
 - **UP NEXT** (see below), then the footer: START + what it does, ◀ ▶ Song, ▲ ▼
-  Difficulty, and BACK Launcher (Song wheel without one).
+  Difficulty, and BACK Song wheel.
 
 ### Favourite from Results
 The header has a star pill at the top right ("ADD TO FAVORITES" / filled "FAVORITE")
@@ -827,7 +827,8 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
 - The highlight starts on the profile's last choice (`profile.toml`
   `[players.<name>] up_next`; Favorite isn't remembered), Solid at first. Results
   waits as long as you like (Lee, Dec 24: "you can wait there forever"); only
-  autoplay goes to the song wheel by itself, after 6 s. Back goes to the launcher. Mouse: click a tile to highlight it,
+  autoplay goes to the song wheel by itself, after 6 s. Back (Esc) goes to the song
+  wheel, not the launcher (Lee, Dec 24); Switch profile goes there. Mouse: click a tile to highlight it,
   click it again to play; right click = Back.
 
 ### Player totals and the play log
@@ -944,6 +945,28 @@ How it works (`crates/stepcraft/src/visualizer/`):
 - Wheel: the visualizer replaces the song's dark background (darker than in a
   song, so the list reads). Song: behind the notefields per `video.song_background`.
   It runs only while a screen shows it (paused elsewhere).
+- Neon glow from the visualizer (Lee, Dec 24): on the wheel, the selected row's glow and
+  outline (songs and groups) take the visualizer's colours, the lower-left glow from the
+  frame's lower-left half and the upper-right glow from the other half. Each is the
+  half's strongest hue, not its average, and follows in about 0.35 s without jumping.
+  It is always neon: brightest channel at least 85%, saturation at least 60%, perceived
+  brightness at least 30% (blue gets some white). Where the picture has no colour to
+  take (black, grey, white), and with the line stand-in, it fades to the theme's pink
+  and cyan. `visualizer/tint.rs`.
+- Logo colours (Lee, Dec 24): on the wheel, the visualizer (or the line stand-in) turns
+  to colours picked from the highlighted song's logo (the art its row shows; for a pack
+  its banner, or the main colour of each banner in its collage; STEPcraft's pink, violet
+  and cyan where there is no art). Not an average: pixels are grouped by hue into up to
+  four colours, each kept as a gradient from its darker to its lighter shades, and small
+  accents count for more than their area. Black, grey and white only count when the logo
+  has nothing else (then it is silver). Each spot of the picture takes one of the colours,
+  by its own hue and its place on the screen, and keeps about its own brightness; the
+  colours move slowly round the screen (a turn a minute).
+  Moving the highlight jumps to the new logo's colours (0.14 s, so racing through the
+  list flows instead of flashing; a logo not loaded yet keeps the last one's). They hold
+  12 s at 92%, then drift back to the visualizer's own over 25 s. The neon glow above
+  follows. Not in songs or on Results. `logo_colors.rs` (picking and timing),
+  `stepcraft-render/src/logo_tint.rs` and `logo_color` in `sprite.wgsl` (drawing).
 - Tone map: `stepcraft_render::ToneMap` (exposure b^1.5, gamma 1 + 0.6(1 - b),
   black point 0.03(1 - b), saturation 1 + 0.35(1 - b), in linear light). Still
   images get it once on the CPU at load. The live backdrop is drawn between

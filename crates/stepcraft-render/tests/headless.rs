@@ -188,6 +188,46 @@ fn tone_layer_darkens_like_the_cpu_tone_map() {
 }
 
 #[test]
+fn logo_colours_match_the_cpu_ones() {
+    let Some(mut r) = renderer() else { return };
+    let shades = |d, l| Shades::new(d, l).unwrap();
+    let orange = shades([0.6, 0.05, 0.0], [1.0, 0.5, 0.05]);
+    let blue = shades([0.0, 0.05, 0.4], [0.1, 0.6, 1.0]);
+    let tone = ToneMap {
+        logo: Some(LogoTint {
+            slots: [orange, orange, orange, blue, blue, blue],
+            strength: 0.9,
+            phase: 0.7,
+        }),
+        ..ToneMap::for_brightness(0.6)
+    };
+    r.request_screenshot();
+    let mut frame = r.begin_frame();
+    frame.begin_tone_layer(tone);
+    frame.rect(Rect::new(0.0, 0.0, 640.0, 180.0), Color::hex(0xC8_5A_28));
+    frame.rect(Rect::new(0.0, 180.0, 640.0, 180.0), Color::hex(0xB0_B0_B0));
+    frame.end_tone_layer();
+    frame.end().unwrap();
+    let shot = r.take_screenshot().unwrap();
+    for (y, colour) in [(90u32, [0xC8u8, 0x5A, 0x28]), (270, [0xB0; 3])] {
+        for x in [20u32, 160, 320, 480, 620] {
+            let uv = [(x as f32 + 0.5) / 640.0, (y as f32 + 0.5) / 360.0];
+            let linear = colour.map(|v| srgb_to_linear(f32::from(v) / 255.0));
+            let want = tone
+                .apply_linear_at(linear, uv)
+                .map(|v| (linear_to_srgb(v) * 255.0 + 0.5) as i32);
+            let got = shot.pixel(x, y);
+            for k in 0..3 {
+                assert!(
+                    (got[k] as i32 - want[k]).abs() <= 4,
+                    "at {x},{y}: {got:?}, CPU {want:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn write_texture_pixels_replaces_pixels() {
     let Some(mut r) = renderer() else { return };
     let mut img = Image::new(4, 4);

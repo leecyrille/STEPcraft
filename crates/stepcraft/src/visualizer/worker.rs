@@ -26,6 +26,7 @@ use stepcraft_render::FrameStream;
 use super::presets::{self, Rotation};
 use super::projectm::{self, Api};
 use super::quality::{self, CostModel, Measured, Plan, Res, Treatment};
+use super::tint::{Sampler, Tint};
 /// projectM frames per second.
 const FPS: u32 = 60;
 /// Pixel buffers in flight.
@@ -221,6 +222,8 @@ pub struct Shared {
     pub gpu: Mutex<String>,
     /// The preset showing (path below the preset folder).
     pub current: Mutex<String>,
+    /// The colours of the frames showing.
+    pub tint: Mutex<Tint>,
 }
 
 impl Shared {
@@ -232,6 +235,7 @@ impl Shared {
             stop: AtomicBool::new(false),
             gpu: Mutex::new(String::new()),
             current: Mutex::new(String::new()),
+            tint: Mutex::new(Tint::default()),
         }
     }
 
@@ -423,6 +427,8 @@ fn run_inner(
     // into a hidden window gives only black).
     let mut lit = false;
     let mut black_frames = 0u32;
+    let mut sampler = Sampler::default();
+    let mut sampled = Instant::now();
 
     while !shared.stop.load(Ordering::Acquire) {
         while let Ok(m) = rx.try_recv() {
@@ -712,6 +718,13 @@ fn run_inner(
             // stand-in's job).
             if shown {
                 out.push(size, px);
+                // After a pause, carry on as if there was none.
+                let dt = sampled.elapsed().as_secs_f32().min(0.1);
+                sampled = Instant::now();
+                let tint = sampler.frame(size, px, dt);
+                if let Ok(mut t) = shared.tint.lock() {
+                    *t = tint;
+                }
             }
         });
         if got && !lit {

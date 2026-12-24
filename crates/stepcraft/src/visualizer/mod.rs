@@ -18,6 +18,7 @@ pub mod offer;
 pub mod presets;
 mod projectm;
 pub mod quality;
+pub mod tint;
 mod worker;
 
 use std::path::{Path, PathBuf};
@@ -28,12 +29,17 @@ use std::thread::JoinHandle;
 use sdl3::sys::video as sv;
 use stepcraft_audio::PcmTap;
 use stepcraft_config::{ConfigStore, Quality, VisualizerKind};
-use stepcraft_render::{Color, Frame, FrameStream, Renderer, Sprite, TextureId, ToneMap, UvRect};
+use stepcraft_render::{
+    Color, Frame, FrameStream, LogoTint, Renderer, Sprite, TextureId, ToneMap, UvRect,
+};
 
 use worker::{Config, GlTarget, Msg, Shared, Status};
 
 /// Frames older than this count as stale (the visualizer was paused).
 const FRESH_S: f64 = 0.5;
+/// Seconds the interface takes to pick up the visualizer's colours when it
+/// starts, and to drop them when it stops.
+const TINT_FADE_S: f64 = 0.4;
 /// How often a missing preset folder or library is looked for again.
 const RETRY_S: f64 = 10.0;
 /// projectM frames are darkened more than song backgrounds.
@@ -153,6 +159,10 @@ pub struct Visualizer {
     state: State,
     texture: Option<(TextureId, [u32; 2])>,
     last_frame: f64,
+    /// The frames' colours, and how much of them shows (0..1).
+    tint: tint::Tint,
+    tint_mix: f32,
+    tint_at: f64,
     wanted: bool,
     logged: Vec<&'static str>,
 }
@@ -167,6 +177,9 @@ impl Visualizer {
             state: State::Idle { retry_at: 0.0 },
             texture: None,
             last_frame: f64::NEG_INFINITY,
+            tint: tint::Tint::default(),
+            tint_mix: 0.0,
+            tint_at: 0.0,
             wanted: false,
             logged: Vec::new(),
         }
@@ -245,6 +258,7 @@ impl Visualizer {
     /// it can and uploads its newest frame.
     pub fn update(&mut self, want: &Want, renderer: &mut Renderer, audio: &PcmTap, now: f64) {
         self.wanted = true;
+        self.follow_tint(now);
         let mut want = want.clone();
         want.config.display_hz = self.display.0;
         want.config.max_height = self.display.1;
@@ -339,6 +353,28 @@ impl Visualizer {
         };
         self.texture = id.map(|t| (t, size));
         self.last_frame = now;
+    }
+
+    fn follow_tint(&mut self, now: f64) {
+        let step = ((now - self.tint_at) / TINT_FADE_S).clamp(0.0, 0.25) as f32;
+        self.tint_at = now;
+        let shows = self.texture(now).is_some();
+        self.tint_mix = (self.tint_mix + if shows { step } else { -step }).clamp(0.0, 1.0);
+        if let State::Live(live) = &self.state {
+            if let Ok(t) = live.shared.tint.lock() {
+                self.tint = *t;
+            }
+        }
+    }
+
+    /// The theme's `[left, middle, right]` colours turned to the
+    /// visualizer's (see [`tint`]); unchanged with the stand-in. `logo`: what
+    /// the screen recolours the visualizer with, if anything.
+    pub fn tinted(&self, theme: [Color; 3], logo: Option<&LogoTint>) -> [Color; 3] {
+        match logo {
+            Some(l) => self.tint.recolored(l).over(theme, self.tint_mix),
+            None => self.tint.over(theme, self.tint_mix),
+        }
     }
 
     /// Call once per frame after the screen's update: pauses projectM when
@@ -525,6 +561,8 @@ mod tests {
     fn without_a_window_the_visualizer_is_the_stand_in() {
         let v = Visualizer::new(None);
         assert_eq!(v.texture(0.0), None);
+        let theme = [Color::BLACK, Color::WHITE, Color::BLACK];
+        assert_eq!(v.tinted(theme, None), theme);
     }
 
     #[test]

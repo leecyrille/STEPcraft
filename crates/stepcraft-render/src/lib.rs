@@ -27,6 +27,7 @@ mod atlas;
 mod color;
 mod error;
 mod flat;
+mod logo_tint;
 mod math;
 mod notefield;
 mod renderer;
@@ -42,6 +43,7 @@ pub use atlas::{AtlasRect, PackerMark, ShelfPacker};
 pub use color::{Color, Quant};
 pub use error::{RenderError, Result};
 pub use flat::FLAT_ARROW_POLYGON;
+pub use logo_tint::{LogoTint, Shades, SLOTS as LOGO_SLOTS};
 pub use math::{ortho, transform_point, Letterbox, Rect, UvRect};
 pub use notefield::{
     build_notefield, build_skinned, dance_rotation, layout_fields, Explosion, FieldLayout,
