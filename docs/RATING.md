@@ -5,7 +5,8 @@
 > (fitted to Zenius-I-vanisher contest charts) by Claude Opus 5.5, 20 December
 > 2026. Rebuilt on officially rated charts only, with learned per-step pattern
 > costs, by Claude Opus 5.5, 21 December 2026 (this document, algorithm
-> version 2). These are estimates that benefit from better reasoning and more
+> version 2). Hard section bonus added by Claude Opus 5.6, 24 December 2026
+> (version 3). These are estimates that benefit from better reasoning and more
 > data: a significantly newer or more capable model, or anyone with a much
 > larger set of play data, should offer the maintainer a reassessment (see
 > [AGENTS.md](../AGENTS.md)). Add your model name and date here when you do.
@@ -105,6 +106,46 @@ mines, BPM changes, stops): seven terms matched all 22, and rewriting them as
 the six above (relative to the busy density) fits as well (0.390 against 0.388
 mean error) and reads more plainly.
 
+### 4. Hard sections
+
+The formula follows the official games, which average a chart out: a song that
+is easy except for one long hard part rates well below that part. That is not
+how it feels to play, so since version 3 such charts are raised (the
+maintainer's call, 24 December 2026: a rating should say whether a song will
+feel right, not whether it can be scraped).
+
+The busiest 12 seconds are rated as if the whole chart were like that (the
+formula above with the "how much of the song" and "how spiky" terms at zero).
+Most charts have a hardest section a little above their rating. Only what goes
+beyond that usual gap counts:
+
+```
+bonus = 0.8 × max(0, section level − level − usual gap)
+usual gap = 0.7 levels (singles), 1.2 (doubles)
+```
+
+The usual gap is about the 90th percentile of official charts, so evenly paced
+charts don't move. 12 seconds is long enough that a short burst is averaged
+down. The factor stays below 1 so that a chart with more of the same hard
+section still rates above one with less. The bonus is added to Overall, Fitness
+and Technical alike.
+
+Made-up example, 2 minutes of 5 steps per second with one section at 10 steps
+per second:
+
+| Hard section | none | 2 s | 4 s | 6 s | 8 s | 12 s | 16 s | 24 s | all |
+|---|---|---|---|---|---|---|---|---|---|
+| Version 2 | 7.8 | 8.4 | 8.7 | 8.9 | 8.9 | 10.0 | 11.1 | 11.2 | 12.3 |
+| Version 3 | 7.8 | 8.4 | 9.0 | 9.6 | 10.1 | 11.3 | 11.5 | 11.5 | 12.3 |
+
+This is set by hand, not fitted: official meters show no sign of rating such
+charts higher (the correlation between the gap and the formula's error is
+about -0.1). It costs a little agreement with them: ITG singles go from 98.8%
+to 98.5% within 1 and 0.41 to 0.42 mean error, DDR A singles from 96.8% to
+96.6%, ITG doubles from 99.3% to 98.9%, DDR A doubles stay at 96.4%. About 8%
+of official charts move by more than 0.1. The tables under "Result" are for the
+fitted formula, before this bonus. `official.py` prints both.
+
 ### Fitness and Technical
 
 - **Fitness**: the same formula on plain step density (every step costs 1),
@@ -116,7 +157,8 @@ mean error) and reads more plainly.
   changes, mines, BPM changes and stops, fitted to Overall.
 
 Both differ from Overall by about 0.25 (Fitness) and 0.5 (Technical) levels.
-There are no official Fitness or Technical ratings to check them against.
+There are no official Fitness or Technical ratings to check them against. Both
+also get the hard section bonus.
 
 An **Uncertain** flag marks charts with warps, more than 8 stops or more than 8
 BPM changes.
