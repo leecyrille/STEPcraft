@@ -254,9 +254,10 @@ with a zoom-in pulse and a switch to the next visualizer preset. Each hundred af
 same, a little brighter and longer, topping out at 500 (1.8 s). The visualizer's bursts are
 held back while the low-life warning is on.
 The player's own field celebrates too, where they are looking (0.9 s at 50, 1.5 s from
-100): the combo number jumps to 1.7x in gold, light runs down both sides of the lanes, the
-lanes turn gold, and rings and sparks (more from 100) fly out of the number. All but the
-number is drawn behind the arrows. Blind hides it.
+100): the combo number jumps to 1.7x in gold, light runs down both sides of the lanes, and
+rings and sparks (more from 100) burst out past them. Blind hides it. The lanes themselves
+go nearly black (94%) for as long as the gold lasts, for every player, so the flash is
+bright everywhere except behind the arrows (Lee, Dec 24: "too intense").
 Combo break on the field (Lee, Dec 23: "a small effect for breaking a combo"): losing a
 combo of 10 or more makes its digits turn grey, tumble apart and fall away over 0.7 s, and
 the lanes dim for 0.35 s.
@@ -298,8 +299,9 @@ accident; on the launcher a tap shows "Hold BACK to quit".
 - 2P-4P: a bottom bar per player: P tag in the player colour, small score, "preset ·
   speed", the level block. 2P: song title and artist above the song's logo in the
   centre column.
-- 1P: arrows on the left; a right panel with the preset header and level, OFFICIAL and
-  CALCULATED rating boxes, the score,
+- 1P: arrows on the left; a right panel (50% black, so the background shows through;
+  Lee, Dec 24) with the preset header and level, OFFICIAL and CALCULATED rating boxes,
+  the score,
   PACE / BEST / EX chips, judgment counts with % and coloured bars, combo, max combo,
   holds, a life graph, and song title / artist / BPM with the banner.
   - OFFICIAL is the meter the song pack gives the chart. CALCULATED is STEPcraft's
@@ -678,7 +680,7 @@ wheel), Try again (the same song and charts) and Switch profile(s) (the launcher
 left out without one). The highlighted tile is wider and raised with a pulsing pink
 border, and UP NEXT sits beside it with an arrow pointing at it. Each song tile has a
 fit strip (face + COMFY / SOLID / SPICY in cyan / green / orange), title over artist,
-the banner, and one level chip per player.
+the banner (the whole logo, never cut off, on black), and one level chip per player.
 
 - Picks aim at the most advanced player (highest nominal). Until profiles have a
   skill rating, a player's rating `m` is their preset's nominal. Bands: Comfy

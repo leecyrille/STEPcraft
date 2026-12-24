@@ -281,6 +281,23 @@ fn combo_milestone(prev: u32, cur: u32) -> Option<u32> {
     (top > prev && top <= cur && top >= 50).then_some(top)
 }
 
+/// How solid the 1P stats panel's black is: see-through, as the stats matter
+/// less than the arrows (Lee, Dec 24), but dark enough to read white text on.
+const SOLO_PANEL_ALPHA: f32 = 0.5;
+
+/// How black the lanes get at the height of a combo milestone.
+const BURST_LANE_DIM: f32 = 0.94;
+
+/// The lane dim while a milestone lights up everything around the lanes
+/// (Lee, Dec 24: "bright everywhere except for the arrow section"). `dim` is
+/// the player's own setting, `light` how strong the effect is now (0-1). It
+/// stays near full until the light is almost gone, so no flash gets through.
+fn burst_lane_dim(dim: f32, light: f32) -> f32 {
+    let rest = 1.0 - light.clamp(0.0, 1.0);
+    let k = 1.0 - rest * rest * rest * rest;
+    dim + (BURST_LANE_DIM - dim).max(0.0) * k
+}
+
 /// A combo milestone's gold burst on the visualizer.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Burst {
@@ -1897,6 +1914,16 @@ impl GameplayScreen {
         }
         let mut views = self.views.borrow_mut();
         let accuracy = settings.video.accuracy_position;
+        // Milestones light up everything but the lanes: all the light goes
+        // down first, then every player's lanes darken over it (the
+        // background is shared, and light reaches the neighbours' lanes).
+        let (burst, burst_at) = self.burst;
+        let mut light = burst.at(ctx.now - burst_at);
+        for (fi, pl) in self.players.iter().enumerate() {
+            if !pl.mods.hide.contains(&Hide::Blind) {
+                light = light.max(self.draw_combo_burst(ctx.now, frame, fi, pl));
+            }
+        }
         for (fi, pl) in self.players.iter().enumerate() {
             let scroll = Scroll {
                 speed: pl.speed,
@@ -1917,7 +1944,7 @@ impl GameplayScreen {
             let dim = if pl.mods.hide.contains(&Hide::Cover) {
                 1.0
             } else {
-                f32::from(pl.mods.lane_dim) / 100.0
+                burst_lane_dim(f32::from(pl.mods.lane_dim) / 100.0, light)
             };
             if dim > 0.0 {
                 frame.rect(
@@ -1925,8 +1952,15 @@ impl GameplayScreen {
                     Color::rgba(0.0, 0.0, 0.0, dim),
                 );
             }
-            if !pl.mods.hide.contains(&Hide::Blind) {
-                self.draw_combo_burst(ctx.now, frame, fi, pl);
+            // A lost combo dims the lanes a moment more.
+            if let Some((_, at)) = pl.broke.filter(|_| !pl.mods.hide.contains(&Hide::Blind)) {
+                let k = ((ctx.now - at) / 0.35) as f32;
+                if (0.0..1.0).contains(&k) {
+                    frame.rect(
+                        Rect::new(x0 - 12.0, 0.0, hud.field_w() + 24.0, H),
+                        Color::BLACK.with_alpha(0.45 * (1.0 - k)),
+                    );
+                }
             }
             self.draw_life(frame, fi, pl);
             let mut lanes = pl.lanes.clone();
@@ -2455,37 +2489,27 @@ impl GameplayScreen {
         }
     }
 
-    /// A combo milestone on this player's field, behind the arrows so they
-    /// stay readable: gold light down both sides and over the lanes, rings
-    /// and sparks out of the combo number. A lost combo dims the lanes for a
-    /// moment instead.
-    fn draw_combo_burst(&self, now: f64, frame: &mut Frame<'_>, fi: usize, pl: &Player) {
+    /// A combo milestone around this player's field: gold light down both
+    /// sides, rings and sparks bursting out past them. Drawn before the lanes
+    /// darken ([`burst_lane_dim`]), so the arrows stay on black. Returns how
+    /// strong it is now (0-1).
+    fn draw_combo_burst(&self, now: f64, frame: &mut Frame<'_>, fi: usize, pl: &Player) -> f32 {
         let hud = &self.hud;
         let (x0, w, cx) = (hud.x0(fi), hud.field_w(), hud.centers[fi]);
-        if let Some((_, at)) = pl.broke {
-            let k = ((now - at) / 0.35) as f32;
-            if (0.0..1.0).contains(&k) {
-                frame.rect(
-                    Rect::new(x0 - 12.0, 0.0, w + 24.0, H),
-                    Color::BLACK.with_alpha(0.45 * (1.0 - k)),
-                );
-            }
-        }
-        let Some((m, at)) = pl.milestone else { return };
+        let Some((m, at)) = pl.milestone else {
+            return 0.0;
+        };
         let (strength, seconds) = field_burst(m);
         let t = now - at;
         let e = strength * field_envelope(t, seconds);
         if e <= 0.001 {
-            return;
+            return 0.0;
         }
         let k = (t / seconds) as f32;
         let additive = stepcraft_render::Blend::Additive;
-        frame.rect(
-            Rect::new(x0 - 12.0, 0.0, w + 24.0, H),
-            GOLD.with_alpha(0.2 * e),
-        );
+        // Just outside the 12 px the lane dim reaches past the field.
         let blur = if hud.big { 56.0 } else { 36.0 };
-        for x in [x0 - 16.0, x0 + w + 8.0] {
+        for x in [x0 - 20.0, x0 + w + 12.0] {
             let beam = Rect::new(x, 0.0, 8.0, H);
             frame.soft_rect(beam, 4.0, blur, GOLD.with_alpha(0.75 * e));
             frame.rect(beam, Color::rgb(1.0, 0.9, 0.6).with_alpha(0.9 * e));
@@ -2495,15 +2519,15 @@ impl GameplayScreen {
         let out = 1.0 - (1.0 - k) * (1.0 - k);
         let rings = if m < 100 { 1 } else { 3 };
         for i in 0..rings {
-            let r = w * (0.2 + (0.56 - 0.14 * i as f32) * out);
+            let r = w * (0.5 + (0.6 - 0.15 * i as f32) * out);
             ring(frame, c, r, 7.0, 1.0, GOLD.with_alpha(0.7 * e), additive);
         }
         let sparks = if m < 100 { 14 } else { 32 };
         for i in 0..sparks {
             // Golden-angle spread, three speeds: even, but not a pattern.
             let a = i as f32 * 2.399_963;
-            // From just outside the number, so it stays readable.
-            let reach = w * (0.2 + (0.3 + 0.14 * (i % 3) as f32) * out);
+            // From the edge of the lanes outwards.
+            let reach = w * (0.5 + (0.3 + 0.16 * (i % 3) as f32) * out);
             let p = [
                 c[0] + a.cos() * reach,
                 c[1] + a.sin() * reach + 170.0 * k * k,
@@ -2518,6 +2542,7 @@ impl GameplayScreen {
                 additive,
             );
         }
+        e
     }
 
     /// Multiplayer bottom bar: P tag, score (small) over preset · speed, level.
@@ -2667,7 +2692,7 @@ impl GameplayScreen {
         let song_w = 420.0;
         let pw = gx1 - gx0 - song_w - 28.0;
         let r = Rect::new(gx0, top, pw, bottom - top);
-        frame.round_rect(r, 18.0, Color::rgba(0.0, 0.0, 0.0, 0.8));
+        frame.round_rect(r, 18.0, Color::BLACK.with_alpha(SOLO_PANEL_ALPHA));
         let (lx, rx) = (r.x + 32.0, r.x + r.w - 32.0);
         let iw = rx - lx;
         let mut y = r.y + 28.0;
@@ -3473,6 +3498,18 @@ mod tests {
         assert!(field_envelope(1.2, d100) < 0.2);
         assert_eq!(field_envelope(d100, d100), 0.0);
         assert_eq!(field_envelope(-0.1, d100), 0.0);
+    }
+
+    #[test]
+    fn milestones_darken_the_lanes_while_they_shine() {
+        // No effect: the player's own setting, whatever it is.
+        assert_eq!(burst_lane_dim(0.0, 0.0), 0.0);
+        assert_eq!(burst_lane_dim(0.6, 0.0), 0.6);
+        // At full light the lanes are nearly black, and still dark half way.
+        assert!((burst_lane_dim(0.0, 1.0) - BURST_LANE_DIM).abs() < 1e-6);
+        assert!(burst_lane_dim(0.0, 0.5) > 0.85);
+        // Never lighter than the player's setting.
+        assert_eq!(burst_lane_dim(1.0, 1.0), 1.0);
     }
 
     #[test]
