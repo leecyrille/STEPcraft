@@ -24,7 +24,8 @@
 //!   which the others choose their level and ready up with START. P1's START twice
 //!   opens Modifiers for the song first, as on the wheel. The
 //!   highlight starts on the profile's last choice (Solid at first). The
-//!   screen waits as long as you like; Back goes to the launcher.
+//!   screen waits as long as you like; Back goes to the song wheel (Switch
+//!   profile is the way to the launcher).
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -552,14 +553,6 @@ impl ResultsScreen {
         }
     }
 
-    fn back(ctx: &Ctx) -> Next {
-        if ctx.has_launcher {
-            Next::Menu
-        } else {
-            Next::Wheel
-        }
-    }
-
     fn players(&self) -> usize {
         self.data.players.len().max(1)
     }
@@ -783,7 +776,7 @@ impl ResultsScreen {
                     ctx.nonstop = None;
                     return Next::Wheel;
                 }
-                Action::Back => return Self::back(ctx),
+                Action::Back => return Next::Wheel,
                 Action::ToggleFilter if p1 => self.toggle_fav(ctx),
                 Action::Left if p1 => self.move_sel(-1),
                 Action::Right if p1 => self.move_sel(1),
@@ -870,7 +863,7 @@ impl ResultsScreen {
 
     fn update_mouse(&mut self, ctx: &mut Ctx) -> Next {
         if ctx.pointer.take_right_click() {
-            return Self::back(ctx);
+            return Next::Wheel;
         }
         let Some(c) = ctx.pointer.take_click() else {
             return Next::Stay;
@@ -882,7 +875,7 @@ impl ResultsScreen {
         }
         let (start, back) = self.footer_buttons();
         if back.contains(c) {
-            return Self::back(ctx);
+            return Next::Wheel;
         }
         if start.contains(c) {
             if !self.show_next() {
@@ -2586,8 +2579,6 @@ impl ResultsScreen {
         );
         let back = if self.nonstop {
             "End run"
-        } else if ctx.has_launcher {
-            "Launcher"
         } else {
             "Song wheel"
         };
