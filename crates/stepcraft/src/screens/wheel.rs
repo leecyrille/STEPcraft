@@ -302,6 +302,18 @@ struct Preview {
     played_at: Option<f64>,
 }
 
+/// The random song playing for the highlighted row of the group list.
+#[derive(Clone, Copy)]
+struct GroupPick {
+    row: Folder,
+    /// The group it comes from (a Nonstop row: the one its run plays).
+    group: usize,
+    /// Range and "show all" it was picked for.
+    filter: (DifficultyRange, bool),
+    /// `None`: the group has nothing to play.
+    song: Option<usize>,
+}
+
 /// The last single-arrow step, undone when it turns out to start a chord.
 #[derive(Clone, Copy)]
 struct LastStep {
@@ -349,6 +361,8 @@ pub struct WheelScreen {
     held: [[bool; 4]; 5],
     repeat: Option<Repeat>,
     preview: Preview,
+    /// What the group list previews; `None` in a song list.
+    group_pick: Option<GroupPick>,
     entered: f64,
     /// Last input of any kind (pad, keyboard, mouse, spinner).
     last_input: f64,
@@ -527,6 +541,7 @@ impl WheelScreen {
             held: [[false; 4]; 5],
             repeat: None,
             preview: Preview::default(),
+            group_pick: None,
             entered: ctx.now,
             last_input: ctx.now,
             jukebox: false,
@@ -656,6 +671,60 @@ impl WheelScreen {
         match self.wheel.selected() {
             WheelEntry::Song { song, .. } | WheelEntry::Suggested { song, .. } => Some(song),
             WheelEntry::Random | WheelEntry::Nonstop(_) => None,
+        }
+    }
+
+    /// The song to preview: the selected one, or on the group list the
+    /// random one from the highlighted group.
+    fn preview_song(&self) -> Option<usize> {
+        if self.folders.is_some() {
+            self.group_pick.and_then(|p| p.song)
+        } else {
+            self.selected_song()
+        }
+    }
+
+    /// Keeps [`Self::group_pick`] on the highlighted group: a new random
+    /// song each time the highlight moves to another row, or when a filter
+    /// change hides the one playing.
+    fn update_group_pick(&mut self, ctx: &mut Ctx) {
+        let Some(row) = self.folders else {
+            self.group_pick = None;
+            return;
+        };
+        let group = match row {
+            Folder::Group(g) => g,
+            Folder::Nonstop(_) => self.folder_parent.unwrap_or(0),
+        };
+        let filter = (self.wheel.range(), self.wheel.show_all());
+        if let Some(p) = self.group_pick.as_mut() {
+            if p.row == row && p.group == group {
+                let shown = |s| filter.1 || self.wheel.in_range(s);
+                if p.filter == filter || p.song.is_some_and(shown) {
+                    p.filter = filter;
+                    return;
+                }
+            }
+        }
+        self.roll_group_pick(ctx, row, group);
+    }
+
+    /// Picks another random song of `group` that has music.
+    fn roll_group_pick(&mut self, ctx: &mut Ctx, row: Folder, group: usize) {
+        let roll = ctx.random();
+        let last = self.group_pick.and_then(|p| p.song);
+        let song = self.wheel.random_in_group(group, roll, last, |s| {
+            let m = &ctx.library.songs[s];
+            m.music.is_some() && !ctx.broken_audio.contains(&m.summary.id)
+        });
+        self.group_pick = Some(GroupPick {
+            row,
+            group,
+            filter: (self.wheel.range(), self.wheel.show_all()),
+            song,
+        });
+        if let Some(s) = song {
+            log::debug!("group preview: {}", ctx.library.songs[s].summary.id);
         }
     }
 
@@ -1062,6 +1131,7 @@ impl WheelScreen {
             Some(w.library().songs.get(i?)?.id.clone())
         };
         let preview = id_of(&self.wheel, self.preview.song);
+        let group_song = id_of(&self.wheel, self.group_pick.and_then(|p| p.song));
         let overrides = id_of(&self.wheel, self.overrides_song);
         self.wheel
             .set_library(ctx.library.wheel_library(ctx.store.profile()));
@@ -1070,6 +1140,12 @@ impl WheelScreen {
             w.library().songs.iter().position(|s| s.id == id)
         };
         self.preview.song = index_of(&self.wheel, preview);
+        // A group song that is gone (or never was) gets picked again.
+        let group_song = index_of(&self.wheel, group_song);
+        self.group_pick = self.group_pick.filter(|_| group_song.is_some());
+        if let Some(p) = self.group_pick.as_mut() {
+            p.song = group_song;
+        }
         self.overrides_song = index_of(&self.wheel, overrides);
         *self.counts.borrow_mut() = None;
         self.totals.borrow_mut().clear();
@@ -1538,8 +1614,8 @@ impl WheelScreen {
                 });
             }
         }
-        // Background of the selected song, once the selection settles a bit.
-        if let Some(song) = self.selected_song() {
+        // Background of the song previewed, once the selection settles a bit.
+        if let Some(song) = self.preview_song() {
             let key = ImgKey::background(ctx, song);
             if self.backdrop.shown.as_ref().map(|s| &s.0) != Some(&key) {
                 if let Some((old, _)) = self.backdrop.shown.take() {
@@ -1611,20 +1687,28 @@ impl WheelScreen {
             false
         };
         if next {
-            self.select_random(ctx);
-            self.anim = 0.0;
+            // On the group list: another song from the highlighted group.
+            match (self.folders, self.group_pick) {
+                (Some(_), Some(p)) => self.roll_group_pick(ctx, p.row, p.group),
+                (Some(_), None) => {}
+                (None, _) => {
+                    self.select_random(ctx);
+                    self.anim = 0.0;
+                }
+            }
             // Restart the preview even if the roll picked the same song.
             self.preview.song = None;
         }
     }
 
-    /// The selected song's preview: decoded on a worker (up to
+    /// The preview of [`Self::preview_song`]: decoded on a worker (up to
     /// [`PREVIEW_MAX`]), it starts at the song's sample start, plays to the
     /// end and then loops the whole song. In the jukebox it plays from the
     /// top, once. A short clip from the start point plays first so the music
     /// comes in within a tenth of a second ([`PreviewLoad`]).
     fn update_preview(&mut self, ctx: &mut Ctx) {
-        let cur = self.selected_song();
+        self.update_group_pick(ctx);
+        let cur = self.preview_song();
         if cur != self.preview.song {
             if self.preview.started {
                 ctx.audio.stop_preview(0.25);

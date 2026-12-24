@@ -828,6 +828,36 @@ impl Wheel {
         Some(songs[(roll % n as u64) as usize])
     }
 
+    /// A random song out of those group `g` shows with the current range and
+    /// filter, using `roll` as [`random_pick`](Self::random_pick) does.
+    /// `playable` leaves songs out; `avoid` is only picked when it is the
+    /// one song left.
+    pub fn random_in_group(
+        &self,
+        g: usize,
+        roll: u64,
+        avoid: Option<usize>,
+        playable: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        if g >= self.groups.len() {
+            return None;
+        }
+        let mut songs: Vec<usize> = self
+            .build(g)
+            .into_iter()
+            .filter_map(|e| match e {
+                WheelEntry::Song { song, .. } => Some(song),
+                _ => None,
+            })
+            .filter(|&s| playable(s))
+            .collect();
+        if songs.len() > 1 {
+            songs.retain(|&s| Some(s) != avoid);
+        }
+        let n = Some(songs.len()).filter(|&n| n > 0)?;
+        Some(songs[(roll % n as u64) as usize])
+    }
+
     /// Moves the cursor by `delta` rows, wrapping.
     pub fn scroll(&mut self, delta: isize) {
         let n = self.entries.len() as isize;
@@ -1271,6 +1301,36 @@ mod tests {
         w.set_favorite("b", false);
         assert_eq!(*w.group(), GroupKind::All);
         assert_eq!(w.selected_song().map(|(s, _)| s.id.as_str()), Some("b"));
+    }
+
+    #[test]
+    fn random_in_group_stays_in_the_group_and_its_filter() {
+        let mut w = Wheel::new(
+            library(),
+            ChartStyle::Single,
+            rng(7, 8, 9),
+            WheelConfig::default(),
+        );
+        for show_all in [false, true] {
+            w.set_show_all(show_all);
+            for g in 0..w.groups().len() {
+                let shown = w.group_len(g);
+                let picks: HashSet<usize> = (0..60)
+                    .filter_map(|roll| w.random_in_group(g, roll, None, |_| true))
+                    .collect();
+                // Every song the group shows comes up, and no other.
+                assert_eq!(picks.len(), shown);
+                let songs = w.group_songs(g);
+                assert!(picks.iter().all(|s| songs.contains(s)));
+                for &s in &picks {
+                    let next = w.random_in_group(g, 0, Some(s), |_| true);
+                    // Never the same song twice in a row, unless it's alone.
+                    assert_eq!(next == Some(s), shown == 1);
+                    assert_ne!(w.random_in_group(g, 0, None, |x| x != s), Some(s));
+                }
+            }
+        }
+        assert_eq!(w.random_in_group(99, 0, None, |_| true), None);
     }
 
     #[test]

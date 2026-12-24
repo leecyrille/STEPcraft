@@ -363,9 +363,16 @@ it resampling) and splices it in at the same moment with a 10 ms crossfade, lini
 two up by matching the audio (seeking and decoding from the top can disagree by an
 encoder delay, about 25 ms for MP3). Moving off the song stops the second decode.
 Results' Up Next previews load the same way (after a 0.3 s rest).
+Group list previews (Lee, Dec 24: "when scrolling the groups, play a song from in the group
+at random"): each time the highlight lands on a group, a random song out of those it shows
+(range and filter apply) previews the same way, and its background shows behind the list.
+A Nonstop row plays one from the group its run would use (ALL at the top level). Coming
+back to a group picks again, never the song just heard unless it is the only one. A filter
+change keeps the song while it still fits.
 Jukebox: with no input at all (pad, keyboard, mouse, spinner) for 5 minutes the wheel
 jumps to a random song (as R3 Random does) and plays it once from the top, then the
 next random song when it ends, each capped at 5 minutes. Any input stops the jukebox.
+On the group list it stays on the highlighted group and plays random songs from it.
 A "show all songs" toggle turns the range filter off and on (keyboard Tab, XInput L3,
 Left+Right together on any device). Songs outside the range are dimmed.
 
