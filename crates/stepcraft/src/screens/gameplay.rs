@@ -24,6 +24,7 @@ use stepcraft_render::{
     PathPoint, Rect, Renderer, TextureId,
 };
 
+mod panel;
 mod pause;
 
 use super::results::{PlayerResult, ResultsData};
@@ -180,6 +181,10 @@ struct Player {
     milestone: Option<(u32, f64)>,
     /// Last combo lost over [`BREAK_MIN_COMBO`] and when.
     broke: Option<(u32, f64)>,
+    /// Every combo so far, for the 1P panel, and whether the last one is
+    /// still going.
+    runs: Vec<panel::ComboRun>,
+    running: bool,
 }
 
 /// A chart with a player's mods applied, ready to play: the one picked, the
@@ -271,6 +276,13 @@ const LIFE_SAMPLE: f64 = 0.5;
 const RECEPTOR_HELD_GLOW: f32 = 0.3;
 
 impl Player {
+    /// The result expected of the player's skill on the chart picked, percent
+    /// (0-100). `None` in traditional mode and for a chart too short to rate.
+    fn expected(&self, music_rate: f64) -> Option<f64> {
+        self.calculated?;
+        pace_target(None, self.skill_before.as_ref(), self.rating, music_rate)
+    }
+
     /// Whether this player walked away from the song (docs/SPEC.md
     /// "Profiles and the learned skill").
     fn abandoned(&self) -> bool {
@@ -427,10 +439,6 @@ fn combo_milestone(prev: u32, cur: u32) -> Option<u32> {
     let top = if cur >= 100 { cur / 100 * 100 } else { 50 };
     (top > prev && top <= cur && top >= 50).then_some(top)
 }
-
-/// How solid the 1P stats panel's black is: see-through, as the stats matter
-/// less than the arrows (Lee, Dec 24), but dark enough to read white text on.
-const SOLO_PANEL_ALPHA: f32 = 0.5;
 
 /// How black the lanes get at the height of a combo milestone.
 const BURST_LANE_DIM: f32 = 0.94;
@@ -804,6 +812,8 @@ impl GameplayScreen {
                 last_combo: 0,
                 milestone: None,
                 broke: None,
+                runs: Vec::new(),
+                running: false,
                 hold: None,
                 life_trace: Vec::new(),
                 best,
@@ -1047,7 +1057,13 @@ impl GameplayScreen {
                         }
                     }
                 }
-                JudgeEvent::Row { judgment, time, .. } => {
+                JudgeEvent::Row {
+                    judgment,
+                    time,
+                    notes,
+                    ..
+                } => {
+                    pl.running = panel::count_row(&mut pl.runs, pl.running, time, judgment, notes);
                     pl.judgment = Some((judgment, time, pl.last_offset > 0.0));
                     pl.away.row(time, judgment == TapJudgment::Miss, rate);
                     if judgment == TapJudgment::Miss {
@@ -2373,6 +2389,9 @@ impl GameplayScreen {
         match self.state {
             State::Loading(_) => {
                 warm_hud_text(frame, f.heavy, hud.big);
+                if hud.solo_panel {
+                    panel::warm(frame, f.heavy);
+                }
                 frame.rect(Rect::new(0.0, 0.0, W, H), Color::rgba(0.0, 0.0, 0.0, 0.6));
                 frame.text(
                     f.heading,
@@ -2605,7 +2624,7 @@ impl GameplayScreen {
         let s = &pl.session;
         let pc = player_color(fi + 1);
         let x = hud.life_x(fi);
-        let r = Rect::new(x, hud.rec_top(), 14.0, H - 40.0 - hud.rec_top());
+        let r = Rect::new(x, hud.rec_top(), hud.life_w, H - 40.0 - hud.rec_top());
         let life = s.life.life().clamp(0.0, 1.0) as f32;
         let (c1, c2) = if s.life.is_failed() && pl.dropped_to.is_none() {
             (pal().life_failed, pal().life_failed)
@@ -3065,336 +3084,6 @@ impl GameplayScreen {
         }
         ui::gradient_border(frame, br, 12.0, 1.5, &ui::ring_quiet());
     }
-
-    /// 1P: the stats panel right of the field and the song box beside it.
-    fn draw_solo_panel(&self, ctx: &Ctx, frame: &mut Frame<'_>, pl: &Player) {
-        let f = &ctx.fonts;
-        let s = &pl.session;
-        let sc = &s.score;
-        let pc = player_color(1);
-        let on_pc = ui::text_on(pc, 0.5);
-        // Grid: panel (1fr) | 28 | song box (420), from x 820 to W - 64.
-        let (gx0, gx1, top, bottom) = (820.0, W - 64.0, 60.0, H - 40.0);
-        let song_w = 420.0;
-        let pw = gx1 - gx0 - song_w - 28.0;
-        let r = Rect::new(gx0, top, pw, bottom - top);
-        frame.round_rect(r, 18.0, Color::BLACK.with_alpha(SOLO_PANEL_ALPHA));
-        let (lx, rx) = (r.x + 32.0, r.x + r.w - 32.0);
-        let iw = rx - lx;
-        let mut y = r.y + 28.0;
-
-        // Header: [P1] name · SPEED ... DIFFICULTY [level].
-        let hh = 56.0;
-        let hr = Rect::new(lx, y, iw, hh);
-        frame.round_rect(hr, 12.0, pal().text.with_alpha(0.06));
-        side_block(frame, Rect::new(hr.x, hr.y, 72.0, hh), 12.0, pc, true);
-        side_block(
-            frame,
-            Rect::new(hr.x + hr.w - 72.0, hr.y, 72.0, hh),
-            12.0,
-            pc,
-            false,
-        );
-        let cy = y + hh * 0.5;
-        ui::label(
-            frame,
-            f.heavy,
-            "P1",
-            hr.x + 36.0,
-            cy,
-            26.0,
-            on_pc,
-            Align::Center,
-        );
-        ui::label(
-            frame,
-            f.heavy,
-            &pl.chart.meter.to_string(),
-            hr.x + hr.w - 36.0,
-            cy,
-            30.0,
-            on_pc,
-            Align::Center,
-        );
-        let diff = pl.chart.difficulty.as_str().to_uppercase();
-        let dw = ui::spaced_width(frame, f.bold, &diff, 16.0, 2.0);
-        ui::spaced(
-            frame,
-            f.bold,
-            &diff,
-            hr.x + hr.w - 72.0 - 16.0,
-            cy,
-            16.0,
-            2.0,
-            pal().text,
-            Align::Right,
-        );
-        let speed = pl.preset.speed_mod.to_string();
-        let speed_w = frame.measure_text(f.heading, &speed, 24.0)[0];
-        let room = hr.w - 144.0 - 18.0 - dw - 32.0;
-        let name = theme::fit_text(
-            frame,
-            f.bold,
-            &pl.preset.name,
-            24.0,
-            (room - speed_w - 30.0).max(40.0),
-        );
-        let name = format!("{name} \u{b7} ");
-        let mut x = hr.x + 72.0 + 18.0;
-        ui::label(frame, f.bold, &name, x, cy, 24.0, pal().text, Align::Left);
-        x += frame.measure_text(f.bold, &name, 24.0)[0];
-        ui::label(frame, f.heading, &speed, x, cy, 24.0, pc, Align::Left);
-        y += hh + 18.0;
-
-        // CALCULATED (STEPcraft's rating at this music rate) and, dimmer,
-        // OFFICIAL (the pack's meter) boxes.
-        let calculated = pl.calculated.map_or("\u{2014}".into(), |r| {
-            format!("{:.1}", crate::skill::at_rate((r, r, r), self.music_rate).0)
-        });
-        let bw = (iw - 12.0) / 2.0;
-        stat_box(
-            ctx,
-            frame,
-            Rect::new(lx, y, bw, 82.0),
-            "CALCULATED",
-            &calculated,
-            pal().text,
-        );
-        stat_box(
-            ctx,
-            frame,
-            Rect::new(lx + bw + 12.0, y, bw, 82.0),
-            "OFFICIAL",
-            &pl.chart.meter.to_string(),
-            pal().muted,
-        );
-        y += 82.0 + 18.0;
-
-        // SCORE.
-        ui::spaced(
-            frame,
-            f.bold,
-            "SCORE",
-            lx,
-            y + 8.0,
-            15.0,
-            3.0,
-            pal().text,
-            Align::Left,
-        );
-        ui::label(
-            frame,
-            f.heavy,
-            &money(sc.percent()),
-            lx,
-            y + 22.0 + 28.0,
-            56.0,
-            pal().text,
-            Align::Left,
-        );
-        y += 22.0 + 56.0 + 18.0;
-
-        // PACE / BEST / EX chips.
-        let pace = sc.pace() * 100.0;
-        let best = match pl.best {
-            Some(b) => {
-                let d = pace - b;
-                let sign = if d < 0.0 { '\u{2212}' } else { '+' };
-                format!("BEST {b:.2}%  \u{b7}  {sign}{:.2}", d.abs())
-            }
-            None => "BEST \u{2014}".into(),
-        };
-        let chips = [
-            format!("PACE  {pace:.2}%"),
-            best,
-            format!("EX {:.2}%", sc.ex_percent() * 100.0),
-        ];
-        let mut x = lx;
-        for c in &chips {
-            let w = frame.measure_text(f.bold, c, 16.0)[0] + 28.0;
-            let cr = Rect::new(x, y, w, 32.0);
-            frame.round_rect(
-                cr,
-                16.0,
-                Color::rgba(63.0 / 255.0, 212.0 / 255.0, 232.0 / 255.0, 0.16),
-            );
-            ui::label(
-                frame,
-                f.bold,
-                c,
-                x + 14.0,
-                y + 16.0,
-                16.0,
-                pal().text,
-                Align::Left,
-            );
-            x += w + 12.0;
-        }
-        y += 32.0 + 18.0;
-
-        // Judgment rows.
-        let c = sc.counts();
-        let taps = c.marvelous + c.perfect + c.great + c.good + c.boo + c.miss;
-        let rows = [
-            ("MARVELOUS", c.marvelous, TapJudgment::Marvelous),
-            ("PERFECT", c.perfect, TapJudgment::Perfect),
-            ("GREAT", c.great, TapJudgment::Great),
-            ("GOOD", c.good, TapJudgment::Good),
-            ("BOO", c.boo, TapJudgment::Boo),
-            ("MISS", c.miss, TapJudgment::Miss),
-        ];
-        for (name, n, j) in rows {
-            let cy = y + 20.0;
-            frame.round_rect(Rect::new(lx, cy - 13.0, 6.0, 26.0), 3.0, judgment_color(j));
-            ui::spaced(
-                frame,
-                f.bold,
-                name,
-                lx + 22.0,
-                cy,
-                22.0,
-                2.0,
-                pal().text,
-                Align::Left,
-            );
-            ui::label(
-                frame,
-                f.bold,
-                &n.to_string(),
-                rx - 90.0 - 14.0,
-                cy,
-                22.0,
-                pal().text,
-                Align::Right,
-            );
-            let pcs = if taps == 0 {
-                "\u{2013}".to_string()
-            } else {
-                format!("{:.1}%", 100.0 * f64::from(n) / f64::from(taps))
-            };
-            ui::label(frame, f.semi, &pcs, rx, cy, 22.0, pal().text, Align::Right);
-            y += 40.0 + 6.0;
-        }
-        y += 18.0 - 6.0;
-        let bar = Rect::new(lx, y, iw, 16.0);
-        frame.round_rect(bar, 8.0, pal().text.with_alpha(0.06));
-        ui::judgment_bar(frame, bar, 8.0, c);
-        y += 16.0 + 18.0;
-
-        // COMBO / MAX COMBO / HOLDS boxes.
-        let bw = (iw - 24.0) / 3.0;
-        let holds = c.held + c.let_go + c.missed_hold;
-        let boxes = [
-            ("COMBO", sc.combo().to_string()),
-            ("MAX COMBO", sc.max_combo().to_string()),
-            ("HOLDS", format!("{}/{}", c.held, holds)),
-        ];
-        for (k, (label, value)) in boxes.iter().enumerate() {
-            let br = Rect::new(lx + k as f32 * (bw + 12.0), y, bw, 82.0);
-            stat_box(ctx, frame, br, label, value, pal().text);
-        }
-        y += 82.0 + 18.0;
-
-        // LIFE graph.
-        ui::spaced(
-            frame,
-            f.bold,
-            "LIFE",
-            lx,
-            y + 8.0,
-            14.0,
-            2.0,
-            pal().text,
-            Align::Left,
-        );
-        let gr = Rect::new(lx, y + 23.0, iw, 70.0);
-        let mut life = pl.life_trace.clone();
-        life.push(s.life.life() as f32);
-        if life.len() == 1 {
-            life.push(life[0]);
-        }
-        ui::life_graph(frame, gr, &life, pc);
-        ui::gradient_border(frame, r, 18.0, 1.5, &ui::ring_quiet());
-
-        // Song box: title, artist, BPM · pack, banner; bottom-aligned.
-        let sx = gx1 - song_w;
-        let mid = sx + song_w * 0.5;
-        let bh = 131.0;
-        let br = Rect::new(sx, bottom - bh, song_w, bh);
-        self.draw_banner(ctx, frame, br);
-        let m = &self.meta;
-        let facts = format!("{} BPM \u{b7} {}", m.bpm_label(), m.summary.pack);
-        let facts = theme::fit_text(frame, f.semi, &facts, 16.0, song_w);
-        let fy = br.y - 18.0 - 10.0;
-        ui::label(
-            frame,
-            f.semi,
-            &facts,
-            mid,
-            fy,
-            16.0,
-            pal().text,
-            Align::Center,
-        );
-        let ay = fy - 10.0 - 18.0 - 12.0;
-        let artist = theme::fit_text(frame, f.semi, &m.summary.artist, 20.0, song_w);
-        ui::label(
-            frame,
-            f.semi,
-            &artist,
-            mid,
-            ay,
-            20.0,
-            pal().text,
-            Align::Center,
-        );
-        let ty = ay - 12.0 - 18.0 - 18.0;
-        let title = theme::fit_text(frame, f.semi, &m.summary.title, 30.0, song_w);
-        ui::label(
-            frame,
-            f.semi,
-            &title,
-            mid,
-            ty,
-            30.0,
-            pal().text,
-            Align::Center,
-        );
-    }
-}
-
-/// A 1P panel box: a small label over a big value.
-fn stat_box(
-    ctx: &Ctx,
-    frame: &mut Frame<'_>,
-    r: Rect,
-    label: &str,
-    value: &str,
-    value_color: Color,
-) {
-    let f = &ctx.fonts;
-    frame.round_rect(r, 12.0, pal().text.with_alpha(0.06));
-    ui::spaced(
-        frame,
-        f.bold,
-        label,
-        r.x + 16.0,
-        r.y + 21.0,
-        14.0,
-        2.0,
-        pal().text,
-        Align::Left,
-    );
-    ui::label(
-        frame,
-        f.heavy,
-        value,
-        r.x + 16.0,
-        r.y + 52.0,
-        34.0,
-        value_color,
-        Align::Left,
-    );
 }
 
 /// Where everything goes for a player count and chart width (the in-game
@@ -3419,6 +3108,8 @@ struct Hud {
     life_right: Vec<bool>,
     /// Gap between a field and its life bar.
     life_gap: f32,
+    /// Width of a life bar.
+    life_w: f32,
 }
 
 impl Hud {
@@ -3454,7 +3145,12 @@ impl Hud {
             big,
             solo_panel: n == 1 && columns == 4,
             life_right: (0..n).map(|i| n == 2 && i == 1).collect(),
-            life_gap: if big { 48.0 } else { 24.0 },
+            life_gap: match (n, columns) {
+                (1, 4) => 39.0,
+                _ if big => 48.0,
+                _ => 24.0,
+            },
+            life_w: if n == 1 && columns == 4 { 32.0 } else { 14.0 },
         }
     }
 
@@ -3474,7 +3170,7 @@ impl Hud {
         if self.life_right.get(fi).copied().unwrap_or(false) {
             self.x0(fi) + self.field_w() + self.life_gap
         } else {
-            self.x0(fi) - self.life_gap - 14.0
+            self.x0(fi) - self.life_gap - self.life_w
         }
     }
 
@@ -4048,7 +3744,7 @@ mod tests {
         assert_eq!((h.lane, h.centers.clone()), (128.0, vec![420.0]));
         assert!(h.solo_panel);
         assert_eq!(h.rec_top(), 118.0);
-        assert_eq!(h.life_x(0), 420.0 - 256.0 - 62.0);
+        assert_eq!(h.life_x(0), 93.0);
         let h = Hud::new(2, 4);
         // P1's life bar on the outside left, P2's on the outside right.
         assert!(h.life_x(0) < h.x0(0));

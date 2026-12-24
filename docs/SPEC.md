@@ -342,7 +342,7 @@ accident; on the launcher a tap shows "Hold BACK to quit".
   player colour (a real blur of the letters, `ui::Neon`), no hard outline;
   `video.accuracy_position` = `above` (default) / `below` the arrows / `hidden`.
   - Beside it, smaller, the difference (`+1.25` lit green, `−4.25` lit red; Lee, Dec 24):
-    pace minus this preset's BEST on the chart (the same one as the BEST chip), or with no
+    pace minus this preset's BEST on the chart (the same one as YOUR BEST), or with no
     best yet, minus the result expected of the player's skill at the chart's CALCULATED
     level and music rate (as on Results). Shown from the first judged step; nothing when
     neither is known. After a "Drop level" it still compares with the chart picked.
@@ -353,16 +353,32 @@ accident; on the launcher a tap shows "Hold BACK to quit".
 - 2P-4P: a bottom bar per player: P tag in the player colour, small score, "preset ·
   speed", the level block. 2P: song title and artist above the song's logo in the
   centre column.
-- 1P: arrows on the left; a right panel (50% black, so the background shows through;
-  Lee, Dec 24) with the preset header and level, CALCULATED and (dimmer) OFFICIAL
-  rating boxes, the score,
-  PACE / BEST / EX chips, judgment counts with % and coloured bars, combo, max combo,
-  holds, a life graph, and song title / artist / BPM with the banner.
+- 1P: arrows on the left, with a thicker life bar (32 px); everything right of them is a
+  panel on a 62% black shade (Lee, Dec 24: design "7B, one connected panel"; code in
+  `screens/gameplay/panel.rs`). Calm on purpose: no glow but the timing verdict's.
+  - Top: the song's logo, title (shrinks, then is cut), artist and BPM; difficulty name,
+    CALCULATED and (dimmer) OFFICIAL. Below: preset name and speed, the timing verdict
+    (average of all hits so far: `6 MS LATE`, `14 MS EARLY`, `ON TIME`; nothing before the
+    first hit), and the player's SKILL (learned Overall) and EXPECTED (the % expected of it
+    on the chart picked, at the music rate; neither in traditional mode).
+  - STEPS: a row per judgment with count, name and %, filled softly in the judgment's
+    colour as far as its share of the steps.
+  - TIMING, LIFE and COMBO: one connected block on the same time scale (start to end of
+    the song). Bars and lines sit on whole screen pixels, so they stay crisp at any size.
+    - TIMING: a bar per slice of the song (6 px), up as far as its earliest step and down
+      as far as its latest, coloured by timing window. The windows get 36 / 34 / 16 / 8 /
+      6% of the height, whatever their milliseconds. The line in the player colour is the
+      running average of the steps judged Great or better.
+    - LIFE: coloured by how the last ~25 steps went (Marvelous 100%, Perfect 67%, Great
+      33%, else 0): red to 60%, yellow at 75%, green from 90%.
+    - COMBO: a bar per combo, as long as it lasted, brighter the longer, with its count
+      inside where it fits.
+    - Each missed row is a thin red line through TIMING and LIFE.
+  - Bottom: YOUR BEST, STRICT SCORE (EX), MAX COMBO, HOLDS, SCORE.
   - OFFICIAL is the meter the song pack gives the chart. CALCULATED is STEPcraft's
     Overall rating, one decimal, at the music rate being played (`skill::at_rate`; — for
     a chart too short to rate). After a "Drop level" both are the easier chart's.
-  - PACE: the projected final % = dance points / dance points possible so far.
-  - BEST: the saved best % for this preset and chart (— when none).
+  - YOUR BEST: the saved best % for this preset and chart (— when none).
   - EX: ITG-style EX score: Marvelous 3.5, Perfect 2, Great 1, OK hold 1, hit mine
     -1 (stored doubled as 7 / 4 / 2 / 2 / -2), over the whole chart's possible.
   - Score: percent × 1,000,000 in steps of 10.

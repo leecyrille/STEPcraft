@@ -1868,6 +1868,11 @@ impl Frame<'_> {
         self.r.draw.instances.len()
     }
 
+    /// Screen pixels per canvas pixel: 2 on a 4K screen.
+    pub fn screen_scale(&self) -> f32 {
+        self.r.screen_scale()
+    }
+
     /// Canvas size.
     pub fn canvas_size(&self) -> [f32; 2] {
         self.r.canvas_size()
