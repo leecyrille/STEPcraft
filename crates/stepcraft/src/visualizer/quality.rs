@@ -27,8 +27,8 @@
 //!   benchmark Auto stays at 1080p or below. Lee's RTX 2080 Ti at 144 Hz
 //!   (Dec 24 2026, budget 2.3 ms): 0.8 ms at 1080p, 1.3 at 1440p, 2.8 at
 //!   4K, so Auto picks 1440p. Forced to 4K a song still held 144 fps, but
-//!   about half of the 20 presets shown went over budget and were drawn
-//!   every other frame (4 of 20 at 1440p, 2 at 1080p): sharper, less smooth.
+//!   8 of the 20 or so presets shown went over budget and were drawn
+//!   every other frame (4 at 1440p, 2 at 1080p): sharper, less smooth.
 //! - **Heavy presets first, resolution second (the 30% rule).** Heavy
 //!   presets are a small minority, so when only a few blow the budget it is
 //!   better to treat those few than to make every preset blurrier. When more
