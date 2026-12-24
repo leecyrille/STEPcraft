@@ -238,3 +238,74 @@ fn update_texture_replaces_pixels() {
     assert_eq!(draw(&mut r), [255, 0, 0, 255]);
     assert!(!r.update_texture(TextureId::ATLAS, &big));
 }
+
+/// Everything is drawn for the screen's own pixels: a screen twice the
+/// canvas size shows what a canvas twice the size would (Lee, Dec 24: the
+/// PAUSED title looked rough on a 4K display).
+#[test]
+fn text_and_shapes_use_the_screens_resolution() {
+    let draw = |canvas: [u32; 2], k: f32| {
+        let mut r = match Renderer::new_headless(RenderConfig {
+            canvas,
+            headless_size: Some([1280, 720]),
+            ..RenderConfig::default()
+        }) {
+            Ok(r) => r,
+            Err(RenderError::NoAdapter(_)) => return None,
+            Err(e) => panic!("renderer init failed: {e}"),
+        };
+        assert_eq!(r.screen_scale(), 1280.0 / canvas[0] as f32);
+        let font = r
+            .load_font(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../brand/fonts/Inter-Black.otf"
+            ))
+            .unwrap();
+        r.request_screenshot();
+        let mut f = r.begin_frame();
+        let style = TextStyle::new(64.0 * k).align(Align::Center);
+        f.text(font, "PAUSED", [320.0 * k, 60.0 * k], &style);
+        let card = Rect::new(40.0 * k, 180.0 * k, 200.0 * k, 120.0 * k);
+        f.round_rect(card, 18.0 * k, Color::rgba(1.0, 0.0, 0.5, 0.5));
+        f.round_border(card, 18.0 * k, 3.0 * k, Color::WHITE);
+        f.triangle(
+            [
+                [300.0 * k, 200.0 * k],
+                [360.0 * k, 230.0 * k],
+                [300.0 * k, 260.0 * k],
+            ],
+            Color::WHITE,
+        );
+        let (bar, at) = ([90.0 * k, 5.0 * k], [450.0 * k, 230.0 * k]);
+        f.shape(Shape::White, at, bar, 0.7, Color::WHITE, Blend::Alpha);
+        f.end().unwrap();
+        r.take_screenshot()
+    };
+    let (Some(small), Some(big)) = (draw([640, 360], 1.0), draw([1280, 720], 2.0)) else {
+        return;
+    };
+    assert_eq!((small.width, small.height), (1280, 720));
+    let off = small
+        .data
+        .iter()
+        .zip(&big.data)
+        .filter(|(a, b)| a.abs_diff(**b) > 8)
+        .count();
+    if let Ok(dir) = std::env::var("STEPCRAFT_SCREENSHOT_DIR") {
+        small
+            .save_png(std::path::Path::new(&dir).join("screen-scale.png"))
+            .unwrap();
+    }
+    assert!(off < 200, "{off} of {} values differ", big.data.len());
+    // The card's fill, its border, the outside of its rounded corner, and
+    // the insides of the triangle and the bar.
+    // Half-covered values land on either side of the rounding, by GPU.
+    let fill = small.pixel(280, 480);
+    for (got, want) in fill.iter().zip([128u8, 0, 64, 255]) {
+        assert!(got.abs_diff(want) <= 1, "{fill:?}");
+    }
+    assert_eq!(small.pixel(280, 362), [255; 4]);
+    assert_eq!(small.pixel(82, 362), [0, 0, 0, 255]);
+    assert_eq!(small.pixel(630, 460), [255; 4]);
+    assert_eq!(small.pixel(900, 460), [255; 4]);
+}

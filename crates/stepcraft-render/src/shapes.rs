@@ -23,10 +23,11 @@ pub const ARROW_POLYGON: [[f32; 2]; 7] = [
     [-1.0, 0.0],
 ];
 
-/// Side of the square note textures, pixels.
-pub const NOTE_TEX: u32 = 128;
+/// Side of the square note textures, pixels (enough for a 4K screen; halved
+/// for smaller ones, see [`build_shapes`]).
+pub const NOTE_TEX: u32 = 256;
 /// Height of one hold/roll body tile, pixels.
-pub const BODY_TILE: u32 = 64;
+pub const BODY_TILE: u32 = 128;
 
 /// Every built-in sprite in the atlas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -772,8 +773,26 @@ pub fn rasterize(shape: Shape) -> Pixmap {
     }
 }
 
-/// Rasterize every shape into `atlas`, packing with `packer`.
-pub fn build_shapes(atlas: &mut Image, packer: &mut ShelfPacker) -> ShapeTable {
+/// `pm` at half size (every 2x2 pixels averaged).
+fn halve(pm: &Pixmap) -> Pixmap {
+    let (w, h) = ((pm.width() / 2).max(1), (pm.height() / 2).max(1));
+    let mut out = Pixmap::new(w, h).expect("pixmap");
+    let (sw, src) = (pm.width() as usize, pm.data());
+    for (i, px) in out.data_mut().chunks_exact_mut(4).enumerate() {
+        let (x, y) = (i % w as usize * 2, i / w as usize * 2);
+        for (c, v) in px.iter_mut().enumerate() {
+            let at = |x: usize, y: usize| u32::from(src[(y * sw + x) * 4 + c]);
+            let sum = at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1);
+            *v = ((sum + 2) / 4) as u8;
+        }
+    }
+    out
+}
+
+/// Rasterize every shape into `atlas`, packing with `packer`. The note
+/// shapes go in at full size only with `fine` (screens above 1080p, whose
+/// atlas has room), else at half size.
+pub fn build_shapes(atlas: &mut Image, packer: &mut ShelfPacker, fine: bool) -> ShapeTable {
     let mut uv = [UvRect::FULL; SHAPE_COUNT];
     let mut px = [AtlasRect {
         x: 0,
@@ -788,7 +807,10 @@ pub fn build_shapes(atlas: &mut Image, packer: &mut ShelfPacker) -> ShapeTable {
             .map(|s| (NoteSkin::Flat, s)),
     );
     for (skin, shape) in all {
-        let pm = rasterize_skin(skin, shape);
+        let mut pm = rasterize_skin(skin, shape);
+        if shape.skinned() && !fine {
+            pm = halve(&pm);
+        }
         let r = packer
             .pack(pm.width(), pm.height())
             .expect("atlas too small for the built-in shapes");
@@ -851,9 +873,9 @@ mod tests {
     fn shapes_pack_into_a_small_atlas() {
         let mut img = Image::new(1024, 1024);
         let mut packer = ShelfPacker::new(1024, 1024, 2);
-        let table = build_shapes(&mut img, &mut packer);
+        let table = build_shapes(&mut img, &mut packer, false);
         let r = table.rect(Shape::Mine);
-        assert_eq!((r.w, r.h), (NOTE_TEX, NOTE_TEX));
+        assert_eq!((r.w, r.h), (NOTE_TEX / 2, NOTE_TEX / 2));
         let uv = table.uv(Shape::White);
         let px = img.pixel((uv.u0 * 1024.0) as u32, (uv.v0 * 1024.0) as u32);
         assert_eq!(px, [255, 255, 255, 255]);
@@ -871,7 +893,13 @@ mod tests {
             table.skin_uv(NoteSkin::Flat, Shape::White),
             table.uv(Shape::White)
         );
-        assert_eq!(table.skin_rect(NoteSkin::Flat, Shape::Mine).w, NOTE_TEX);
+        assert_eq!(table.skin_rect(NoteSkin::Flat, Shape::Mine).w, NOTE_TEX / 2);
+        // Full size for a big screen, in the atlas it gets.
+        let mut img = Image::new(4096, 4096);
+        let mut packer = ShelfPacker::new(4096, 4096, 2);
+        let table = build_shapes(&mut img, &mut packer, true);
+        assert_eq!(table.rect(Shape::Mine).w, NOTE_TEX);
+        assert!(packer.fill_ratio() < 0.3, "{}", packer.fill_ratio());
     }
 
     #[test]

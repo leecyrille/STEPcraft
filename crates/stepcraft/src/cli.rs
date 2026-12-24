@@ -291,11 +291,15 @@ pub enum Command {
         /// CSV file (default: <config>/visualizer-bench.csv).
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Run the quick calibration instead (a spread of presets at 540p,
-        /// 720p and 1080p) and save this machine's costs in
+        /// Run the quick calibration instead (a spread of presets at every
+        /// size from 540p to --max-height) and save this machine's costs in
         /// <config>/visualizer-costs.json, as Settings > Display does.
         #[arg(long)]
         calibrate: bool,
+        /// With --calibrate: the display's height in pixels, the largest
+        /// size worth measuring.
+        #[arg(long, default_value_t = 1080)]
+        max_height: u32,
     },
 }
 
@@ -537,6 +541,7 @@ pub fn run() -> Result<()> {
             presets,
             out,
             calibrate,
+            max_height,
         }) => {
             let store = open_store(cli.play.config_dir.as_ref())?;
             let mode: stepcraft_config::VisualizerPresets =
@@ -551,6 +556,7 @@ pub fn run() -> Result<()> {
                     &dirs,
                     mode,
                     store.dir(),
+                    crate::visualizer::quality::Res::largest_for(max_height),
                     |n, total| println!("progress {n}/{total}"),
                 )?;
                 println!("calibrated {}: {:?}", m.gpu, m.factor);

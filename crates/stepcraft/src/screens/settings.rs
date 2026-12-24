@@ -564,7 +564,11 @@ impl SettingsScreen {
                     RowId::VisResolution,
                     "Visualizer resolution",
                     v(match s.video.visualizer_resolution {
-                        VisualizerResolution::Auto => "Auto (up to 1080p)".into(),
+                        VisualizerResolution::Auto => {
+                            format!("Auto (up to {})", ctx.visualizer.largest_res().label())
+                        }
+                        VisualizerResolution::P2160 => "4K".into(),
+                        VisualizerResolution::P1440 => "1440p".into(),
                         VisualizerResolution::P1080 => "1080p".into(),
                         VisualizerResolution::P720 => "720p".into(),
                         VisualizerResolution::P540 => "540p".into(),
@@ -1871,14 +1875,16 @@ impl SettingsScreen {
                 self.set(ctx, "settings.video.target_fps", json!(next));
             }
             RowId::VisResolution => {
-                const ALL: [&str; 4] = ["auto", "1080p", "720p", "540p"];
+                const ALL: [&str; 6] = ["auto", "2160p", "1440p", "1080p", "720p", "540p"];
                 let i = match s.video.visualizer_resolution {
                     VisualizerResolution::Auto => 0,
-                    VisualizerResolution::P1080 => 1,
-                    VisualizerResolution::P720 => 2,
-                    VisualizerResolution::P540 => 3,
+                    VisualizerResolution::P2160 => 1,
+                    VisualizerResolution::P1440 => 2,
+                    VisualizerResolution::P1080 => 3,
+                    VisualizerResolution::P720 => 4,
+                    VisualizerResolution::P540 => 5,
                 };
-                let next = ALL[(i + dir).rem_euclid(4) as usize];
+                let next = ALL[(i + dir).rem_euclid(6) as usize];
                 self.set(ctx, "settings.video.visualizer_resolution", json!(next));
             }
             RowId::HeavyPresets => {
@@ -2198,7 +2204,7 @@ impl SettingsScreen {
                 if ctx.vis_bench.is_none() {
                     ctx.requests.push(Request::VisualizerBench);
                     self.say(
-                        "Benchmarking the visualizer: about 30 seconds, the background pauses",
+                        "Benchmarking the visualizer: under a minute, the background pauses",
                         false,
                     );
                 }

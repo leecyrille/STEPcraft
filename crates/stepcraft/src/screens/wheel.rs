@@ -3021,22 +3021,14 @@ impl WheelScreen {
         (r, s, fade)
     }
 
-    /// A row's glow: pink low-left and cyan high-right on the selection, a
-    /// faint lavender halo on the others, cross-faded by `s` (how selected
+    /// A row's glow: `neon`'s first colour low-left and its last high-right
+    /// (the visualizer's, or pink and cyan) on the selection, a faint lavender halo on the others, cross-faded by `s` (how selected
     /// the row looks) so nothing pops while a row grows or shrinks.
-    fn row_glow(frame: &mut Frame<'_>, r: Rect, radius: f32, s: f32, al: f32) {
+    fn row_glow(frame: &mut Frame<'_>, r: Rect, radius: f32, s: f32, al: f32, neon: [Color; 3]) {
         if s > 0.01 {
             let a = al * s;
-            ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, pal().accent, 0.5 * a);
-            ui::glow(
-                frame,
-                r,
-                radius,
-                [6.0, -6.0],
-                18.0,
-                pal().highlight_end,
-                0.4 * a,
-            );
+            ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, neon[0], 0.5 * a);
+            ui::glow(frame, r, radius, [6.0, -6.0], 18.0, neon[2], 0.4 * a);
         }
         if s < 0.99 {
             let a = 0.3 * al * (1.0 - s);
@@ -3044,15 +3036,23 @@ impl WheelScreen {
         }
     }
 
-    /// A row's border: the hot gradient ring on the selection, the quiet
+    /// A row's border: a gradient ring of `neon` on the selection, the quiet
     /// one (white under the pointer) on the others, blended by `s`.
-    fn row_border(frame: &mut Frame<'_>, r: Rect, radius: f32, s: f32, al: f32, hot: bool) {
+    fn row_border(
+        frame: &mut Frame<'_>,
+        r: Rect,
+        radius: f32,
+        s: f32,
+        al: f32,
+        hot: bool,
+        neon: [Color; 3],
+    ) {
         let quiet = if hot {
             [(0.0, pal().text); 3]
         } else {
             ui::ring_quiet()
         };
-        let ring = ui::ring_hot();
+        let ring = ui::ring_of(neon);
         let stops: [(f32, Color); 3] = std::array::from_fn(|i| {
             let (qp, qc) = quiet[i];
             let (hp, hc) = ring[i];
@@ -3067,6 +3067,7 @@ impl WheelScreen {
         let mut rows = self.visible_rows();
         // Selected last so its ring and glow sit on top.
         rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
+        let neon = ctx.visualizer.tinted(ui::hot_colors());
         for (k, idx) in rows {
             let (r, s, al) = Self::row_rect(k as f32 + self.anim);
             if al <= 0.0 {
@@ -3074,7 +3075,7 @@ impl WheelScreen {
             }
             let radius = 12.0;
             let hot = hit(ctx.pointer.pos, r);
-            Self::row_glow(frame, r, radius, s, al);
+            Self::row_glow(frame, r, radius, s, al, neon);
             let fill = pal().row.lerp(pal().accent, 0.03 * s);
             frame.round_rect(r, radius, fill.with_alpha(0.8 * al));
             match entries[idx] {
@@ -3110,7 +3111,7 @@ impl WheelScreen {
                 }
                 WheelEntry::Nonstop(m) => self.draw_nonstop_row(ctx, frame, r, s, al, m),
             }
-            Self::row_border(frame, r, radius, s, al, hot);
+            Self::row_border(frame, r, radius, s, al, hot, neon);
             if let WheelEntry::Suggested { slot, .. } = entries[idx] {
                 self.draw_suggest_tag(ctx, frame, r, al, slot);
             }
@@ -3812,13 +3813,14 @@ impl WheelScreen {
         let f = &ctx.fonts;
         let mut rows = self.folder_visible();
         rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
+        let neon = ctx.visualizer.tinted(ui::hot_colors());
         for (k, row) in rows {
             let (r, s, al) = Self::row_rect(k as f32 + self.anim);
             if al <= 0.0 {
                 continue;
             }
             let radius = 12.0;
-            Self::row_glow(frame, r, radius, s, al);
+            Self::row_glow(frame, r, radius, s, al, neon);
             let fill = pal().row.lerp(pal().accent, 0.03 * s);
             frame.round_rect(r, radius, fill.with_alpha(0.8 * al));
             let (name, line) = self.folder_text(row);
@@ -3880,7 +3882,7 @@ impl WheelScreen {
                 );
             }
             self.draw_folder_art(ctx, frame, art, row, al);
-            Self::row_border(frame, r, radius, s, al, false);
+            Self::row_border(frame, r, radius, s, al, false, neon);
         }
     }
 

@@ -239,8 +239,7 @@ pub fn block_arrow(frame: &mut Frame<'_>, c: [f32; 2], size: f32, dir: Dir, colo
     let a = dir.angle();
     let (s, co) = a.sin_cos();
     let rot = |p: [f32; 2]| [c[0] + p[0] * co - p[1] * s, c[1] + p[0] * s + p[1] * co];
-    // Shaft (pointing +x before rotation), then a head of stacked bars that
-    // narrow towards the tip.
+    // Shaft (pointing +x before rotation), then the head.
     let shaft = rot([-size * 0.22, 0.0]);
     frame.shape(
         Shape::White,
@@ -250,16 +249,11 @@ pub fn block_arrow(frame: &mut Frame<'_>, c: [f32; 2], size: f32, dir: Dir, colo
         color,
         Blend::Alpha,
     );
-    let steps = 12;
-    let head = size * 0.5;
-    for i in 0..steps {
-        let f = i as f32 / steps as f32;
-        let x = f * head;
-        let w = head / steps as f32 + 0.6;
-        let h = size * (1.0 - f) * 0.95;
-        let p = rot([x + w * 0.5, 0.0]);
-        frame.shape(Shape::White, p, [w, h], a, color, Blend::Alpha);
-    }
+    let h = size * 0.475;
+    frame.triangle(
+        [rot([0.0, -h]), rot([size * 0.5, 0.0]), rot([0.0, h])],
+        color,
+    );
 }
 
 /// What a key cap shows.
@@ -326,20 +320,13 @@ pub fn keycap(
     w
 }
 
-/// A small solid triangle (▲) made of stacked bars.
+/// A small solid triangle (▲).
 pub fn tri(frame: &mut Frame<'_>, c: [f32; 2], size: f32, dir: Dir, color: Color) {
     let a = dir.angle();
     let (s, co) = a.sin_cos();
     let rot = |p: [f32; 2]| [c[0] + p[0] * co - p[1] * s, c[1] + p[0] * s + p[1] * co];
-    let steps = 8;
-    let len = size * 0.85;
-    for i in 0..steps {
-        let f = i as f32 / steps as f32;
-        let w = len / steps as f32 + 0.6;
-        let x = -len * 0.5 + f * len + w * 0.5;
-        let h = size * (1.0 - f);
-        frame.shape(Shape::White, rot([x, 0.0]), [w, h], a, color, Blend::Alpha);
-    }
+    let (l, h) = (size * 0.425, size * 0.5);
+    frame.triangle([rot([-l, -h]), rot([l, 0.0]), rot([-l, h])], color);
 }
 
 /// A gear icon (Settings), `r` outer radius.
@@ -665,12 +652,18 @@ pub fn gradient_at(stops: &[(f32, Color)], t: f32) -> Color {
 /// The selection ring gradient (accent, highlight_mid, highlight_end):
 /// selected song row, best results panel, selected settings section.
 pub fn ring_hot() -> [(f32, Color); 3] {
+    ring_of(hot_colors())
+}
+
+/// The selection's colours, left to right.
+pub fn hot_colors() -> [Color; 3] {
     let p = pal();
-    [
-        (0.45, p.accent),
-        (0.75, p.highlight_mid),
-        (1.0, p.highlight_end),
-    ]
+    [p.accent, p.highlight_mid, p.highlight_end]
+}
+
+/// The selection ring in other colours.
+pub fn ring_of([a, b, c]: [Color; 3]) -> [(f32, Color); 3] {
+    [(0.45, a), (0.75, b), (1.0, c)]
 }
 
 /// The quiet row outline: the outline colour, darker at the left.

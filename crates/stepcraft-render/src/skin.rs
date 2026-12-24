@@ -58,6 +58,15 @@ use crate::sprite::TextureId;
 
 /// Pixels per note in the baked tiles (64 skin units = one note).
 pub const TILE: u32 = 128;
+
+/// The tile size to bake for a screen `scale` times the canvas size.
+pub fn tile_for(scale: f32) -> u32 {
+    match scale {
+        s if s > 1.6 => 2 * TILE,
+        s if s > 1.1 => TILE * 3 / 2,
+        _ => TILE,
+    }
+}
 /// Animation phases baked per quantization for animated taps.
 pub const TAP_PHASES: usize = 32;
 /// Animation phases baked for animated mines.

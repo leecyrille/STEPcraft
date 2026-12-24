@@ -841,6 +841,23 @@ and STEPcraft unchanged. STEPcraft never writes into song folders except via the
 optimizer (its copy in `.stepcraft-optimizer`, and `.stepcraft-originals` when a copy
 replaces a pack); its own data (cache, scores) lives in the config dir.
 
+## Interface resolution
+Screens are laid out on a 1920x1080 canvas, but everything on them is drawn at the
+display's own resolution (Lee, Dec 2026: "keep everything crisp"):
+- Text: letters are rasterized at the size they have on the screen and placed on
+  whole screen pixels; only their positions come from the canvas. Text that is
+  growing or shrinking scales smoothly instead. Halos blurred over 4 px or more are
+  made at canvas size and stretched (no visible difference, 8x less work at 4K).
+- Boxes, rounded corners, outlines, triangles and slanted bars are computed per
+  screen pixel in the shader with smooth edges, not stretched pictures.
+- Note skins are baked for the display (128 px per note at 1080p, 192 at 1440p, 256 at
+  4K), and again if the window grows. The letter atlas is 4096 px instead of 2048
+  above 1.25x.
+- `--screenshot-path` pictures are what is on the screen, pixel for pixel. Recordings
+  and clips stay 1920x1080.
+- Song pictures are kept at up to 1920 px and background videos at 720p. The
+  visualizer has a resolution of its own (see "Visualizer quality").
+
 ## Backgrounds and visualizer
 Song background image/video, or a projectM visualizer (MilkDrop-compatible, C++,
 LGPL-2.1), dynamically loaded and optional so STEPcraft stays MIT. PC (High tier)
@@ -878,11 +895,12 @@ How it works (`crates/stepcraft/src/visualizer/`):
   `glewInit` on the render thread.
 - projectM draws with OpenGL; the renderer is wgpu. A hidden SDL OpenGL 3.3 core
   window and context are made on the main thread and handed to a `projectM` thread
-  that renders at the quality plan's size (see "Visualizer quality" below, at most
-  1920x1080) into the window's back buffer, reads it back
+  that renders at the quality plan's size (see "Visualizer quality" below) into the
+  window's back buffer, reads it back
   asynchronously (a ring of pixel buffer objects with fences, so no thread waits on
-  the GPU) and publishes the newest frame; the main thread uploads it into a wgpu
-  texture (`Renderer::update_texture`) and draws it covering the canvas. Preset
+  the GPU) and writes the newest frame straight into a mapped wgpu upload buffer
+  (`stepcraft_render::FrameStream`); the main thread only queues the GPU's copy into
+  a texture and draws it covering the canvas. Preset
   loads (shader compiles) happen on that thread, so they never hitch a song.
 - Audio: the mixer copies each output block (before the master volume) into a
   lock-free ring (`stepcraft-audio` `PcmTap`); the projectM thread feeds what
@@ -897,10 +915,19 @@ How it works (`crates/stepcraft/src/visualizer/`):
 - Wheel: the visualizer replaces the song's dark background (darker than in a
   song, so the list reads). Song: behind the notefields per `video.song_background`.
   It runs only while a screen shows it (paused elsewhere).
+- Neon glow from the visualizer (Lee, Dec 24): on the wheel, the selected row's glow and
+  outline (songs and groups) take the visualizer's colours, the lower-left glow from the
+  frame's lower-left half and the upper-right glow from the other half. Each is the
+  half's strongest hue, not its average, and follows in about 0.35 s without jumping.
+  It is always neon: brightest channel at least 85%, saturation at least 60%, perceived
+  brightness at least 30% (blue gets some white). Where the picture has no colour to
+  take (black, grey, white), and with the line stand-in, it fades to the theme's pink
+  and cyan. `visualizer/tint.rs`.
 - Tone map: `stepcraft_render::ToneMap` (exposure b^1.5, gamma 1 + 0.6(1 - b),
   black point 0.03(1 - b), saturation 1 + 0.35(1 - b), in linear light). Still
   images get it once on the CPU at load. The live backdrop is drawn between
   `Frame::begin_tone_layer(tone)` and `end_tone_layer()`: into an offscreen canvas
+  (1920x1080, or as big as the visualizer frame in it, up to the screen's size)
   composited through the same curve in a shader (`fs_tone`), so projectM frames
   and the line stand-in are darkened per pixel every frame. Brightness b: the
   preset's background brightness; projectM uses 0.7 b in songs and 0.75 x 0.7 b on
@@ -929,10 +956,13 @@ Decided with Lee (Dec 2026); the reasons are kept in
 - Frame budget: one projectM frame may take a third of the frame period at the
   target frame rate. `settings.video.target_fps`: `display` (default, the
   display's refresh rate), `60`, `90`, `120`, `144`.
-- Render size at most 1080p (it's drawn dimmed). `settings.video.visualizer_resolution`:
-  `auto` (default), `1080p`, `720p`, `540p`. Auto picks the largest size, not above
-  the window, where at most 30% of the presets are over budget (more than that
-  means the machine is slow for that size).
+- Its own render size, apart from the interface's (see "Interface resolution").
+  `settings.video.visualizer_resolution`: `auto` (default), `2160p`, `1440p`, `1080p`,
+  `720p`, `540p`. Auto picks the largest size, up to the window's, where at most 30%
+  of the presets are over budget (more than that means the machine is slow for that
+  size). Above 1080p it also needs the benchmark's word that copying a frame of that
+  size to the game's renderer (both ways) fits in one more budget; without a
+  benchmark it stays at 1080p or below.
 - Heavy presets (`settings.video.visualizer_heavy`): `auto` (default) shows a lite
   version (every other frame, one size smaller) and leaves a preset out only if even
   that misses the budget; `skip` leaves every heavy preset out; `keep` shows all.
@@ -945,8 +975,9 @@ Decided with Lee (Dec 2026); the reasons are kept in
 - Benchmark: offered on the first run on a GPU ("Tune the visualizer for this
   PC?", Run it now / Later) and again when the largest useful size changes; Settings
   > Display "Benchmark visualizer" any time. It runs `stepcraft visualizer-bench
-  --calibrate` as a child process (24 presets from cheap to heavy at 540p, 720p and
-  1080p, about 30 s) while the game's visualizer pauses.
+  --calibrate` as a child process (24 presets from cheap to heavy at every size from
+  540p to the display's, and the time to copy a frame of each; under a minute) while
+  the game's visualizer pauses.
 - Measured on the RTX 2080 Ti: median preset 0.49 ms a frame at 540p, 9.7% over a
   60 fps budget, 1.1% over twice that; 540p to 1080p costs the median preset 1.27x.
 - `settings.video.fps_warning` (default on): during songs a small "NN FPS · target

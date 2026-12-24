@@ -16,12 +16,18 @@ struct Instance {
     @location(2) uv: vec4<f32>,
     @location(3) color: vec4<f32>,
     @location(4) rot: vec2<f32>,
+    // x: kind (0 texture, 1 box, 2 ring, 3 triangle), yzw: its dimensions.
+    @location(5) shape: vec4<f32>,
 };
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
+    // Position from the quad's centre, unrotated, canvas pixels.
+    @location(2) local: vec2<f32>,
+    @location(3) @interpolate(flat) dims: vec4<f32>,
+    @location(4) @interpolate(flat) shape: vec4<f32>,
 };
 
 @vertex
@@ -35,12 +41,57 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
     out.clip = vec4<f32>(p * globals.scale_offset.xy + globals.scale_offset.zw, 0.0, 1.0);
     out.uv = mix(inst.uv.xy, inst.uv.zw, corner);
     out.color = inst.color;
+    out.local = local;
+    out.dims = inst.uv;
+    out.shape = inst.shape;
     return out;
+}
+
+// Signed distance to a box (half size `h`) with corners of radius `r`.
+fn box_distance(p: vec2<f32>, h: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - h + vec2<f32>(r);
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// Signed distance to the line a -> b (positive on one side).
+fn line_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let e = b - a;
+    return dot(p - a, vec2<f32>(e.y, -e.x)) / max(length(e), 1e-6);
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    return textureSample(tex, samp, in.uv) * in.color;
+    // Sampled and differentiated before branching (both need it).
+    let texel = textureSample(tex, samp, in.uv);
+    let dx = dpdx(in.local);
+    let dy = dpdy(in.local);
+    if (in.shape.x < 0.5) {
+        return texel * in.color;
+    }
+    // Shapes from geometry: the edge fades over one screen pixel, whatever
+    // the screen's resolution. `scale`: screen pixels per canvas pixel.
+    let scale = 1.0 / max(length(vec2<f32>(dx.x, dy.x)), 1e-6);
+    var cover = 0.0;
+    if (in.shape.x < 2.5) {
+        let d = box_distance(in.local - in.dims.xy, in.dims.zw, in.shape.y);
+        cover = clamp(0.5 - d * scale, 0.0, 1.0);
+        if (in.shape.x > 1.5) {
+            cover -= clamp(0.5 - (d + in.shape.z) * scale, 0.0, 1.0);
+        }
+    } else {
+        let a = in.dims.xy;
+        let b = in.dims.zw;
+        let c = in.shape.yz;
+        // Whichever way round the corners go.
+        let turn = sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+        let d = turn * vec3<f32>(
+            line_distance(in.local, a, b),
+            line_distance(in.local, b, c),
+            line_distance(in.local, c, a),
+        );
+        cover = clamp(0.5 - max(d.x, max(d.y, d.z)) * scale, 0.0, 1.0);
+    }
+    return in.color * cover;
 }
 
 // ---- tone layer composite --------------------------------------------------

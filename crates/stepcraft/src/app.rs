@@ -528,12 +528,10 @@ impl Ctx {
             return;
         }
         let presets = self.store.settings().video.visualizer_presets;
-        match crate::visualizer::offer::Job::spawn(self.store.dir(), presets) {
+        let largest = self.visualizer.largest_res();
+        match crate::visualizer::offer::Job::spawn(self.store.dir(), presets, largest) {
             Ok(job) => {
-                self.vis_bench_for = self
-                    .visualizer
-                    .gpu()
-                    .map(|g| (g, self.visualizer.largest_res()));
+                self.vis_bench_for = self.visualizer.gpu().map(|g| (g, largest));
                 self.visualizer.suspend(renderer);
                 self.vis_bench = Some(job);
                 self.vis_tag = None;
@@ -1878,7 +1876,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         // ---- draw -----------------------------------------------------------------
         if shot_pending.is_none() && shots.first().is_some_and(|(t, _)| elapsed >= *t) {
             shot_pending = Some(shots.remove(0).1);
-            renderer.request_screenshot();
+            renderer.request_screen_screenshot();
         }
         if recorder.as_ref().is_some_and(|r| r.wants(frame_start)) {
             renderer.request_screenshot();

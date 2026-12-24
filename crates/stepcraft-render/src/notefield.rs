@@ -847,7 +847,7 @@ mod tests {
     fn table() -> ShapeTable {
         let mut img = Image::new(1024, 1024);
         let mut packer = ShelfPacker::new(1024, 1024, 2);
-        build_shapes(&mut img, &mut packer)
+        build_shapes(&mut img, &mut packer, false)
     }
 
     #[test]

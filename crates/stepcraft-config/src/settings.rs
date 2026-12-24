@@ -77,8 +77,9 @@ pub struct VideoSettings {
     /// The frame rate the game aims to hold; the visualizer's automatic
     /// quality keeps its cost well inside this frame budget.
     pub target_fps: TargetFps,
-    /// projectM's render size ("auto": the highest that fits the budget,
-    /// at most 1080p).
+    /// projectM's render size, apart from the interface's, which is always
+    /// the display's ("auto": the highest that fits the budget, up to the
+    /// display's).
     pub visualizer_resolution: VisualizerResolution,
     /// What happens to presets too heavy for this machine.
     pub visualizer_heavy: HeavyPresets,
@@ -191,11 +192,15 @@ impl TargetFps {
 /// Settings > Display "Visualizer resolution": projectM's render size.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum VisualizerResolution {
-    /// The highest size that fits the frame budget, never above 1080p
-    /// (default).
+    /// The highest size that fits the frame budget, up to the display's
+    /// (default). Above 1080p only once the benchmark has run.
     #[default]
     #[serde(rename = "auto")]
     Auto,
+    #[serde(rename = "2160p")]
+    P2160,
+    #[serde(rename = "1440p")]
+    P1440,
     #[serde(rename = "1080p")]
     P1080,
     #[serde(rename = "720p")]
