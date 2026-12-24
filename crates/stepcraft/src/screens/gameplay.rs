@@ -24,6 +24,8 @@ use stepcraft_render::{
     PathPoint, Rect, Renderer, TextureId,
 };
 
+mod pause;
+
 use super::results::{PlayerResult, ResultsData};
 use super::wheel::style_name;
 use super::Next;
@@ -105,6 +107,8 @@ struct Player {
     mods: Modifiers,
     /// Arrow effects (clock set while drawing).
     fx: std::cell::RefCell<ArrowEffects>,
+    /// Simfile index of the chart being played, then the chart.
+    chart_index: usize,
     chart: Chart,
     timing: TimingData,
     notes: Vec<FieldNote>,
@@ -140,6 +144,8 @@ struct Player {
     /// The picked chart's (Overall, Fitness, Technical) for the skill
     /// rating.
     rating: (f64, f64, f64),
+    /// The same for the chart being played.
+    playing_rating: (f64, f64, f64),
     /// STEPcraft's Overall rating of the chart being played, for the 1P
     /// panel (`None`: too few steps to rate). Follows a drop.
     calculated: Option<f64>,
@@ -155,7 +161,12 @@ struct Player {
     /// How much of the song this player pressed nothing for.
     away: AwayWatch,
     /// "Drop level": the next easier chart, ready to switch to.
-    drop: Option<Box<DropChart>>,
+    drop: Option<Box<ReadyChart>>,
+    /// The difficulty row on the pause card.
+    pick: pause::LevelPick,
+    /// Levels changed to from the pause card after steps were judged. Any
+    /// at all, and the song counts for no best, record or skill.
+    changes: Vec<crate::playlog::LevelChange>,
     /// The fail has been handled (dropped, or too late to drop).
     fail_handled: bool,
     /// Meter of the easier chart the song finished on.
@@ -171,22 +182,77 @@ struct Player {
     broke: Option<(u32, f64)>,
 }
 
-/// An easier chart prepared for a "Drop level" switch.
-struct DropChart {
+/// A chart with a player's mods applied, ready to play: the one picked, the
+/// "Drop level" one or one picked on the pause card.
+struct ReadyChart {
+    index: usize,
     chart: Chart,
-    /// As [`Player::calculated`].
-    calculated: Option<f64>,
+    /// As [`Player::rating`] and [`Player::rating_inputs`] (as written,
+    /// before any mods).
+    rating: (f64, f64, f64),
+    rating_inputs: Option<Vec<f64>>,
     timing: TimingData,
     notes: Vec<FieldNote>,
 }
 
-/// What the field says after a fail with "Drop level".
+impl ReadyChart {
+    /// Chart `index` of `song`; `None` when there is no such chart.
+    fn new(song: &Song, index: usize, columns: u8, mods: &Modifiers, seed: u64) -> Option<Self> {
+        let mut chart = song.charts.get(index)?.clone();
+        // For the skill rating (as written, before any mods).
+        let rating = crate::skill::chart_rating(song, &chart);
+        let rating_inputs = stepcraft_chart::rating::features(song, &chart)
+            .map(|f| stepcraft_chart::rating::transformed(&f).to_vec());
+        // Turn / Remove / Insert reshape the chart before anything reads it
+        // (judge, autoplay, totals, drawing).
+        mods::transform_notes(&mut chart.notes, columns, mods, seed);
+        let timing = chart.timing(song).clone();
+        let notes = notes::prepare(&chart.notes, &timing, columns);
+        Some(ReadyChart {
+            index,
+            chart,
+            rating,
+            rating_inputs,
+            timing,
+            notes,
+        })
+    }
+
+    /// "Drop level": the next easier chart of the same style as chart
+    /// `index`, with the same mods.
+    fn easier(
+        song: &Song,
+        index: usize,
+        columns: u8,
+        mods: &Modifiers,
+        seed: u64,
+    ) -> Option<Box<Self>> {
+        let from = song.charts.get(index)?;
+        let (i, _) = song
+            .charts
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.steps_type == from.steps_type && c.meter < from.meter)
+            .max_by_key(|(i, c)| (c.meter, std::cmp::Reverse(*i)))?;
+        ReadyChart::new(song, i, columns, mods, seed).map(Box::new)
+    }
+
+    /// As [`Player::calculated`].
+    fn calculated(&self) -> Option<f64> {
+        self.rating_inputs.as_ref().map(|_| self.rating.0)
+    }
+}
+
+/// What the field says after a fail with "Drop level", or a change of level
+/// from the pause card.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum FailNote {
     /// Big FAILED band: switched from one meter to another.
     Dropped { from: i32, to: i32 },
     /// Too close to the end (or no easier chart): a small pill, play on.
     KeepGoing { near_end: bool },
+    /// Changed on the pause card, so the score won't be saved.
+    Changed { from: i32, to: i32 },
 }
 
 /// No drop in the last part of a song (Lee, Dec 20): a fail there just
@@ -217,6 +283,28 @@ impl Player {
             l.glow = 1.0;
         }
     }
+
+    /// Plays `c` from song time `at` on; the score carries on.
+    fn play_chart(&mut self, c: ReadyChart, at: f64, columns: u8, rate: f64) {
+        self.session.switch_to(&c.chart.notes, &c.timing, at);
+        if self.auto.is_some() {
+            let mut a = AutoPlayer::new(autoplay::script_sloppy(
+                &c.chart.notes,
+                &c.timing,
+                columns,
+                autoplay::slop_from_env(),
+            ));
+            a.due(at);
+            self.auto = Some(a);
+        }
+        self.speed = speed_mod(&self.preset).for_song_at_rate(&c.timing, rate);
+        self.calculated = c.calculated();
+        self.playing_rating = c.rating;
+        self.chart_index = c.index;
+        self.notes = c.notes;
+        self.timing = c.timing;
+        self.chart = c.chart;
+    }
 }
 
 pub struct GameplayScreen {
@@ -225,6 +313,8 @@ pub struct GameplayScreen {
     /// Judgment graphic from `<config>/Judgments` (`settings.theme.judgment`).
     judge_sheet: Option<JudgeSheet>,
     meta: SongMeta,
+    /// The simfile, for changing level mid-song.
+    simfile: Song,
     /// `--from-sample`: where to jump once the song has started.
     pending_seek: Option<f64>,
     request: PlayRequest,
@@ -554,6 +644,42 @@ fn saved_preset(ctx: &Ctx, played: &Launcher) -> Launcher {
 }
 
 /// The game crate's speed mod type from the config's.
+/// The preset's saved best on a chart at this speed and rate, percent.
+fn saved_best(
+    ctx: &Ctx,
+    preset: &Launcher,
+    meta: &SongMeta,
+    style: ChartStyle,
+    difficulty: stepcraft_chart::Difficulty,
+    music_rate: f64,
+) -> Option<f64> {
+    let key = ScoreKey {
+        song: meta.summary.id.clone(),
+        style: style_name(style).into(),
+        difficulty: difficulty.as_str().into(),
+        rate_mod: (music_rate - 1.0).abs() > 1e-6,
+        // Pace against the best in this speed's narrowest tier.
+        speed: stepcraft_config::SpeedTier::for_speed_mod(&preset.speed_mod.to_string())[0],
+    };
+    ctx.store
+        .profile()
+        .best_for(&preset.name, &key)
+        .map(|b| b.percent)
+}
+
+/// As [`Player::pace_target`], for a chart rated `rating`.
+fn pace_target(
+    best: Option<f64>,
+    skill: Option<&stepcraft_gameplay::skill::Skill>,
+    rating: (f64, f64, f64),
+    music_rate: f64,
+) -> Option<f64> {
+    best.or_else(|| {
+        let (level, _, _) = crate::skill::at_rate(rating, music_rate);
+        skill.map(|k| k.expected(level) * 100.0)
+    })
+}
+
 pub fn speed_mod(l: &Launcher) -> SpeedMod {
     l.speed_mod.to_string().parse().unwrap_or_default()
 }
@@ -612,22 +738,21 @@ impl GameplayScreen {
                 .or(request.charts.first())
                 .copied()
                 .context("no chart picked")?;
-            let mut chart = song
-                .charts
-                .get(index)
-                .cloned()
+            let mods = ctx.args.mods.clone().unwrap_or_else(|| preset.mods.clone());
+            let seed = shuffle_seed(&meta, f);
+            let ready = ReadyChart::new(&song, index, columns, &mods, seed)
                 .context("chart index out of range")?;
-            // For the skill rating (as written, before any mods).
-            let rating = crate::skill::chart_rating(&song, &chart);
-            let rating_inputs = stepcraft_chart::rating::features(&song, &chart)
-                .map(|f| stepcraft_chart::rating::transformed(&f).to_vec());
+            let calculated = ready.calculated();
+            let ReadyChart {
+                chart,
+                rating,
+                rating_inputs,
+                timing,
+                notes,
+                ..
+            } = ready;
             let skill_before = (!session.traditional)
                 .then(|| crate::skill::skill_of(profile, &saved_preset(ctx, &preset)));
-            // Turn / Remove / Insert reshape the chart before anything
-            // reads it (judge, autoplay, totals, drawing).
-            let mods = ctx.args.mods.clone().unwrap_or_else(|| preset.mods.clone());
-            mods::transform_notes(&mut chart.notes, columns, &mods, shuffle_seed(&meta, f));
-            let timing = chart.timing(&song).clone();
             let config = GameplayConfig {
                 windows: windows_from(&s.gameplay.judge_windows).scaled(music_rate),
                 fail: match preset.fail {
@@ -637,56 +762,11 @@ impl GameplayScreen {
                 },
                 ..GameplayConfig::default()
             };
-            let notes = notes::prepare(&chart.notes, &timing, columns);
-            // "Drop level": the next easier chart of the same style, with
-            // the same mods, ready for a mid-song switch.
             let drop = (preset.fail == FailSetting::DropLevel)
-                .then(|| {
-                    song.charts
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, c)| c.steps_type == chart.steps_type && c.meter < chart.meter)
-                        .max_by_key(|(i, c)| (c.meter, std::cmp::Reverse(*i)))
-                        .map(|(i, c)| {
-                            let calculated =
-                                stepcraft_chart::rating::rate(&song, c).map(|r| r.overall);
-                            let mut c = c.clone();
-                            mods::transform_notes(
-                                &mut c.notes,
-                                columns,
-                                &mods,
-                                shuffle_seed(&meta, f) ^ i as u64,
-                            );
-                            let timing = c.timing(&song).clone();
-                            let notes = notes::prepare(&c.notes, &timing, columns);
-                            Box::new(DropChart {
-                                chart: c,
-                                calculated,
-                                timing,
-                                notes,
-                            })
-                        })
-                })
+                .then(|| ReadyChart::easier(&song, index, columns, &mods, seed))
                 .flatten();
-            let best = profile
-                .best_for(
-                    &preset.name,
-                    &ScoreKey {
-                        song: meta.summary.id.clone(),
-                        style: style_name(style).into(),
-                        difficulty: chart.difficulty.as_str().into(),
-                        rate_mod: (music_rate - 1.0).abs() > 1e-6,
-                        // Pace against the best in this speed's narrowest tier.
-                        speed: stepcraft_config::SpeedTier::for_speed_mod(
-                            &preset.speed_mod.to_string(),
-                        )[0],
-                    },
-                )
-                .map(|b| b.percent);
-            let pace_target = best.or_else(|| {
-                let (level, _, _) = crate::skill::at_rate(rating, music_rate);
-                skill_before.as_ref().map(|k| k.expected(level) * 100.0)
-            });
+            let best = saved_best(ctx, &preset, &meta, style, chart.difficulty, music_rate);
+            let pace_target = pace_target(best, skill_before.as_ref(), rating, music_rate);
             players.push(Player {
                 fx: std::cell::RefCell::new(ArrowEffects::new(&mods, usize::from(columns))),
                 mods,
@@ -708,13 +788,16 @@ impl GameplayScreen {
                 events: Vec::new(),
                 picked: (chart.difficulty, chart.meter),
                 rating,
-                calculated: rating_inputs.as_ref().map(|_| rating.0),
+                playing_rating: rating,
+                calculated,
                 rating_inputs,
                 skill_before,
                 fail_pace: None,
                 failed_at: None,
                 away: AwayWatch::default(),
                 drop,
+                pick: pause::LevelPick::default(),
+                changes: Vec::new(),
                 fail_handled: false,
                 dropped_to: None,
                 fail_note: None,
@@ -727,6 +810,7 @@ impl GameplayScreen {
                 pace_target,
                 speed: speed_mod(&preset).for_song_at_rate(&timing, music_rate),
                 preset,
+                chart_index: index,
                 chart,
                 timing,
                 notes,
@@ -830,6 +914,7 @@ impl GameplayScreen {
             // Wall-clock seconds, so song seconds at a music rate.
             visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0 * music_rate,
             meta,
+            simfile: song,
             pending_seek: None,
             idle: IdleWatch::default(),
             song_fix_ms,
@@ -1035,43 +1120,15 @@ impl GameplayScreen {
             let near_end = done >= NO_DROP_AFTER;
             match pl.drop.take().filter(|_| !near_end) {
                 Some(d) => {
-                    let DropChart {
-                        chart,
-                        calculated,
-                        timing,
-                        notes,
-                    } = *d;
-                    let at = t + DROP_GRACE * rate;
-                    pl.session.drop_to(&chart.notes, &timing, at, DROP_LIFE);
-                    if pl.auto.is_some() {
-                        let mut a = AutoPlayer::new(autoplay::script_sloppy(
-                            &chart.notes,
-                            &timing,
-                            self.columns,
-                            autoplay::slop_from_env(),
-                        ));
-                        a.due(at);
-                        pl.auto = Some(a);
-                    }
-                    let from = pl.chart.meter;
+                    let (from, to) = (pl.chart.meter, d.chart.meter);
                     log::info!(
-                        "{}: failed on level {from}, dropped to {} at {t:.1} s",
-                        pl.preset.name,
-                        chart.meter
+                        "{}: failed on level {from}, dropped to {to} at {t:.1} s",
+                        pl.preset.name
                     );
-                    pl.fail_note = Some((
-                        FailNote::Dropped {
-                            from,
-                            to: chart.meter,
-                        },
-                        t,
-                    ));
-                    pl.dropped_to = Some(chart.meter);
-                    pl.speed = speed_mod(&pl.preset).for_song_at_rate(&timing, rate);
-                    pl.notes = notes;
-                    pl.timing = timing;
-                    pl.chart = chart;
-                    pl.calculated = calculated;
+                    pl.play_chart(*d, t + DROP_GRACE * rate, self.columns, rate);
+                    pl.session.life.revive(DROP_LIFE);
+                    pl.fail_note = Some((FailNote::Dropped { from, to }, t));
+                    pl.dropped_to = Some(to);
                 }
                 None => {
                     log::info!(
@@ -1086,6 +1143,75 @@ impl GameplayScreen {
                     pl.fail_note = Some((FailNote::KeepGoing { near_end }, t));
                 }
             }
+        }
+    }
+
+    /// Levels picked on the pause card take effect as the song resumes
+    /// (docs/SPEC.md "Pause card"). Before the first step it is as if the
+    /// new chart had been picked on the wheel; after that the score carries
+    /// on but isn't saved.
+    fn change_levels(&mut self, ctx: &Ctx) {
+        let (t, rate) = (self.song_time, self.music_rate);
+        let at = t + DROP_GRACE * rate;
+        for p in 0..self.players.len() {
+            let target = self.picked_level(p);
+            let seed = shuffle_seed(&self.meta, p);
+            let pl = &mut self.players[p];
+            pl.pick = pause::LevelPick::default();
+            let Some(c) = target
+                .and_then(|i| ReadyChart::new(&self.simfile, i, self.columns, &pl.mods, seed))
+            else {
+                continue;
+            };
+            let (from, to) = (pl.chart.meter, c.chart.meter);
+            let fresh = pl.untouched() && c.notes.first().is_none_or(|n| n.time >= at);
+            log::info!(
+                "{}: changed level {from} to {to} at {t:.1} s{}",
+                pl.preset.name,
+                if fresh { ", nothing played yet" } else { "" }
+            );
+            if fresh {
+                pl.picked = (c.chart.difficulty, to);
+                pl.rating = c.rating;
+                pl.rating_inputs.clone_from(&c.rating_inputs);
+                pl.best = saved_best(
+                    ctx,
+                    &pl.preset,
+                    &self.meta,
+                    ChartStyle::for_mode(self.mode),
+                    c.chart.difficulty,
+                    rate,
+                );
+                pl.pace_target = pace_target(pl.best, pl.skill_before.as_ref(), pl.rating, rate);
+                // The request may name one chart for everyone.
+                if let Some(first) = self.request.charts.first().copied() {
+                    while self.request.charts.len() <= p {
+                        self.request.charts.push(first);
+                    }
+                    self.request.charts[p] = c.index;
+                }
+            } else {
+                pl.changes.push(crate::playlog::LevelChange {
+                    t: (t * 1000.0).round() / 1000.0,
+                    chart: c.index,
+                    meter: to,
+                });
+                // No result to hold a mix of two charts against.
+                pl.best = None;
+                pl.pace_target = None;
+                pl.fail_note = Some((FailNote::Changed { from, to }, t));
+                if pl.dropped_to.is_some() {
+                    pl.dropped_to = Some(to);
+                }
+            }
+            let index = c.index;
+            pl.play_chart(c, at, self.columns, rate);
+            // A later fail drops from the new level.
+            if !pl.fail_handled && pl.preset.fail == FailSetting::DropLevel {
+                pl.drop = ReadyChart::easier(&self.simfile, index, self.columns, &pl.mods, seed);
+            }
+            let end = pl.notes.iter().map(|n| n.end_time).fold(0.0, f64::max);
+            self.last_time = self.last_time.max(end);
         }
     }
 
@@ -1116,6 +1242,7 @@ impl GameplayScreen {
                     difficulty: p.picked.0,
                     meter: p.picked.1,
                     dropped_to: p.dropped_to,
+                    changed_to: (!p.changes.is_empty()).then_some(p.chart.meter),
                     speed_mod: p.preset.speed_mod.to_string(),
                     preset: p.preset.name.clone(),
                     life,
@@ -1159,6 +1286,13 @@ impl GameplayScreen {
                 if abandoned[k] {
                     continue;
                 }
+                if !p.changes.is_empty() {
+                    // Two charts' worth of score says nothing about either,
+                    // but it was still exercise.
+                    let (_, fi, _) = crate::skill::at_rate(p.playing_rating, self.music_rate);
+                    run.tire(k, now, seconds, fi);
+                    continue;
+                }
                 let (o, fi, _) = crate::skill::at_rate(p.rating, self.music_rate);
                 may_count[k] = run.finish(k, now, seconds, (o, fi), steady[k]);
             }
@@ -1197,6 +1331,13 @@ impl GameplayScreen {
             // still be kept by hand (MCP `skill_verdict`).
             for (k, (r, p)) in players.iter_mut().zip(&self.players).enumerate() {
                 if p.mods.changes_difficulty() {
+                    continue;
+                }
+                if !p.changes.is_empty() {
+                    r.skill_note = Some(
+                        "You changed the difficulty mid-song, so this song didn't count toward your bests or your skill."
+                            .into(),
+                    );
                     continue;
                 }
                 if !may_count[k] {
@@ -1282,8 +1423,11 @@ impl GameplayScreen {
             }
             let rate_mod = (self.music_rate - 1.0).abs() > 1e-6;
             for (r, p) in players.iter_mut().zip(&self.players) {
-                if p.mods.changes_difficulty() {
-                    log::info!("{}: chart-changing mods, score not saved", p.preset.name);
+                if p.mods.changes_difficulty() || !p.changes.is_empty() {
+                    log::info!(
+                        "{}: chart-changing mods or a change of level, score not saved",
+                        p.preset.name
+                    );
                     r.unsaved = true;
                     continue;
                 }
@@ -1414,6 +1558,7 @@ impl GameplayScreen {
                         away: r2(p.away.share()),
                         abandoned: p.abandoned(),
                         dropped_to: p.dropped_to,
+                        level_changes: p.changes.clone(),
                         judgments: [c.marvelous, c.perfect, c.great, c.good, c.boo, c.miss],
                         holds_ok: c.held,
                         holds_ng: c.let_go + c.missed_hold,
@@ -1739,6 +1884,10 @@ impl GameplayScreen {
                 self.command(ctx, FlowCommand::Unpause);
                 continue;
             }
+            if i.pressed && matches!(self.state, State::Paused) {
+                self.pause_arrow(usize::from(i.player).wrapping_sub(1), i.action);
+                continue;
+            }
             if loading || !matches!(self.state, State::Playing) || self.autoplay {
                 continue;
             }
@@ -1943,6 +2092,7 @@ impl GameplayScreen {
                 // A pad still works out of focus: stay paused until the
                 // window is back.
                 if matches!(self.state, State::Paused) && !ctx.unfocused {
+                    self.change_levels(ctx);
                     ctx.audio.resume();
                     self.state = State::Playing;
                     self.idle_pause = false;
@@ -2281,7 +2431,17 @@ impl GameplayScreen {
             0.0
         };
         let logo_room = if logo_h > 0.0 { logo_h + 20.0 } else { 0.0 };
-        let (pw, ph) = (640.0, logo_room + if paused { 352.0 } else { 300.0 });
+        // A choice of difficulty, except on the card for nobody stepping
+        // (any arrow continues there).
+        let rows = if screen == FlowScreen::Paused {
+            self.level_rows_height()
+        } else {
+            0.0
+        };
+        let change: Vec<usize> = (0..self.players.len())
+            .filter(|p| rows > 0.0 && self.picked_level(*p).is_some())
+            .collect();
+        let (pw, ph) = (640.0, logo_room + rows + if paused { 352.0 } else { 300.0 });
         let r = Rect::new((W - pw) * 0.5, (H - ph) * 0.5, pw, ph);
         ui::glow(frame, r, 18.0, [-6.0, 6.0], 18.0, pal().accent, 0.45);
         ui::glow(frame, r, 18.0, [6.0, -6.0], 18.0, pal().highlight_end, 0.35);
@@ -2313,6 +2473,10 @@ impl GameplayScreen {
             Align::Center,
         );
         y += 77.0 + 18.0;
+        if rows > 0.0 {
+            self.draw_level_rows(ctx, frame, r.x + 48.0, y, pw - 96.0);
+            y += rows;
+        }
         let line = |frame: &mut Frame<'_>, y: f32, pre: &str, post: &str| {
             let (px, kw) = (24.0, frame.measure_text(f.bold, key, 24.0)[0] + 20.0);
             let pre_w = frame.measure_text(f.semi, pre, px)[0];
@@ -2337,7 +2501,12 @@ impl GameplayScreen {
             ui::label(frame, f.semi, post, x, cy, px, pal().text, Align::Left);
         };
         if paused && !idle {
-            line(frame, y, "Tap", "to resume");
+            let post = if change.is_empty() {
+                "to resume"
+            } else {
+                "to change and resume"
+            };
+            line(frame, y, "Tap", post);
             y += 29.0 + 18.0;
         }
         line(frame, y, "Hold", "to exit song");
@@ -2378,6 +2547,8 @@ impl GameplayScreen {
             held.as_str()
         } else if idle {
             "Nobody stepped for 10 seconds"
+        } else if change.iter().any(|p| !self.players[*p].untouched()) {
+            "Changing mid-song: this song's score won't be saved"
         } else if paused {
             "Back also exits"
         } else {
@@ -2487,7 +2658,10 @@ impl GameplayScreen {
         let cx = hud.centers[fi];
         let fw = hud.lane * f32::from(hud.columns) + 24.0;
         let age = self.song_time - at;
-        let red = pal().judgment_miss;
+        let red = match note {
+            FailNote::Changed { .. } => pal().accent,
+            _ => pal().judgment_miss,
+        };
         if let FailNote::Dropped { from, to } = note {
             if (0.0..DROP_BAND).contains(&age) {
                 let a = ((DROP_BAND - age) / 0.3).clamp(0.0, 1.0) as f32;
@@ -2532,6 +2706,9 @@ impl GameplayScreen {
                 "FAILED \u{b7} NEAR THE END \u{b7} KEEP GOING".into()
             }
             FailNote::KeepGoing { near_end: false } => "FAILED \u{b7} KEEP GOING".into(),
+            FailNote::Changed { from, to } => {
+                format!("LEVEL {from} \u{2192} {to} \u{b7} NOT SAVED")
+            }
         };
         let px = if hud.big { 15.0 } else { 13.0 };
         let w = (ui::spaced_width(frame, f.xbold, &text, px, 1.5) + 28.0).min(fw);

@@ -294,7 +294,26 @@ the lanes dim for 0.35 s.
 | Hold Back (Esc) 3 s | - | Exit to wheel | - |
 | Back + Start | Quit game | Quit game | Quit game |
 
-Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
+#### Pause card
+"Tap START to resume" and "Hold START to exit song" with a fill bar, and one choice: the
+difficulty (Lee, Dec 24: "Make pause have option to change difficulty mid song"). Code:
+`screens/gameplay/pause.rs`.
+- Each player has a row: difficulty, STEPcraft rating (at the music rate), pack level. Down
+  opens it, Left/Right pick any level the song has in this style, Up puts the old one back.
+  Down comes first so that stepping off a pad can't change the level. No row when the song
+  has one level, or for a player whose song is over (fail "Immediately").
+- Nothing changes until Start resumes the song. Then the new chart's arrows (same mods) come
+  from 0.75 s on, as after a "Drop level"; score, combo and life carry on.
+- Before a player's first step it is as if the new chart had been picked on the wheel:
+  scores, skill, BEST and Try Again all go to it.
+- After that the score is a mix of two charts, so it is not saved: no best, record or skill
+  (nor what a Nonstop run learns, except how tiring it was). The card says so before
+  resuming, BEST and the + / − beside the pace go away, the field shows a "LEVEL 9 → 5 · NOT SAVED" pill and Results "NOT SAVED · LV
+  9 → 5". Steps today and the play log count as always; the log's `level_changes` has the
+  song time, chart index and meter of each change.
+- "Drop level" still works afterwards, from the new level, if it hasn't been used.
+- Not on the "nobody stepping" card, where any arrow resumes.
+
 Nobody stepping (Lee, Dec 24): once steps have gone by missed for 10 s with no arrow
 pressed by any player, the song pauses by itself. That card says "Hold BACK to exit song"
 and "Press any other button to continue": there Back must be held (3 s, as mid-song), and
@@ -844,7 +863,7 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
 
 Every play by every player (not autoplay) is also appended, in full, to
 `<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
-5), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+6), as raw material for tuning the chart rating, skill, fatigue and outlier checks
 later (Lee, Dec 20): time, local day, profile and session number; the chart (song
 id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
 index, step counts); the setup (mode, player, players, speed mod, modifiers, music
@@ -861,7 +880,8 @@ was held), `nonstop` (mode, song number, group, fatigue and its load-only part) 
 `setup.play_style`. Since v4 the result has `away` (share of steps in long stretches with
 no arrow pressed) and `abandoned`. Since v5 the setup has `input` (what the arrows were
 really pressed on: `keyboard`, `pad`, `encoder`, `gamepad` or `mixed`), `song_fix_ms` (the
-song timing correction in use), `audio_device` and `audio_latency_ms`. Lines are only ever appended.
+song timing correction in use), `audio_device` and `audio_latency_ms`. Since v6 the result
+has `level_changes` when the level was changed on the pause card. Lines are only ever appended.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve. Showcase recordings in a

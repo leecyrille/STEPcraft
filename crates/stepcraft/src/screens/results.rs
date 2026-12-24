@@ -134,6 +134,9 @@ pub struct PlayerResult {
     pub meter: i32,
     /// "Drop level": the meter of the easier chart the song finished on.
     pub dropped_to: Option<i32>,
+    /// Changed on the pause card after steps were judged: the meter finished
+    /// on. Not saved.
+    pub changed_to: Option<i32>,
     pub speed_mod: String,
     /// The preset (player profile) the player picked.
     pub preset: String,
@@ -143,7 +146,8 @@ pub struct PlayerResult {
     pub outcome: Option<ScoreOutcome>,
     /// The speed tier `outcome` is for (1X, X or ANY).
     pub tier: stepcraft_config::SpeedTier,
-    /// Not saved: the player's mods changed the chart (Remove, Insert...).
+    /// Not saved: the player's mods changed the chart (Remove, Insert...), or
+    /// they changed the level mid-song.
     pub unsaved: bool,
     /// Step timing on this song.
     pub timing: TimingStats,
@@ -1335,7 +1339,12 @@ impl ResultsScreen {
             tags.push((t, FAIL_RED));
         }
         if p.unsaved {
-            tags.push(("NOT SAVED \u{b7} MODS".into(), pal().highlight_end));
+            let why = match p.changed_to {
+                Some(to) if to != p.meter => format!("LV {} \u{2192} {to}", p.meter),
+                Some(_) => "LEVEL CHANGED".into(),
+                None => "MODS".into(),
+            };
+            tags.push((format!("NOT SAVED \u{b7} {why}"), pal().highlight_end));
         }
         if let Some(t) = new_tag(p, self.data.music_rate) {
             tags.push((t, pal().highlight_end));

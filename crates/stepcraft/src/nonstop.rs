@@ -363,6 +363,15 @@ impl Run {
         !tired || residual > TIRED_COUNTS_ABOVE || residual < -(1.5 * load + TIRED_EXPLAINS_MARGIN)
     }
 
+    /// Player `p` played a song whose score says nothing (the level was
+    /// changed mid-song): it only tires them. `fitness` is the chart's.
+    pub fn tire(&mut self, p: usize, now: f64, seconds: f64, fitness: f64) {
+        if let Some(pl) = self.players.get_mut(p).filter(|pl| !pl.keyboard) {
+            pl.fatigue
+                .add_song(now, seconds, fitness, pl.skill.fitness, None);
+        }
+    }
+
     /// Player `p`'s profile skill after a counted song: later picks aim at
     /// it (a run that started too high comes down at once). `keyboard`: what
     /// the song was really played on.

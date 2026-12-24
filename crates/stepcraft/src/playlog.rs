@@ -28,7 +28,9 @@ use stepcraft_gameplay::{HoldResult, TapJudgment};
 /// v5 (Lee, Dec 24: keyboard and dance pad timing are "quite different"):
 /// `setup` adds `input` (what the arrows were really pressed on),
 /// `song_fix_ms`, `audio_device` and `audio_latency_ms`.
-pub const VERSION: u32 = 5;
+/// v6 (Lee, Dec 24: change difficulty from the pause card): results may add
+/// `level_changes`.
+pub const VERSION: u32 = 6;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -224,6 +226,15 @@ pub struct SetupLog {
     pub audio_latency_ms: f64,
 }
 
+/// A level changed to from the pause card, mid-song: from `t` (song time) on
+/// the events' rows are those of simfile chart `chart`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LevelChange {
+    pub t: f64,
+    pub chart: usize,
+    pub meter: i32,
+}
+
 /// The outcome.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ResultLog {
@@ -241,6 +252,10 @@ pub struct ResultLog {
     /// "Drop level": the meter of the easier chart the song finished on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dropped_to: Option<i32>,
+    /// Levels changed to on the pause card (the result is then `unsaved`
+    /// and says nothing about the chart in `chart`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub level_changes: Vec<LevelChange>,
     /// Marvelous, Perfect, Great, Good, Boo, Miss (rows, as scored).
     pub judgments: [u32; 6],
     pub holds_ok: u32,
@@ -361,6 +376,7 @@ mod tests {
                 away: 0.0,
                 abandoned: false,
                 dropped_to: None,
+                level_changes: Vec::new(),
                 judgments: [1, 2, 3, 4, 5, 6],
                 holds_ok: 1,
                 holds_ng: 0,
