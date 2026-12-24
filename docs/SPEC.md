@@ -271,6 +271,12 @@ the lanes dim for 0.35 s.
 | Back + Start | Quit game | Quit game | Quit game |
 
 Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
+Out of focus (Lee, Dec 24): when the game window loses the focus, a playing song pauses
+and all sound is muted (a 30 ms fade). The sound comes back with the focus; the song stays
+paused until someone taps Start, and can't be resumed from a pad while the window is still
+out of focus. A song that starts meanwhile (Nonstop) starts paused. Menus carry on, muted.
+A window that never had the focus isn't "out of focus", and scripted runs (autoplay,
+recordings, injected input, timed screenshots or quit) ignore it.
 Mid-song Back must be held (Lee, Dec 20: 3 s, `gameplay.hold_back_exit_ms`) so a stray
 press can't end a song; after a moment a "KEEP HOLDING TO EXIT SONG" bar fills.
 The wheel shows a footer built from live bindings, e.g.
@@ -292,9 +298,13 @@ accident; on the launcher a tap shows "Hold BACK to quit".
 - 2P-4P: a bottom bar per player: P tag in the player colour, small score, "preset ·
   speed", the level block. 2P: song title and artist above the song's logo in the
   centre column.
-- 1P: arrows on the left; a right panel with the preset header and level, the score,
+- 1P: arrows on the left; a right panel with the preset header and level, OFFICIAL and
+  CALCULATED rating boxes, the score,
   PACE / BEST / EX chips, judgment counts with % and coloured bars, combo, max combo,
   holds, a life graph, and song title / artist / BPM with the banner.
+  - OFFICIAL is the meter the song pack gives the chart. CALCULATED is STEPcraft's
+    Overall rating, one decimal, at the music rate being played (`skill::at_rate`; — for
+    a chart too short to rate). After a "Drop level" both are the easier chart's.
   - PACE: the projected final % = dance points / dance points possible so far.
   - BEST: the saved best % for this preset and chart (— when none).
   - EX: ITG-style EX score: Marvelous 3.5, Perfect 2, Great 1, OK hold 1, hit mine

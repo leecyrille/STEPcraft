@@ -101,6 +101,9 @@ struct Player {
     /// The picked chart's (Overall, Fitness, Technical) for the skill
     /// rating.
     rating: (f64, f64, f64),
+    /// STEPcraft's Overall rating of the chart being played, for the 1P
+    /// panel (`None`: too few steps to rate). Follows a drop.
+    calculated: Option<f64>,
     /// The rater's model inputs for that chart (play log).
     rating_inputs: Option<Vec<f64>>,
     /// The profile's learned skill when the song started (play log;
@@ -128,6 +131,8 @@ struct Player {
 /// An easier chart prepared for a "Drop level" switch.
 struct DropChart {
     chart: Chart,
+    /// As [`Player::calculated`].
+    calculated: Option<f64>,
     timing: TimingData,
     notes: Vec<FieldNote>,
 }
@@ -560,6 +565,8 @@ impl GameplayScreen {
                         .filter(|(_, c)| c.steps_type == chart.steps_type && c.meter < chart.meter)
                         .max_by_key(|(i, c)| (c.meter, std::cmp::Reverse(*i)))
                         .map(|(i, c)| {
+                            let calculated =
+                                stepcraft_chart::rating::rate(&song, c).map(|r| r.overall);
                             let mut c = c.clone();
                             mods::transform_notes(
                                 &mut c.notes,
@@ -571,6 +578,7 @@ impl GameplayScreen {
                             let notes = notes::prepare(&c.notes, &timing, columns);
                             Box::new(DropChart {
                                 chart: c,
+                                calculated,
                                 timing,
                                 notes,
                             })
@@ -613,6 +621,7 @@ impl GameplayScreen {
                 events: Vec::new(),
                 picked: (chart.difficulty, chart.meter),
                 rating,
+                calculated: rating_inputs.as_ref().map(|_| rating.0),
                 rating_inputs,
                 skill_before,
                 fail_pace: None,
@@ -929,6 +938,7 @@ impl GameplayScreen {
                 Some(d) => {
                     let DropChart {
                         chart,
+                        calculated,
                         timing,
                         notes,
                     } = *d;
@@ -962,6 +972,7 @@ impl GameplayScreen {
                     pl.notes = notes;
                     pl.timing = timing;
                     pl.chart = chart;
+                    pl.calculated = calculated;
                 }
                 None => {
                     log::info!(
@@ -1596,6 +1607,11 @@ impl GameplayScreen {
         if loading {
             return Next::Stay;
         }
+        // Out of focus: pause (also a song that starts meanwhile, as in
+        // Nonstop). It stays paused when the focus is back.
+        if ctx.unfocused {
+            self.command(ctx, FlowCommand::Pause);
+        }
 
         // Autoplay and clock.
         if matches!(self.state, State::Playing | State::Ending { .. }) {
@@ -1749,7 +1765,9 @@ impl GameplayScreen {
                 Next::Stay
             }
             FlowCommand::Unpause => {
-                if matches!(self.state, State::Paused) {
+                // A pad still works out of focus: stay paused until the
+                // window is back.
+                if matches!(self.state, State::Paused) && !ctx.unfocused {
                     ctx.audio.resume();
                     self.state = State::Playing;
                 }
@@ -2717,6 +2735,28 @@ impl GameplayScreen {
         ui::label(frame, f.heading, &speed, x, cy, 24.0, pc, Align::Left);
         y += hh + 18.0;
 
+        // OFFICIAL (the pack's meter) / CALCULATED (STEPcraft's rating at
+        // this music rate) boxes.
+        let calculated = pl.calculated.map_or("\u{2014}".into(), |r| {
+            format!("{:.1}", crate::skill::at_rate((r, r, r), self.music_rate).0)
+        });
+        let bw = (iw - 12.0) / 2.0;
+        stat_box(
+            ctx,
+            frame,
+            Rect::new(lx, y, bw, 82.0),
+            "OFFICIAL",
+            &pl.chart.meter.to_string(),
+        );
+        stat_box(
+            ctx,
+            frame,
+            Rect::new(lx + bw + 12.0, y, bw, 82.0),
+            "CALCULATED",
+            &calculated,
+        );
+        y += 82.0 + 18.0;
+
         // SCORE.
         ui::spaced(
             frame,
@@ -2838,28 +2878,7 @@ impl GameplayScreen {
         ];
         for (k, (label, value)) in boxes.iter().enumerate() {
             let br = Rect::new(lx + k as f32 * (bw + 12.0), y, bw, 82.0);
-            frame.round_rect(br, 12.0, pal().text.with_alpha(0.06));
-            ui::spaced(
-                frame,
-                f.bold,
-                label,
-                br.x + 16.0,
-                br.y + 21.0,
-                14.0,
-                2.0,
-                pal().text,
-                Align::Left,
-            );
-            ui::label(
-                frame,
-                f.heavy,
-                value,
-                br.x + 16.0,
-                br.y + 52.0,
-                34.0,
-                pal().text,
-                Align::Left,
-            );
+            stat_box(ctx, frame, br, label, value);
         }
         y += 82.0 + 18.0;
 
@@ -2929,6 +2948,33 @@ impl GameplayScreen {
             Align::Center,
         );
     }
+}
+
+/// A 1P panel box: a small label over a big value.
+fn stat_box(ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, label: &str, value: &str) {
+    let f = &ctx.fonts;
+    frame.round_rect(r, 12.0, pal().text.with_alpha(0.06));
+    ui::spaced(
+        frame,
+        f.bold,
+        label,
+        r.x + 16.0,
+        r.y + 21.0,
+        14.0,
+        2.0,
+        pal().text,
+        Align::Left,
+    );
+    ui::label(
+        frame,
+        f.heavy,
+        value,
+        r.x + 16.0,
+        r.y + 52.0,
+        34.0,
+        pal().text,
+        Align::Left,
+    );
 }
 
 /// Where everything goes for a player count and chart width (the in-game

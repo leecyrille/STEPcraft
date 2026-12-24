@@ -361,6 +361,9 @@ pub struct Ctx {
     pub now: f64,
     /// Seconds since the previous frame.
     pub dt: f64,
+    /// The game window lost the keyboard focus: a playing song pauses and
+    /// everything is muted until it is back.
+    pub unfocused: bool,
     /// Presets changed on disk since the last frame (hot reload).
     pub launchers_changed: bool,
     /// The STEPcraft logo (brand/out/STEPcraft-logo.png), if found.
@@ -461,6 +464,7 @@ impl Ctx {
             footer: String::new(),
             now: 0.0,
             dt: 0.0,
+            unfocused: false,
             launchers_changed: false,
             logo: None,
             sponsor_logo: None,
@@ -941,6 +945,14 @@ fn apply_audio_settings(store: &ConfigStore, audio: &AudioEngine) {
     // Config: positive global offset = notes later. The engine adds its
     // offset to the song time, which makes notes earlier, hence the minus.
     audio.set_global_offset(-store.machine().audio.global_offset_ms / 1000.0);
+}
+
+/// Mutes everything while the window is out of focus.
+fn apply_audio_focus(ctx: &Ctx) {
+    ctx.audio.set_volumes(stepcraft_audio::Volumes {
+        master: if ctx.unfocused { 0.0 } else { 1.0 },
+        ..Default::default()
+    });
 }
 
 /// Load the fonts: the shipped OFL fonts, with any of the bold weights,
@@ -1437,6 +1449,23 @@ pub fn run(args: PlayArgs) -> Result<()> {
                     win_event: WindowEvent::PixelSizeChanged(w, h),
                     ..
                 } => renderer.resize((*w).max(0) as u32, (*h).max(0) as u32),
+                // Only a window that had the focus can lose it, so a game
+                // started behind other windows (or with no window manager)
+                // plays on. Scripted runs never pause or mute.
+                Event::Window {
+                    win_event: WindowEvent::FocusLost,
+                    ..
+                } if !no_offer => {
+                    ctx.unfocused = true;
+                    apply_audio_focus(&ctx);
+                }
+                Event::Window {
+                    win_event: WindowEvent::FocusGained,
+                    ..
+                } => {
+                    ctx.unfocused = false;
+                    apply_audio_focus(&ctx);
+                }
                 Event::Window {
                     win_event: WindowEvent::MouseLeave,
                     ..
@@ -1758,6 +1787,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                     ctx.audio.stop();
                     ctx.audio = open_audio(&ctx.store);
                     apply_audio_settings(&ctx.store, &ctx.audio);
+                    apply_audio_focus(&ctx);
                 }
                 Request::ApplyAudio => apply_audio_settings(&ctx.store, &ctx.audio),
                 Request::Rescan => rescan(&mut ctx),

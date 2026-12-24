@@ -20,6 +20,8 @@ pub const MAX_SFX_VOICES: usize = 32;
 
 /// How fast the output limiter lets go again (s).
 const LIMIT_RELEASE: f32 = 0.08;
+/// Seconds the master volume takes from silent to full (no click on a mute).
+const MASTER_RAMP: f32 = 0.03;
 
 /// Timing information the backend passes with every callback.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -333,6 +335,8 @@ pub(crate) struct Mixer {
     sfx: Vec<SfxVoice>,
     preview: Option<PreviewVoice>,
     volumes: Volumes,
+    /// The master volume as heard, on its way to `volumes.master`.
+    master: f32,
     /// The limiter's gain now (1 = not limiting).
     limit: f32,
     analyzer: Analyzer,
@@ -352,6 +356,7 @@ impl Mixer {
             sfx: Vec::with_capacity(MAX_SFX_VOICES),
             preview: None,
             volumes: Volumes::default(),
+            master: 1.0,
             limit: 1.0,
             analyzer: Analyzer::new(sample_rate),
         }
@@ -509,13 +514,14 @@ impl Mixer {
         self.analyzer.process(out, &self.shared.levels);
         self.shared.pcm.push(out);
 
-        let m = v.master;
+        let step = 1.0 / (MASTER_RAMP * self.sample_rate as f32);
         // An effect on top of a loud song goes over full scale. Turn the mix
         // down for that moment instead of cutting the peaks off, which broke
         // the explosion up.
         let release = 1.0 - (-1.0 / (LIMIT_RELEASE * self.sample_rate as f32)).exp();
         for f in out.chunks_exact_mut(2) {
-            let (l, r) = (f[0] * m, f[1] * m);
+            self.master += (v.master - self.master).clamp(-step, step);
+            let (l, r) = (f[0] * self.master, f[1] * self.master);
             let peak = l.abs().max(r.abs());
             self.limit += (1.0 - self.limit) * release;
             if peak * self.limit > 1.0 {
@@ -741,6 +747,34 @@ mod tests {
         // After the crossfade: frame 50 + 490 of a 200-frame loop = 140.
         assert!((buf[2 * 490] - 0.140).abs() < 1e-6, "{}", buf[2 * 490]);
         assert!(shared.preview_playing.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn master_mutes_smoothly_and_comes_back() {
+        let (tx, mut mixer, _) = setup();
+        tx.send(Command::Play {
+            song: Some(dc(0.5, 1000)),
+            start_frame: 0,
+            epoch: 1,
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 2 * 100];
+        mixer.render(&mut buf, timing());
+        assert!((buf[2 * 99] - 0.5).abs() < 1e-6);
+        let volumes = |master| {
+            Command::Volumes(Volumes {
+                master,
+                ..Volumes::default()
+            })
+        };
+        tx.send(volumes(0.0)).unwrap();
+        mixer.render(&mut buf, timing());
+        assert!(buf[0] > 0.4, "no jump: {}", buf[0]);
+        assert_eq!(buf[2 * 99], 0.0);
+        tx.send(volumes(1.0)).unwrap();
+        mixer.render(&mut buf, timing());
+        assert!(buf[0] < 0.1, "no jump: {}", buf[0]);
+        assert!((buf[2 * 99] - 0.5).abs() < 1e-6);
     }
 
     #[test]

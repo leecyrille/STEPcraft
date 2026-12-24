@@ -381,10 +381,12 @@ bindings). Back + Start quits from anywhere.
   plays, Back returns to the launcher (it quits when started with `--profile`).
   In multiplayer Player 1 drives the wheel and each player's Up/Down changes
   their own difficulty.
-- **In a song:** tap Start to pause, hold Start 3 s or press Back to leave. The
+- **In a song:** tap Start to pause, hold Start 3 s or hold Back 3 s to leave. Switching
+  to another window pauses the song and mutes the game; tap Start to go on. The
   top bar shows the time left; each player's accuracy % floats over their arrows
   (Settings > Display can move it below the arrows or hide it). In 1 player the
-  right panel shows score, PACE (the % you are on course for), BEST (your best for
+  right panel shows the chart's OFFICIAL (pack) and CALCULATED (STEPcraft) ratings,
+  score, PACE (the % you are on course for), BEST (your best for
   this preset) and EX (ITG-style score), judgment counts, combo, holds and life.
 - **Results:** Start goes to the next song (the wheel), Back to the launcher; after
   20 s it goes back to the wheel by itself. Each player's score is saved as the best
