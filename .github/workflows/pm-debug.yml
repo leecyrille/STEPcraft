@@ -1,0 +1,39 @@
+# Temporary: finds the crash of projectM 4.2 on Linux. Removed before merging.
+name: projectM debug
+on:
+  pull_request:
+    paths: [".github/workflows/pm-debug.yml"]
+jobs:
+  debug:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/ci-deps.sh
+      - run: sudo apt-get install -y xvfb gdb valgrind libgl1-mesa-dri libglx-mesa0
+      - name: Try variants
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          export PM_WORK=/tmp/w
+          packaging/projectm/build.sh linux /tmp/out > /tmp/b.log 2>&1 || tail -30 /tmp/b.log
+          cd /tmp
+          gh release download v0.3.0 -R leecyrille/STEPcraft -p STEPcraft-linux-x64.zip && unzip -q STEPcraft-linux-x64.zip
+          mkdir -p cfg/Visualizer && cp "$GITHUB_WORKSPACE/packaging/projectm/test/smoke.milk" cfg/Visualizer/
+          mk() { # name, compile flags, link flags
+            cmake -G Ninja -S w/pm-src -B "b-$1" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_SHARED_LIBS=ON -DENABLE_PLAYLIST=OFF -DENABLE_SDL_UI=OFF -DBUILD_TESTING=OFF "-DCMAKE_CXX_FLAGS=$2" "-DCMAKE_SHARED_LINKER_FLAGS=$3" > "c-$1.log" && ninja -C "b-$1" > "n-$1.log" || tail -20 "n-$1.log"
+          }
+          lib() { find "b-$1" -name 'libprojectM-4.so*' -type f | head -1; }
+          args="visualizer-bench --config-dir cfg --warmup 2 --frames 5 --out o.csv"
+          run() { rm -f o.csv; echo "=== $1"; STEPCRAFT_PROJECTM="$2" xvfb-run -a STEPcraft/stepcraft $args 2>&1 | tail -4; ls -l o.csv && tail -1 o.csv; }
+          mk plain "" "-static-libgcc -static-libstdc++"
+          mk hidden "" "-static-libgcc -static-libstdc++ -Wl,--exclude-libs,ALL"
+          mk nouniq "-fno-gnu-unique" "-static-libgcc -static-libstdc++ -Wl,--exclude-libs,ALL"
+          mk dynamic "" ""
+          run "0.3.0's own 4.1.8" "$PWD/STEPcraft/libprojectM-4.so"
+          for v in plain hidden nouniq dynamic; do run "$v" "$PWD/$(lib $v)"; done
+          nm -DC "$(lib plain)" | awk '$2=="u"' | head -20
+          echo "=== backtrace"
+          STEPCRAFT_PROJECTM="$PWD/$(lib plain)" xvfb-run -a gdb -batch -ex run -ex "bt 30" --args STEPcraft/stepcraft $args 2>&1 | tail -45
+          echo "=== valgrind"
+          STEPCRAFT_PROJECTM="$PWD/$(lib plain)" timeout 600 xvfb-run -a valgrind --num-callers=25 STEPcraft/stepcraft $args 2>&1 | grep -A40 "Invalid" | head -90
