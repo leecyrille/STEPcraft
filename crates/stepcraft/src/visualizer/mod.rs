@@ -562,7 +562,7 @@ mod tests {
         let v = Visualizer::new(None);
         assert_eq!(v.texture(0.0), None);
         let theme = [Color::BLACK, Color::WHITE, Color::BLACK];
-        assert_eq!(v.tinted(theme), theme);
+        assert_eq!(v.tinted(theme, None), theme);
     }
 
     #[test]
