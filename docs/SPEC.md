@@ -677,12 +677,14 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
   Difficulty, and BACK Launcher (Song wheel without one).
 
 ### Favourite from Results
-The header has a heart pill at the top right ("ADD TO FAVORITES" / filled "FAVORITE")
+The header has a star pill at the top right ("ADD TO FAVORITES" / filled "FAVORITE")
 that adds the song just played to the favourites (the wheel's FAVORITES group, saved in
 the profile) or takes it out. Click it, press Tab / F / L3, or on the pad press Left and
 Right together (the first press's highlight move is undone). The footer shows the hint.
 The FAVORITE tile in the Up Next row does the same with START (Lee, Dec 24): an outlined
-heart and ADD, or a filled one and ADDED. It leaves you on Results.
+star and ADD, or a filled one and ADDED. It leaves you on Results.
+Favourites are gold stars everywhere (`ui::star`): here, on the Favorites group card, and
+right after the title of every favourited song on the wheel.
 
 ### Up Next
 Tiles left to right: up to four songs (Comfy, Solid, Solid, Spicy), Browse (the song
