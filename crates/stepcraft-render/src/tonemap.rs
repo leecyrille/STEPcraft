@@ -37,15 +37,23 @@ pub struct ToneMap {
     pub black: f32,
     /// Chroma gain around luminance (1 = unchanged).
     pub saturation: f32,
+    /// How far colours are turned into shades of [`ToneMap::RED`] (0-1). A
+    /// pixel's strongest channel sets its shade, so blues and greens turn as
+    /// bright a red as reds and whites do (a red multiply leaves them dark).
+    pub red: f32,
 }
 
 impl ToneMap {
+    /// The full-strength red of [`ToneMap::red`], in linear light.
+    pub const RED: [f32; 3] = [1.0, 0.012, 0.018];
+
     /// Leaves colours unchanged.
     pub const IDENTITY: ToneMap = ToneMap {
         exposure: 1.0,
         gamma: 1.0,
         black: 0.0,
         saturation: 1.0,
+        red: 0.0,
     };
 
     /// Parameters for a brightness `b` (0 = black, 1 = untouched).
@@ -57,22 +65,31 @@ impl ToneMap {
             gamma: 1.0 + 0.6 * d,
             black: 0.03 * d,
             saturation: 1.0 + 0.35 * d,
+            red: 0.0,
         }
     }
 
     /// True when the map changes nothing.
     pub fn is_identity(&self) -> bool {
-        self.exposure >= 1.0 && self.black == 0.0 && self.gamma == 1.0 && self.saturation == 1.0
+        self.exposure >= 1.0
+            && self.black == 0.0
+            && self.gamma == 1.0
+            && self.saturation == 1.0
+            && self.red == 0.0
     }
 
-    /// The four parameters as the shader's uniform:
-    /// `[exposure, gamma, black, saturation]`.
-    pub fn uniform(&self) -> [f32; 4] {
+    /// The parameters as the shader's uniform: `[exposure, gamma, black,
+    /// saturation]`, then [`ToneMap::RED`] and how far to turn to it.
+    pub fn uniform(&self) -> [f32; 8] {
         [
             self.exposure.max(0.0),
             self.gamma.max(0.01),
             self.black.clamp(0.0, 0.99),
             self.saturation.max(0.0),
+            Self::RED[0],
+            Self::RED[1],
+            Self::RED[2],
+            self.red.clamp(0.0, 1.0),
         ]
     }
 
@@ -85,6 +102,11 @@ impl ToneMap {
         for v in &mut c {
             *v = (l + (*v - l) * self.saturation).max(0.0) * self.exposure;
         }
+        let top = c[0].max(c[1]).max(c[2]);
+        let k = self.red.clamp(0.0, 1.0);
+        for (v, red) in c.iter_mut().zip(Self::RED) {
+            *v += (top * red - *v) * k;
+        }
         c
     }
 
@@ -96,7 +118,7 @@ impl ToneMap {
 
     /// Maps 8-bit sRGB RGBA pixels (straight alpha) in place; alpha untouched.
     pub fn apply_rgba8(&self, data: &mut [u8]) {
-        if self.exposure >= 1.0 && self.black == 0.0 {
+        if self.exposure >= 1.0 && self.black == 0.0 && self.red == 0.0 {
             return;
         }
         // 256-entry decode table; encode with the exact curve.
@@ -153,7 +175,24 @@ mod tests {
             gamma: 0.0,
             black: 2.0,
             saturation: -3.0,
+            red: 4.0,
         };
-        assert_eq!(tm.uniform(), [0.0, 0.01, 0.99, 0.0]);
+        let [r, g, b] = ToneMap::RED;
+        assert_eq!(tm.uniform(), [0.0, 0.01, 0.99, 0.0, r, g, b, 1.0]);
+    }
+
+    #[test]
+    fn red_turns_every_colour_the_same_bright_red() {
+        let tm = ToneMap {
+            red: 1.0,
+            ..ToneMap::IDENTITY
+        };
+        assert!(!tm.is_identity());
+        let red = tm.apply_srgb8([255, 0, 0]);
+        assert!(red[0] == 255 && red[1] < 40 && red[2] < 40, "{red:?}");
+        for c in [[0, 0, 255], [0, 255, 0], [255, 255, 255]] {
+            assert_eq!(tm.apply_srgb8(c), red, "{c:?}");
+        }
+        assert_eq!(tm.apply_srgb8([0, 0, 0]), [0, 0, 0]);
     }
 }
