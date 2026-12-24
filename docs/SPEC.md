@@ -910,7 +910,9 @@ libopus are built from source and linked statically; SDL loads X11 / Wayland /
 ALSA / PulseAudio / PipeWire / udev at run time, so the only hard runtime
 libraries are glibc, libasound and libgcc. projectM 4 (same commit as Windows) is
 built from source as one file, `libprojectM-4.so` (no soname links, so zips and
-SMB shares can't break it), with libstdc++ linked into it.
+SMB shares can't break it), with libstdc++ linked into it and hidden (Mesa drivers
+load the system's libstdc++, and mixing the two crashed projectM at start up to
+0.3.0; `linux.yml` draws a preset on software OpenGL to catch that).
 Packages:
 - `STEPcraft-linux-x64.zip` / `STEPcraft-linux-arm64.zip` (`scripts/package.sh`,
   the zip the in-game updater installs): `STEPcraft/` with `stepcraft`, the

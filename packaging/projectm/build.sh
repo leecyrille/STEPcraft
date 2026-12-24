@@ -48,7 +48,11 @@ args=(-G Ninja -S pm-src -B pm-build -DCMAKE_BUILD_TYPE=Release
 case "$platform" in
   linux)
     file=libprojectM-4.so
-    cmake "${args[@]}" "-DCMAKE_SHARED_LINKER_FLAGS=-static-libgcc -static-libstdc++"
+    # Our own libstdc++ inside, with none of it visible outside: Mesa's
+    # drivers load the system's libstdc++ into the game, and the two mixed
+    # crash projectM as it starts.
+    cmake "${args[@]}" -DCMAKE_CXX_FLAGS=-fno-gnu-unique \
+      "-DCMAKE_SHARED_LINKER_FLAGS=-static-libgcc -static-libstdc++ -Wl,--exclude-libs,ALL"
     ninja -C pm-build install
     cp -L pm-install/lib*/libprojectM-4.so "$out/$file"
     strip --strip-unneeded "$out/$file"
