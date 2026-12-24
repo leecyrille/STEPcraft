@@ -220,7 +220,13 @@ pub(crate) fn decode_raw(
             rate = rt;
             // A negative first timestamp (Opus pre-skip) means those frames are dropped.
             let frames_to_skip = |t: f64| ((start - t).max(0.0) * rate as f64).round() as u64;
-            skip = Some(frames_to_skip(pts_secs.unwrap_or(0.0)));
+            skip = Some(if start <= 0.0 && pts_offset > 0 {
+                // From the top, exactly the Opus pre-skip goes. The first
+                // page's timestamp can be off by it in FFmpeg's files.
+                pts_offset as u64
+            } else {
+                frames_to_skip(pts_secs.unwrap_or(0.0))
+            });
             want = length.map(|l| (l.max(0.0) * rate as f64).round() as u64);
         }
         // Container-signalled end padding (Ogg end trim, e.g. Opus/Vorbis tails).
@@ -584,10 +590,10 @@ mod tests {
     }
 
     /// Encode `secs` of a stereo 440 Hz tone (left) and silence (right) to
-    /// Ogg Opus with libopus, the `short` pages stamped 400 samples early.
+    /// Ogg Opus with libopus, with `(page, samples)` in `off` stamped that much late.
     /// Returns the pre-skip.
     #[cfg(feature = "opus")]
-    fn write_ogg_opus(path: &Path, secs: f64, short: &[usize]) -> u16 {
+    fn write_ogg_opus(path: &Path, secs: f64, off: &[(usize, i64)]) -> u16 {
         const FRAME: usize = 960; // 20 ms at 48 kHz
         let mut enc =
             opus::Encoder::new(48_000, opus::Channels::Stereo, opus::Application::Audio).unwrap();
@@ -621,13 +627,13 @@ mod tests {
                 .encode_vec_float(&pcm[p * FRAME * 2..(p + 1) * FRAME * 2], 4000)
                 .unwrap();
             let last = p + 1 == packets;
-            let early = if short.contains(&p) { 400 } else { 0 };
-            let granule = if last { total } else { (p + 1) * FRAME - early };
+            let late: i64 = off.iter().filter(|o| o.0 == p).map(|o| o.1).sum();
+            let granule = if last { total } else { (p + 1) * FRAME } as i64 + late;
             ogg_page(
                 &mut ogg,
                 2 + p as u32,
                 if last { 4 } else { 0 },
-                granule as i64,
+                granule,
                 &data,
             );
         }
@@ -660,14 +666,18 @@ mod tests {
         assert!((preview.frames() as i64 - 12_000).abs() <= 2);
     }
 
-    /// Pages stamped early in the middle of a song (FFmpeg writes them)
-    /// don't cost any music; the end is still trimmed.
+    /// Pages stamped a little off (FFmpeg writes them) don't cost any music
+    /// or shift it; the end is still trimmed.
     #[cfg(feature = "opus")]
     #[test]
-    fn short_pages_keep_every_sample() {
+    fn pages_stamped_off_keep_every_sample() {
         let (plain, short) = (temp_path("plain.opus"), temp_path("short.opus"));
         write_ogg_opus(&plain, 2.0, &[]);
-        write_ogg_opus(&short, 2.0, &[20, 40, 41, 60]);
+        write_ogg_opus(
+            &short,
+            2.0,
+            &[(0, 488), (20, -400), (40, -400), (41, -400), (60, 300)],
+        );
         let a = Sound::decode_file(&plain, 48_000).unwrap();
         let b = Sound::decode_file(&short, 48_000).unwrap();
         assert_eq!(a.frames(), b.frames());
