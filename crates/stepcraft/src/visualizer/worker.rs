@@ -714,16 +714,14 @@ fn run_inner(
                 out.push(size, px);
             }
         });
-        if got {
-            if !lit {
-                lit = shown;
-                black_frames += 1;
-                if !lit && black_frames > BLACK_LIMIT * FPS {
-                    return Err(format!(
-                        "projectM drew only black for {BLACK_LIMIT} s (the OpenGL driver may not \
-                         render into hidden windows)"
-                    ));
-                }
+        if got && !lit {
+            lit = shown;
+            black_frames += 1;
+            if !lit && black_frames > BLACK_LIMIT * FPS {
+                return Err(format!(
+                    "projectM drew only black for {BLACK_LIMIT} s (the OpenGL driver may not \
+                     render into hidden windows)"
+                ));
             }
         }
 
