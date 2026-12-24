@@ -424,12 +424,23 @@ impl GlyphCache {
                 packer.pack(w, h)?
             }
         };
-        let rgba = coverage.iter().flat_map(|&a| [a, a, a, a]).collect();
+        // The empty margin is uploaded too: after a flush it still holds
+        // pieces of old glyphs, and scaled text samples half a pixel past
+        // its edge, which showed as straight lines around soft halos.
+        let m_px = packer.padding();
+        let (uw, uh) = (w + 2 * m_px, h + 2 * m_px);
+        let mut rgba = vec![0u8; (uw * uh * 4) as usize];
+        for (y, row) in coverage.chunks_exact(w as usize).enumerate() {
+            let start = ((y as u32 + m_px) * uw + m_px) as usize * 4;
+            for (px, &a) in rgba[start..].chunks_exact_mut(4).zip(row) {
+                px.fill(a);
+            }
+        }
         self.pending.push(PendingUpload {
-            x: rect.x,
-            y: rect.y,
-            w,
-            h,
+            x: rect.x - m_px,
+            y: rect.y - m_px,
+            w: uw,
+            h: uh,
             rgba,
         });
         let g = Glyph {
@@ -759,5 +770,65 @@ mod tests {
                 "px {px}"
             );
         }
+    }
+
+    /// After a flush, a new glyph's margin must not show the old glyphs that
+    /// were there (Lee, Dec 24: a line at the edge of the accuracy glow).
+    #[test]
+    fn glyph_margins_are_clean_after_a_flush() {
+        const SIZE: usize = 256;
+        let mut ts = TextSystem::new();
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../brand/fonts/Yellowtail-Regular.ttf"
+        ))
+        .unwrap();
+        let id = ts.add_font(&bytes).unwrap();
+        let mut packer = ShelfPacker::new(SIZE as u32, SIZE as u32, 2);
+        ts.set_mark(packer.mark());
+        let TextSystem { fonts, glyphs, .. } = &mut ts;
+        let font = &fonts[0];
+        let mut atlas = vec![0u8; SIZE * SIZE];
+        let mut flushes = 0;
+        for px in 20..120 {
+            let soft = (px % 2 == 0).then_some(Soft { grow: 1, blur: 4 });
+            for c in "S8".chars() {
+                let before = glyphs.map.len();
+                let g = glyphs
+                    .get(
+                        &mut packer,
+                        id,
+                        font,
+                        font.lookup_glyph_index(c),
+                        px as f32,
+                        soft,
+                    )
+                    .unwrap();
+                flushes += usize::from(glyphs.map.len() <= before);
+                for u in glyphs.pending.drain(..) {
+                    for y in 0..u.h {
+                        for x in 0..u.w {
+                            atlas[(u.y + y) as usize * SIZE + (u.x + x) as usize] =
+                                u.rgba[((y * u.w + x) * 4) as usize];
+                        }
+                    }
+                }
+                let (x0, y0) = (
+                    (g.uv.u0 * SIZE as f32).round() as usize,
+                    (g.uv.v0 * SIZE as f32).round() as usize,
+                );
+                let (w, h) = (g.w as usize, g.h as usize);
+                for y in y0 - 1..=y0 + h {
+                    for x in x0 - 1..=x0 + w {
+                        let inside = (x0..x0 + w).contains(&x) && (y0..y0 + h).contains(&y);
+                        assert!(
+                            inside || atlas[y * SIZE + x] == 0,
+                            "px {px}: old glyph in the margin at {x},{y}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(flushes > 0, "the atlas never filled up");
     }
 }

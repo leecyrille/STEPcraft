@@ -52,6 +52,11 @@ impl ShelfPacker {
         }
     }
 
+    /// Empty pixels kept around every entry.
+    pub fn padding(&self) -> u32 {
+        self.padding
+    }
+
     /// Atlas size.
     pub fn size(&self) -> [u32; 2] {
         [self.width, self.height]
