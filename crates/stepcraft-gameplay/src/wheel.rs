@@ -53,8 +53,9 @@ pub enum RangeError {
     Order { min: i32, nominal: i32, max: i32 },
 }
 
-/// The difficulty range: songs with a chart in `min..=max` are shown and the
-/// chart closest to `nominal` is picked. `nominal` need not be centred.
+/// The difficulty range: songs with a chart whose level
+/// ([`ChartSummary::pick_x10`]) is in `min..=max` are shown and the chart
+/// closest to `nominal` is picked. `nominal` need not be centred.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "RangeRaw", into = "RangeRaw")]
 pub struct DifficultyRange {
@@ -138,6 +139,16 @@ impl DifficultyRange {
         self.range().contains(&meter)
     }
 
+    /// True if `c`'s level, to the nearest whole one, is in the range.
+    pub fn shows(self, c: &ChartSummary) -> bool {
+        self.contains(c.pick_level())
+    }
+
+    /// How far `c` is from the nominal, in tenths of a level.
+    fn off_nominal(nominal: i32, c: &ChartSummary) -> i32 {
+        (c.pick_x10() - nominal * 10).abs()
+    }
+
     /// All three moved by `delta`; the move is clamped so `min` stays >= 1
     /// and `max` <= 99 (the shape never changes).
     pub fn shifted(self, delta: i32) -> Self {
@@ -182,6 +193,18 @@ impl ChartSummary {
     pub fn level(&self) -> f64 {
         self.rating_x10
             .map_or(f64::from(self.meter), |r| f64::from(r) / 10.0)
+    }
+
+    /// The level that the range filter, the chart picks and the suggested
+    /// songs compare, in tenths: STEPcraft's rating, else the pack meter.
+    /// `self.meter * 10` here puts them all back on the pack meter.
+    pub fn pick_x10(&self) -> i32 {
+        self.rating_x10.unwrap_or(self.meter * 10)
+    }
+
+    /// [`Self::pick_x10`] to the nearest whole level (halves go up).
+    pub fn pick_level(&self) -> i32 {
+        (self.pick_x10() + 5).div_euclid(10)
     }
 }
 
@@ -249,9 +272,10 @@ impl SongSummary {
     }
 }
 
-/// The chart to play for a range: a `style` chart with meter in
-/// `min..=max`, smallest `|meter - nominal|`, ties to the lower meter (then
-/// the easier difficulty slot). `None` hides the song.
+/// The chart to play for a range: a `style` chart with its level
+/// ([`ChartSummary::pick_x10`]) in `min..=max`, smallest
+/// `|level - nominal|`, ties to the lower level (then the easier difficulty
+/// slot). `None` hides the song.
 pub fn pick_chart(
     charts: &[ChartSummary],
     style: ChartStyle,
@@ -259,12 +283,18 @@ pub fn pick_chart(
 ) -> Option<&ChartSummary> {
     charts
         .iter()
-        .filter(|c| c.style == style && range.contains(c.meter))
-        .min_by_key(|c| ((c.meter - range.nominal()).abs(), c.meter, c.difficulty))
+        .filter(|c| c.style == style && range.shows(c))
+        .min_by_key(|c| {
+            (
+                DifficultyRange::off_nominal(range.nominal(), c),
+                c.pick_x10(),
+                c.difficulty,
+            )
+        })
 }
 
 /// The `style` chart closest to `nominal`, ignoring min / max: smallest
-/// `|meter - nominal|`, ties to the lower meter (then the easier slot). Used
+/// `|level - nominal|`, ties to the lower level (then the easier slot). Used
 /// for each player's default chart in multiplayer and for songs outside the
 /// range when the filter is off.
 pub fn nearest_chart(
@@ -272,10 +302,13 @@ pub fn nearest_chart(
     style: ChartStyle,
     nominal: i32,
 ) -> Option<&ChartSummary> {
-    charts
-        .iter()
-        .filter(|c| c.style == style)
-        .min_by_key(|c| ((c.meter - nominal).abs(), c.meter, c.difficulty))
+    charts.iter().filter(|c| c.style == style).min_by_key(|c| {
+        (
+            DifficultyRange::off_nominal(nominal, c),
+            c.pick_x10(),
+            c.difficulty,
+        )
+    })
 }
 
 /// The `style` charts of a song easiest first (meter, then slot): the order
@@ -1456,6 +1489,24 @@ mod tests {
         assert_eq!(pick(&[10]), None);
         assert_eq!(pick(&[3, 6, 10, 12]), None);
         assert_eq!(pick(&[9, 12]), Some(9));
+    }
+
+    #[test]
+    fn range_and_picks_use_the_calculated_rating() {
+        // Pack meters 3, 5 and 7, rated 4.4, 5.5 and 3.9.
+        let mut s = song("x", "x", &[3, 5, 7]);
+        for (c, r) in s.charts.iter_mut().zip([44, 55, 39]) {
+            c.rating_x10 = Some(r);
+        }
+        let pick =
+            |s: &SongSummary, b| pick_chart(&s.charts, ChartStyle::Single, b).map(|c| c.meter);
+        assert_eq!(pick(&s, rng(2, 4, 5)), Some(7));
+        // 5.5 counts as a 6, 4.4 as a 4.
+        assert_eq!(pick(&s, rng(5, 5, 5)), None);
+        assert_eq!(pick(&s, rng(6, 6, 6)), Some(5));
+        // Not rated: the pack's meter.
+        s.charts[1].rating_x10 = None;
+        assert_eq!(pick(&s, rng(5, 5, 5)), Some(5));
     }
 
     #[test]
