@@ -123,6 +123,9 @@ struct Player {
     life_trace: Vec<f32>,
     /// This preset's saved best on this chart, percent (0-100).
     best: Option<f64>,
+    /// What the pace % is held against, percent (0-100): `best`, else the
+    /// result expected of the player's skill (`None`: neither is known).
+    pace_target: Option<f64>,
     /// Every hit step's offset in real milliseconds (negative = early), for
     /// the results timing panel.
     offsets_ms: Vec<f32>,
@@ -680,6 +683,10 @@ impl GameplayScreen {
                     },
                 )
                 .map(|b| b.percent);
+            let pace_target = best.or_else(|| {
+                let (level, _, _) = crate::skill::at_rate(rating, music_rate);
+                skill_before.as_ref().map(|k| k.expected(level) * 100.0)
+            });
             players.push(Player {
                 fx: std::cell::RefCell::new(ArrowEffects::new(&mods, usize::from(columns))),
                 mods,
@@ -717,6 +724,7 @@ impl GameplayScreen {
                 hold: None,
                 life_trace: Vec::new(),
                 best,
+                pace_target,
                 speed: speed_mod(&preset).for_song_at_rate(&timing, music_rate),
                 preset,
                 chart,
@@ -2560,7 +2568,7 @@ impl GameplayScreen {
         let big = hud.big;
         let multi = self.players.len() > 1;
 
-        // Accuracy %.
+        // Pace %: where this run is heading, not the points banked so far.
         if accuracy != AccuracyPosition::Hidden {
             let px = accuracy_px(big);
             let top = match accuracy {
@@ -2571,8 +2579,29 @@ impl GameplayScreen {
                 }
                 _ => 48.0 - 6.0,
             };
-            let text = super::wheel::pct(s.score.percent() * 100.0);
+            let text = super::wheel::pct(s.score.pace() * 100.0);
             ui::Neon::new(px, pal().text, pc).draw(frame, f.heavy, &text, [cx, top + px * 0.5]);
+            // How far ahead of the best (or the expected result) that is. The
+            // pace itself stays centred, so it doesn't jump when this appears.
+            if let Some(target) = pl.pace_target.filter(|_| s.score.possible_so_far() > 0) {
+                let (delta, ahead) = pace_delta(s.score.pace() * 100.0, target);
+                let dpx = pace_delta_px(big);
+                let x = cx
+                    + frame.measure_text(f.heavy, &text, px)[0] * 0.5
+                    + dpx * 0.4
+                    + frame.measure_text(f.heavy, &delta, dpx)[0] * 0.5;
+                let glow = if ahead {
+                    pal().judgment_great
+                } else {
+                    pal().judgment_miss
+                };
+                ui::Neon::new(dpx, pal().text, glow).draw(
+                    frame,
+                    f.heavy,
+                    &delta,
+                    [x, top + px * 0.5],
+                );
+            }
             if s.life.is_failed() && pl.fail_note.is_none() {
                 ui::outlined(
                     frame,
@@ -3454,13 +3483,31 @@ fn word_sizes(big: bool) -> (f32, f32) {
     }
 }
 
-/// The accuracy % size.
+/// The pace % size.
 fn accuracy_px(big: bool) -> f32 {
     if big {
         60.0
     } else {
         44.0
     }
+}
+
+/// The size of the + / − beside the pace %.
+fn pace_delta_px(big: bool) -> f32 {
+    if big {
+        32.0
+    } else {
+        24.0
+    }
+}
+
+/// The pace against `target` (both 0-100) as shown, and whether it is level
+/// or ahead.
+fn pace_delta(pace: f64, target: f64) -> (String, bool) {
+    // Rounded first, so a hair behind doesn't read as −0.00.
+    let d = ((pace - target) * 100.0).round() / 100.0;
+    let sign = if d < 0.0 { '\u{2212}' } else { '+' };
+    (format!("{sign}{:.2}", d.abs()), d >= 0.0)
 }
 
 /// The letters of MARVELOUS PERFECT GREAT GOOD BOO MISS.
@@ -3472,6 +3519,7 @@ fn warm_hud_text(frame: &mut Frame<'_>, font: stepcraft_render::FontId, big: boo
     let white = Color::WHITE;
     let (jpx, cpx) = word_sizes(big);
     ui::Neon::new(accuracy_px(big), white, white).warm(frame, font, "0123456789.%");
+    ui::Neon::new(pace_delta_px(big), white, white).warm(frame, font, "0123456789.+\u{2212}");
     word_neon(jpx, 0.0, white, 1.0).warm(frame, font, JUDGMENT_LETTERS);
     word_neon(cpx, 0.0, white, 1.0).warm(frame, font, "0123456789");
     word_neon(18.0, 0.0, white, 1.0).warm(frame, font, "COMB");
@@ -3808,6 +3856,13 @@ mod tests {
         assert_eq!(money(0.0), "0");
         assert_eq!(money(0.61234), "612,340");
         assert_eq!(money(1.0), "1,000,000");
+    }
+
+    #[test]
+    fn pace_delta_shows_its_sign() {
+        assert_eq!(pace_delta(95.5, 94.25), ("+1.25".into(), true));
+        assert_eq!(pace_delta(90.0, 94.25), ("\u{2212}4.25".into(), false));
+        assert_eq!(pace_delta(94.249, 94.25), ("+0.00".into(), true));
     }
 
     #[test]

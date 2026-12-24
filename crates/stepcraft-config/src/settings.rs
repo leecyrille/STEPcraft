@@ -62,7 +62,7 @@ impl Settings {
 pub struct VideoSettings {
     pub fullscreen: bool,
     pub vsync: bool,
-    /// Where each player's accuracy % sits during a song.
+    /// Where each player's pace % sits during a song.
     pub accuracy_position: AccuracyPosition,
     /// What plays behind the notefields during a song.
     pub song_background: SongBackground,
@@ -107,7 +107,7 @@ impl Default for VideoSettings {
     }
 }
 
-/// Where the in-game accuracy % goes (Settings > Display "Accuracy % in game").
+/// Where the in-game pace % goes (Settings > Display "Pace % in game").
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AccuracyPosition {

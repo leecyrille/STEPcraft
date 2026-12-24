@@ -316,10 +316,16 @@ accident; on the launcher a tap shows "Hold BACK to quit".
 ### In-game HUD
 - One full-width progress bar flush with the top edge, the time left centred in it
   (`0:52`), whatever the player count.
-- Each player's accuracy % (dance points so far over the whole chart, so it grows like
-  ITG) floats big over their field: crisp white digits lit by a smooth neon halo in the
+- Each player's PACE % (the final % they are on course for: dance points so far over
+  the points possible so far, so it starts at 100% and drops with each mistake; Lee,
+  Dec 24, replacing the ITG-style % that grew from 0) floats big over their field: crisp white digits lit by a smooth neon halo in the
   player colour (a real blur of the letters, `ui::Neon`), no hard outline;
   `video.accuracy_position` = `above` (default) / `below` the arrows / `hidden`.
+  - Beside it, smaller, the difference (`+1.25` lit green, `−4.25` lit red; Lee, Dec 24):
+    pace minus this preset's BEST on the chart (the same one as the BEST chip), or with no
+    best yet, minus the result expected of the player's skill at the chart's CALCULATED
+    level and music rate (as on Results). Shown from the first judged step; nothing when
+    neither is known. After a "Drop level" it still compares with the chart picked.
 - Judgment, combo and OK / NG: the same neon look (white letters lit in the judgment's
   colour), no plate, mid-field. The letters are blurred once, while the song loads.
 - Life bars are vertical: on the outside edge of each field in 2P, on the left of each

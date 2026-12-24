@@ -1025,7 +1025,7 @@ pub struct Neon {
     pub color: Color,
     /// The light behind them; its alpha is the strength.
     pub glow: Color,
-    /// How far the glow reaches (1 = as on the accuracy %).
+    /// How far the glow reaches (1 = as on the pace %).
     pub reach: f32,
     /// Drawn this many times bigger about its centre, for a pop.
     pub zoom: f32,

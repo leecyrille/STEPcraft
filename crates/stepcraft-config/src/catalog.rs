@@ -218,7 +218,7 @@ pub(crate) const SHARED: &[Desc] = &[
         || ValueKind::Choice {
             values: vec!["above".into(), "below".into(), "hidden".into()],
         },
-        "Accuracy % in game: \"above\" the arrows at the top of each player's field (default), \"below\" the arrows near the bottom, or \"hidden\".",
+        "Pace % (the final score the player is on course for) in game: \"above\" the arrows at the top of each player's field (default), \"below\" the arrows near the bottom, or \"hidden\".",
     ),
     d(
         "video.song_background",

@@ -405,8 +405,10 @@ bindings). Back + Start quits from anywhere.
 - **In a song:** tap Start to pause, hold Start 3 s or hold Back 3 s to leave. Switching
   to another window pauses the song and mutes the game; tap Start to go on. If nobody
   steps for 10 seconds while arrows go by, the song pauses until a button is pressed. The
-  top bar shows the time left; each player's accuracy % floats over their arrows
-  (Settings > Display can move it below the arrows or hide it). In 1 player the
+  top bar shows the time left. Each player's pace % (the score they are on course
+  for) floats over their arrows, with how far that is above or below their best, or
+  the result expected of them if they have no best yet (Settings > Display can move
+  it below the arrows or hide it). In 1 player the
   right panel shows the chart's CALCULATED (STEPcraft) and OFFICIAL (pack) ratings,
   score, PACE (the % you are on course for), BEST (your best for
   this preset) and EX (ITG-style score), judgment counts, combo, holds and life.
@@ -420,7 +422,7 @@ bindings). Back + Start quits from anywhere.
   inside, Up/Down picks a row, Left/Right changes it, Start presses buttons,
   removes a binding or starts "+ Add" (press the new button or key within 6 s).
   Sections: controls (P1-P4, Game / Menu layer), timing offset, display
-  (fullscreen, vsync, resolution, quality, song background, accuracy % position), audio (device, buffer, global and
+  (fullscreen, vsync, resolution, quality, song background, pace % position), audio (device, buffer, global and
   visual offset), songs (folders: add by typing a path, move up / down, remove,
   rescan), theme (note skin, player colours and every theme colour as hex), mouse
   & spinner. Timing offset opens the offset tester

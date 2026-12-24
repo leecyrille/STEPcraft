@@ -609,7 +609,7 @@ impl SettingsScreen {
                 ),
                 row(
                     RowId::AccuracyPosition,
-                    "Accuracy % in game",
+                    "Pace % in game",
                     v(match s.video.accuracy_position {
                         AccuracyPosition::Above => "Above arrows".into(),
                         AccuracyPosition::Below => "Below arrows".into(),
