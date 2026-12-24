@@ -11,6 +11,7 @@ use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::settings::JudgeWindows;
 use stepcraft_config::{AccuracyPosition, Quality, SongBackground};
 use stepcraft_config::{FailSetting, Launcher, Score, ScoreKey};
+use stepcraft_gameplay::away::AwayWatch;
 use stepcraft_gameplay::mods::{self, ArrowEffects, Hide, Modifiers};
 use stepcraft_gameplay::{
     ChartStyle, FailMode, FlowCommand, FlowConfig, FlowController, GameplayConfig, HoldResult,
@@ -146,6 +147,10 @@ struct Player {
     skill_before: Option<stepcraft_gameplay::skill::Skill>,
     /// Accuracy so far when life first ran out (the skill rating uses it).
     fail_pace: Option<f64>,
+    /// Song time life first ran out.
+    failed_at: Option<f64>,
+    /// How much of the song this player pressed nothing for.
+    away: AwayWatch,
     /// "Drop level": the next easier chart, ready to switch to.
     drop: Option<Box<DropChart>>,
     /// The fail has been handled (dropped, or too late to drop).
@@ -197,6 +202,12 @@ const LIFE_SAMPLE: f64 = 0.5;
 const RECEPTOR_HELD_GLOW: f32 = 0.3;
 
 impl Player {
+    /// Whether this player walked away from the song (docs/SPEC.md
+    /// "Profiles and the learned skill").
+    fn abandoned(&self) -> bool {
+        self.away.abandoned(self.failed_at)
+    }
+
     /// A step on `column`: its receptor flashes (docs/SPEC.md "Gameplay").
     fn step_glow(&mut self, column: u8) {
         if let Some(l) = self.lanes.get_mut(usize::from(column)) {
@@ -680,6 +691,8 @@ impl GameplayScreen {
                 rating_inputs,
                 skill_before,
                 fail_pace: None,
+                failed_at: None,
+                away: AwayWatch::default(),
                 drop,
                 fail_handled: false,
                 dropped_to: None,
@@ -927,6 +940,7 @@ impl GameplayScreen {
                 }
                 JudgeEvent::Row { judgment, time, .. } => {
                     pl.judgment = Some((judgment, time, pl.last_offset > 0.0));
+                    pl.away.row(time, judgment == TapJudgment::Miss, rate);
                     if judgment == TapJudgment::Miss {
                         self.idle.miss(time, rate);
                     }
@@ -1100,11 +1114,16 @@ impl GameplayScreen {
         }
         // Nonstop: the run learns from every song (fatigue, its next
         // pick; autoplay too, so showcase runs move on); a tired player's song counts only if clearly strong.
+        // An abandoned song teaches it nothing.
+        let abandoned: Vec<bool> = self.players.iter().map(Player::abandoned).collect();
         let mut may_count = vec![true; players.len()];
         if let Some(run) = ctx.nonstop.as_mut() {
             let now = stepcraft_config::now_unix() as f64;
             let seconds = self.meta.length / self.music_rate.max(0.1);
             for (k, (r, p)) in players.iter().zip(&self.players).enumerate() {
+                if abandoned[k] {
+                    continue;
+                }
                 let (o, fi, _) = crate::skill::at_rate(p.rating, self.music_rate);
                 let acc = p.fail_pace.unwrap_or(r.percent);
                 may_count[k] = run.finish(k, now, seconds, (o, fi), acc);
@@ -1139,7 +1158,9 @@ impl GameplayScreen {
             // (Lee, Dec 20); a player whose mods make the chart easier or
             // harder (Remove, Insert, holds to rolls) saves nothing.
             // The skill rating learns from every play but chart-changing
-            // mods (accuracy up to the fail point on a fail).
+            // mods and abandoned songs (accuracy up to the fail point on a
+            // fail). Abandoned ones are stored as discarded, so they can
+            // still be kept by hand (MCP `skill_verdict`).
             for (k, (r, p)) in players.iter_mut().zip(&self.players).enumerate() {
                 if p.mods.changes_difficulty() {
                     continue;
@@ -1152,7 +1173,7 @@ impl GameplayScreen {
                     continue;
                 }
                 let before = crate::skill::skill_of(ctx.store.profile(), &p.preset);
-                let play = crate::skill::play_record(
+                let mut play = crate::skill::play_record(
                     &p.preset,
                     format!("{}|{}|{}", id, style_name(style), p.picked.0.as_str()),
                     p.rating,
@@ -1161,8 +1182,23 @@ impl GameplayScreen {
                     &p.preset.speed_mod.to_string(),
                     self.music_rate,
                 );
+                if abandoned[k] {
+                    play.verdict = -1;
+                }
                 if let Err(e) = ctx.store.record_skill_play(&p.preset.name, play) {
                     log::warn!("skill play: {e}");
+                    continue;
+                }
+                if abandoned[k] {
+                    log::info!(
+                        "{}: abandoned ({:.0}% of the steps with no arrow pressed), skill unchanged",
+                        p.preset.name,
+                        p.away.share() * 100.0
+                    );
+                    r.skill_note = Some(
+                        "Looks like nobody was stepping for a good part of this song, so it didn't count toward your skill."
+                            .into(),
+                    );
                     continue;
                 }
                 let est = crate::skill::estimate(ctx.store.profile(), &p.preset);
@@ -1322,6 +1358,8 @@ impl GameplayScreen {
                         grade: r.grade.label().into(),
                         failed: r.failed,
                         failed_at: p.fail_sample.map(|k| k as f64 * LIFE_SAMPLE),
+                        away: r2(p.away.share()),
+                        abandoned: p.abandoned(),
                         dropped_to: p.dropped_to,
                         judgments: [c.marvelous, c.perfect, c.great, c.good, c.boo, c.miss],
                         holds_ok: c.held,
@@ -1658,6 +1696,7 @@ impl GameplayScreen {
             let t = self.song_time - i.age * self.music_rate;
             let ev = if i.pressed {
                 self.idle.reset();
+                self.players[p].away.press();
                 self.players[p].step_glow(col);
                 self.players[p].session.press(col, t)
             } else {
@@ -1691,6 +1730,7 @@ impl GameplayScreen {
                     .unwrap_or_default();
                 for a in due {
                     let ev = if a.pressed {
+                        self.players[p].away.press();
                         self.players[p].step_glow(a.column);
                         self.players[p].session.press(a.column, a.time)
                     } else {
@@ -1729,6 +1769,7 @@ impl GameplayScreen {
                 if pl.fail_sample.is_none() && pl.session.life.is_failed() {
                     pl.fail_sample = Some(pl.life_trace.len().saturating_sub(1));
                     pl.fail_pace = Some(pl.session.score.pace());
+                    pl.failed_at = Some(self.song_time);
                 }
             }
             self.handle_drops();

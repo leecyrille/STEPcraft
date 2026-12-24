@@ -717,7 +717,7 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
 
 Every play by every player (not autoplay) is also appended, in full, to
 `<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
-3), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+4), as raw material for tuning the chart rating, skill, fatigue and outlier checks
 later (Lee, Dec 20): time, local day, profile and session number; the chart (song
 id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
 index, step counts); the setup (mode, player, players, speed mod, modifiers, music
@@ -731,7 +731,8 @@ to find which patterns people fail) a line also has `rating` (algorithm version,
 Overall / Fitness / Technical and the rater's formula inputs by name, 17 since algorithm version 2), `skill` (the
 profile's skill before the song, expected accuracy, fit label, whether it counted or
 was held), `nonstop` (mode, song number, group, fatigue and its load-only part) and
-`setup.play_style`. Lines are only ever appended.
+`setup.play_style`. Since v4 the result has `away` (share of steps in long stretches with
+no arrow pressed) and `abandoned`. Lines are only ever appended.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve. Showcase recordings in a
@@ -1009,6 +1010,15 @@ and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fit
   Fitness / Technical rating (`stepcraft_chart::rating` of the unmodified chart, the
   pack meter where it can't rate), accuracy (up to the fail point on a fail), failed,
   keyboard, weight and verdict.
+- Abandoned songs don't count (Lee, Dec 24): when steps go by missed for 10 s without the
+  player pressing any arrow, that stretch is "away" (at most 2 s counts between two missed
+  steps, so a break in the chart isn't), and a play with 25% or more of its steps in away
+  stretches is abandoned. It is stored with verdict -1 (discarded), so it changes neither
+  the skill nor the 15-song line and a Nonstop run learns nothing from it; Results says
+  why, and MCP `skill_verdict` can still keep it. Trying and missing is never "away", and
+  a player whose life ran out before (or within 1 s after) they stopped made a real attempt, which counts up to
+  the fail. Scores, STEPS TODAY and the play log work as for any play. Code:
+  `stepcraft-gameplay/src/away.rs`; the thresholds are estimates from the first 30 plays.
 - The model (`stepcraft-gameplay/src/skill.rs`, designed in the Dec 20 rating review):
   expected accuracy is a logistic of (skill - level) (88% at your level, 95.5% two
   below, 72% two above); each play gives a performance level; Fitness and Technical are

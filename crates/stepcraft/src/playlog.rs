@@ -24,7 +24,8 @@ use stepcraft_gameplay::{HoldResult, TapJudgment};
 /// rebuilt), and the record adds `rating` (STEPcraft's chart rating with
 /// the rater's model inputs), `skill` (the prediction before the song and
 /// whether it counted), `nonstop` (run and fatigue) and `setup.play_style`.
-pub const VERSION: u32 = 3;
+/// v4 (Lee, Dec 24: abandoned songs): results add `away` and `abandoned`.
+pub const VERSION: u32 = 4;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -146,8 +147,8 @@ pub struct SkillLog {
     /// Predicted accuracy (0-1) on this chart and the fit label shown.
     pub expected: f64,
     pub fit: String,
-    /// Whether the play taught the skill rating (not: tired in Nonstop,
-    /// chart-changing mods, autoplay).
+    /// Whether the play taught the skill rating (not: abandoned, tired in
+    /// Nonstop, chart-changing mods, autoplay).
     pub counted: bool,
     /// Held as "someone else played?".
     pub held: bool,
@@ -219,6 +220,11 @@ pub struct ResultLog {
     /// Song time (seconds) the player failed at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_at: Option<f64>,
+    /// Share (0-1) of the steps that went by in long stretches with no
+    /// arrow pressed, and whether that made the play abandoned (kept out of
+    /// the skill rating; `stepcraft_gameplay::away`).
+    pub away: f64,
+    pub abandoned: bool,
     /// "Drop level": the meter of the easier chart the song finished on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dropped_to: Option<i32>,
@@ -335,6 +341,8 @@ mod tests {
                 grade: "AA".into(),
                 failed: false,
                 failed_at: None,
+                away: 0.0,
+                abandoned: false,
                 dropped_to: None,
                 judgments: [1, 2, 3, 4, 5, 6],
                 holds_ok: 1,

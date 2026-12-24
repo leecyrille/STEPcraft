@@ -70,10 +70,15 @@ pub fn estimate(profile: &Profile, l: &Launcher) -> Estimate {
     )
 }
 
-/// The profile's Overall after each of its last `n` plays, oldest first.
+/// The profile's Overall after each of its last `n` plays, oldest first
+/// (discarded and abandoned plays are left out).
 pub fn overall_history(profile: &Profile, l: &Launcher, n: usize) -> Vec<f64> {
     let now = stepcraft_config::now_unix();
-    let plays = plays_for(profile, l, now);
+    let plays: Vec<SkillPlay> = plays_for(profile, l, now)
+        .iter()
+        .filter(|p| p.verdict >= 0)
+        .cloned()
+        .collect();
     let o = Options {
         start: f64::from(l.nominal),
         now,
@@ -172,6 +177,24 @@ mod tests {
         let fixed = Launcher::new("Lee", SpeedMod::C(450), 7, 9, 11);
         prof.players.entry("Lee".into()).or_default().skill = vec![p(1_000), p(20_000)];
         assert_eq!(plays_for(&prof, &fixed, 99_999_999).len(), 2);
+    }
+
+    #[test]
+    fn abandoned_plays_stay_out_of_the_skill_and_its_history() {
+        let mut prof = Profile::default();
+        let l = Launcher::new("Lee", SpeedMod::C(450), 7, 9, 11);
+        let d = prof.players.entry("Lee".into()).or_default();
+        d.skill = vec![p(1_000), p(2_000)];
+        let before = skill_of(&prof, &l);
+        let abandoned = SkillPlay {
+            accuracy: 0.0,
+            failed: true,
+            verdict: -1,
+            ..p(3_000)
+        };
+        prof.players.get_mut("Lee").unwrap().skill.push(abandoned);
+        assert_eq!(skill_of(&prof, &l), before);
+        assert_eq!(overall_history(&prof, &l, 15).len(), 2);
     }
 
     #[test]
