@@ -15,6 +15,10 @@
 //!    (90th percentile), plus how the average and the busiest 2 seconds
 //!    compare with it, the fastest gaps and mines.
 //!
+//! On top of that, a chart whose hardest 12 seconds would rate much higher
+//! than the chart as a whole is raised most of the way towards that section
+//! ([`hard_section_bonus`]). This part is a design choice, not fitted.
+//!
 //! Three numbers come out, all on the same scale:
 //! - **Overall**: the formula above. This is the number to show.
 //! - **Fitness**: the same formula with every step costing 1 (plain step
@@ -33,6 +37,8 @@
 //!   December 2026 (docs/RATING.md).
 //! - Rebuilt by Claude Opus 5.5 on 21 December 2026: trained on official packs
 //!   only, with learned per-step pattern costs (docs/RATING.md).
+//! - Hard section bonus added by Claude Opus 5.6 on 24 December 2026, at the
+//!   maintainer's request (docs/RATING.md, "Hard sections").
 //!
 //! These numbers are estimates, not exact rules. A significantly newer or more
 //! capable model, or anyone with a much larger set of play data, should offer
@@ -43,10 +49,15 @@
 use crate::{row_to_beat, Chart, NoteKind, Song};
 
 /// Bump when features or weights change so cached ratings are recomputed.
-pub const ALGORITHM_VERSION: u32 = 2;
+pub const ALGORITHM_VERSION: u32 = 3;
 
 /// Notes closer than this (seconds) form one row.
 const SAME_ROW: f64 = 0.004;
+
+/// Length in seconds of the hardest section [`hard_section_bonus`] looks at:
+/// long enough that a short burst is averaged down, short enough to catch one
+/// long run.
+const HARD_SECTION: f64 = 12.0;
 
 /// A chart's rating. Values are decimals on the ITG scale (about 1 to 20).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -68,6 +79,8 @@ pub struct Density {
     pub avg: f64,
     /// Busiest 2 seconds.
     pub peak2: f64,
+    /// Busiest [`HARD_SECTION`] seconds.
+    pub peak12: f64,
 }
 
 /// Measurements of one chart. Rates are per second of play.
@@ -239,19 +252,24 @@ pub fn features(song: &Song, chart: &Chart) -> Option<Features> {
     })
 }
 
-/// Busiest 2 seconds, 90th percentile of 4-second windows and average of
-/// `w` (one weight per row at `times`), per second.
-fn density(times: &[f64], w: &[f64], dur: f64) -> Density {
-    // Busiest window: rows within 2 s of each row, inclusive.
+/// Most of `w` (one weight per row at `times`) within any `secs` seconds, per
+/// second.
+fn busiest(times: &[f64], w: &[f64], secs: f64) -> f64 {
     let (mut best, mut sum, mut j) = (0.0f64, 0.0f64, 0usize);
     for i in 0..times.len() {
         sum += w[i];
-        while times[i] - times[j] > 2.0 + 1e-9 {
+        while times[i] - times[j] > secs + 1e-9 {
             sum -= w[j];
             j += 1;
         }
         best = best.max(sum);
     }
+    best / secs
+}
+
+/// Busiest 2 and 12 seconds, 90th percentile of 4-second windows and average
+/// of `w` (one weight per row at `times`), per second.
+fn density(times: &[f64], w: &[f64], dur: f64) -> Density {
     // 1 s bins, smoothed over 4 s.
     let nb = dur.ceil() as usize + 1;
     let mut bins = vec![0.0f64; nb];
@@ -268,7 +286,8 @@ fn density(times: &[f64], w: &[f64], dur: f64) -> Density {
     Density {
         p90: percentile(&sm, 90.0),
         avg: w.iter().sum::<f64>() / dur,
-        peak2: best / 2.0,
+        peak2: busiest(times, w, 2.0),
+        peak12: busiest(times, w, HARD_SECTION),
     }
 }
 
@@ -286,17 +305,20 @@ pub fn rate_features(f: &Features, columns: u8) -> Rating {
         let v = c + w.iter().zip(x.iter()).map(|(a, b)| a * b).sum::<f64>();
         v.clamp(1.0, 25.0)
     };
+    let overall = apply(&m.overall, m.overall_c);
     let fitness = apply(&m.fitness, m.fitness_c);
+    let technical = apply(&m.technical, m.technical_c);
+    let hard = hard_section_bonus(f, m, overall);
     Rating {
-        overall: apply(&m.overall, m.overall_c),
-        fitness: (fitness + length_bonus(f.duration, fitness)).clamp(1.0, 25.0),
-        technical: apply(&m.technical, m.technical_c),
+        overall: (overall + hard).clamp(1.0, 25.0),
+        fitness: (fitness + length_bonus(f.duration, fitness) + hard).clamp(1.0, 25.0),
+        technical: (technical + hard).clamp(1.0, 25.0),
         uncertain: f.warps > 0 || f.stops > 8 || f.bpm_changes > 8,
     }
 }
 
 /// Number of formula inputs.
-pub const N_FEATURES: usize = 17;
+pub const N_FEATURES: usize = 18;
 
 /// Formula inputs in order (for tools, play logs and docs).
 pub const FEATURE_NAMES: [&str; N_FEATURES] = [
@@ -317,12 +339,15 @@ pub const FEATURE_NAMES: [&str; N_FEATURES] = [
     "ln_stops",
     "pattern_share",
     "off_beat_share",
+    "ln_load_peak12_rel",
 ];
 
 /// Formula inputs. `x = ln(busy density)` (90th percentile of 4-second
 /// windows) and its square; how the average and the busiest 2 seconds compare
 /// with it (`ln(avg) - x`, `ln(peak2) - x`); the 5th percentile gap as a log;
-/// mines as ln(1 + 10 per second); counts as ln(1 + n).
+/// mines as ln(1 + 10 per second); counts as ln(1 + n). The busiest 12 seconds
+/// (`ln(peak12) - x`) has no fitted weight: it is there for logs and refits,
+/// and [`hard_section_bonus`] uses the same measurement.
 pub fn transformed(f: &Features) -> [f64; N_FEATURES] {
     let lg = |x: f64| x.max(0.05).ln();
     let (lp, la, lk) = (lg(f.load.p90), lg(f.load.avg), lg(f.load.peak2));
@@ -345,7 +370,34 @@ pub fn transformed(f: &Features) -> [f64; N_FEATURES] {
         (f.stops as f64).ln_1p(),
         f.pattern_share,
         f.off_beat_share,
+        lg(f.load.peak12) - lp,
     ]
+}
+
+/// Extra levels for a chart with a long section much harder than the rest.
+///
+/// The formula averages over the whole chart, so 12 seconds of fast stream in
+/// an otherwise easy song used to rate about 2 levels below the stream itself,
+/// though the player still has to get through it. Here the hardest 12 seconds
+/// are rated as if the whole chart were like that. Most charts have a hardest
+/// section somewhat above their rating; beyond that usual gap
+/// (`hard_section_gap`, about the 90th percentile of official charts), the
+/// rating goes up by 0.8 of the difference. Staying below 1 keeps a chart with
+/// more of the same hard section above one with less.
+///
+/// Not fitted: official meters don't raise such charts. The maintainer wants
+/// the rating to say how the song will feel, not whether it can be scraped.
+fn hard_section_bonus(f: &Features, m: &model::Model, overall: f64) -> f64 {
+    let t = transformed(f);
+    let x = f.load.peak12.max(0.05).ln();
+    // Same speed and mine terms; the "how much of the song" terms are zero
+    // for a steady chart.
+    let section = m.overall_c
+        + m.overall[0] * x
+        + m.overall[1] * x * x
+        + m.overall[4] * t[4]
+        + m.overall[5] * t[5];
+    0.8 * (section - overall - m.hard_section_gap).max(0.0)
 }
 
 /// Extra Fitness for long songs. Not fitted: official charts are mostly
@@ -569,6 +621,53 @@ mod tests {
             d - p > 4.0 * (s - p),
             "spaced-out jumps add little: {p:.2} {s:.2} {d:.2}"
         );
+    }
+
+    /// 120 s of 5 steps/s, with `n` runs of `secs` seconds at 10 steps/s.
+    fn uneven(n: usize, secs: usize) -> f64 {
+        // 150 BPM, 16th grid: a measure is 1.6 s; plain measures step on 8ths.
+        let hard = (secs as f64 / 1.6).round() as usize;
+        let mut data = String::new();
+        let mut k = 0;
+        for m in 0..75 {
+            if m > 0 {
+                data.push_str(",\n");
+            }
+            let fast = (0..n).any(|i| (10 + i * 30..10 + i * 30 + hard).contains(&m));
+            for i in 0..16 {
+                let mut row = *b"0000";
+                if fast || i % 2 == 0 {
+                    row[[0, 3, 1, 2][k % 4]] = b'1';
+                    k += 1;
+                }
+                data.push_str(std::str::from_utf8(&row).unwrap());
+                data.push('\n');
+            }
+        }
+        let text = format!(
+            "#TITLE:t;#BPMS:0=150;#OFFSET:0;\n#NOTES:dance-single:x:Hard:9:0,0,0,0,0:\n{data};"
+        );
+        overall(&parse_sm(&text).unwrap())
+    }
+
+    #[test]
+    fn a_long_hard_section_raises_the_rating() {
+        let (even, spike, section, two) =
+            (uneven(0, 0), uneven(1, 3), uneven(1, 13), uneven(2, 13));
+        let all = uneven(1, 200);
+        assert!(section > even + 2.5, "{even:.2} {section:.2}");
+        assert!(spike < even + 1.7, "{even:.2} {spike:.2}");
+        assert!(section < two && two < all, "{section:.2} {two:.2} {all:.2}");
+        assert!(all - section < 1.6, "{section:.2} {all:.2}");
+    }
+
+    #[test]
+    fn even_charts_get_no_hard_section_bonus() {
+        let s = song(150.0, 60, 16, &[0, 3, 1, 2]);
+        let f = features(&s, &s.charts[0]).unwrap();
+        let m = model::for_columns(4);
+        let o = rate_features(&f, 4).overall;
+        assert_eq!(hard_section_bonus(&f, m, o), 0.0);
     }
 
     #[test]

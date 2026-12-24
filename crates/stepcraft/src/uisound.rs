@@ -149,7 +149,7 @@ pub fn menu_sound_for(action: Action) -> Option<UiSound> {
     match action {
         Up | Down | Left | Right | PrevGroup | NextGroup | RangeUp | RangeDown | ToggleFilter
         | Random => Some(UiSound::Move),
-        Start | Search => Some(UiSound::Select),
+        Start | Search | Favorite => Some(UiSound::Select),
         Back => Some(UiSound::Back),
     }
 }

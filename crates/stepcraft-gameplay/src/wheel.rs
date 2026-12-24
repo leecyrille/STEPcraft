@@ -866,6 +866,36 @@ impl Wheel {
         self.reselect(keep, &old_order);
     }
 
+    /// True if `song` (index into the library) is a favourite.
+    pub fn is_favorite(&self, song: usize) -> bool {
+        self.lib
+            .songs
+            .get(song)
+            .is_some_and(|s| self.lib.favorites.contains(&s.id))
+    }
+
+    /// Adds the song `id` to the wheel's favourites or takes it out (the
+    /// profile is saved by the caller). In the Favorites group the list
+    /// follows; taking out its last song goes back to ALL.
+    pub fn set_favorite(&mut self, id: &str, on: bool) {
+        let keep = self.selected_song_index();
+        let old_order = self.base_order(self.group);
+        let changed = if on {
+            self.lib.favorites.insert(id.to_string())
+        } else {
+            self.lib.favorites.remove(id)
+        };
+        if !changed || self.groups[self.group] != GroupKind::Favorites {
+            return;
+        }
+        self.entries = self.build(self.group);
+        if song_rows(&self.entries) == 0 && self.search.is_none() {
+            self.group = 0;
+            self.entries = self.build(0);
+        }
+        self.reselect(keep, &old_order);
+    }
+
     /// True if `song` (index into the library) has a chart inside the range.
     pub fn in_range(&self, song: usize) -> bool {
         self.lib
@@ -1175,6 +1205,41 @@ impl DoubleTap {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn favorites_change_in_place() {
+        let mut w = Wheel::new(
+            library(),
+            ChartStyle::Single,
+            rng(7, 8, 9),
+            WheelConfig::default(),
+        );
+        let at = |w: &Wheel, id: &str| w.library().songs.iter().position(|s| s.id == id).unwrap();
+        assert!(w.is_favorite(at(&w, "b")));
+        assert!(!w.is_favorite(at(&w, "a")));
+        assert!(!w.is_favorite(99));
+        // On ALL the list and the selection stay put.
+        let before = (w.entries().to_vec(), w.selected_index());
+        w.set_favorite("a", true);
+        assert!(w.is_favorite(at(&w, "a")));
+        assert_eq!((w.entries().to_vec(), w.selected_index()), before);
+        // In Favorites a song leaves the list; its neighbour is selected.
+        let g = w
+            .groups()
+            .iter()
+            .position(|g| *g == GroupKind::Favorites)
+            .unwrap();
+        assert!(w.set_group(g));
+        assert_eq!(titles(&w), ["?", "a", "b"]);
+        assert!(w.select_song("a"));
+        w.set_favorite("a", false);
+        assert_eq!(titles(&w), ["?", "b"]);
+        assert_eq!(w.selected_song().map(|(s, _)| s.id.as_str()), Some("b"));
+        // The last one (in range) takes the wheel back to ALL.
+        w.set_favorite("b", false);
+        assert_eq!(*w.group(), GroupKind::All);
+        assert_eq!(w.selected_song().map(|(s, _)| s.id.as_str()), Some("b"));
+    }
+
     #[test]
     fn suggestions_sit_above_random_and_the_wheel_opens_below_them() {
         let mut w = Wheel::new(

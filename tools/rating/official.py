@@ -263,6 +263,12 @@ class Bank:
         F = np.log(np.maximum(np.array(out).T, 0.05))
         return F
 
+    def busiest(self, c, secs):
+        """Most load in any `secs` seconds, per second."""
+        C = np.concatenate([[0], np.cumsum(c)])
+        j = np.searchsorted(self.t, self.t - secs - 1e-9, 'left')
+        return np.maximum.reduceat(C[1:] - C[j], self.start) / secs
+
     def features(self, th, cols=None):
         F = self.load_features(self.cost(th))
         # curvature: difficulty is not linear in log density at both ends
@@ -582,6 +588,20 @@ def main():
     print('technical (bursts, speed, pattern share): r vs overall %.3f, sd diff %.2f' % (np.corrcoef(Dt, Dall)[0, 1], np.std(Dt - Dall)))
     print('DDR A -> ITG table', {k: round(v, 2) for k, v in sorted(tg.table.items()) if k <= 19})
     print('SuperNOVA meter = %.2f + %.2f * ITG' % tg.sn)
+
+    # The rater's hard section bonus (rating::hard_section_bonus) sits on top of
+    # the fit: how far the hardest 12 s, rated as a steady chart, stand above
+    # the chart, and what the bonus does to the fit against official meters.
+    if all(k in names for k in ('log_p90', 'log_p90_sq', 'log_gap_p5', 'mines')):
+        wn = dict(zip(names, w))
+        x = np.log(np.maximum(bank.busiest(bank.cost(th), 12.0), 0.05))
+        sec = c + wn['log_p90'] * x + wn['log_p90_sq'] * x * x + F[:, names.index('log_gap_p5')] * wn['log_gap_p5'] + F[:, names.index('mines')] * wn['mines']
+        gap = sec - np.maximum(Dall, 1.0)
+        t0 = 1.2 if a.style == 'dance-double' else 0.7
+        bonus = 0.8 * np.maximum(gap - t0, 0)
+        print('hard section gap percentiles 50/90/95/99', np.percentile(gap, [50, 90, 95, 99]).round(2),
+              f'bonus over {t0}: {np.mean(bonus > 0.1):.1%} of charts move by more than 0.1')
+        print('CV with the bonus', json.dumps(score(np.maximum(D, 1.0) + bonus, tg)))
 
     # whole-pack holdouts: ITG 1 and ITG 2 each left out entirely
     for hold in ITG:

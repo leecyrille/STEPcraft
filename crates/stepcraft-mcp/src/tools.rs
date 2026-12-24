@@ -97,7 +97,7 @@ fn binding_schema() -> Value {
             "layer": { "type": "string", "enum": ["game", "menu"], "description": "Default game. Menu falls back to game when unset." },
             "action": {
                 "type": "string",
-                "enum": ["left", "down", "up", "right", "start", "back", "prev_group", "next_group", "random", "toggle_filter"]
+                "enum": ["left", "down", "up", "right", "start", "back", "prev_group", "next_group", "random", "toggle_filter", "range_down", "range_up", "search", "favorite"]
             },
             "device": {
                 "type": "object",
