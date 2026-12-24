@@ -1145,7 +1145,7 @@ impl SettingsScreen {
             )));
             v.push(button(
                 RowId::TimingStop,
-                "Stop (songs already checked are kept)".into(),
+                "Keep what is checked and stop".into(),
                 "Stop",
             ));
         } else if c.total() == 0 {
@@ -1163,7 +1163,7 @@ impl SettingsScreen {
                 RowId::TimingCheck,
                 if s.failed > 0 {
                     format!(
-                        "{} to check ({} couldn't be read)",
+                        "{} to check, {} unreadable",
                         plural(r.unchecked, "song"),
                         s.failed
                     )
@@ -1176,19 +1176,13 @@ impl SettingsScreen {
         if r.fixing {
             v.push(button(
                 RowId::TimingUndo,
-                format!(
-                    "{} corrected when played; new finds are too",
-                    plural(c.fixable(), "song")
-                ),
+                format!("{} lined up when played", plural(c.fixable(), "song")),
                 "Undo",
             ));
         } else if c.fixable() > 0 {
             v.push(button(
                 RowId::TimingFix,
-                format!(
-                    "Line up the steps of {} when played (you can undo it)",
-                    plural(c.fixable(), "song")
-                ),
+                format!("Line up {} when played", plural(c.fixable(), "song")),
                 "Fix",
             ));
         }
