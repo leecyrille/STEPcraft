@@ -16,24 +16,25 @@ pub struct Event {
     pub weight: f32,
 }
 
+/// The timing the check measures: the first chart's.
+pub fn measured_timing(song: &Song) -> &TimingData {
+    song.charts.first().map_or(&song.timing, |c| c.timing(song))
+}
+
 /// The moments to compare: every beat between the first and last step, plus
 /// every row with steps (steps follow the music, so they weigh more).
 pub fn events(song: &Song) -> Vec<Event> {
+    let timing = measured_timing(song);
     let mut rows = std::collections::BTreeMap::<i32, f32>::new();
-    let mut timing: Option<&TimingData> = None;
     for chart in &song.charts {
-        let own = chart.timing(song);
-        // Split timing: use the charts that agree with the first one.
-        if **timing.get_or_insert(own) != *own {
+        // Split timing: only the charts that share the measured one.
+        if chart.timing(song) != timing {
             continue;
         }
         for n in chart.notes.iter().filter(|n| n.kind.is_scored_step()) {
             rows.insert(n.row, 1.0);
         }
     }
-    let Some(timing) = timing else {
-        return Vec::new();
-    };
     let (Some(first), Some(last)) = (
         rows.keys().next().copied(),
         rows.keys().next_back().copied(),
