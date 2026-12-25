@@ -1522,6 +1522,16 @@ impl ModifiersScreen {
                     pal().text,
                     Align::Center,
                 );
+                // The row is everyone's, so the border can't show who is on it.
+                let here: Vec<usize> = (0..self.players)
+                    .filter(|p| self.cursors[*p].row == i)
+                    .collect();
+                let cy = cr.y + cr.h * 0.5;
+                ui::player_chips(frame, f, &here, cr.x + 40.0, cy, cr.h - 10.0);
+                if on {
+                    ui::tri(frame, [cr.x + 18.0, cy], 11.0, Dir::Left, col);
+                    ui::tri(frame, [cr.x + cr.w - 18.0, cy], 11.0, Dir::Right, col);
+                }
                 for p in 0..self.players {
                     self.hits
                         .borrow_mut()
@@ -2118,6 +2128,9 @@ impl ModifiersScreen {
                 "{o}: {}  \u{25C0} \u{25B6} moves along the row, Start toggles.",
                 option_about(row, &o)
             )
+        } else if row == Row::Rate {
+            // The full wording is too long for this line.
+            "Slows the song down to practice it, or speeds it up, for everyone.".to_string()
         } else {
             row.about().to_string()
         };

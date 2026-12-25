@@ -178,6 +178,9 @@ struct Player {
     dropped_to: Option<i32>,
     /// A fail notice on the field and when it showed (song time).
     fail_note: Option<(FailNote, f64)>,
+    /// The song's speed changed mid-song. Kept apart from `fail_note`: one
+    /// player's "Slow down" must not hide another's FAILED or NOT SAVED.
+    speed_note: Option<SpeedNote>,
     /// Combo last frame (a drop from over [`DRAIN_MIN_COMBO`] drains the
     /// visualizer).
     last_combo: u32,
@@ -262,9 +265,15 @@ enum FailNote {
     KeepGoing { near_end: bool },
     /// Changed on the pause card, so the score won't be saved.
     Changed { from: i32, to: i32 },
-    /// The song's speed changed mid-song.
-    /// `slowed`: by the "Slow down" fail option (a band says so).
-    Speed { to: f64, slowed: bool },
+}
+
+/// The song's speed changed mid-song, `at` this song time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SpeedNote {
+    to: f64,
+    /// By the "Slow down" fail option (a band says so).
+    slowed: bool,
+    at: f64,
 }
 
 /// No drop in the last part of a song (Lee, Dec 20): a fail there just
@@ -827,6 +836,7 @@ impl GameplayScreen {
                 fail_handled: false,
                 dropped_to: None,
                 fail_note: None,
+                speed_note: None,
                 last_combo: 0,
                 milestone: None,
                 broke: None,
@@ -2742,6 +2752,7 @@ impl GameplayScreen {
             "Holding\u{2026} {:.1} of {total:.0} s",
             f64::from(p) * total
         );
+        let unsaved = self.unsaved_line();
         let msg = if p > 0.0 {
             held.as_str()
         } else if idle {
@@ -2749,7 +2760,7 @@ impl GameplayScreen {
         } else if self.tempo.waiting() {
             "Changing the song's speed\u{2026}"
         } else if rows > 0.0 && self.picks_unsave() {
-            "Changing mid-song: this song's score won't be saved"
+            unsaved.as_str()
         } else if paused {
             "Back also exits"
         } else {
@@ -2798,6 +2809,28 @@ impl GameplayScreen {
             None,
             Align::Center,
         );
+        // 1P and 2P have the BPM in their panels. The other layouts have
+        // none, so a song off normal speed says so here, once for everyone.
+        if !self.hud.solo_panel && !self.hud.versus && !crate::speed::is_normal(self.music_rate) {
+            let text = format!(
+                "{} SPEED \u{b7} {} BPM",
+                crate::speed::label(self.music_rate),
+                self.meta.bpm_label_at(self.music_rate)
+            );
+            ui::outlined(
+                frame,
+                f.xbold,
+                &text,
+                W * 0.5 + 64.0,
+                BAR * 0.5,
+                18.0,
+                1.0,
+                pal().text,
+                2.5,
+                None,
+                Align::Left,
+            );
+        }
     }
 
     /// Vertical life bar beside a field (outside edge in 2P, left otherwise).
@@ -2851,80 +2884,96 @@ impl GameplayScreen {
     /// The "Drop level" notices on a player's field: a big FAILED band for
     /// a moment after the switch, then a small pill under the accuracy.
     fn draw_fail_note(&self, ctx: &Ctx, frame: &mut Frame<'_>, fi: usize, pl: &Player) {
-        let Some((note, at)) = pl.fail_note else {
-            return;
-        };
         let f = &ctx.fonts;
         let hud = &self.hud;
         let cx = hud.centers[fi];
         let fw = hud.lane * f32::from(hud.columns) + 24.0;
-        let age = self.song_time - at;
-        let red = match note {
-            FailNote::Changed { .. } | FailNote::Speed { .. } => pal().accent,
-            _ => pal().judgment_miss,
-        };
-        let band = match note {
-            FailNote::Dropped { from, to } => Some((
+        let fresh = |at: f64| (0.0..DROP_BAND).contains(&(self.song_time - at));
+        let band = match (pl.fail_note, pl.speed_note) {
+            (Some((FailNote::Dropped { from, to }, at)), _) if fresh(at) => Some((
                 "FAILED",
                 format!("LEVEL {from} \u{2192} {to} \u{b7} KEEP GOING"),
+                pal().judgment_miss,
+                at,
             )),
-            FailNote::Speed { to, slowed: true } => Some((
+            (
+                _,
+                Some(SpeedNote {
+                    to,
+                    slowed: true,
+                    at,
+                }),
+            ) if fresh(at) => Some((
                 "SLOWING DOWN",
                 format!("SONG SPEED {} \u{b7} KEEP GOING", crate::speed::label(to)),
+                pal().accent,
+                at,
             )),
             _ => None,
         };
-        if let Some((head, line)) = band {
-            if (0.0..DROP_BAND).contains(&age) {
-                let a = ((DROP_BAND - age) / 0.3).clamp(0.0, 1.0) as f32;
-                let band = Rect::new(cx - fw * 0.5, 300.0, fw, 150.0);
-                frame.rect(band, Color::rgba(0.0, 0.0, 0.0, 0.78 * a));
-                frame.rect(Rect::new(band.x, band.y, band.w, 4.0), red.with_alpha(a));
-                frame.rect(
-                    Rect::new(band.x, band.y + band.h - 4.0, band.w, 4.0),
-                    red.with_alpha(a),
-                );
-                let px = if hud.big { 72.0 } else { 54.0 };
-                let px = versus::shrink(frame, f.heavy, head, px, fw - 24.0);
-                ui::outlined(
-                    frame,
-                    f.heavy,
-                    head,
-                    cx,
-                    band.y + 58.0,
-                    px,
-                    6.0,
-                    red.with_alpha(a),
-                    4.0,
-                    None,
-                    Align::Center,
-                );
-                ui::spaced(
-                    frame,
-                    f.xbold,
-                    &line,
-                    cx,
-                    band.y + 116.0,
-                    if hud.big { 22.0 } else { 17.0 },
-                    2.0,
-                    pal().text.with_alpha(a),
-                    Align::Center,
-                );
-                return;
-            }
+        if let Some((head, line, red, at)) = band {
+            let age = self.song_time - at;
+            let a = ((DROP_BAND - age) / 0.3).clamp(0.0, 1.0) as f32;
+            let band = Rect::new(cx - fw * 0.5, 300.0, fw, 150.0);
+            frame.rect(band, Color::rgba(0.0, 0.0, 0.0, 0.78 * a));
+            frame.rect(Rect::new(band.x, band.y, band.w, 4.0), red.with_alpha(a));
+            frame.rect(
+                Rect::new(band.x, band.y + band.h - 4.0, band.w, 4.0),
+                red.with_alpha(a),
+            );
+            let px = if hud.big { 72.0 } else { 54.0 };
+            let spacing = 6.0;
+            let px = versus::shrink(
+                frame,
+                f.heavy,
+                head,
+                px,
+                fw - 24.0 - spacing * head.len() as f32,
+            );
+            ui::outlined(
+                frame,
+                f.heavy,
+                head,
+                cx,
+                band.y + 58.0,
+                px,
+                spacing,
+                red.with_alpha(a),
+                4.0,
+                None,
+                Align::Center,
+            );
+            ui::spaced(
+                frame,
+                f.xbold,
+                &line,
+                cx,
+                band.y + 116.0,
+                if hud.big { 22.0 } else { 17.0 },
+                2.0,
+                pal().text.with_alpha(a),
+                Align::Center,
+            );
+            return;
         }
+        // The speed only when there is nothing about this player to say (a
+        // plain FAILED is drawn with the pace).
+        let (note, red) = match (pl.fail_note, pl.speed_note) {
+            (Some((n @ FailNote::Changed { .. }, _)), _) => (Some(n), pal().accent),
+            (Some((n, _)), _) => (Some(n), pal().judgment_miss),
+            (None, Some(_)) if !pl.session.life.is_failed() => (None, pal().accent),
+            _ => return,
+        };
         let text = match note {
-            FailNote::Dropped { from, to } => format!("FAILED LV {from} \u{b7} NOW {to}"),
-            FailNote::KeepGoing { near_end: true } => {
+            Some(FailNote::Dropped { from, to }) => format!("FAILED LV {from} \u{b7} NOW {to}"),
+            Some(FailNote::KeepGoing { near_end: true }) => {
                 "FAILED \u{b7} NEAR THE END \u{b7} KEEP GOING".into()
             }
-            FailNote::KeepGoing { near_end: false } => "FAILED \u{b7} KEEP GOING".into(),
-            FailNote::Changed { from, to } => {
+            Some(FailNote::KeepGoing { near_end: false }) => "FAILED \u{b7} KEEP GOING".into(),
+            Some(FailNote::Changed { from, to }) => {
                 format!("LEVEL {from} \u{2192} {to} \u{b7} NOT SAVED")
             }
-            FailNote::Speed { to, .. } => {
-                format!("SONG SPEED {}", crate::speed::label(to))
-            }
+            None => format!("SONG SPEED {}", crate::speed::label(self.music_rate)),
         };
         let px = if hud.big { 15.0 } else { 13.0 };
         let w = (ui::spaced_width(frame, f.xbold, &text, px, 1.5) + 28.0).min(fw);

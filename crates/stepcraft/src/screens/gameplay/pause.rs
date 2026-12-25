@@ -200,6 +200,21 @@ impl GameplayScreen {
             .any(|p| self.picked_level(p).is_some() && !self.players[p].untouched())
     }
 
+    /// The card's warning about that. With more players it names whose score
+    /// is lost: the others' still count.
+    pub(super) fn unsaved_line(&self) -> String {
+        let whose = if self.players.len() == 1 {
+            "this song's score".to_string()
+        } else {
+            let who: Vec<String> = (0..self.players.len())
+                .filter(|p| self.picked_level(*p).is_some() && !self.players[*p].untouched())
+                .map(|p| format!("P{}", p + 1))
+                .collect();
+            format!("the score of {}", who.join(", "))
+        };
+        format!("Changing mid-song: {whose} won't be saved")
+    }
+
     /// Fail settings picked on the pause card take effect as the song
     /// resumes, and are kept as on the Modifiers screen.
     pub(super) fn change_fails(&mut self, ctx: &mut Ctx) {
@@ -324,7 +339,12 @@ impl GameplayScreen {
             }
             let more = match row {
                 Row::Level => self.draw_level(ctx, frame, owner.unwrap_or(0), &levels, r),
-                Row::Speed => self.draw_speed(ctx, frame, r),
+                Row::Speed => {
+                    let on: Vec<usize> = (0..self.players.len())
+                        .filter(|p| !alone && self.row_at(*p, &levels) == Some(row))
+                        .collect();
+                    self.draw_speed(ctx, frame, r, &on)
+                }
                 Row::Fail => self.draw_fail(ctx, frame, owner.unwrap_or(0), r),
             };
             if on.is_some() {
@@ -391,8 +411,8 @@ impl GameplayScreen {
         [sel > 0, sel + 1 < levels.len()]
     }
 
-    /// The song's speed and BPM.
-    fn draw_speed(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect) -> [bool; 2] {
+    /// The song's speed and BPM, and who (of 2-4 players) is on the row.
+    fn draw_speed(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, on: &[usize]) -> [bool; 2] {
         let f = &ctx.fonts;
         Self::row_name(ctx, frame, r, "SONG SPEED", pal().text);
         let s = self.speed_pick();
@@ -410,7 +430,9 @@ impl GameplayScreen {
         );
         let bpm = format!("{} BPM", self.meta.bpm_label_at(s));
         let bx = rx - frame.measure_text(f.heavy, &text, 30.0)[0] - 16.0;
-        let room = bx - (r.x + 52.0) - ui::spaced_width(frame, f.bold, "SONG SPEED", 22.0, 2.0);
+        let name_r = r.x + 52.0 + ui::spaced_width(frame, f.bold, "SONG SPEED", 22.0, 2.0);
+        let name_r = ui::player_chips(frame, f, on, name_r + 18.0, cy, 28.0);
+        let room = bx - name_r;
         let px = super::versus::shrink(frame, f.semi, &bpm, 20.0, room - 16.0);
         ui::label(
             frame,

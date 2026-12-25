@@ -10,8 +10,8 @@ use stepcraft_audio::{LoadHandle, Sound};
 use stepcraft_config::FailSetting;
 
 use super::{
-    pace_target, saved_best, speed_mod, windows_from, ChartStyle, FailNote, GameplayScreen, State,
-    DROP_LIFE,
+    pace_target, saved_best, speed_mod, windows_from, ChartStyle, FailNote, GameplayScreen,
+    SpeedNote, State, DROP_LIFE,
 };
 use crate::app::Ctx;
 use crate::playlog::RateChange;
@@ -242,10 +242,17 @@ impl GameplayScreen {
         for pl in &mut self.players {
             pl.session.judge.set_windows(windows.clone());
             let other = !fresh || !speed::is_normal(rate);
-            pl.best = saved_best(ctx, &pl.preset, &self.meta, style, pl.picked.0, other);
-            pl.pace_target = pace_target(pl.best, pl.skill_before.as_ref(), pl.rating, rate);
+            // A mix of two charts still has no result to be held against.
+            if pl.changes.is_empty() {
+                pl.best = saved_best(ctx, &pl.preset, &self.meta, style, pl.picked.0, other);
+                pl.pace_target = pace_target(pl.best, pl.skill_before.as_ref(), pl.rating, rate);
+            }
             if !fresh {
-                pl.fail_note = Some((FailNote::Speed { to: rate, slowed }, t));
+                pl.speed_note = Some(SpeedNote {
+                    to: rate,
+                    slowed,
+                    at: t,
+                });
             }
         }
     }

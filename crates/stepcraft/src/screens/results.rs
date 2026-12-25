@@ -1384,15 +1384,22 @@ impl ResultsScreen {
             top_word = "TOP";
         }
         let top_w = if top { pill(top_word) } else { 0.0 };
-        // Four boards: the name goes when only a letter or two of it would
-        // fit, then the speed, so nothing runs into the difficulty.
+        // Four boards are too narrow for everything: when little of the name
+        // would fit, the speed goes, so nothing runs into the difficulty.
         let name_w = right - x - speed_w - 14.0 - top_w;
+        let full_w = frame.measure_text(f.semi, &p.preset, 24.0)[0];
+        let with_speed = name_w >= full_w.min(90.0);
+        let name_w = if with_speed {
+            name_w
+        } else {
+            right - x - top_w
+        };
         if name_w >= 40.0 {
             let name = theme::fit_text(frame, f.semi, &p.preset, 24.0, name_w);
             ui::label(frame, f.semi, &name, x, cy, 24.0, pal().text, Align::Left);
             x += frame.measure_text(f.semi, &name, 24.0)[0] + 14.0;
         }
-        if x + speed_w + top_w <= right {
+        if with_speed && x + speed_w + top_w <= right {
             ui::label(frame, f.heading, &p.speed_mod, x, cy, 28.0, pc, Align::Left);
             x += speed_w + 14.0;
         }
@@ -1443,7 +1450,24 @@ impl ResultsScreen {
         let gcy = gy + (l.grade_h - l.grade_pad) * 0.5 - 2.0;
         let score = pct(p.percent * 100.0);
         let grade = p.grade.label();
-        let col_w = frame.measure_text(f.xbold, &score, l.score_px)[0].max(140.0);
+        let tag_px = |c: Color| {
+            if c == FAIL_RED {
+                (13.0, 1.0)
+            } else {
+                (14.0, 2.0)
+            }
+        };
+        let mut tag_w: Vec<f32> = tags
+            .iter()
+            .map(|(t, c)| ui::spaced_width(frame, f.xbold, t, tag_px(*c).0, tag_px(*c).1) + 20.0)
+            .collect();
+        // The grade gives way to the score and the longest tag (tags may go
+        // 8 px further right).
+        let col_w = tag_w
+            .iter()
+            .map(|w| w - 8.0)
+            .fold(140.0, f32::max)
+            .max(frame.measure_text(f.xbold, &score, l.score_px)[0]);
         let room = r.w - 56.0 - 22.0 - col_w;
         let mut grade_px = l.grade_px;
         let gw0 = ui::spaced_width(frame, f.heavy, grade, grade_px, -2.0);
@@ -1462,9 +1486,36 @@ impl ResultsScreen {
         );
         let sx = r.x + 28.0 + gw + 22.0;
         let tag_h = 24.0;
-        let has_tags = !tags.is_empty();
-        let block = 15.0 + 2.0 + l.score_px * 1.05 + if has_tags { 6.0 + tag_h } else { 0.0 };
-        let by = gcy - block * 0.5;
+        // Four boards: a long tag beside a wide grade is drawn smaller.
+        let widest = tag_w.iter().copied().fold(1.0, f32::max);
+        let k = ((r.x + r.w - 20.0 - sx) / widest).min(1.0);
+        tag_w.iter_mut().for_each(|w| *w *= k);
+        // Where each tag goes: along the line, then on the next one.
+        let (mut tx, mut lines) = (sx, 0);
+        let places: Vec<(f32, i32)> = tag_w
+            .iter()
+            .map(|w| {
+                if tx > sx && tx + w > r.x + r.w - 20.0 {
+                    tx = sx;
+                    lines += 1;
+                }
+                let at = (tx, lines);
+                tx += w + 8.0;
+                at
+            })
+            .collect();
+        let tags_h = if tags.is_empty() {
+            0.0
+        } else {
+            6.0 + tag_h + lines as f32 * (tag_h + 4.0)
+        };
+        // Two lines of tags (2P's boards are low): a smaller score, so they
+        // stay off the judgments.
+        let score_px = l
+            .score_px
+            .min((l.grade_h - l.grade_pad + 10.0 - 17.0 - tags_h) / 1.05);
+        let block = 15.0 + 2.0 + score_px * 1.05 + tags_h;
+        let by = (gcy - block * 0.5).max(gy - 6.0);
         ui::spaced(
             frame,
             f.bold,
@@ -1481,25 +1532,16 @@ impl ResultsScreen {
             f.xbold,
             &score,
             sx,
-            by + 17.0 + l.score_px * 0.52,
-            l.score_px,
+            by + 17.0 + score_px * 0.52,
+            score_px,
             pal().text,
             Align::Left,
         );
-        let mut tx = sx;
-        let mut ty = by + 17.0 + l.score_px * 1.05 + 6.0;
-        for (t, c) in tags {
-            let (px, sp) = if c == FAIL_RED {
-                (13.0, 1.0)
-            } else {
-                (14.0, 2.0)
-            };
-            let w = ui::spaced_width(frame, f.xbold, &t, px, sp) + 20.0;
-            if tx > sx && tx + w > r.x + r.w - 20.0 {
-                tx = sx;
-                ty += tag_h + 6.0;
-            }
-            let tr = Rect::new(tx, ty, w, tag_h);
+        let ty = by + 17.0 + score_px * 1.05 + 6.0;
+        for (((t, c), w), (tx, line)) in tags.into_iter().zip(tag_w).zip(places) {
+            let (px, sp) = tag_px(c);
+            let (px, sp) = (px * k, sp * k);
+            let tr = Rect::new(tx, ty + line as f32 * (tag_h + 4.0), w, tag_h);
             if c != FAIL_RED {
                 ui::glow(frame, tr, 6.0, [0.0, 0.0], 8.0, c, 0.4);
             }
@@ -1510,14 +1552,13 @@ impl ResultsScreen {
                 frame,
                 f.xbold,
                 &t,
-                tr.x + 10.0,
+                tr.x + 10.0 * k,
                 tr.y + tag_h * 0.5,
                 px,
                 sp,
                 fg,
                 Align::Left,
             );
-            tx += w + 8.0;
         }
 
         // Judgment rows.
