@@ -1229,7 +1229,8 @@ Packages:
   the zip the in-game updater installs): `STEPcraft/` with `stepcraft`, the
   `STEPcraft Locked` / `STEPcraft Unlocked` launchers, `stepcraft-pack-optimizer`,
   `stepcraft-visualizer`, `libprojectM-4.so`, `assets/`, `fonts/`, `images/`,
-  licences. Config in `~/.config/stepcraft`. (v0.1.0 had `.tar.gz` packages
+  licences (`LICENSE`, `NOTICE`, and `THIRD-PARTY-LICENSES.txt` for the libraries compiled
+  in, made by `scripts/third-party-licenses.py`). Config in `~/.config/stepcraft`. (v0.1.0 had `.tar.gz` packages
   instead.)
 - `STEPcraft-batocera-<arch>.zip` (`packaging/linux/package.sh`): the contents of `/userdata/roms/ports`:
   `STEPcraft.sh` (kiosk), `STEPcraft (Unlocked).sh` (`--unlocked`), a `.keys`

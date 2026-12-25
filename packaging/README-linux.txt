@@ -42,4 +42,5 @@ Optional extras
 Licences
 --------
 STEPcraft is MIT licensed (LICENSE). Bundled third-party parts and their
-licences are listed in NOTICE.
+licences are listed in NOTICE, and the libraries in
+THIRD-PARTY-LICENSES.txt.
