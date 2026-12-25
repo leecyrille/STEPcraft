@@ -20,7 +20,7 @@ use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
 use stepcraft_config::{
-    assets, AccuracyPosition, HeavyPresets, LightsDriver, MenuStyle, OptimizerVideo, Quality,
+    assets, AccuracyPosition, CoachVoice, HeavyPresets, LightsDriver, MenuStyle, OptimizerVideo, Quality,
     Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps, ThemeColors, UpdateMode,
     VisualizerKind, VisualizerPresets, VisualizerResolution,
 };
@@ -130,6 +130,7 @@ enum RowId {
     MenuSounds,
     LauncherMusic,
     ResultsMusic,
+    CoachVoice,
     AudioDevice,
     AudioBuffer,
     GlobalOffset,

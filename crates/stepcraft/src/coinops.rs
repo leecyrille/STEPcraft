@@ -592,6 +592,138 @@ pub fn clip_chart(
         .map(|c| c.index)
 }
 
+/// Pictures and a film of training mode with a simulated player.
+pub struct TrainingFilm {
+    pub out: PathBuf,
+    /// `hub`, `intro`, `assessment`, `lessons` or a lesson's id.
+    pub course: String,
+    /// Pictures at these times (s).
+    pub shots: Vec<f64>,
+    /// Film from here on, for `seconds`.
+    pub from: Option<f64>,
+    pub seconds: f64,
+    /// The player's speed limit, steps a second.
+    pub limit: Option<f64>,
+    pub keys: bool,
+}
+
+/// Plays training offline: `<out>/<course>-<seconds>.png` and
+/// `<out>/<course>.mp4`. Frames nobody asked for aren't drawn, so the end of
+/// a long run is quick to get to.
+pub fn training_film(store: ConfigStore, o: &TrainingFilm) -> Result<()> {
+    use stepcraft_audio::StreamSource;
+    const FPS: u32 = 60;
+    const RATE: u32 = 48_000;
+    std::fs::create_dir_all(&o.out).with_context(|| format!("creating {}", o.out.display()))?;
+    let mut capture = Capture::open(store, &Options::default(), false)?;
+    let ctx = &mut capture.ctx;
+    let r = &mut capture.renderer;
+    ctx.session = Some(Session::new(
+        PlayMode::Solo,
+        vec![ctx.store.default_launcher().clone()],
+    ));
+    let mut screen = crate::screens::TrainingScreen::new(ctx);
+    screen.rehearse(ctx, &o.course, o.keys, o.limit)?;
+    let end = o
+        .shots
+        .iter()
+        .copied()
+        .chain(o.from.map(|f| f + o.seconds))
+        .fold(0.0, f64::max);
+    let dt = 1.0 / f64::from(FPS);
+    let mut stream = None;
+    let mut pcm: Vec<f32> = Vec::new();
+    let film = o.from.map(|from| (from, from + o.seconds));
+    let silent = o.out.join("film.tmp.mp4");
+    let sound = o.out.join("film.tmp.f32");
+    let mut child = None;
+    if film.is_some() {
+        let ffmpeg = stepcraft_pack_optimizer::ffmpeg::find_ffmpeg(None)?;
+        let enc = Encode {
+            encoder: "libx264".into(),
+            fps: FPS,
+            seconds: o.seconds,
+            size: CANVAS,
+            audio: None,
+            out: silent.clone(),
+        };
+        let c = stepcraft_pack_optimizer::ffmpeg::command(&ffmpeg)
+            .args(enc.args())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .context("starting ffmpeg")?;
+        child = Some((c, ffmpeg));
+    }
+    let mut shots = o.shots.clone();
+    shots.sort_by(f64::total_cmp);
+    let mut shots = shots.into_iter().peekable();
+    for i in 0..=(end * f64::from(FPS)).ceil() as u64 {
+        let t = i as f64 * dt;
+        ctx.dt = dt;
+        ctx.now += dt;
+        screen.update(ctx, &[]);
+        if let Some(s) = screen.take_kept() {
+            stream = Some(s);
+        }
+        let filmed = film.is_some_and(|(a, b)| (a..b).contains(&t));
+        if let Some(s) = &mut stream {
+            let mut buf = vec![0.0; (RATE / FPS) as usize * 2];
+            let pos = (ctx.audio.song_time() * f64::from(RATE)).round() as i64;
+            s.render(pos, &mut buf);
+            if filmed {
+                pcm.extend_from_slice(&buf);
+            }
+        }
+        let shot = shots.next_if(|s| *s <= t);
+        if filmed || shot.is_some() {
+            r.request_screenshot();
+            let mut frame = r.begin_frame();
+            screen.draw(ctx, &mut frame);
+            frame.end().context("drawing a frame")?;
+            let img = r.take_screenshot().context("reading a frame back")?;
+            if let Some(at) = shot {
+                let path = o.out.join(format!("{}-{at:.0}.png", o.course));
+                image::RgbaImage::from_raw(img.width, img.height, img.data.clone())
+                    .context("a picture")?
+                    .save(&path)
+                    .with_context(|| format!("writing {}", path.display()))?;
+                println!("{}  {}", path.display(), screen.whereabouts());
+            }
+            if let Some(stdin) = child.as_mut().filter(|_| filmed).map(|c| &mut c.0.stdin) {
+                stdin
+                    .as_mut()
+                    .context("ffmpeg stdin")?
+                    .write_all(&img.data)?;
+            }
+        }
+        ctx.audio.advance(dt);
+    }
+    if let Some((mut c, ffmpeg)) = child {
+        drop(c.stdin.take());
+        c.wait()?;
+        let bytes: Vec<u8> = pcm.iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(&sound, bytes)?;
+        let out = o.out.join(format!("{}.mp4", o.course));
+        let ok = stepcraft_pack_optimizer::ffmpeg::command(&ffmpeg)
+            .args(["-v", "error", "-y", "-i"])
+            .arg(&silent)
+            .args(["-f", "f32le", "-ar", "48000", "-ac", "2", "-i"])
+            .arg(&sound)
+            .args(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest"])
+            .args(["-movflags", "+faststart"])
+            .arg(&out)
+            .status()?;
+        let _ = std::fs::remove_file(&silent);
+        let _ = std::fs::remove_file(&sound);
+        if !ok.success() {
+            bail!("ffmpeg failed writing {}", out.display());
+        }
+        println!("{}", out.display());
+    }
+    Ok(())
+}
+
 /// Records a clip; `progress` gets a line per step.
 pub fn clip(
     store: ConfigStore,

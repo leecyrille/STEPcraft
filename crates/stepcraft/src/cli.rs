@@ -184,6 +184,31 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Pictures and a film of training mode, offline, with a simulated
+    /// player (for the docs, and to check how it looks and sounds).
+    #[command(hide = true)]
+    TrainingFilm {
+        /// Folder for the pictures.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// hub, intro, assessment, lessons, or a lesson's id.
+        #[arg(long, default_value = "intro")]
+        course: String,
+        /// Pictures at these seconds.
+        #[arg(long, value_delimiter = ',')]
+        shots: Vec<f64>,
+        /// Also film from here on (seconds), for --seconds.
+        #[arg(long)]
+        from: Option<f64>,
+        #[arg(long, default_value_t = 20.0)]
+        seconds: f64,
+        /// How good the player is, steps a second (default: perfect).
+        #[arg(long)]
+        limit: Option<f64>,
+        /// On a keyboard instead of a pad.
+        #[arg(long)]
+        keys: bool,
+    },
     /// Record a clip of one song from any point, offline on autoplay:
     /// any play mode, per-player speed mods, one chart for everyone, with or
     /// without the background and music. For agents (also MCP
@@ -516,6 +541,29 @@ pub fn run() -> Result<()> {
                 println!("{}", serde_json::json!({ "clip": report }));
             }
             Ok(())
+        }
+        Some(Command::TrainingFilm {
+            out,
+            course,
+            shots,
+            from,
+            seconds,
+            limit,
+            keys,
+        }) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            crate::coinops::training_film(
+                store,
+                &crate::coinops::TrainingFilm {
+                    out,
+                    course,
+                    shots,
+                    from,
+                    seconds,
+                    limit,
+                    keys,
+                },
+            )
         }
         Some(Command::Visualizer { pick, demo }) => {
             crate::standalone::run(crate::standalone::Options {

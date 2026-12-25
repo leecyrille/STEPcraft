@@ -5,12 +5,12 @@ by how the player is doing, "fun, visually stunning, kick ass dynamically progre
 "make sure it is not annoying".
 
 TRAINING is the first row under ALL on the wheel's group list. Opening it shows three slabs:
-- **INTRO**: brand new players. From standing on the pad to a first whole song, about 5 minutes.
-- **ASSESSMENT**: about 3 minutes of patterns that get faster until they stop working. Ends with
-  a level, a strength and a weakness, and offers to set the profile's difficulty range.
-- **LESSONS**: AUTO (the default) picks what helps most next; or choose from the list.
-The slab it opens on: Intro for a profile with no plays, Lessons once the player's speed limits
-are known well enough, else Assessment. Everything works with the four arrows, Start and Back.
+- **INTRO**: brand new players. From standing on the pad to a first whole song.
+- **ASSESSMENT**: patterns that get faster until they stop working. Ends with a level, a
+  strength and a weakness, and sets where the profile's skill rating starts.
+- **LESSONS**: FULL AUTO (the default) picks what helps most next; or choose from a short list.
+The slab it opens on: Intro for a new player, Lessons once the player's speed limits are known
+well enough, else Assessment. Everything works with the four arrows, Start and Back.
 
 ## Principles
 - Learn by doing: at most one short sentence before the player's feet move again.
@@ -18,18 +18,48 @@ are known well enough, else Assessment. Everything works with the four arrows, S
 - One new idea at a time, then mix it with what came before.
 - Say one thing to fix at a time, and only when the numbers show it clearly.
 - The music never stops. Doing well brings layers in; struggling strips them back.
-- Any stage can be skipped (hold Start), left (hold Back), and is passed early when it is easy.
+- Any stage can be skipped (pause menu), left (hold Back), and is passed early when it is easy.
+- Nobody is stuck on one thing for long: after two poor phrases in a row something else comes,
+  over other music, and then it goes back.
+- Show it, don't explain it. The feet on the pad act out the technique: move from arrow to
+  arrow, wait where you landed and not in the middle (they show that wrong once, marked with a
+  cross). The one reason to step off is a bomb, and that lesson only comes to faster players.
+- No hype. The coach says what helps, then lets the music play.
 
 ## Shape of a run
-A run is a chain of *phrases* of 4 bars. The planner picks the next phrase (pattern, density,
-tempo, music section, coach moment) while the current one plays, from how it is going, so
-nothing waits. Notes are placed at `segment.start_time + beat * 60 / bpm`.
+A run is a chain of *phrases* of a few bars (`Phrase`). The planner picks the next one (steps,
+tempo, music section, coach moments) while the current one plays, from how it is going, so
+nothing waits. Steps are placed at `Segment::time_of(beat)`.
 
-## Music (crate stepcraft-music, thread "Create dynamic training mode music")
-`Session::queue(kind, bpm, bars) -> Segment {start_time, start_beat, bpm, beats, kind}`,
-`set_intensity(0..1)`, `fill()`, `hit()`, `duck_for_voice(bool)`, `Segment::hints()`.
-Tempo 70-190. Segments never move once queued. The final songs are stepped from the hints; the
-drills use their own patterns on the same grid.
+| Kind | |
+|---|---|
+| Talk | words only, two bars |
+| Try | press these arrows in order, no hurry |
+| Show | the feet show the first half (WATCH), the second half is the player's (YOUR TURN) |
+| Drill | an exercise at one speed |
+| Boss | a lesson's last test |
+| Song | steps made from the music's own notes |
+| End | the run is over: the summary, with the city growing |
+
+A lesson: its intro, a demonstration, a warm-up at 70% of the measured limit, a climb (faster
+over 92% hit, slower under 75%), then the last test. Its result is the new speed limit.
+
+**Music.** Each stage of a lesson starts from a fuller band and the key rises in the second half
+and again for the last test. Doing well adds layers. See "Training music" in SPEC.md.
+
+**Stuck.** Two phrases under 75% in a row: `Phrase::shake` (a change of exercise and of track). Past
+it, or a new record: `Phrase::through` (the breakthrough fanfare).
+
+## The city
+Each lesson is a tower, as tall as the song level the skill is good for: the speed limit over
+that lesson's usual share of the streams limit, as a level (`Know::reaches`). Timing goes by the
+spread of the steps. Beacons are the best last test: 80, 90 and 97% of its steps.
+
+## Skill
+See "Profiles and the learned skill" in SPEC.md: training is where a new profile's rating starts,
+and has no say from 20 songs on. After the Intro alone, the fastest exercise that went well
+(85%), times 1.2, is a first rough guess of the streams limit. These are estimates by design; with
+real beginners' data they should be looked at again.
 
 ## Coach (thread "Create training mode voice and coaching")
 `assets/coach/lines.toml` + `assets/coach/voice/<line id>.ogg` (mono 48 kHz).
@@ -40,7 +70,7 @@ Teaching lines should be under 5 s, everything else under 2.5 s: music and steps
 
 ### Lesson ids
 `timing`, `streams`, `bursts`, `triples`, `doubles`, `crossovers`, `repeats` (same arrow again),
-`jumps`, `holds`, `offbeat`, `stamina`. In captions call them what players call them.
+`jumps`, `holds`, `offbeat`, `stamina`, `bombs`. In captions call them what players call them.
 
 ### Moments
 Hub: `hub.new` (first time ever), `hub.back`, `hub.suggest` (points at Lessons).
@@ -82,4 +112,4 @@ What the numbers show (at most one per phrase, only when clear): `diag.early`, `
 `diag.tired`.
 
 Reactions: `praise.small`, `praise.good`, `praise.great`, `praise.perfect`, `streak.25`, `.50`,
-`.100`, `recover` (back after a bad patch), `struggle`, `idle` (nobody stepping), `quit`.
+`.100`, `record` (past what was hard, or faster than ever), `shake` (something else for a moment), `recover` (back after a bad patch), `struggle`, `idle` (nobody stepping), `quit`.

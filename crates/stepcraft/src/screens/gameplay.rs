@@ -49,7 +49,7 @@ const OUTRO: f64 = 1.5;
 /// Height of the progress bar along the top edge.
 const BAR: f32 = 36.0;
 /// How long judgment text stays up.
-const JUDGMENT_SECONDS: f64 = 0.7;
+pub(super) const JUDGMENT_SECONDS: f64 = 0.7;
 
 /// Nobody stepping for this long while arrows go by pauses the song (Lee,
 /// Dec 24).
@@ -289,7 +289,7 @@ const DROP_BAND: f64 = 2.0;
 /// Song seconds between life samples for the results graph.
 pub(super) const LIFE_SAMPLE: f64 = 0.5;
 /// Receptor glow while a panel stays down, after the step's flash.
-const RECEPTOR_HELD_GLOW: f32 = 0.3;
+pub(super) const RECEPTOR_HELD_GLOW: f32 = 0.3;
 
 impl Player {
     /// The result expected of the player's skill on the chart picked, percent
@@ -3483,7 +3483,7 @@ impl JudgeSheet {
 /// The neon style of the mid-field words (judgments, combo, OK / NG): white
 /// letters lit in `glow`. A glow close to white is turned down, or the
 /// letters would lose their edge in it.
-fn word_neon(px: f32, spacing: f32, glow: Color, alpha: f32) -> ui::Neon {
+pub(super) fn word_neon(px: f32, spacing: f32, glow: Color, alpha: f32) -> ui::Neon {
     let pale = glow.r.min(glow.g).min(glow.b);
     ui::Neon {
         spacing,
@@ -3641,7 +3641,7 @@ fn signal_grade(j: TapJudgment) -> pgs::Grade {
 }
 
 /// Explosion tier of a judgment: 0 = Marvelous (W1) .. 4 = Boo (W5).
-fn judgment_tier(j: TapJudgment) -> u8 {
+pub(super) fn judgment_tier(j: TapJudgment) -> u8 {
     match j {
         TapJudgment::Marvelous => 0,
         TapJudgment::Perfect => 1,

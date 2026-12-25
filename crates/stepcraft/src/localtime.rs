@@ -8,18 +8,27 @@ pub const DAY_STARTS_AT_HOUR: i32 = 4;
 /// [`DAY_STARTS_AT_HOUR`]. Falls back to the UTC day if the clock can't be
 /// read.
 pub fn play_day() -> String {
+    day_back(0)
+}
+
+/// The day before [`play_day`].
+pub fn play_day_before() -> String {
+    day_back(1)
+}
+
+fn day_back(days: i64) -> String {
     use sdl3::sys::time::{SDL_DateTime, SDL_GetCurrentTime, SDL_TimeToDateTime};
     let mut now = 0;
     // SAFETY: both calls only write to the locals passed in.
     let ok = unsafe { SDL_GetCurrentTime(&mut now) };
     if ok {
-        let shifted = now - i64::from(DAY_STARTS_AT_HOUR) * 3_600_000_000_000;
+        let shifted = now - (i64::from(DAY_STARTS_AT_HOUR) + 24 * days) * 3_600_000_000_000;
         let mut dt: SDL_DateTime = unsafe { std::mem::zeroed() };
         if unsafe { SDL_TimeToDateTime(shifted, &mut dt, true) } {
             return format!("{:04}-{:02}-{:02}", dt.year, dt.month, dt.day);
         }
     }
-    let days = (stepcraft_config::now_unix() / 86_400) as i64;
+    let days = (stepcraft_config::now_unix() / 86_400) as i64 - days;
     civil_from_days(days)
 }
 

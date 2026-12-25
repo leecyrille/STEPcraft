@@ -174,7 +174,7 @@ Contest 2019"). Back there goes up to the top level; Back on a song list of a su
 or of the group's ALL returns inside the group. LB/RB in a song list step through every
 group, folders and their packs included.
 Group list (Lee, Dec 20: folder rows): a fresh session opens on a list of group rows
-drawn like song rows: ALL, then the Nonstop modes CRUISE, REDLINE and INTERVALS
+drawn like song rows: ALL, then TRAINING (top level only; see Training mode), then the Nonstop modes CRUISE, REDLINE and INTERVALS
 (opening one starts a run, see Nonstop below), then the other groups above that have songs in
 range. Left/Right (also Up/Down, LB/RB, mouse scroll) move, Start or a click opens a
 group, Back on a song list returns to the groups, Back on the groups goes to the
@@ -720,6 +720,39 @@ Opus is the recommended format for exported bundles and optimized packs.
 - Known gap: symphonia ignores the MP4 edit list, so AAC in M4A starts with ~1024
   frames (about 23 ms) of encoder priming. The optimizer's Opus conversion removes it;
   otherwise fix with #OFFSET.
+
+## Training mode
+TRAINING on the group list (Lee, Dec 25: "the best DDR intro ever made"). How it teaches, the
+coach's moments and the lesson list are in [TRAINING.md](TRAINING.md); in short:
+
+- **Hub**: INTRO, ASSESSMENT and LESSONS under the player's city. Opens on Intro for a new
+  player, Lessons once the speed limits are known (from songs or an assessment), else
+  Assessment. Left/Right choose, on LESSONS Up/Down choose FULL AUTO (the default) or one of
+  up to five suggested lessons, Start goes, Back returns to the wheel. Arrows, Start and Back
+  are enough everywhere; the mouse works in the hub and the summary.
+- **A run** is a chain of phrases of a few bars. The plan (`stepcraft-gameplay/src/training`)
+  chooses the next one about 3.5 s before the current one ends, from how it is going, aiming
+  at about 85% of steps hit. Steps are laid on the music's own beats; there is no life bar and no fail.
+  Start pauses (Continue, Skip this part, Leave), holding Back leaves, 10 s of missed steps
+  pauses by itself.
+- **Stuck?** After two poor phrases in a row the exercise changes: first sparser and slower,
+  the next time a skill it is built on, each over another music track; then it goes back. Getting
+  past it, or beating the record, sets off the music's breakthrough. At most twice a lesson.
+- **The stage** (`stepcraft-render`, `scene.wgsl`) is drawn by one shader: sun, hills, grid
+  and lights move with the music's layers. A dance pad with a pair of feet acts out what is
+  taught; on a keyboard it shows the arrow keys instead.
+- **The city**: every lesson is a tower on the horizon as tall as the song level that skill is
+  good for (`Know::reaches`); no measurement yet is a building site. Windows light up with
+  the steps danced in training, one to three beacons on the roof are the medal of its best last
+  test (80, 90, 97% of the steps). After a run the towers grow from before to after.
+- **Remembered** in `training.json` beside `profile.toml` (whose format is unchanged): speed
+  limits, records, medals, steps and days in a row, per profile, dance pad and keyboard apart.
+  Autoplay isn't recorded.
+- **Coach**: written lines, spoken where there is a recording. Settings > Sound > Coach's voice:
+  Full, Less (teaching and results only) or Off (captions only).
+- **Pictures** without a window or sound: `stepcraft training-film --out DIR --course intro
+  --shots 5,60 [--from 20 --seconds 15] [--limit 4]` (hidden command; a simulated player who can
+  do `--limit` steps a second).
 
 ## Training music
 The training mode's soundtrack is original music written as note data
@@ -1408,6 +1441,14 @@ played on a keyboard).
   weeks away, older plays count less and Fitness drifts down (up to 2 levels). Keyboard
   plays teach Technical only. Overall = Technical blended with Fitness, Fitness counting
   fully from about level 8.
+- Training mode sets where a new player starts (Lee, Dec 25: "if they go play some songs, it
+  has some decent ball park recommendations"; "if someone already has lots of songs, the
+  lessons might not need to ... impact their profile as much"). The model's prior is the
+  level training measured less 0.5 instead of the nominal: fully up to 5 songs, fading to
+  nothing at 20, from where on the skill is exactly what the songs say. A new adaptive
+  profile that has trained also gets its range from it at once, without waiting for 5 songs.
+  Dance pad and keyboard apart. Nothing in the model itself changed (`trained_start` in
+  `crates/stepcraft/src/skill.rs`).
 - Someone else? After 20 counted songs a play more than 2.5 robust SD (MAD of recent
   residuals) from the profile's level is held, shown on Results as "LOOKS LIKE SOMEONE
   ELSE? · NOT COUNTED YET"; it counts once 3 of the next 5 plays agree. MCP

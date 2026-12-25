@@ -5,6 +5,7 @@
 //!                 ^                |  ^              |  Back / hold Start 2 s   |
 //!                 +------Back------+  +--------------+--------------------------+
 //! Menu (Down) or Wheel (Start menu) -> Profile -> back there.
+//! Wheel (TRAINING on the group list) -> Training -> Wheel.
 //! Unlocked: Menu -> Preset (new / edit) -> Menu; Menu -> Settings <-> Offset tester.
 //! Back on the menu (or on the wheel without a menu), or Back + Start anywhere: quit.
 //!
@@ -27,6 +28,7 @@ pub mod profile;
 pub mod results;
 pub mod settings;
 pub mod style;
+pub mod training;
 pub mod upnext;
 pub mod wheel;
 
@@ -44,6 +46,7 @@ pub use profile::ProfileScreen;
 pub use results::{ResultsData, ResultsScreen};
 pub use settings::{SettingsScreen, Tab};
 pub use style::StyleScreen;
+pub use training::TrainingScreen;
 pub use wheel::WheelScreen;
 
 /// What a screen wants after an update.
@@ -64,6 +67,7 @@ pub enum Next {
     /// Modifiers (Start twice on the wheel or on a song on results), then this song.
     PlayerOptions(PlayRequest),
     Results(Box<ResultsData>),
+    Training,
     Quit,
 }
 
@@ -77,6 +81,7 @@ pub enum Screen {
     Profile(Box<ProfileScreen>),
     Settings(Box<SettingsScreen>),
     Offset(Box<OffsetScreen>),
+    Training(Box<TrainingScreen>),
     /// Traditional menu: play style.
     Style(Box<StyleScreen>),
     /// Modifiers, opened from the wheel or results.
@@ -108,6 +113,7 @@ impl Screen {
             }
             Next::Settings => Screen::Settings(Box::new(SettingsScreen::new(ctx, None))),
             Next::SettingsTab(t) => Screen::Settings(Box::new(SettingsScreen::new(ctx, Some(t)))),
+            Next::Training => Screen::Training(Box::new(TrainingScreen::new(ctx))),
             Next::Offset => Screen::Offset(Box::new(OffsetScreen::new(ctx))),
             Next::Wheel | Next::Stay | Next::Quit => Self::wheel(ctx),
             Next::Play(req) => match GameplayScreen::new(ctx, renderer, req) {
@@ -147,7 +153,11 @@ impl Screen {
     /// Menu click sounds play here: every menu, but never in a song (or its
     /// pause screen) or the offset tester (its metronome must stay clean).
     pub fn menu_sounds(&self) -> bool {
-        !matches!(self, Screen::Gameplay(_) | Screen::Offset(_))
+        match self {
+            Screen::Gameplay(_) | Screen::Offset(_) => false,
+            Screen::Training(t) => !t.playing(),
+            _ => true,
+        }
     }
 
     /// True on screens that can take a new song list from the background
@@ -165,6 +175,7 @@ impl Screen {
     pub fn layer(&self) -> BindingLayer {
         match self {
             Screen::Gameplay(_) => BindingLayer::Game,
+            Screen::Training(t) if t.playing() => BindingLayer::Game,
             _ => BindingLayer::Menu,
         }
     }
@@ -179,6 +190,7 @@ impl Screen {
             Screen::Profile(s) => s.update(ctx, inputs, renderer),
             Screen::Settings(s) => s.update(ctx, inputs),
             Screen::Offset(s) => s.update(ctx, inputs),
+            Screen::Training(s) => s.update(ctx, inputs),
             Screen::Style(s) => s.update(ctx, inputs),
             Screen::Options(s) => s.update(ctx, inputs),
         }
@@ -194,6 +206,7 @@ impl Screen {
             Screen::Profile(s) => s.draw(ctx, frame),
             Screen::Settings(s) => s.draw(ctx, frame),
             Screen::Offset(s) => s.draw(ctx, frame),
+            Screen::Training(s) => s.draw(ctx, frame),
             Screen::Style(s) => s.draw(ctx, frame),
             Screen::Options(s) => s.draw(ctx, frame),
         }
@@ -204,6 +217,7 @@ impl Screen {
     pub fn lights(&self, ctx: &Ctx) -> Option<stepcraft_lights::LightState> {
         match self {
             Screen::Gameplay(s) => Some(s.lights(ctx)),
+            Screen::Training(s) => s.lights(ctx),
             _ => None,
         }
     }
@@ -217,6 +231,8 @@ impl Screen {
             }
             Screen::Wheel(_) | Screen::Options(_) => GameScreen::Select,
             Screen::Gameplay(_) => GameScreen::Gameplay,
+            Screen::Training(t) if t.playing() => GameScreen::Gameplay,
+            Screen::Training(_) => GameScreen::Select,
             Screen::Results(_) => GameScreen::Results,
             Screen::Settings(_) | Screen::Offset(_) => GameScreen::Settings,
         }
@@ -236,6 +252,7 @@ impl Screen {
             Screen::Wheel(s) => s.leave(ctx, renderer),
             Screen::Gameplay(s) => s.leave(ctx, renderer),
             Screen::Offset(s) => s.leave(ctx),
+            Screen::Training(s) => s.leave(ctx),
             Screen::Results(s) => s.leave(ctx, renderer),
             Screen::Options(s) => s.leave(renderer),
             Screen::Menu(s) => s.leave(ctx),

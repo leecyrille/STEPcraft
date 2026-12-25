@@ -676,6 +676,19 @@ impl Know {
         level_of_load((sum / n).exp2(), 4).clamp(1.0, 20.0)
     }
 
+    /// The level of songs that `lesson` is good for now, `None` while it
+    /// was never measured.
+    pub fn reaches(&self, lesson: Lesson) -> Option<f64> {
+        let level = if lesson == Lesson::Timing {
+            // 100 ms is all over the place, 25 is good, 12 is as good as it
+            // gets.
+            1.0 + 4.7 * (100.0 / self.spread_ms?.max(5.0)).log2()
+        } else {
+            level_of_load(self.limits.get(&lesson)?.0 / lesson.usual_share(), 4)
+        };
+        Some(level.clamp(1.0, 20.0))
+    }
+
     /// Takes in what a run showed.
     pub fn learn(&mut self, log: &Log) {
         for lesson in Lesson::ALL {

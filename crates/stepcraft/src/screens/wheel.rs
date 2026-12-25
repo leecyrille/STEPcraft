@@ -435,6 +435,8 @@ enum Folder {
     Group(usize),
     /// A Nonstop mode (index into [`NONSTOP`]).
     Nonstop(usize),
+    /// Training mode.
+    Training,
 }
 
 /// The Nonstop modes, listed as groups under ALL: name and one line.
@@ -443,6 +445,28 @@ const NONSTOP: [(&str, &str); 3] = [
     ("REDLINE", "Nonstop \u{b7} every song near your best"),
     ("INTERVALS", "Nonstop \u{b7} Comfy, Solid, Comfy, Spicy"),
 ];
+
+/// TRAINING's picture: a small neon city.
+fn draw_training_card(frame: &mut Frame<'_>, b: Rect, al: f32) {
+    let stops = ui::ring_hot();
+    let tops: [f32; 9] = [0.3, 0.5, 0.42, 0.72, 0.95, 0.6, 0.8, 0.45, 0.34];
+    let n = tops.len() as f32;
+    let (left, span) = (b.x + b.w * 0.08, b.w * 0.84);
+    let floor = b.y + b.h * 0.86;
+    let w = span / n * 0.72;
+    let line = (b.h * 0.02).max(1.0);
+    for (i, t) in tops.iter().enumerate() {
+        let c = ui::gradient_at(&stops, i as f32 / (n - 1.0)).with_alpha(al);
+        let h = b.h * 0.72 * t;
+        let r = Rect::new(left + span * (i as f32 + 0.5) / n - w * 0.5, floor - h, w, h);
+        frame.rect(r, c.with_alpha(0.22 * al));
+        frame.rect(Rect::new(r.x, r.y, r.w, line), c);
+        frame.rect(Rect::new(r.x, r.y, line, r.h), c);
+        frame.rect(Rect::new(r.x + r.w - line, r.y, line, r.h), c);
+    }
+    let end = Color::WHITE.with_alpha(0.6 * al);
+    frame.rect(Rect::new(left, floor, span, line), end);
+}
 
 impl WheelScreen {
     pub fn new(ctx: &mut Ctx) -> Self {
@@ -719,7 +743,7 @@ impl WheelScreen {
         };
         let group = match row {
             Folder::Group(g) => g,
-            Folder::Nonstop(_) => self.folder_parent.unwrap_or(0),
+            Folder::Nonstop(_) | Folder::Training => self.folder_parent.unwrap_or(0),
         };
         let filter = (self.wheel.range(), self.wheel.show_all());
         if let Some(p) = self.group_pick.as_mut() {
@@ -870,7 +894,7 @@ impl WheelScreen {
         }
     }
 
-    /// Group list rows: ALL, the Nonstop modes, then every other group
+    /// Group list rows: ALL, TRAINING, the Nonstop modes, then every other group
     /// with songs in range (in [`Wheel::groups`] order: Favorites, Most
     /// and Recently Played, collections, packs A-Z).
     /// Inside a folder group: its ALL row, the Nonstop modes (in that
@@ -890,7 +914,7 @@ impl WheelScreen {
             );
             return v;
         }
-        let mut v = vec![Folder::Group(0)];
+        let mut v = vec![Folder::Group(0), Folder::Training];
         v.extend((0..NONSTOP.len()).map(Folder::Nonstop));
         v.extend(
             (1..self.wheel.groups().len())
@@ -949,6 +973,7 @@ impl WheelScreen {
                 self.anim = 0.0;
                 Next::Stay
             }
+            Some(Folder::Training) => Next::Training,
             Some(Folder::Nonstop(i)) => self.start_nonstop(ctx, i, self.folder_parent),
             None => Next::Stay,
         }
@@ -3777,7 +3802,7 @@ impl WheelScreen {
         let f = &ctx.fonts;
         let kind = match row {
             Folder::Group(g) => Some(&self.wheel.groups()[g]),
-            Folder::Nonstop(_) => None,
+            Folder::Nonstop(_) | Folder::Training => None,
         };
         let pack = matches!(kind, Some(GroupKind::Pack(_)));
         let (c0, c1) = if pack {
@@ -3840,6 +3865,7 @@ impl WheelScreen {
                     );
                 }
             }
+            (Folder::Training, _) => draw_training_card(frame, b, al),
             (_, Some(GroupKind::All)) => {
                 let lw =
                     ui::brand_logo(frame, ctx.logo, cx, cy - 1.5, b.h * 0.72, Align::Center, al);
@@ -3904,6 +3930,10 @@ impl WheelScreen {
     /// Name and one-line description of a group list row.
     fn folder_text(&self, row: Folder) -> (String, String) {
         match row {
+            Folder::Training => (
+                "TRAINING".to_string(),
+                "Learn to play, or get better at it".to_string(),
+            ),
             Folder::Nonstop(i) => match self.folder_parent {
                 Some(p) => (
                     NONSTOP[i].0.to_string(),
@@ -4069,7 +4099,11 @@ impl WheelScreen {
         frame.round_border(ar, 4.0, 1.5, pal().outline.with_alpha(0.6));
         let mut ty = y + 250.0;
         for t in [
-            "START opens the group",
+            if row == Folder::Training {
+                "START opens training"
+            } else {
+                "START opens the group"
+            },
             "BACK on a song list comes back here",
             if self.folder_parent.is_some() {
                 "BACK here goes up to all groups"

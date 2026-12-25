@@ -69,6 +69,10 @@ pub enum Cue {
     Found(u8),
     /// All of them were.
     AllFound,
+    /// Past what was hard, or faster than ever.
+    Through,
+    /// Something else comes now.
+    Shake,
     /// A combo worth lights.
     Streak(u32),
 }
@@ -204,6 +208,13 @@ impl Run {
                 self.music.set_track(t);
             }
         }
+        // The music climbs with the lesson: two steps up in its second half,
+        // two more for the end.
+        self.music.set_key(match phrase.stage {
+            s if s >= 0.95 && !matches!(self.course, Course::Assess(_)) => 4,
+            s if s > 0.5 => 2,
+            _ => 0,
+        });
         let bars = if matches!(phrase.kind, PhraseKind::Try(_)) {
             1
         } else {
@@ -255,8 +266,17 @@ impl Run {
 
     /// Lessons change their music with what is going on in them.
     fn track_for(&self, p: &Phrase) -> Option<&'static Track> {
+        // Something else than what has been going on.
+        if p.shake {
+            return Track::by_id(match self.music.track().id {
+                "power-on" => "red-line",
+                "red-line" => "afterglow",
+                "afterglow" => "overclock",
+                _ => "power-on",
+            });
+        }
         if !matches!(self.course, Course::Lessons(_)) {
-            return None;
+            return Track::by_id(self.course.track());
         }
         Track::by_id(match p.kind {
             PhraseKind::Boss => "red-line",
@@ -505,6 +525,13 @@ impl Run {
                 continue;
             }
             self.lives[i].begun = true;
+            if self.lives[i].phrase.through {
+                self.music.breakthrough();
+                self.cues.push(Cue::Through);
+            }
+            if self.lives[i].phrase.shake {
+                self.cues.push(Cue::Shake);
+            }
             let mut say = self.lives[i].phrase.say.clone();
             // How the one before went, when there is nothing else to say.
             let base = self.log.phrases.len() - self.lives.len();
@@ -539,6 +566,11 @@ impl Run {
         }
     }
 
+    /// How big the stage should look, 0-1.
+    pub fn energy(&self) -> f32 {
+        self.intensity()
+    }
+
     fn intensity(&self) -> f32 {
         let (lo, hi) = match self.at(self.time).map(|l| (&l.phrase.kind, l.phrase.section)) {
             // The first song deserves the whole band.
@@ -553,6 +585,11 @@ impl Run {
             Some((_, Section::Outro)) => (0.6, 0.8),
             None => (0.1, 0.1),
         };
+        // Every stage of a lesson starts from a fuller band.
+        let stage = self
+            .at(self.time)
+            .map_or(0.0, |l| l.phrase.stage.clamp(0.0, 1.0) as f32);
+        let lo = lo + (hi - lo) * 0.55 * stage;
         (lo + (hi - lo) * self.form).clamp(0.1, 1.0)
     }
 
