@@ -293,7 +293,7 @@ the lanes dim for 0.35 s.
 
 | Input | Song wheel | During a song | Paused |
 |---|---|---|---|
-| Tap Start | Play song | Pause | Unpause |
+| Tap Start | Play song | Pause | Unpause (after a 3 s rewind) |
 | Hold Start 0.5 s | Open the Start menu | - | - |
 | Hold Start 2 s | - | Exit to wheel | Exit to wheel |
 | Tap Back (Esc) | Back to the launcher (nothing when started with `--profile`, i.e. no launcher shown) | - | Exit to wheel |
@@ -317,7 +317,7 @@ speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
   0.35 s; if Start comes before it is ready, the song resumes by itself when it is.
 - When you fail: saved to the player's preset, as from the Modifiers screen.
 - Nothing changes until Start resumes the song. Then the new chart's arrows (same mods) come
-  from 0.75 s on, as after a "Drop level"; score, combo and life carry on.
+  from the pause on (the rewind gives time to read them); score, combo and life carry on.
 - Before a player's first step it is as if the new chart had been picked on the wheel:
   scores, skill, BEST and Try Again all go to it.
 - After that the score is a mix of two charts, so it is not saved: no best or record (nor
@@ -328,6 +328,29 @@ speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
   song time, chart index and meter of each change.
 - "Drop level" still works afterwards, from the new level, if it hasn't been used.
 - Not on the "nobody stepping" card, where any arrow resumes.
+
+#### Coming back from a pause
+Lee, Dec 25: "after resuming from a pause, give 3 seconds to get in position before resuming,
+rewind and show the previous steps, with some grey and a message". Every resume (Start, the
+"nobody stepping" card, a changed speed that had to be made first) does this. Code:
+`screens/gameplay/rewind.rs`, `Judge::rewind`.
+- The song goes back 3 real seconds (into silence near its start) and plays up to the pause.
+  Each field says GET IN POSITION, counts 3 2 1 and says GREY STEPS DON'T COUNT, where the
+  judgment and combo go. The background turns grey; its colours are back at the pause.
+- Steps judged before the pause go by grey and see-through, hit ones too, and vanish at the
+  receptors. They are never judged again: score, combo, life and the play log stay as they were.
+- Steps in colour count. Those are the ones after the pause, and any whose timing window was
+  still open at the pause: they are judged as always, so an early step on the first arrow
+  counts. A mine that had gone by can't go off.
+- A hold or roll under way at the pause comes by in colour. It doesn't drain until the song is
+  back at the pause; from there it needs a foot on it as always. Where the feet are is followed
+  while paused too.
+- Pausing during the rewind keeps the first pause as the place to get back to: resuming again
+  goes back 3 s from there, never further.
+- With a new level the new chart's steps from before the pause are the grey ones. With a new
+  speed the rewind plays at the new speed and still takes 3 s. "Drop level" and "Slow down" wait
+  until the rewind is over.
+- A background video holds its picture until the song has caught up with it.
 
 Nobody stepping (Lee, Dec 24): once steps have gone by missed for 10 s with no arrow
 pressed by any player, the song pauses by itself. That card says "Hold BACK to exit song"

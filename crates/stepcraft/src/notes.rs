@@ -63,15 +63,38 @@ impl Scroll {
     }
 }
 
+/// How a note already over looks while the song plays up to the pause again.
+const REPLAY_ALPHA: f32 = 0.65;
+
+/// Whether note `n` is only shown again during a rewind after a pause at
+/// song time `until`: it was judged before the pause, or a change of chart
+/// skipped it.
+pub fn is_replayed(n: &FieldNote, judge: &Judge, until: f64) -> bool {
+    match judge.is_open(n.row, n.column) {
+        Some(open) => !open,
+        None => n.time < until,
+    }
+}
+
+/// Turns a note grey and see-through.
+fn grey_out(v: &mut NoteView) {
+    v.grey = true;
+    v.hold_state = HoldState::Dropped;
+    v.alpha *= REPLAY_ALPHA;
+}
+
 /// Fills `out` with the notes visible at `now` (a song position at the
 /// visual-offset-corrected time). Judged steps disappear; held hold heads
-/// stick to the receptor; dropped or missed holds turn grey.
+/// stick to the receptor; dropped or missed holds turn grey. `replay`: the
+/// song is on its way back to where it was paused, at this song time; steps
+/// from before the pause go by in grey.
 pub fn visible_notes(
     notes: &[FieldNote],
     judge: &Judge,
     timing: &TimingData,
     time: f64,
     scroll: &Scroll,
+    replay: Option<f64>,
     out: &mut Vec<NoteView>,
 ) {
     out.clear();
@@ -86,6 +109,10 @@ pub fn visible_notes(
             continue;
         }
         let judged = judge.judgment_at(n.row, n.column);
+        let replayed = replay.is_some_and(|until| is_replayed(n, judge, until));
+        if replayed && time >= n.end_time {
+            continue;
+        }
         let kind = match n.kind {
             NoteKind::Tap | NoteKind::Lift => stepcraft_render::NoteKind::Tap,
             NoteKind::Hold => stepcraft_render::NoteKind::Hold,
@@ -106,8 +133,12 @@ pub fn visible_notes(
             spin: 0.0,
             glow: 0.0,
             path: Default::default(),
+            grey: false,
         };
         match n.kind {
+            _ if replayed => grey_out(&mut view),
+            // A hold under way at the pause, not back at its head yet.
+            NoteKind::Hold | NoteKind::Roll if replay.is_some() && time < n.time => {}
             NoteKind::Tap | NoteKind::Lift => {
                 if matches!(judged, Some(j) if j != TapJudgment::Miss) {
                     continue;
@@ -212,6 +243,7 @@ pub fn visible_notes_fx(
     fx: &ArrowEffects,
     cam: &Camera,
     lanes: &[LaneView],
+    replay: Option<f64>,
     out: &mut Vec<NoteView>,
     paths: &mut Vec<PathPoint>,
 ) {
@@ -237,6 +269,10 @@ pub fn visible_notes_fx(
             continue;
         }
         let judged = judge.judgment_at(n.row, n.column);
+        let replayed = replay.is_some_and(|until| is_replayed(n, judge, until));
+        if replayed && time >= n.end_time {
+            continue;
+        }
         let kind = match n.kind {
             NoteKind::Tap | NoteKind::Lift => stepcraft_render::NoteKind::Tap,
             NoteKind::Hold => stepcraft_render::NoteKind::Hold,
@@ -247,6 +283,8 @@ pub fn visible_notes_fx(
         let mut head_raw = head;
         let mut state = HoldState::Pending;
         match n.kind {
+            _ if replayed => {}
+            NoteKind::Hold | NoteKind::Roll if replay.is_some() && time < n.time => {}
             NoteKind::Tap | NoteKind::Lift => {
                 if matches!(judged, Some(j) if j != TapJudgment::Miss) {
                     continue;
@@ -314,7 +352,7 @@ pub fn visible_notes_fx(
             }
             continue;
         }
-        out.push(NoteView {
+        let mut view = NoteView {
             column: n.column,
             y: pos[1],
             quant: n.quant,
@@ -327,7 +365,12 @@ pub fn visible_notes_fx(
             spin: p.rotation.to_radians(),
             glow: p.glow,
             path,
-        });
+            grey: false,
+        };
+        if replayed {
+            grey_out(&mut view);
+        }
+        out.push(view);
     }
 }
 
@@ -366,7 +409,15 @@ mod tests {
         assert!((notes[1].time - 0.5).abs() < 1e-9);
         assert_eq!(notes[2].end_beat, 6.0);
         let mut out = vec![];
-        visible_notes(&notes, &judge, &t, 0.0, &scroll(SpeedMod::X(2.0)), &mut out);
+        visible_notes(
+            &notes,
+            &judge,
+            &t,
+            0.0,
+            &scroll(SpeedMod::X(2.0)),
+            None,
+            &mut out,
+        );
         assert_eq!(out.len(), 3);
         assert_eq!(out[0].y, 100.0);
         assert_eq!(out[1].y, 100.0 + 2.0 * 64.0);
@@ -378,6 +429,7 @@ mod tests {
             &t,
             0.0,
             &scroll(SpeedMod::C(120.0)),
+            None,
             &mut out,
         );
         assert!((out[1].y - (100.0 + 64.0)).abs() < 1e-3);
@@ -391,12 +443,46 @@ mod tests {
         judge.press(0, 2.0); // hold head at beat 4 = 2.0 s
         judge.update(2.5);
         let mut out = vec![];
-        visible_notes(&notes, &judge, &t, 2.5, &scroll(SpeedMod::X(1.0)), &mut out);
+        visible_notes(
+            &notes,
+            &judge,
+            &t,
+            2.5,
+            &scroll(SpeedMod::X(1.0)),
+            None,
+            &mut out,
+        );
         // Beat-1 tap was missed (never pressed) and has scrolled off the top.
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].hold_state, HoldState::Held);
         assert_eq!(out[0].y, 100.0);
         assert!((out[0].hold_length - 64.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_rewind_shows_judged_steps_in_grey_and_an_open_hold_in_colour() {
+        let (notes, mut judge, t) = setup();
+        judge.press(0, 0.0);
+        judge.release(0, 0.05);
+        judge.press(0, 2.0);
+        judge.update(2.5);
+        judge.rewind(-0.5);
+        let mut out = vec![];
+        let speed = scroll(SpeedMod::X(1.0));
+        visible_notes(&notes, &judge, &t, -0.5, &speed, Some(2.5), &mut out);
+        assert_eq!(out.len(), 3);
+        // The step that was hit comes by again, as does the missed one.
+        for v in &out[..2] {
+            assert_eq!((v.grey, v.alpha), (true, REPLAY_ALPHA));
+        }
+        // The hold comes up to the receptors like any other.
+        assert!(!out[2].grey);
+        assert_eq!(out[2].hold_state, HoldState::Pending);
+        assert_eq!(out[2].y, 100.0 + 5.0 * 64.0);
+        // Grey steps are gone once they have passed, the hold is on.
+        visible_notes(&notes, &judge, &t, 2.2, &speed, Some(2.5), &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].hold_state, out[0].y), (HoldState::Held, 100.0));
     }
 
     #[test]
@@ -433,6 +519,7 @@ mod tests {
             &fx,
             &cam,
             &lanes,
+            None,
             &mut out,
             &mut paths,
         );

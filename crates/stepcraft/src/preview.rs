@@ -309,6 +309,7 @@ impl ModPreview {
             &fx,
             &cam,
             &scratch.lanes,
+            None,
             &mut scratch.views,
             &mut scratch.paths,
         );

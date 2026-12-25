@@ -16,7 +16,7 @@ struct Instance {
     @location(2) uv: vec4<f32>,
     @location(3) color: vec4<f32>,
     @location(4) rot: vec2<f32>,
-    // x: kind (0 texture, 1 box, 2 ring, 3 triangle, 4 leaning box), yzw: its dimensions.
+    // x: kind (0 texture, its y 1 for grey, 1 box, 2 ring, 3 triangle, 4 leaning box), yzw: its dimensions.
     @location(5) shape: vec4<f32>,
 };
 
@@ -66,7 +66,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let dx = dpdx(in.local);
     let dy = dpdy(in.local);
     if (in.shape.x < 0.5) {
-        return texel * in.color;
+        // Grey by the brightest channel, so that every colour comes out light.
+        // One value for the whole quad: the branch can't upset the sampling.
+        let grey = vec3<f32>(max(texel.r, max(texel.g, texel.b)));
+        return vec4<f32>(mix(texel.rgb, grey, in.shape.y), texel.a) * in.color;
     }
     // Shapes from geometry: the edge fades over one screen pixel, whatever
     // the screen's resolution. `scale`: screen pixels per canvas pixel.

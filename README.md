@@ -448,7 +448,9 @@ bindings). Back + Start quits from anywhere.
   their own difficulty.
 - **In a song:** tap Start to pause, hold Start 2 s or hold Back 2 s to leave. Switching
   to another window pauses the song and mutes the game; tap Start to go on. If nobody
-  steps for 10 seconds while arrows go by, the song pauses until a button is pressed. The
+  steps for 10 seconds while arrows go by, the song pauses until a button is pressed.
+  After a pause the song goes back 3 seconds: the steps you already did go by in grey while
+  you get in position, and the score goes on from where you paused. The
   top bar shows the time left. Each player's pace % (the score they are on course
   for) floats over their arrows, with how far that is above or below their best, or
   the result expected of them if they have no best yet (Settings > Display can move
