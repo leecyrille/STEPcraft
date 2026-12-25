@@ -1,0 +1,85 @@
+# Training mode
+
+Lee, Dec 25: "the best DDR intro ever made", three options (Intro, Assessment, Lessons), paced
+by how the player is doing, "fun, visually stunning, kick ass dynamically progressing music",
+"make sure it is not annoying".
+
+TRAINING is the first row under ALL on the wheel's group list. Opening it shows three slabs:
+- **INTRO**: brand new players. From standing on the pad to a first whole song, about 5 minutes.
+- **ASSESSMENT**: about 3 minutes of patterns that get faster until they stop working. Ends with
+  a level, a strength and a weakness, and offers to set the profile's difficulty range.
+- **LESSONS**: AUTO (the default) picks what helps most next; or choose from the list.
+The slab it opens on: Intro for a profile with no plays, Lessons once the player's speed limits
+are known well enough, else Assessment. Everything works with the four arrows, Start and Back.
+
+## Principles
+- Learn by doing: at most one short sentence before the player's feet move again.
+- Aim for about 85% of steps hit. Over 92%: harder. Under 75%: easier. Never a fail screen.
+- One new idea at a time, then mix it with what came before.
+- Say one thing to fix at a time, and only when the numbers show it clearly.
+- The music never stops. Doing well brings layers in; struggling strips them back.
+- Any stage can be skipped (hold Start), left (hold Back), and is passed early when it is easy.
+
+## Shape of a run
+A run is a chain of *phrases* of 4 bars. The planner picks the next phrase (pattern, density,
+tempo, music section, coach moment) while the current one plays, from how it is going, so
+nothing waits. Notes are placed at `segment.start_time + beat * 60 / bpm`.
+
+## Music (crate stepcraft-music, thread "Create dynamic training mode music")
+`Session::queue(kind, bpm, bars) -> Segment {start_time, start_beat, bpm, beats, kind}`,
+`set_intensity(0..1)`, `fill()`, `hit()`, `duck_for_voice(bool)`, `Segment::hints()`.
+Tempo 70-190. Segments never move once queued. The final songs are stepped from the hints; the
+drills use their own patterns on the same grid.
+
+## Coach (thread "Create training mode voice and coaching")
+`assets/coach/lines.toml` + `assets/coach/voice/<line id>.ogg` (mono 48 kHz).
+`[[moment]]`: id, priority, cooldown_s, chance. `[[line]]`: id, moment, text (caption), secs,
+optional `device = "pad" | "keys"` (no `device` = both; a line about feet or the pad is "pad").
+A missing ogg means caption only. The voice setting is Full / Less / Off. Lines are cut off only by leaving.
+Teaching lines should be under 5 s, everything else under 2.5 s: music and steps keep going.
+
+### Lesson ids
+`timing`, `streams`, `bursts`, `triples`, `doubles`, `crossovers`, `repeats` (same arrow again),
+`jumps`, `holds`, `offbeat`, `stamina`. In captions call them what players call them.
+
+### Moments
+Hub: `hub.new` (first time ever), `hub.back`, `hub.suggest` (points at Lessons).
+
+Intro. Teaching, always spoken; `.help` = the same idea in other words, after it went badly:
+| moment | what the player is about to do |
+|---|---|
+| `intro.welcome` | nothing yet |
+| `intro.stand` | stand in the middle, a foot either side (keys: fingers on the arrow keys) |
+| `intro.try.left` `.down` `.up` `.right` | step on that arrow, no timing |
+| `intro.try.done` | pad learned |
+| `intro.read` `.help` | arrows rise; step when one fills its outline |
+| `intro.beat` `.help` | step on the beat, one arrow |
+| `intro.sides` `.help` | left and right, one foot each |
+| `intro.four` `.help` | front and back join in |
+| `intro.stay` `.help` | leave the foot where it landed, don't go back to the middle |
+| `intro.alternate` `.help` | one foot, then the other; light, on the balls of the feet |
+| `intro.jump` `.help` | two arrows at once |
+| `intro.hold` `.help` | long arrows: stay on until the tail ends |
+| `intro.double_time` `.help` | two steps in the time of one |
+| `intro.song` | first whole song, everything together |
+| `intro.done.great` `.good` `.ok` | after the song |
+| `intro.next` | what to play now |
+
+Assessment: `assess.welcome`; `assess.next.<lesson id>` (names what is coming, two or three
+words); `assess.harder`; `assess.limit` (found the edge, that's the point); `assess.done`;
+`assess.strength.<lesson id>`; `assess.weakness.<lesson id>`; `assess.range` (offer to set the
+difficulty range).
+
+Lessons, for each lesson id: `lesson.<id>.intro` (what and why), `lesson.<id>.tip` (3-5 lines, one
+technique each, played one at a time), `lesson.<id>.done`. For any lesson: `drill.watch`,
+`drill.start`, `drill.slow_down`, `drill.speed_up`, `drill.limit`, `drill.boss` (last test),
+`drill.boss.won`, `drill.boss.lost`, `drill.rest`, `lesson.next`, `lesson.summary.up`,
+`lesson.summary.same`.
+
+What the numbers show (at most one per phrase, only when clear): `diag.early`, `diag.late`,
+`diag.rushing` (drifts early through a run), `diag.dragging`, `diag.arrow.left` `.down` `.up`
+`.right` (most misses on it), `diag.hold_dropped`, `diag.jump_split` (feet land apart),
+`diag.tired`.
+
+Reactions: `praise.small`, `praise.good`, `praise.great`, `praise.perfect`, `streak.25`, `.50`,
+`.100`, `recover` (back after a bad patch), `struggle`, `idle` (nobody stepping), `quit`.
