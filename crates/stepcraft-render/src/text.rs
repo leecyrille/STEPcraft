@@ -251,6 +251,43 @@ pub(crate) fn raster(px: f32) -> (f32, f32) {
     }
 }
 
+/// The whole-pixel size to rasterize text at `px` canvas pixels for a screen
+/// with `scale` pixels per canvas pixel, and the canvas pixels one bitmap
+/// pixel covers. Text at a whole canvas size is still: its bitmaps land 1:1
+/// on screen pixels (the size rounded to a whole one). Fractional sizes are
+/// text that grows or shrinks, scaled smoothly from the next size up.
+pub(crate) fn screen_raster(px: f32, scale: f32) -> (f32, f32) {
+    let px = px.clamp(1.0, 1024.0);
+    if raster(px).1 == 1.0 {
+        let r = (px * scale).round().max(1.0);
+        if r <= 1024.0 {
+            return (r, 1.0 / scale);
+        }
+    }
+    let r = f32::from(size_key(px * scale));
+    (r, px / r)
+}
+
+impl Soft {
+    /// Halos blurred at least this much are drawn at canvas resolution and
+    /// stretched: nobody can tell, and blurring them at 4K takes 8x as long.
+    const WIDE: u8 = 4;
+
+    /// This halo for a screen with `scale` pixels per canvas pixel, and the
+    /// scale to rasterize it for.
+    pub(crate) fn on_screen(self, scale: f32) -> (Soft, f32) {
+        if self.blur >= Self::WIDE {
+            return (self, 1.0);
+        }
+        let k = |v: u8| (f32::from(v) * scale).round().min(255.0) as u8;
+        let s = Soft {
+            grow: k(self.grow),
+            blur: k(self.blur),
+        };
+        (s, scale)
+    }
+}
+
 impl TextSystem {
     pub fn new() -> Self {
         let (tx, rx) = channel();
@@ -359,8 +396,14 @@ impl TextSystem {
         self.glyphs.mark = Some(mark);
     }
 
-    pub fn add_font(&mut self, bytes: &[u8]) -> Result<FontId, String> {
-        let font = Font::from_bytes(bytes, FontSettings::default()).map_err(|e| e.to_string())?;
+    /// `up_to`: curves stay smooth up to this size in pixels (`None`: for
+    /// ordinary text).
+    pub fn add_font(&mut self, bytes: &[u8], up_to: Option<f32>) -> Result<FontId, String> {
+        let mut settings = FontSettings::default();
+        if let Some(px) = up_to {
+            settings.scale = px;
+        }
+        let font = Font::from_bytes(bytes, settings).map_err(|e| e.to_string())?;
         self.fonts.push(font);
         Ok(FontId((self.fonts.len() - 1) as u16))
     }
@@ -388,6 +431,18 @@ impl TextSystem {
 }
 
 impl GlyphCache {
+    /// Forget every glyph (the atlas was rebuilt, or the caller rolls the
+    /// packer back too).
+    pub fn clear(&mut self) {
+        self.map.clear();
+        self.pending.clear();
+    }
+
+    /// Where the permanent atlas content ends.
+    pub fn mark(&self) -> Option<&PackerMark> {
+        self.mark.as_ref()
+    }
+
     /// Look up (rasterizing on a miss) a glyph. `None` for blank glyphs (space).
     pub fn get(
         &mut self,
@@ -424,12 +479,23 @@ impl GlyphCache {
                 packer.pack(w, h)?
             }
         };
-        let rgba = coverage.iter().flat_map(|&a| [a, a, a, a]).collect();
+        // The empty margin is uploaded too: after a flush it still holds
+        // pieces of old glyphs, and scaled text samples half a pixel past
+        // its edge, which showed as straight lines around soft halos.
+        let m_px = packer.padding();
+        let (uw, uh) = (w + 2 * m_px, h + 2 * m_px);
+        let mut rgba = vec![0u8; (uw * uh * 4) as usize];
+        for (y, row) in coverage.chunks_exact(w as usize).enumerate() {
+            let start = ((y as u32 + m_px) * uw + m_px) as usize * 4;
+            for (px, &a) in rgba[start..].chunks_exact_mut(4).zip(row) {
+                px.fill(a);
+            }
+        }
         self.pending.push(PendingUpload {
-            x: rect.x,
-            y: rect.y,
-            w,
-            h,
+            x: rect.x - m_px,
+            y: rect.y - m_px,
+            w: uw,
+            h: uh,
             rgba,
         });
         let g = Glyph {
@@ -596,19 +662,26 @@ pub fn layout_line(
 }
 
 /// Lay out text with its top-left/centre/right anchor at `pos`; calls
-/// `emit(font_index, glyph_index, pen_x, baseline_y, scale)` for every
-/// character. Glyphs are rasterized at [`raster`]'s whole size and drawn
-/// at `scale` (1 for whole sizes, which also snap to pixels).
+/// `emit(font_index, glyph_index, pen_x, baseline_y)` for every character,
+/// in canvas pixels. Still text (whole sizes, see [`screen_raster`]) snaps to
+/// the pixels of a screen with `scale` of them per canvas pixel.
 pub fn layout(
     chain: FontChain<'_>,
     text: &str,
     pos: [f32; 2],
     px: f32,
     align: Align,
-    mut emit: impl FnMut(u16, u16, f32, f32, f32),
+    scale: f32,
+    mut emit: impl FnMut(u16, u16, f32, f32),
 ) {
     let (px, k) = raster(px);
-    let snap = |v: f32| if k == 1.0 { v.round() } else { v };
+    let snap = |v: f32| {
+        if k == 1.0 {
+            (v * scale).round() / scale
+        } else {
+            v
+        }
+    };
     let font = chain.primary();
     let lh = line_height(font, px);
     let mut baseline = ascent(font, px);
@@ -624,7 +697,7 @@ pub fn layout(
             chain,
             line,
             px,
-            |f, g, x| emit(f, g, snap(pos[0] + (x0 + x) * k), y, k),
+            |f, g, x| emit(f, g, snap(pos[0] + (x0 + x) * k), y),
             &mut w,
         );
         baseline += lh;
@@ -692,6 +765,38 @@ mod tests {
     }
 
     #[test]
+    fn still_text_lands_on_screen_pixels() {
+        // 4K: twice the size, half a canvas pixel per bitmap pixel.
+        assert_eq!(screen_raster(64.0, 2.0), (128.0, 0.5));
+        assert_eq!(screen_raster(27.0, 1.0), raster(27.0));
+        // 1440p: the nearest whole size, still 1:1 on the screen.
+        let (r, k) = screen_raster(26.0, 4.0 / 3.0);
+        assert!(r == 35.0 && (k - 0.75).abs() < 1e-5);
+        // Growing text scales smoothly instead.
+        let (r, k) = screen_raster(27.5, 2.0);
+        assert!(r == 55.0 && (k * r - 27.5).abs() < 1e-4);
+        let (r, k) = screen_raster(1000.0, 2.0);
+        assert!(r == 1024.0 && (k * r - 1000.0).abs() < 1e-2);
+        let f = titan();
+        layout(
+            FontChain::single(&f),
+            "PAUSED",
+            [100.3, 50.2],
+            64.0,
+            Align::Left,
+            2.0,
+            |_, _, x, y| {
+                assert_eq!((x * 2.0).fract(), 0.0);
+                assert_eq!((y * 2.0).fract(), 0.0);
+            },
+        );
+        // Wide halos stay at canvas resolution, tight ones don't.
+        let s = |grow, blur| Soft { grow, blur };
+        assert_eq!(s(3, 26).on_screen(2.0), (s(3, 26), 1.0));
+        assert_eq!(s(2, 0).on_screen(2.0), (s(4, 0), 2.0));
+    }
+
+    #[test]
     fn alignment_positions_lines() {
         let f = titan();
         let w = chain_line_width(FontChain::single(&f), "MARVELOUS", 64.0);
@@ -702,7 +807,8 @@ mod tests {
             [960.0, 0.0],
             64.0,
             Align::Center,
-            |_, _, x, _, _| xs.push(x),
+            1.0,
+            |_, _, x, _| xs.push(x),
         );
         assert!((xs[0] - (960.0 - w * 0.5)).abs() <= 1.0);
         let mut xs = Vec::new();
@@ -712,7 +818,8 @@ mod tests {
             [960.0, 0.0],
             64.0,
             Align::Right,
-            |_, _, x, _, _| xs.push(x),
+            1.0,
+            |_, _, x, _| xs.push(x),
         );
         assert!(xs.iter().all(|&x| x < 960.0));
         let mut ys = Vec::new();
@@ -722,7 +829,8 @@ mod tests {
             [0.0, 100.0],
             40.0,
             Align::Left,
-            |_, _, _, y, _| ys.push(y),
+            1.0,
+            |_, _, _, y| ys.push(y),
         );
         assert!(ys[0] > 100.0 && ys[1] > ys[0]);
     }
@@ -735,7 +843,7 @@ mod tests {
             "/../../brand/fonts/Yellowtail-Regular.ttf"
         ))
         .unwrap();
-        let id = ts.add_font(&bytes).unwrap();
+        let id = ts.add_font(&bytes, None).unwrap();
         let mut packer = ShelfPacker::new(256, 256, 1);
         ts.set_mark(packer.mark());
         let idx = ts.font(id).lookup_glyph_index('S');
@@ -759,5 +867,65 @@ mod tests {
                 "px {px}"
             );
         }
+    }
+
+    /// After a flush, a new glyph's margin must not show the old glyphs that
+    /// were there (Lee, Dec 24: a line at the edge of the accuracy glow).
+    #[test]
+    fn glyph_margins_are_clean_after_a_flush() {
+        const SIZE: usize = 256;
+        let mut ts = TextSystem::new();
+        let bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../brand/fonts/Yellowtail-Regular.ttf"
+        ))
+        .unwrap();
+        let id = ts.add_font(&bytes, None).unwrap();
+        let mut packer = ShelfPacker::new(SIZE as u32, SIZE as u32, 2);
+        ts.set_mark(packer.mark());
+        let TextSystem { fonts, glyphs, .. } = &mut ts;
+        let font = &fonts[0];
+        let mut atlas = vec![0u8; SIZE * SIZE];
+        let mut flushes = 0;
+        for px in 20..120 {
+            let soft = (px % 2 == 0).then_some(Soft { grow: 1, blur: 4 });
+            for c in "S8".chars() {
+                let before = glyphs.map.len();
+                let g = glyphs
+                    .get(
+                        &mut packer,
+                        id,
+                        font,
+                        font.lookup_glyph_index(c),
+                        px as f32,
+                        soft,
+                    )
+                    .unwrap();
+                flushes += usize::from(glyphs.map.len() <= before);
+                for u in glyphs.pending.drain(..) {
+                    for y in 0..u.h {
+                        for x in 0..u.w {
+                            atlas[(u.y + y) as usize * SIZE + (u.x + x) as usize] =
+                                u.rgba[((y * u.w + x) * 4) as usize];
+                        }
+                    }
+                }
+                let (x0, y0) = (
+                    (g.uv.u0 * SIZE as f32).round() as usize,
+                    (g.uv.v0 * SIZE as f32).round() as usize,
+                );
+                let (w, h) = (g.w as usize, g.h as usize);
+                for y in y0 - 1..=y0 + h {
+                    for x in x0 - 1..=x0 + w {
+                        let inside = (x0..x0 + w).contains(&x) && (y0..y0 + h).contains(&y);
+                        assert!(
+                            inside || atlas[y * SIZE + x] == 0,
+                            "px {px}: old glyph in the margin at {x},{y}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(flushes > 0, "the atlas never filled up");
     }
 }

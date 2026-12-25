@@ -8,8 +8,8 @@
 # platform: windows-x64, linux-x64 or linux-arm64. bin dir: where cargo put
 # stepcraft, stepcraft-launcher and stepcraft-pack-optimizer (and
 # stepcraft-visualizer, if built). extras dir: more files to copy into the top
-# folder (projectM: the DLLs and GLEW on Windows, libprojectM-4.so on Linux,
-# with their licences).
+# folder (projectM: projectM-4.dll on Windows, libprojectM-4.so on Linux,
+# with its licence).
 set -euo pipefail
 
 platform=$1
@@ -48,7 +48,7 @@ cp brand/fonts/*.otf brand/fonts/*.ttf brand/fonts/*.txt "$root/fonts/"
 rm -f "$root/fonts/BAUHS93.TTF" "$root/fonts/FREESCPT.TTF"
 cp brand/out/STEPcraft-logo.png "$root/images/"
 cp brand/out/icons/* "$root/images/icons/"
-cp -r assets/noteskins assets/sounds "$root/assets/"
+cp -r assets/noteskins assets/sounds assets/visualizer "$root/assets/"
 if [[ -n "$extras" ]]; then
   cp -r "$extras"/. "$root/"
 fi

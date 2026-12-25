@@ -794,3 +794,49 @@ fn traditional_menu_settings() {
         .iter()
         .any(|i| i.path == "settings.launcher.default_speed_p4"));
 }
+
+#[test]
+fn skill_moments_are_kept_beside_the_profile() {
+    use stepcraft_config::{Moment, Moments, SkillPlay, Tally};
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    assert!(!store.has_moments());
+    let moments = Moments {
+        moments: vec![Moment(8.5, 0.75, 40)],
+        tallies: vec![Tally(0, 12, 40, 2, 38, 9000.0)],
+    };
+    let play = |at, moments| SkillPlay {
+        at,
+        chart: "Pack/Song|dance-single|Hard".into(),
+        overall: 8.0,
+        accuracy: 0.8,
+        moments,
+        ..SkillPlay::default()
+    };
+    store
+        .record_skill_play("Ann", play(10, Some(moments.clone().into())))
+        .unwrap();
+    store.record_skill_play("Ann", play(20, None)).unwrap();
+    // The profile stays as older versions know it.
+    let profile = std::fs::read_to_string(dir.path().join("profile.toml")).unwrap();
+    assert!(!profile.contains("moments"), "{profile}");
+
+    let store = open(dir.path());
+    assert!(store.has_moments());
+    let plays = &store.profile().players["Ann"].skill;
+    assert_eq!(plays[0].moments.as_deref(), Some(&moments));
+    assert_eq!(plays[1].moments, None);
+
+    // Without the file (or with one of another version) the plays are still there.
+    std::fs::write(
+        dir.path().join("skill-moments.json"),
+        r#"{"version":0,"players":{}}"#,
+    )
+    .unwrap();
+    let store = open(dir.path());
+    assert!(!store.has_moments());
+    assert!(store.profile().players["Ann"]
+        .skill
+        .iter()
+        .all(|s| s.moments.is_none()));
+}

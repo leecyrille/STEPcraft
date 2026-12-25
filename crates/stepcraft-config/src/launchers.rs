@@ -22,7 +22,7 @@ pub const GUEST_LAUNCHER: &str = "Guest - Beginner";
 pub const MAX_NAME_LEN: usize = 32;
 
 /// One launcher preset. The play mode is not part of a preset: it is picked
-/// on the preset tile (see `settings.launcher`). Older files that still
+/// in the launcher (see `settings.launcher`). Older files that still
 /// name a mode load fine; the old field is ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(from = "LauncherFile")]
@@ -140,7 +140,7 @@ struct LauncherFile {
     play_style: PlayStyle,
     #[serde(default)]
     session_only: bool,
-    /// Presets used to carry their play mode; it now lives on the menu tile.
+    /// Presets used to carry their play mode; the launcher asks for it now.
     #[serde(default, rename = "play_mode", alias = "mode")]
     _play_mode: Option<IgnoredAny>,
 }
@@ -175,6 +175,9 @@ pub enum FailSetting {
     /// last 20%); still counts as a fail on the chart picked.
     #[default]
     DropLevel,
+    /// Slow the song down by 20% and refill half the life bar, again each
+    /// time life runs out (down to half speed). Not a fail; not saved.
+    SlowDown,
     /// Play on to the end at zero life; the result shows a fail.
     AtEnd,
     /// The song stops the moment life runs out (the arcade rule).
@@ -184,8 +187,9 @@ pub enum FailSetting {
 }
 
 impl FailSetting {
-    pub const ALL: [FailSetting; 4] = [
+    pub const ALL: [FailSetting; 5] = [
         FailSetting::DropLevel,
+        FailSetting::SlowDown,
         FailSetting::AtEnd,
         FailSetting::Immediately,
         FailSetting::Off,
@@ -195,6 +199,7 @@ impl FailSetting {
     pub fn key(self) -> &'static str {
         match self {
             FailSetting::DropLevel => "drop_level",
+            FailSetting::SlowDown => "slow_down",
             FailSetting::AtEnd => "at_end",
             FailSetting::Immediately => "immediately",
             FailSetting::Off => "off",
@@ -205,6 +210,7 @@ impl FailSetting {
     pub fn label(self) -> &'static str {
         match self {
             FailSetting::DropLevel => "Drop level",
+            FailSetting::SlowDown => "Slow down 20%",
             FailSetting::AtEnd => "At end of song",
             FailSetting::Immediately => "Immediately",
             FailSetting::Off => "Off",
@@ -232,7 +238,9 @@ impl TryFrom<FailSettingFile> for FailSetting {
             FailSettingFile::Old(true) => Ok(FailSetting::DropLevel),
             FailSettingFile::Old(false) => Ok(FailSetting::AtEnd),
             FailSettingFile::Name(s) => FailSetting::parse(&s).ok_or_else(|| {
-                format!("unknown fail setting \"{s}\" (drop_level, at_end, immediately, off)")
+                format!(
+                    "unknown fail setting \"{s}\" (drop_level, slow_down, at_end, immediately, off)"
+                )
             }),
         }
     }
@@ -468,6 +476,7 @@ mod tests {
         assert_eq!(read("false").fail, FailSetting::AtEnd);
         assert_eq!(read("\"immediately\"").fail, FailSetting::Immediately);
         assert_eq!(read("\"off\"").fail, FailSetting::Off);
+        assert_eq!(read("\"slow_down\"").fail, FailSetting::SlowDown);
         let mut l = read("\"at_end\"");
         assert_eq!(l.fail, FailSetting::AtEnd);
         l.fail = FailSetting::DropLevel;

@@ -24,9 +24,9 @@
 
 use std::collections::HashSet;
 
-use stepcraft_config::{Launcher, PlayStyle, Profile};
+use stepcraft_config::{Launcher, Profile};
 use stepcraft_gameplay::fatigue::{Fatigue, FRESH, REST_AT};
-use stepcraft_gameplay::skill::Fit;
+use stepcraft_gameplay::skill::{Fit, Skill};
 use stepcraft_gameplay::{ChartStyle, ChartSummary, SongSummary};
 
 /// Seconds Results waits before the next song.
@@ -73,14 +73,13 @@ const REST: f64 = -2.5;
 #[derive(Debug, Clone)]
 pub struct RunPlayer {
     pub name: String,
-    /// Learned Overall and Fitness (from the start of the run, updated
-    /// after each song that counts).
-    pub overall: f64,
-    pub fitness: f64,
+    /// Learned skill (from the start of the run, updated after each song
+    /// that counts).
+    pub skill: Skill,
+    /// Playing on a keyboard: no fatigue.
     pub keyboard: bool,
     pub fatigue: Fatigue,
-    /// Performance level of each song this run (chart level + how far
-    /// above expectation they played).
+    /// The level each song this run was played at.
     pub perf: Vec<f64>,
 }
 
@@ -108,10 +107,10 @@ impl RunPlayer {
                     .rev()
                     .take(3)
                     .copied()
-                    .fold(self.overall, f64::max);
+                    .fold(self.skill.overall, f64::max);
                 best + 0.5 - offset
             }
-            _ => self.overall - offset,
+            _ => self.skill.overall - offset,
         }
     }
 }
@@ -162,16 +161,12 @@ impl Run {
     pub fn new(mode: Mode, profile: &Profile, presets: &[Launcher], now: f64) -> Self {
         let players = presets
             .iter()
-            .map(|l| {
-                let s = crate::skill::skill_of(profile, l);
-                RunPlayer {
-                    name: l.name.clone(),
-                    overall: s.overall,
-                    fitness: s.fitness,
-                    keyboard: l.play_style == PlayStyle::Keyboard,
-                    fatigue: Fatigue::new(now),
-                    perf: Vec::new(),
-                }
+            .map(|l| RunPlayer {
+                name: l.name.clone(),
+                skill: crate::skill::skill_of(profile, l),
+                keyboard: crate::skill::on_keyboard(profile, l),
+                fatigue: Fatigue::new(now),
+                perf: Vec::new(),
             })
             .collect();
         Run {
@@ -201,8 +196,9 @@ impl Run {
         (0..self.players.len())
             .max_by(|&a, &b| {
                 self.players[a]
+                    .skill
                     .overall
-                    .total_cmp(&self.players[b].overall)
+                    .total_cmp(&self.players[b].skill.overall)
                     .then(b.cmp(&a))
             })
             .unwrap_or(0)
@@ -314,7 +310,7 @@ impl Run {
         Some(Planned {
             song,
             charts,
-            fit: Fit::of(level - self.players[lead].overall),
+            fit: Fit::of(level - self.players[lead].skill.overall),
             rest,
         })
     }
@@ -350,56 +346,78 @@ impl Run {
             pl.fatigue.load_level(now - seconds)
         };
         let tired = load >= FRESH;
-        let off = stepcraft_gameplay::skill::performance_offset(accuracy);
-        let expected = stepcraft_gameplay::skill::performance_offset(
-            stepcraft_gameplay::skill::expected_accuracy(pl.overall, chart.0),
-        );
-        let residual = off - expected;
-        pl.perf.push(chart.0 + off);
+        let residual = pl.skill.residual(chart.0, accuracy);
+        pl.perf.push(pl.skill.overall + residual);
         if !pl.keyboard {
             // Scores only say something about fatigue on Solid-or-harder
             // charts.
-            let solid_up = chart.0 - pl.overall >= -1.5;
+            let solid_up = chart.0 - pl.skill.overall >= -1.5;
             pl.fatigue.add_song(
                 now,
                 seconds,
                 chart.1,
-                pl.fitness,
+                pl.skill.fitness,
                 solid_up.then_some(residual),
             );
         }
         !tired || residual > TIRED_COUNTS_ABOVE || residual < -(1.5 * load + TIRED_EXPLAINS_MARGIN)
     }
 
+    /// Whether player `p` wasn't tired yet at `at` (when the song started).
+    pub fn rested(&self, p: usize, at: f64) -> bool {
+        self.players
+            .get(p)
+            .is_none_or(|pl| pl.keyboard || pl.fatigue.load_level(at) < FRESH)
+    }
+
+    /// Player `p` played a song whose score says nothing (the level was
+    /// changed mid-song): it only tires them. `fitness` is the chart's.
+    pub fn tire(&mut self, p: usize, now: f64, seconds: f64, fitness: f64) {
+        if let Some(pl) = self.players.get_mut(p).filter(|pl| !pl.keyboard) {
+            pl.fatigue
+                .add_song(now, seconds, fitness, pl.skill.fitness, None);
+        }
+    }
+
     /// Player `p`'s profile skill after a counted song: later picks aim at
-    /// it (a run that started too high comes down at once).
-    pub fn relearn(&mut self, p: usize, overall: f64, fitness: f64) {
+    /// it (a run that started too high comes down at once). `keyboard`: what
+    /// the song was really played on.
+    pub fn relearn(&mut self, p: usize, skill: Skill, keyboard: bool) {
         if let Some(pl) = self.players.get_mut(p) {
-            pl.overall = overall;
-            pl.fitness = fitness;
+            pl.skill = skill;
+            pl.keyboard = keyboard;
         }
     }
 
     /// Run header text: mode, song number and each pad player's fatigue.
     pub fn header(&self, now: f64) -> String {
-        let mut s = format!("{} \u{b7} SONG {}", self.title(), self.songs + 1);
+        let head = format!("{} \u{b7} SONG {}", self.title(), self.songs + 1);
+        match self.status(now) {
+            s if s.is_empty() => head,
+            s => format!("{head} \u{b7} {s}"),
+        }
+    }
+
+    /// Whether the next song is a rest, and each pad player's fatigue.
+    pub fn status(&self, now: f64) -> String {
+        let mut parts = Vec::new();
         if self.rest_now {
-            s.push_str(" \u{b7} +REST");
+            parts.push("+REST".to_string());
         }
         for p in self.players.iter().filter(|p| !p.keyboard) {
             let t = p.tired(now);
             if t < FRESH {
-                s.push_str(&format!(" \u{b7} {} FRESH", p.name.to_uppercase()));
+                parts.push(format!("{} FRESH", p.name.to_uppercase()));
             } else {
-                s.push_str(&format!(
-                    " \u{b7} {} TIRED {:.0}% \u{b7} fresh ~{} min",
+                parts.push(format!(
+                    "{} TIRED {:.0}% \u{b7} fresh ~{} min",
                     p.name.to_uppercase(),
                     t * 100.0,
                     p.fatigue.minutes_to_fresh(now)
                 ));
             }
         }
-        s
+        parts.join(" \u{b7} ")
     }
 }
 
@@ -442,8 +460,7 @@ mod tests {
     fn player(overall: f64) -> RunPlayer {
         RunPlayer {
             name: "Lee".into(),
-            overall,
-            fitness: overall,
+            skill: Skill::starting(overall),
             keyboard: false,
             fatigue: Fatigue::new(0.0),
             perf: Vec::new(),

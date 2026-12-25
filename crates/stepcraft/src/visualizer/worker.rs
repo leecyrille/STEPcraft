@@ -3,10 +3,11 @@
 //! projectM draws with OpenGL; STEPcraft's renderer is wgpu (DX12 / Vulkan).
 //! The bridge: a hidden SDL OpenGL 3.3 core window and context are created
 //! on the main thread and handed to this thread, which renders projectM
-//! into the window's back buffer at a modest size, reads the pixels back
+//! into the window's back buffer at the quality plan's size, reads the pixels back
 //! asynchronously (pixel buffer objects + fences, so neither thread waits
-//! on the GPU) and publishes each finished frame in a [`FrameSlot`]; the
-//! main thread uploads the newest one into a wgpu texture. Preset loads
+//! on the GPU) and writes each finished frame into a
+//! [`stepcraft_render::FrameStream`]; the main thread only has the GPU copy
+//! the newest one into a wgpu texture. Preset loads
 //! (shader compiles) happen here too, so they never stall a song.
 
 use std::ffi::{c_char, c_void, CString};
@@ -20,10 +21,12 @@ use glow::HasContext;
 use sdl3::sys::video as sv;
 use stepcraft_audio::PcmTap;
 use stepcraft_config::VisualizerPresets;
+use stepcraft_render::FrameStream;
 
 use super::presets::{self, Rotation};
 use super::projectm::{self, Api};
 use super::quality::{self, CostModel, Measured, Plan, Res, Treatment};
+use super::tint::{Sampler, Tint};
 /// projectM frames per second.
 const FPS: u32 = 60;
 /// Pixel buffers in flight.
@@ -57,15 +60,6 @@ impl Status {
     }
 }
 
-/// The newest frame (RGBA8, bottom row first, opaque).
-#[derive(Default)]
-pub struct FrameSlot {
-    pub data: Vec<u8>,
-    pub size: [u32; 2],
-    /// Frames published so far.
-    pub seq: u64,
-}
-
 /// Settings the worker follows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -96,6 +90,13 @@ impl Config {
 
     fn budget_ms(&self) -> f32 {
         1000.0 / self.target_fps().max(1.0) * self.budget_share
+    }
+
+    /// The size of the hidden window: the largest render size the game
+    /// window has the pixels for, or a bigger one picked by hand.
+    pub(super) fn window_res(&self) -> Res {
+        let screen = Res::largest_for(self.max_height);
+        Res::pinned(self.resolution).map_or(screen, |r| r.min(screen))
     }
 
     /// Changes that need a new quality plan.
@@ -217,11 +218,12 @@ pub struct Shared {
     /// Render frames (else sleep).
     pub active: AtomicBool,
     pub stop: AtomicBool,
-    pub frame: Mutex<FrameSlot>,
     /// The OpenGL renderer string (the GPU), once known.
     pub gpu: Mutex<String>,
     /// The preset showing (path below the preset folder).
     pub current: Mutex<String>,
+    /// The colours of the frames showing.
+    pub tint: Mutex<Tint>,
 }
 
 impl Shared {
@@ -231,9 +233,9 @@ impl Shared {
             error: Mutex::new(String::new()),
             active: AtomicBool::new(true),
             stop: AtomicBool::new(false),
-            frame: Mutex::new(FrameSlot::default()),
             gpu: Mutex::new(String::new()),
             current: Mutex::new(String::new()),
+            tint: Mutex::new(Tint::default()),
         }
     }
 
@@ -299,12 +301,13 @@ pub fn run(
     lib: PathBuf,
     target: GlTarget,
     shared: Arc<Shared>,
+    out: FrameStream,
     rx: Receiver<Msg>,
     config: Config,
     tap: PcmTap,
 ) {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_inner(&lib, &target, &shared, &rx, config, tap)
+        run_inner(&lib, &target, &shared, &out, &rx, config, tap)
     }));
     match res {
         Ok(Ok(())) => shared.set_status(Status::Stopped),
@@ -326,6 +329,7 @@ fn run_inner(
     lib: &std::path::Path,
     target: &GlTarget,
     shared: &Shared,
+    out: &FrameStream,
     rx: &Receiver<Msg>,
     mut config: Config,
     mut tap: PcmTap,
@@ -368,7 +372,7 @@ fn run_inner(
     if (v.major, v.minor) < (3, 3) || v.is_embedded {
         return Err(format!("projectM needs OpenGL 3.3 core; got {gl_version}"));
     }
-    let _glew = projectm::init_glew(lib)?;
+    let _glew = projectm::init_glew()?;
 
     // The largest size the hidden window's drawable allows (render sizes
     // above it are capped).
@@ -423,6 +427,8 @@ fn run_inner(
     // into a hidden window gives only black).
     let mut lit = false;
     let mut black_frames = 0u32;
+    let mut sampler = Sampler::default();
+    let mut sampled = Instant::now();
 
     while !shared.stop.load(Ordering::Acquire) {
         while let Ok(m) = rx.try_recv() {
@@ -499,6 +505,7 @@ fn run_inner(
             plan_inputs = Some(config.plan_inputs());
             model.live = measured.live();
             model.factor = measured.factor.clone();
+            model.transfer = measured.transfer.clone();
             for res in Res::ALL {
                 if !model.factor.contains_key(&res) {
                     if let Some(f) = quality::live_factor(&measured, &model.reference, res) {
@@ -513,7 +520,7 @@ fn run_inner(
                 config.budget_ms(),
                 config.resolution,
                 config.heavy,
-                config.max_height,
+                config.max_height.min(drawable[1]),
             );
             log::info!(
                 "visualizer: {} at {:.0} fps target: budget {:.1} ms per frame, {:.0}% of {} presets heavy; {} full, {} lite, {} skipped",
@@ -704,24 +711,30 @@ fn run_inner(
             last_save = Instant::now();
         }
         readback.capture(&gl);
-        if let Some(px) = readback.collect(&gl) {
-            if !lit {
-                lit = px.chunks_exact(4).step_by(97).any(|p| p[..3] != [0, 0, 0]);
-                black_frames += 1;
-                if !lit && black_frames > BLACK_LIMIT * FPS {
-                    return Err(format!(
-                        "projectM drew only black for {BLACK_LIMIT} s (the OpenGL driver may not \
-                         render into hidden windows)"
-                    ));
-                }
-            }
+        let mut shown = lit;
+        let got = readback.collect(&gl, |px| {
+            shown = shown || px.chunks_exact(4).step_by(97).any(|p| p[..3] != [0, 0, 0]);
             // Publish once something shows (black until then is the
             // stand-in's job).
-            if let Some(mut slot) = shared.frame.lock().ok().filter(|_| lit) {
-                slot.data.clear();
-                slot.data.extend_from_slice(px);
-                slot.size = size;
-                slot.seq += 1;
+            if shown {
+                out.push(size, px);
+                // After a pause, carry on as if there was none.
+                let dt = sampled.elapsed().as_secs_f32().min(0.1);
+                sampled = Instant::now();
+                let tint = sampler.frame(size, px, dt);
+                if let Ok(mut t) = shared.tint.lock() {
+                    *t = tint;
+                }
+            }
+        });
+        if got && !lit {
+            lit = shown;
+            black_frames += 1;
+            if !lit && black_frames > BLACK_LIMIT * FPS {
+                return Err(format!(
+                    "projectM drew only black for {BLACK_LIMIT} s (the OpenGL driver may not \
+                     render into hidden windows)"
+                ));
             }
         }
 
@@ -749,7 +762,6 @@ struct Readback {
     fences: Vec<Option<glow::Fence>>,
     /// Next PBO to write.
     head: usize,
-    copy: Vec<u8>,
 }
 
 impl Readback {
@@ -772,7 +784,6 @@ impl Readback {
             pbos,
             fences: vec![None; PBOS],
             head: 0,
-            copy: Vec::new(),
         })
     }
 
@@ -810,8 +821,9 @@ impl Readback {
         self.head = (i + 1) % PBOS;
     }
 
-    /// The oldest read, once finished (bottom row first).
-    fn collect(&mut self, gl: &glow::Context) -> Option<&[u8]> {
+    /// Gives `to` the oldest read, once finished (RGBA8, bottom row first,
+    /// opaque), straight from the driver's memory. False if none is.
+    fn collect(&mut self, gl: &glow::Context, to: impl FnOnce(&[u8])) -> bool {
         // Oldest in flight: the one after head, going round.
         let mut ready = None;
         for k in 0..PBOS {
@@ -825,10 +837,12 @@ impl Readback {
                 break;
             }
         }
-        let i = ready?;
+        let Some(i) = ready else {
+            return false;
+        };
         let bytes = (self.size[0] * self.size[1] * 4) as usize;
         // SAFETY: the fence says the read finished; the mapping covers the
-        // whole buffer and is copied out before unmapping.
+        // whole buffer and `to` is done with it before unmapping.
         unsafe {
             if let Some(f) = self.fences[i].take() {
                 gl.delete_sync(f);
@@ -838,15 +852,13 @@ impl Readback {
                 gl.map_buffer_range(glow::PIXEL_PACK_BUFFER, 0, bytes as i32, glow::MAP_READ_BIT);
             if p.is_null() {
                 gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
-                return None;
+                return false;
             }
-            self.copy.clear();
-            self.copy
-                .extend_from_slice(std::slice::from_raw_parts(p, bytes));
+            to(std::slice::from_raw_parts(p, bytes));
             gl.unmap_buffer(glow::PIXEL_PACK_BUFFER);
             gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
         }
-        Some(&self.copy)
+        true
     }
 
     fn free(&mut self, gl: &glow::Context) {

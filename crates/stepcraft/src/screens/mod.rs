@@ -2,13 +2,16 @@
 //!
 //! ```text
 //! (no --profile) Menu --Start--> Wheel --Start--> Gameplay --end--> Results --Start--> Wheel
-//!                 ^                |  ^              |  Back / hold Start 3 s   |
+//!                 ^                |  ^              |  Back / hold Start 2 s   |
 //!                 +------Back------+  +--------------+--------------------------+
+//! Menu (Down) or Wheel (Start menu) -> Profile -> back there.
 //! Unlocked: Menu -> Preset (new / edit) -> Menu; Menu -> Settings <-> Offset tester.
 //! Back on the menu (or on the wheel without a menu), or Back + Start anywhere: quit.
 //!
+//! The menu itself has two steps: the play mode, then who plays (menu.rs).
+//!
 //! Traditional menu (settings.launcher.menu_style = "traditional"): "Menu" is
-//! the play-style screen instead of the preset launcher:
+//! the play-style screen instead of the pickers:
 //! Style --Start--> Wheel --Start--> Gameplay ...
 //!                  Wheel --Start, Start--> Modifiers --Start--> Gameplay
 //!                                          Modifiers --Back--> Wheel
@@ -20,6 +23,7 @@ pub mod menu;
 pub mod modifiers;
 pub mod offset;
 pub mod preset;
+pub mod profile;
 pub mod results;
 pub mod settings;
 pub mod style;
@@ -36,6 +40,7 @@ pub use menu::MenuScreen;
 pub use modifiers::ModifiersScreen;
 pub use offset::OffsetScreen;
 pub use preset::PresetScreen;
+pub use profile::ProfileScreen;
 pub use results::{ResultsData, ResultsScreen};
 pub use settings::{SettingsScreen, Tab};
 pub use style::StyleScreen;
@@ -48,13 +53,15 @@ pub enum Next {
     Menu,
     /// Preset editor: None = new preset, Some(name) = edit.
     EditPreset(Option<String>),
+    /// A profile in detail, and where it was opened from.
+    Profile(String, profile::From),
     Settings,
     /// Settings, opened on a tab.
     SettingsTab(Tab),
     Offset,
     Wheel,
     Play(PlayRequest),
-    /// Modifiers (Start twice on the wheel), then this song.
+    /// Modifiers (Start twice on the wheel or on a song on results), then this song.
     PlayerOptions(PlayRequest),
     Results(Box<ResultsData>),
     Quit,
@@ -67,11 +74,12 @@ pub enum Screen {
     Gameplay(Box<GameplayScreen>),
     Results(Box<ResultsScreen>),
     Preset(Box<PresetScreen>),
+    Profile(Box<ProfileScreen>),
     Settings(Box<SettingsScreen>),
     Offset(Box<OffsetScreen>),
     /// Traditional menu: play style.
     Style(Box<StyleScreen>),
-    /// Modifiers, opened from the wheel.
+    /// Modifiers, opened from the wheel or results.
     Options(Box<ModifiersScreen>),
 }
 
@@ -95,6 +103,9 @@ impl Screen {
         match next {
             Next::Menu => Self::menu(ctx),
             Next::EditPreset(name) => Screen::Preset(Box::new(PresetScreen::new(ctx, name))),
+            Next::Profile(name, from) => {
+                Screen::Profile(Box::new(ProfileScreen::new(ctx, &name, from)))
+            }
             Next::Settings => Screen::Settings(Box::new(SettingsScreen::new(ctx, None))),
             Next::SettingsTab(t) => Screen::Settings(Box::new(SettingsScreen::new(ctx, Some(t)))),
             Next::Offset => Screen::Offset(Box::new(OffsetScreen::new(ctx))),
@@ -122,8 +133,8 @@ impl Screen {
         }
     }
 
-    /// How inputs are routed to players: the menu decides while players pick
-    /// presets, any device drives the play-style screen; everything else
+    /// How inputs are routed to players: the menu decides (players pick
+    /// their profiles at the same time), any device drives the play-style screen; everything else
     /// uses the session's mode.
     pub fn input_mode(&self, ctx: &Ctx) -> PlayMode {
         match self {
@@ -160,11 +171,12 @@ impl Screen {
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], renderer: &mut Renderer) -> Next {
         match self {
-            Screen::Menu(s) => s.update(ctx, inputs),
+            Screen::Menu(s) => s.update(ctx, inputs, renderer),
             Screen::Wheel(s) => s.update(ctx, inputs, renderer),
             Screen::Gameplay(s) => s.update(ctx, inputs, renderer),
             Screen::Results(s) => s.update(ctx, inputs, renderer),
             Screen::Preset(s) => s.update(ctx, inputs),
+            Screen::Profile(s) => s.update(ctx, inputs, renderer),
             Screen::Settings(s) => s.update(ctx, inputs),
             Screen::Offset(s) => s.update(ctx, inputs),
             Screen::Style(s) => s.update(ctx, inputs),
@@ -179,6 +191,7 @@ impl Screen {
             Screen::Gameplay(s) => s.draw(ctx, frame),
             Screen::Results(s) => s.draw(ctx, frame),
             Screen::Preset(s) => s.draw(ctx, frame),
+            Screen::Profile(s) => s.draw(ctx, frame),
             Screen::Settings(s) => s.draw(ctx, frame),
             Screen::Offset(s) => s.draw(ctx, frame),
             Screen::Style(s) => s.draw(ctx, frame),
@@ -199,7 +212,9 @@ impl Screen {
     pub fn signal_screen(&self) -> stepcraft_lights::pgs::GameScreen {
         use stepcraft_lights::pgs::GameScreen;
         match self {
-            Screen::Menu(_) | Screen::Style(_) | Screen::Preset(_) => GameScreen::Menu,
+            Screen::Menu(_) | Screen::Style(_) | Screen::Preset(_) | Screen::Profile(_) => {
+                GameScreen::Menu
+            }
             Screen::Wheel(_) | Screen::Options(_) => GameScreen::Select,
             Screen::Gameplay(_) => GameScreen::Gameplay,
             Screen::Results(_) => GameScreen::Results,
@@ -223,7 +238,8 @@ impl Screen {
             Screen::Offset(s) => s.leave(ctx),
             Screen::Results(s) => s.leave(ctx, renderer),
             Screen::Options(s) => s.leave(renderer),
-            Screen::Menu(_) | Screen::Preset(_) | Screen::Settings(_) | Screen::Style(_) => {}
+            Screen::Menu(s) => s.leave(ctx),
+            Screen::Preset(_) | Screen::Profile(_) | Screen::Settings(_) | Screen::Style(_) => {}
         }
     }
 }

@@ -49,6 +49,7 @@ backgrounds and effects), Low (720p, still backgrounds; never plays video).
 | stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
 | stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
 | stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
+| stepcraft-sync | song timing check: finds steps that are early or late against the audio, corrections, results file |
 | stepcraft-lights | cabinet / pad lights: one light state, SextetStream (file, pipe, serial), WLED UDP, E1.31 / sACN and Pacto Game Signals outputs |
 | stepcraft | the game binary: screens/flow, wiring |
 
@@ -95,7 +96,7 @@ mapping; by default both are the same.
 Defaults: gamepads D-pad plus X=Left, A=Down, B=Right, Y=Up, Start=Start (Menu),
 Back=Back (View). P1 keyboard: arrows and WASD, Enter=Start, Esc=Back.
 XInput wheel extras: LB previous group, RB next group, LT / RT range down / up,
-R3 = Random, L3 = show all. Keyboard: Tab = show all, PageDown / PageUp = range
+R3 = Random, L3 = show all. Keyboard: Tab = show all, F = favorite, `/` = search, PageDown / PageUp = range
 down / up. (Menu actions RangeDown / RangeUp; tables saved before they existed move
 LT / RT off group change on load.)
 Debounce on release only (~20 ms) so presses add zero latency.
@@ -124,30 +125,32 @@ buttons Left=1 Right=2 Up=3 Down=4 Back=11 Start=12 (Start and Down chatter ~1 m
 | DOUBLES | dance-double (8 panels) | 1 player | P1 mapping = left pad, P2 mapping = right pad |
 | 2P / 3P / 4P | dance-single | 2-4 players | each player's own mapping |
 | 2P DOUBLE | dance-double | 2 players | player 1 = P1+P2 mappings, player 2 = P3+P4 mappings |
-Presets carry no mode: the mode is picked on the preset tile (see "Launchers"), and
+Presets carry no mode: the launcher asks for the mode first, then for the players' profiles
+(see "Launcher screens"), and
 `launcher.hidden_modes` hides modes nobody here uses. Old preset files that still
 have a `mode`/`play_mode` key load fine; the key is ignored.
-In multiplayer the players then join one after another on the launcher (see
-"Sequential join").
+In multiplayer the players then pick their profiles at the same time (see "Launcher
+screens").
 
 ## Song wheel
-Difficulty range: each preset sets MIN, NOMINAL and MAX meters (MIN <= NOMINAL <= MAX).
+Difficulty range: each preset sets MIN, NOMINAL and MAX levels (MIN <= NOMINAL <= MAX).
+A chart's level here is STEPcraft's rating, else the pack's meter where it can't be rated
+(`ChartSummary::pick_x10`, the one place to change it back; since Dec 24, after Lee made
+the calculated rating the main number everywhere). It is in the range when it is to the
+nearest whole level, so MAX 5 shows up to 5.4.
 NOMINAL need not be centred: e.g. min 5, nominal 9, max 11 means "I like 9s, will
 drop to 5 if that's all a song has, and never show me 12+".
-Songs with no chart in MIN..MAX are hidden. Chart pick: smallest |meter - NOMINAL|,
-tie → lower meter. RangeUp (PageUp, XInput RT) shifts all three up by 1, RangeDown
+Songs with no chart in MIN..MAX are hidden. Chart pick: smallest |level - NOMINAL|,
+tie → lower level. RangeUp (PageUp, XInput RT) shifts all three up by 1, RangeDown
 (PageDown, XInput LT) shifts them down (clamped at 1). (The old double-tap gesture
-is gone now that Up/Down change difficulty; `gameplay.double_tap_ms` is kept so old
-files load but is unused. Pads have no range gesture: use the preset editor, the
-keyboard, an XInput trigger or MCP.)
+is gone now that Up/Down change difficulty. Pads change the range in the Start menu, see
+below.)
 Re-filters instantly and tries to stay on the same song.
 Display: big NOMINAL with small MIN and MAX either side, e.g. `5  9  11`.
-Launcher PactoTech note (Lee, Dec 20): the left column's free space between the hint
-and the key hints shows "BROUGHT TO YOU BY", the PactoTech logo
-(`brand/out/pactotech-logo.png`, a trademark used with permission, not MIT) and "Check
-out arcade encoders and LED controllers at store.pactotech.com"; it is left out when it
-doesn't fit. The README carries the same line under the tagline.
-Launcher logo range text shows MIN-MAX (e.g. `5-11` plus the foot icon).
+Launcher PactoTech note (Lee, Dec 20): the right end of the launcher's footer shows
+"Brought to you by" and the PactoTech logo (`brand/out/pactotech-logo.png`, a trademark
+used with permission, not MIT). The README carries a line about its hardware under the
+tagline.
 Defaults: C450 = 7/9/11, 1X = 3/4/5, "Guest - Beginner" (C150) = 1/2/3, the preset for anyone who walks up to the machine. Once profiles land it is the Guest profile: it learns during a session and resets afterwards.
 Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
 (last N, default 30), user collections, then every song pack (folder) A-Z. The N lists
@@ -185,6 +188,21 @@ banners first, then backgrounds), and a pack with no art at all a drawn card wit
 name. ALL, the Nonstop modes, Favorites, Most/Recently Played and collections get drawn
 STEPcraft cards (ALL: the logo; Nonstop: the mode's pattern as bars; others an icon
 and name). No folder icons.
+Start menu (Lee, Dec 24: "possible to do everything with the dance pad controls (arrows +
+back + start, that is it)"): holding Start 0.5 s on a song list or the group list opens a
+menu; Up/Down choose, Start does it and closes, Back closes. Rows: Add to / Remove from
+favorites, Modifiers (both only on a song), Show all songs / only songs in my range,
+Difficulty range (Left/Right shift it by one, the list follows), Search, Random song (not
+on the group list), Player profiles (see "Player profile screen"). Filter and range are left out while searching and in the traditional
+menu. Each row names its keyboard and XInput shortcut from the live bindings. A "KEEP
+HOLDING FOR THE MENU" bar shows after 0.2 s; a shorter press still plays (Start acts on
+release). Player 1 only in multiplayer. Mouse: click the HOLD START hint, then a row.
+Code: `screens/wheel/menu.rs`.
+Footer hints name only the pad controls (arrows, START, START ×2, HOLD START, BACK) and
+follow what is selected or open; shortcuts are listed in the Start menu instead.
+Favorites: one meaning per control everywhere. The wheel's Start menu, the `favorite`
+action (keyboard F, rebindable) on the wheel and Results, and Results' FAVORITE tile. Tab, L3
+and Left+Right only mean "show all" on the wheel, and never favorite anything.
 Wheel controls are the same on pads, keyboard and XInput: Left/Right change song
 (holding repeats), Up/Down change that player's difficulty (Up = easier, Down =
 harder, stepping through the song's charts by meter), Up+Down together jumps to the
@@ -198,7 +216,7 @@ Song cache built once and saved to disk so the wheel opens instantly.
 ### Suggested songs
 Lee (Dec 20): above RANDOM at the top of every song list sit four suggested songs,
 picked like Results' Up Next (`screens/upnext.rs`): Comfy, Solid, Solid and Spicy for
-the most advanced player, each player on their own closest chart, never a song played
+the most advanced player (by learned skill), each player on their own closest chart, never a song played
 this session, shuffled per wheel visit. The wheel still opens on the first song, so the
 suggestions show just above it; Left (up the list) reaches them. Each row carries a
 "SUGGESTED · SOLID" tag in the fit's colour, and Start plays it with every player's
@@ -216,8 +234,9 @@ range filter (out-of-range songs show their nearest chart); the filter pill read
 "FOUND n songs". While typing, Left/Right change song and Up/Down the difficulty;
 Enter keeps the list and gives the keys back (Start then plays, `/` types again);
 Esc, the box's ESC cap, or Back ends the search and the wheel returns to its group.
-Pads and controllers can't type, so they keep browsing (an on-screen keyboard could
-come later).
+From the Start menu, Search also opens an on-screen keyboard (A-Z, 0-9, SPACE, DEL, CLEAR,
+DONE): arrows move and wrap, Start types, DONE keeps the list, Back ends the search. It
+goes away when someone types on a real keyboard.
 
 ## Gameplay
 Judgments: Marvelous, Perfect, Great, Good, Boo, Miss; OK/NG for holds and rolls.
@@ -233,14 +252,23 @@ screen; Lee, Dec 20):
   easier chart, just a "FAILED · NEAR THE END · KEEP GOING" pill. It still counts as a
   fail on the chart picked: results tag "FAILED LV 9 · FINISHED ON 3", the score and play
   log go to the original chart (play log v2 adds `dropped_to`).
+- **Slow down 20%** (Lee, Dec 25: "drop 20% when you are doing bad"): an empty life bar
+  refills to 50% and the song slows by 20% of its normal speed, pitch kept, with a
+  "SLOWING DOWN" band; again each time life empties (100, 80, 60, 50%). At 50% an empty bar
+  is a fail and plays on. Slowing is not a fail; the song is scored at its average speed (see
+  "Song speed"). There is one song for everyone, so with 2-4 players it slows
+  for all of them.
 - **At end of song**: play on at zero life; the result is a fail.
 - **Immediately**: the song stops (the arcade rule).
 - **Off**: never fail; life can empty but the result is a pass.
 Old presets with `fail = true` read as Drop level, `fail = false` as At end of song.
 
-Low-life warning (Lee, Dec 20): below 30% life the visualizer (and its line stand-in)
-turns red and brighter, smoothly down to 0%, easing back as life recovers: the tone
-layer gets more exposure and is multiplied by a red tint, with a faint red wash added.
+Low-life warning (Lee, Dec 20; Dec 24: "stronger red and bright red", it read as only
+brighter): below 30% life the visualizer (and its line stand-in) turns bright red,
+smoothly down to 0%, easing back as life recovers. The tone map turns every colour into
+a shade of red as bright as its strongest channel, so blue and green presets go as red as
+the rest. Red comes in first (about 60% at 20% life, 90% at 15%), the extra exposure
+later, and a red wash is added so dark presets show it too.
 It follows the lowest player who hasn't already failed and played on.
 Combo break drain (Lee, Dec 20, "not red"): when any player loses a combo over 20, the
 visualizer drains for 0.5 s: colour drops out (saturation down to 10%), it dims by up
@@ -248,22 +276,70 @@ to 45% and the picture punches in and wobbles back (6 Hz), then snaps back. Stre
 grows with the lost combo (0.4 at 21, full at 200). No red, so it never reads as the
 low-life warning.
 Combo milestones (Lee, Dec 20: 50, 100, then every 100; "gold for a moment"; vary 50 vs
-100): 50 is a soft 0.45 s gold shimmer (warm tint plus a gold wash, a little brighter, no
-zoom). 100 is a full gold flash with a zoom-in pulse and a switch to the next visualizer
-preset. Each hundred after is the same, a little brighter and longer, topping out at
-500 (1.0 s). Bursts are held back while the low-life warning is on.
+100; Dec 23: "more prominent, I could not notice them for 100 combo"): 50 is a 0.8 s gold
+shimmer (warm tint plus a gold wash, brighter, no zoom). 100 is a full 1.2 s gold flash
+with a zoom-in pulse and a switch to the next visualizer preset. Each hundred after is the
+same, a little brighter and longer, topping out at 500 (1.8 s). The visualizer's bursts are
+held back while the low-life warning is on.
+The player's own field celebrates too, where they are looking (0.9 s at 50, 1.5 s from
+100): the combo number jumps to 1.7x in gold, light runs down both sides of the lanes, and
+rings and sparks (more from 100) burst out past them. Blind hides it. The lanes themselves
+go nearly black (94%) for as long as the gold lasts, for every player, so the flash is
+bright everywhere except behind the arrows (Lee, Dec 24: "too intense").
+Combo break on the field (Lee, Dec 23: "a small effect for breaking a combo"): losing a
+combo of 10 or more makes its digits turn grey, tumble apart and fall away over 0.7 s, and
+the lanes dim for 0.35 s.
 
 | Input | Song wheel | During a song | Paused |
 |---|---|---|---|
 | Tap Start | Play song | Pause | Unpause |
-| Hold Start 3 s | - | Exit to wheel | Exit to wheel |
+| Hold Start 0.5 s | Open the Start menu | - | - |
+| Hold Start 2 s | - | Exit to wheel | Exit to wheel |
 | Tap Back (Esc) | Back to the launcher (nothing when started with `--profile`, i.e. no launcher shown) | - | Exit to wheel |
 | Hold Back (Esc) 1 s | Quit game (also on the launcher) | - | - |
-| Hold Back (Esc) 3 s | - | Exit to wheel | - |
+| Hold Back (Esc) 2 s | - | Exit to wheel | - |
 | Back + Start | Quit game | Quit game | Quit game |
 
-Pause screen has no menu: only "Hold Start to exit song" with a fill bar.
-Mid-song Back must be held (Lee, Dec 20: 3 s, `gameplay.hold_back_exit_ms`) so a stray
+#### Pause card
+"Tap START to resume" and "Hold START to exit song" with a fill bar, and three choices: the
+difficulty (Lee, Dec 24: "Make pause have option to change difficulty mid song"), the song
+speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
+- Down moves onto the rows and down them, Up back up and off them, Left/Right change the
+  row. Down comes first so that stepping off a pad can't change anything. One player has the
+  rows stacked; with 2-4 each player has a line (level, fail) and shares the speed row.
+- Level: difficulty, STEPcraft rating (at the song speed), pack level; any level the song has
+  in this style. No row when the song has one level, or for a player whose song is over
+  (fail "Immediately").
+- Song speed: 5% steps, with the original and new BPM. It stays for the next songs, like the
+  Modifiers row (see "Song speed"). The new version is made once a speed stays put for
+  0.35 s; if Start comes before it is ready, the song resumes by itself when it is.
+- When you fail: saved to the player's preset, as from the Modifiers screen.
+- Nothing changes until Start resumes the song. Then the new chart's arrows (same mods) come
+  from 0.75 s on, as after a "Drop level"; score, combo and life carry on.
+- Before a player's first step it is as if the new chart had been picked on the wheel:
+  scores, skill, BEST and Try Again all go to it.
+- After that the score is a mix of two charts, so it is not saved: no best or record (nor
+  what a Nonstop run learns, except how tiring it was). The skill still learns from the
+  moments played (Lee, Dec 25; see "Profiles and the learned skill"). The card says so before
+  resuming, BEST and the + / − beside the pace go away, the field shows a "LEVEL 9 → 5 · NOT SAVED" pill and Results "NOT SAVED · LV
+  9 → 5". Steps today and the play log count as always; the log's `level_changes` has the
+  song time, chart index and meter of each change.
+- "Drop level" still works afterwards, from the new level, if it hasn't been used.
+- Not on the "nobody stepping" card, where any arrow resumes.
+
+Nobody stepping (Lee, Dec 24): once steps have gone by missed for 10 s with no arrow
+pressed by any player, the song pauses by itself. That card says "Hold BACK to exit song"
+and "Press any other button to continue": there Back must be held (2 s, as mid-song), and
+any other button resumes on the press. Only time with arrows counts (at most 2 s between
+two missed steps), so a break in the chart never triggers it. Never in scripted runs.
+Out of focus (Lee, Dec 24): when the game window loses the focus, a playing song pauses
+and all sound is muted (a 30 ms fade). The sound comes back with the focus; the song stays
+paused until someone taps Start, and can't be resumed from a pad while the window is still
+out of focus. A song that starts meanwhile (Nonstop) starts paused. Menus carry on, muted.
+A window that never had the focus isn't "out of focus", and scripted runs (autoplay,
+recordings, injected input, timed screenshots or quit) ignore it.
+Mid-song Back must be held (Lee, Dec 20; 2 s since Dec 24, was 3 s; `gameplay.hold_back_exit_ms`, and
+`gameplay.hold_start_exit_ms` for Start) so a stray
 press can't end a song; after a moment a "KEEP HOLDING TO EXIT SONG" bar fills.
 The wheel shows a footer built from live bindings, e.g.
 `Quit: Hold Esc  |  Pad/XInput: Back + Start` (Xbox names View + Menu).
@@ -273,22 +349,61 @@ accident; on the launcher a tap shows "Hold BACK to quit".
 ### In-game HUD
 - One full-width progress bar flush with the top edge, the time left centred in it
   (`0:52`), whatever the player count.
-- Each player's accuracy % (dance points so far over the whole chart, so it grows like
-  ITG) floats big over their field: crisp white digits lit by a smooth neon halo in the
+- Each player's PACE % (the final % they are on course for: dance points so far over
+  the points possible so far, so it starts at 100% and drops with each mistake; Lee,
+  Dec 24, replacing the ITG-style % that grew from 0) floats big over their field: crisp white digits lit by a smooth neon halo in the
   player colour (a real blur of the letters, `ui::Neon`), no hard outline;
   `video.accuracy_position` = `above` (default) / `below` the arrows / `hidden`.
+  - Beside it, smaller, the difference (`+1.25` lit green, `−4.25` lit red; Lee, Dec 24):
+    pace minus this preset's BEST on the chart (the same one as YOUR BEST), or with no
+    best yet, minus the result expected of the player's skill at the chart's CALCULATED
+    level and music rate (as on Results). Shown from the first judged step; nothing when
+    neither is known. After a "Drop level" it still compares with the chart picked.
 - Judgment, combo and OK / NG: the same neon look (white letters lit in the judgment's
   colour), no plate, mid-field. The letters are blurred once, while the song loads.
 - Life bars are vertical: on the outside edge of each field in 2P, on the left of each
   field in 3P / 4P (and 1P).
-- 2P-4P: a bottom bar per player: P tag in the player colour, small score, "preset ·
-  speed", the level block. 2P: song title and artist above the song's logo in the
-  centre column.
-- 1P: arrows on the left; a right panel with the preset header and level, the score,
-  PACE / BEST / EX chips, judgment counts with % and coloured bars, combo, max combo,
-  holds, a life graph, and song title / artist / BPM with the banner.
-  - PACE: the projected final % = dance points / dance points possible so far.
-  - BEST: the saved best % for this preset and chart (— when none).
+- 3P / 4P (and 2P doubles): a bottom bar per player: P tag in the player colour, small
+  score, "preset · speed", the level block.
+- 2P: one shared table between the fields on a 62% black shade, P1's values on the left,
+  P2's on the right, names in the middle (Lee, Dec 24: design "2P B, shared table"; code
+  in `screens/gameplay/versus.rs`). Less than 1P on purpose, and no timing graphs.
+  - Top: the song's logo, title (shrinks, then is cut), artist and BPM ("150 → 120" off
+    normal speed); each player's P
+    tag, preset name and speed.
+  - STEPS: the count of each judgment, filled softly in from that player's edge as far as
+    its share of their steps.
+  - STATS: SKILL and EXPECTED (as in 1P; both rows go when neither player has a learned
+    skill, as in traditional mode), BEST, MAX COMBO.
+  - Under each player's arrows, one bar: P tag, name and speed, difficulty, CALCULATED,
+    OFFICIAL, SCORE.
+  - The life bars are 32 px wide, as in 1P.
+- 1P: arrows on the left, with a thicker life bar (32 px); everything right of them is a
+  panel on a 62% black shade (Lee, Dec 24: design "7B, one connected panel"; code in
+  `screens/gameplay/panel.rs`). Calm on purpose: no glow but the timing verdict's.
+  - Top: the song's logo, title (shrinks, then is cut), artist and BPM (as in 2P); difficulty name,
+    CALCULATED and (dimmer) OFFICIAL. Below: preset name and speed, the timing verdict
+    (average of all hits so far: `6 MS LATE`, `14 MS EARLY`, `ON TIME`; nothing before the
+    first hit), and the player's SKILL (learned Overall) and EXPECTED (the % expected of it
+    on the chart picked, at the music rate; neither in traditional mode).
+  - STEPS: a row per judgment with count, name and %, filled softly in the judgment's
+    colour as far as its share of the steps.
+  - TIMING, LIFE and COMBO: one connected block on the same time scale (start to end of
+    the song). Bars and lines sit on whole screen pixels, so they stay crisp at any size.
+    - TIMING: a bar per slice of the song (6 px), up as far as its earliest step and down
+      as far as its latest, coloured by timing window. The windows get 36 / 34 / 16 / 8 /
+      6% of the height, whatever their milliseconds. The line in the player colour is the
+      running average of the steps judged Great or better.
+    - LIFE: coloured by how the last ~25 steps went (Marvelous 100%, Perfect 67%, Great
+      33%, else 0): red to 60%, yellow at 75%, green from 90%.
+    - COMBO: a bar per combo, as long as it lasted, brighter the longer, with its count
+      inside where it fits.
+    - Each missed row is a thin red line through TIMING and LIFE.
+  - Bottom: YOUR BEST, STRICT SCORE (EX), MAX COMBO, HOLDS, SCORE.
+  - OFFICIAL is the meter the song pack gives the chart. CALCULATED is STEPcraft's
+    Overall rating, one decimal, at the music rate being played (`skill::at_rate`; — for
+    a chart too short to rate). After a "Drop level" both are the easier chart's.
+  - YOUR BEST: the saved best % for this preset and chart (— when none).
   - EX: ITG-style EX score: Marvelous 3.5, Perfect 2, Great 1, OK hold 1, hit mine
     -1 (stored doubled as 7 / 4 / 2 / 2 / -2), over the whole chart's possible.
   - Score: percent × 1,000,000 in steps of 10.
@@ -317,9 +432,16 @@ it resampling) and splices it in at the same moment with a 10 ms crossfade, lini
 two up by matching the audio (seeking and decoding from the top can disagree by an
 encoder delay, about 25 ms for MP3). Moving off the song stops the second decode.
 Results' Up Next previews load the same way (after a 0.3 s rest).
+Group list previews (Lee, Dec 24: "when scrolling the groups, play a song from in the group
+at random"): each time the highlight lands on a group, a random song out of those it shows
+(range and filter apply) previews the same way, and its background shows behind the list.
+A Nonstop row plays one from the group its run would use (ALL at the top level). Coming
+back to a group picks again, never the song just heard unless it is the only one. A filter
+change keeps the song while it still fits.
 Jukebox: with no input at all (pad, keyboard, mouse, spinner) for 5 minutes the wheel
 jumps to a random song (as R3 Random does) and plays it once from the top, then the
 next random song when it ends, each capped at 5 minutes. Any input stops the jukebox.
+On the group list it stays on the highlighted group and plays random songs from it.
 A "show all songs" toggle turns the range filter off and on (keyboard Tab, XInput L3,
 Left+Right together on any device). Songs outside the range are dimmed.
 
@@ -330,8 +452,12 @@ them: 🥱 Snooze, 😌 Comfy, 😀 Solid, 🥵 Spicy, 💀 Long Shot (Twemoji, 
 learned Overall skill (their nominal until they have played): Snooze below -3.5,
 Comfy to -1.5, Solid to +0.5, Spicy to +2.5, Long Shot above. The chart's level is
 STEPcraft's Overall rating (`ChartSummary::rating_x10`; on the ITG scale, fitted to
-official ITG and DDR charts, see docs/RATING.md), else its pack meter. The chart
-list on the left shows STEPcraft's rating and P1's face beside each pack meter.
+official ITG and DDR charts, and raised when a long section is much harder than the
+rest of the song, see docs/RATING.md), else its pack meter. The chart
+list on the left shows STEPcraft's rating (one decimal, bright), P1's face, then the pack
+meter, smaller and dimmer (Lee, Dec 24). The chips on the rows do the same with 1-2
+players; with 3-4 there is only room for STEPcraft's rating. A chart without a rating
+shows its pack meter in the bright spot.
 Ratings are made when a simfile is read and kept in `song-cache.json` with the rating
 algorithm version; a new version re-reads every simfile in the background scan (the
 wheel shows the old ratings meanwhile). Labels show whatever the filter; adaptive
@@ -343,24 +469,75 @@ keyboard profiles), TECHNICAL and the songs learned from (LEARNING n/5 while new
 players share the width, with shorter wording (F / T, no song count) as room runs
 out. Not in traditional mode.
 
-## Sequential join
-In a multiplayer mode players pick presets one after another on the launcher list:
-P1, then P2, then P3 / P4 as the mode needs.
-- Keyboard / pad / gamepad: whoever's turn it is moves the cursor (Up/Down) and presses
-  Start. Any device may drive the current turn (a player's own mapped device works, and
-  so does anyone else's), so a single keyboard can seat four players.
-- Mouse: pick the mode on the tile, then one click on a preset picks it for the player
-  whose turn it is (P1 first, then P2...). Clicking a mode tile mid-pick changes the
-  mode and keeps the picks that still fit (SOLO leaves the pick).
-- A "P2 pick your preset" prompt in that player's colour shows whose turn it is;
-  chosen rows carry "P1 ✓" markers; the row under the current player's cursor is
-  outlined in their colour.
-- Back (or right click) undoes the last pick; undoing P1's pick returns to the tiles.
-- After the last pick the wheel opens; Player 1 picks the song.
+## Launcher screens
+Lee, Dec 24: the play mode comes first, on a screen of its own, then the profiles; players
+pick theirs at the same time. Code: `crates/stepcraft/src/screens/menu.rs` and `menu/`.
+The look: slabs leaning 10 degrees in the player colours, turning darker near the bottom,
+in Barlow Condensed ExtraBold Italic. The visualizer runs behind them and shows through
+every slab that isn't chosen; the header and footer are nearly black. The four stock player
+colours have hand-picked slab shades; another colour is darkened until white text reads on
+it (light warm ones get dark text).
+
+**How many players?** One slab per player count (1-4) that has a visible mode; the chosen
+one is wide. Left/Right pick it (wrapping). Up/Down pick between its modes: Solo / Doubles
+for one player, One pad each / Two pads each (2P DOUBLE) for two. Start continues. It opens
+on `launcher.default_mode`, or where the player left it. With one visible mode the screen is
+left out.
+
+**Who's playing?, one player** (SOLO and DOUBLES): a row of slabs, one per profile, easiest
+on the left, that Left/Right turn (wrapping; LB / RB jump to the easiest / hardest). The
+chosen one is open in the middle, in P1's colour: name, tag, speed, levels with the usual
+one in yellow, and FITNESS and TECHNICAL as bars of 20 going up. The others show their
+name, speed and levels. Start plays. Down (or a click on the bars) opens the chosen
+profile in detail. A mouse click on a slab turns the row to it.
+
+**Who's playing?, 2-4 players**: everybody picks at the same time on their own controls:
+Up/Down change your profile (harder is up, wrapping), Start locks it in (READY!, the slab
+turns solid), Back undoes your lock-in. 0.6 s after the last one is ready the song wheel
+opens; Player 1 picks the song.
+- Two players face each other on a split screen with VS in the middle, each with the list
+  of profiles (five in view) down their outer edge. Three and four each have a reel: the
+  chosen name in a white band, the next harder one above and the next easier one below.
+- One keyboard can still seat four: once your own pick is locked in, your buttons pick for
+  the first player who isn't ready and hasn't touched any controls of their own. Your Back
+  undoes the picks you made that way too.
+- Players start on their profiles of the last session, else on different ones. Two players
+  may share a profile; one that somebody else has locked in is marked P1..P4 in the
+  two-player lists.
+- Mouse: a click on a name (or on a reel's names above and below, or the scroll wheel over
+  a player's side) picks for that player; a click on the chosen name or the button locks
+  in, or undoes it.
+
+Back (or a right click) with nobody ready goes back to the play mode, and there only shows
+"Hold BACK to quit". Back from the song wheel, "Switch player" on Results, the profile
+editor and Settings return to the same step.
+
+### Player profile screen
+Lee, Dec 25: "make a way to view a player's detailed profile too". Any profile, on one
+screen: Down on "Who's playing?" with one player, or "Player profiles" in the wheel's
+hold-Start menu. Left/Right go through the profiles, Up/Down switch between the keyboard
+and the dance pad when a player has played on both, Back returns to where it was opened.
+Code: `screens/profile.rs`.
+- SKILL: Overall large, Technical, Fitness and the top score. HOW SONGS FIT: the ratings
+  each fit face covers for this player and the usual score there. PLAYED: songs, sessions,
+  steps, steps today.
+- SCORE BY DIFFICULTY: a dot for every 6 seconds played (difficulty across, score up), the
+  player's strong moments curve in yellow and the Solid range between green lines. SKILL
+  OVER TIME: Overall after each of the last songs.
+- SPEED LIMITS: for each ability (see "Profiles and the learned skill") the speed limit as
+  a mark on a line with its likely range, the number, and how far the hits spread. Yellow
+  when known well, white when rough; "Needs more songs" until then. LAST SONGS: face,
+  rating and score or Failed.
+- Calm on purpose, like the in-song stats: square corners, thin lines, nothing moves but
+  the dimmed visualizer behind.
+
+Music (`settings.audio.launcher_music_volume`, percent, default 40, 0 = off; Settings >
+Audio > Player select music): the last song played, from its preview part to its end, then
+random songs. The visualizer follows it, so with the music off it idles.
 
 ## Player colours
 P1 pink `#EC008C`, P2 blue `#3FA9FF`, P3 green `#2ED18A`, P4 amber `#FFB21A`, used
-everywhere a player is marked: launcher picks and pad diagrams, wheel chart tags and
+everywhere a player is marked: launcher slabs and pad diagrams, wheel chart tags and
 step-count panels, notefield receptors of STEPcraft's own flat / classic skins
 (StepMania skins such as Cyber keep their own untinted receptors) and a colour bar on each multiplayer
 field, HUD labels and results. Configurable as `settings.theme.players.p1`..`p4`.
@@ -527,10 +704,53 @@ Opus is the recommended format for exported bundles and optimized packs.
   needs), behind the default-on `opus` feature of stepcraft-audio. Mono and stereo
   Opus only; multichannel Opus is rejected with a clear error.
 - Opus pre-skip is dropped from the start (Ogg via the header, WebM/MKV via the
-  negative first timestamp); Ogg end trim is honoured.
+  negative first timestamp). Ogg end trim is honoured at the end of the stream only.
+  FFmpeg's Ogg files (the pack optimizer's too) stamp some middle pages a few hundred
+  samples short; trimming there (every build before Dec 24) cut about 10 ms each time,
+  so the music ran further and further ahead of the steps. The song timing check found
+  it: of 1,390 Opus songs, 995 were affected, half of them by 50 ms or more at the end
+  and the worst by about half a second.
 - Known gap: symphonia ignores the MP4 edit list, so AAC in M4A starts with ~1024
   frames (about 23 ms) of encoder priming. The optimizer's Opus conversion removes it;
   otherwise fix with #OFFSET.
+
+## Song timing check
+Lee, Dec 24: "find and fix song timing in batch as part of the program". Settings >
+**Song timing** (Unlocked), `stepcraft check-timing [--fix | --undo] [--no-check]
+[--json]` and the MCP tool `song_timing {action}` listen to every song and compare the
+music with the steps. Code: `crates/stepcraft-sync`, wired up in `timing.rs`.
+
+How a song is judged:
+1. The audio (decoded by the game's own decoder) becomes an onset envelope at 1 ms: how
+   strongly a new sound starts at each moment.
+2. The beats and steps of the chart are laid over it and slid from -120 to +120 ms. The
+   best fit is the song's **lag**: positive means the music comes after the steps (steps
+   early), negative that the steps are late.
+3. The same is done for up to 12 parts of the song. A lag that stays put is a wrong
+   `#OFFSET`; one that grows steadily is a tempo that is slightly off (**drift**).
+- **On time**: within 8 ms everywhere. Left alone.
+- **Offset**: a fixed lag of 8 ms or more. Correction: a shift.
+- **Tempo**: the lag moves in a straight line by 8 ms or more. Correction: a shift and a
+  stretch of every BPM, stop and delay.
+- **Varies**: the lag jumps or wanders. No single correction fits, so none is made.
+- **Unclear**: a weak beat, parts that disagree, or a second fit almost as good (an
+  off-beat). Not corrected.
+A correction only counts if measuring again with it lands within 3 ms.
+
+Corrections never touch song files. They are kept in `<config>/song-timing.json` by
+simfile hash, with the audio file's size (other audio is another check) and the
+version of the check. "Fix" turns them on: the steps, BPMs and stops are moved as the
+song loads, new finds included, and "Undo" turns them all off. Charts with split timing
+of their own are not checked and keep it. The check uses half the processor's threads
+(at most 6), waits while a song is played, saves every 50 songs, and picks up where it
+stopped.
+
+The play log gives a second opinion (`hits.rs`): how much later than usual a song is
+hit. It never decides, because lateness also comes from the player, the speakers and
+the input; keyboard and dance pad are "quite different" (Lee, Dec 24). A play is only
+compared with at least two other songs of the same player in the same session on the
+same kind of input, and hits made with a correction in use are taken back to the
+song's own timing first.
 
 ## Song pack optimizer (launcher GUI)
 Runs a bundled LGPL FFmpeg build as a separate process (never linked).
@@ -614,8 +834,12 @@ Every player's score is saved after a song (not in autoplay) under their preset'
 name, which acts as their profile: a best per preset per chart (song, style,
 difficulty), kept in `profile.toml` (`[[scores]]` with `profile = "Lee"`). The
 machine record for a chart is the best of all presets' bests (earlier wins a tie).
-The wheel's stats box shows BEST (this preset's grade and percent) and RECORD (the
-machine record and the preset that set it, "(you)" if it is yours). MCP `scores_get`
+The wheel's stats box shows BEST (this preset's grade, percent and score, Lee, Dec 25) and
+RECORD (the machine record's percent and score, and the preset that set it, "(you)" if it
+is yours). The score is the in-game one, percent × 1,000,000 in steps of 10 ("835,200"),
+worked out from the saved percent, so older bests have it too. In 1P it sits under the
+percent; with more players it ends the BEST line, and RECORD shows it only where the name
+still fits. A BEST too long for its space is drawn smaller, never cut. MCP `scores_get`
 filters by song / style / difficulty / profile and returns `scores` and `records`.
 
 ## Results
@@ -623,47 +847,59 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
 `screens/upnext.rs`.
 
 - **Header** (as wide as the player boards): banner, `RESULTS · STAGE n` (plus
-  `@1.5× RATE MOD` off 1.0x), then `Artist – Title` at 46 px (smaller, then cut, when long).
+  `SONG SPEED 85%` off normal speed, `SONG SPEED 100% → 80%` when it changed mid-song), then `Artist – Title` at 46 px (smaller, then cut, when long).
 - **Boards**, P1 on the left: P tag, profile name, speed mod in the player colour, a
   TOP SCORE pill (best of the players in multiplayer), difficulty and level; the grade
   in the pink to cyan gradient, the percent score and tags (FAILED in red, NEW RECORD /
-  NEW BEST +x.xx% / speed-tier and rate-mod variants, NOT SAVED · MODS); each judgment
-  with count and share, HOLDS OK, MAX COMBO; the judgment mix bar (Miss left,
-  Marvelous right); LIFE over a full-width graph. After a fail the graph is grey from
-  the fail point with a red line there; a fail that ended the song still spans the
-  whole song.
+  NEW BEST +x.xx% / speed-tier and "(85% SPEED)" variants, COUNTS AS 6.4 AT 85% SPEED, NOT SAVED · MODS); each judgment
+  with count and share, its row filled that far in its colour as in the game (Lee,
+  Dec 25; this replaced the judgment mix bar), HOLDS OK, MAX COMBO. After a fail the
+  graphs are grey from the fail point with a red line there; a fail that ended the song
+  still spans the whole song.
+- **Song graphs** (Lee, Dec 24: a graph like the one in the game), drawn by the same code
+  as the in-game panel's (`gameplay/panel.rs`, `Graphs`). 1P: a panel between the board
+  and the profile with TIMING, LIFE and COMBO, as wide as the room left. 2P: TIMING over
+  LIFE at the bottom of each board. 3P / 4P: only LIFE, in the player colour.
 - **Profile panel** beside each board with 1-2 players (1P: right of the board; 2P:
   outside each board): VS YOUR EXPECTED (the five verdicts WEAK / SUBPAR / TYPICAL /
-  STRONG / PEAK), PLAYER SKILL with OVERALL / TECHNICAL / FITNESS stacked (this song
-  and the profile), the OVERALL SKILL · LAST 15 SONGS graph, then STEPS TODAY and the
-  song's timing. Plays that don't count (autoplay, chart-changing mods) say so instead
+  STRONG / PEAK, the reached one lit; each segment is one level wide and a vertical line
+  marks the exact result, stopping at the ends, Lee, Dec 25), PLAYER SKILL with
+  OVERALL / TECHNICAL / FITNESS stacked (this song and the profile), the OVERALL SKILL ·
+  LAST 15 SONGS graph, then STEPS TODAY and the song's timing. Plays that don't count (autoplay, chart-changing mods) say so instead
   of showing skill. With 3-4 players STEPS TODAY sits beside the LIFE label.
 - **Timing · this song**: every hit step's offset in real milliseconds (chart offset /
   music rate; the player's own timing, separate from the song's sync). AVG is the
   signed mean ("6 ms late"); AVG ERROR is the median distance from perfect over all
-  hits (Lee, Dec 20); the histogram has 21 bars of 5 ms from −50 to +50 ms, early on
+  hits (Lee, Dec 20), followed by "late" or "early", the side AVG falls on (Lee, Dec 25);
+  the histogram has 21 bars of 5 ms from −50 to +50 ms, early on
   the left, with a white line at 0.
 - **STEPS TODAY**: arrows hit (each arrow of a jump counts) on the local day, which
   rolls over at 4 AM; "+n" is this song.
 - **UP NEXT** (see below), then the footer: START + what it does, ◀ ▶ Song, ▲ ▼
-  Difficulty, BACK Launcher (Song wheel without one), and the idle timer.
+  Difficulty, and BACK Song wheel.
 
 ### Favourite from Results
-The header has a heart pill at the top right ("ADD TO FAVORITES" / filled "FAVORITE")
+The header has a star pill at the top right ("ADD TO FAVORITES" / filled "FAVORITE")
 that adds the song just played to the favourites (the wheel's FAVORITES group, saved in
-the profile) or takes it out. Click it, press Tab / F / L3, or on the pad press Left and
-Right together (the first press's highlight move is undone). The footer shows the hint.
+the profile) or takes it out. Click it, or press F (the `favorite` action); the footer shows
+the key. The FAVORITE tile in the Up Next row does the same with START (Lee, Dec 24): an outlined
+star and ADD, or a filled one and ADDED. It leaves you on Results.
+Favourites are gold stars everywhere (`ui::star`): here, on the Favorites group card, and
+right after the title of every favourited song on the wheel.
 
 ### Up Next
 Tiles left to right: up to four songs (Comfy, Solid, Solid, Spicy), Browse (the song
-wheel), Try again (the same song and charts) and Switch profile(s) (the launcher;
-left out without one). The highlighted tile is wider and raised with a pulsing pink
+wheel), Try again (the same song), Favorite (the song just played) and Switch
+profile(s) (the launcher; left out without one). The highlighted tile is wider and raised with a pulsing pink
 border, and UP NEXT sits beside it with an arrow pointing at it. Each song tile has a
 fit strip (face + COMFY / SOLID / SPICY in cyan / green / orange), title over artist,
-the banner, and one level chip per player.
+the banner (the whole logo, never cut off, on black), and one level chip per player
+(STEPcraft's rating, then the pack's meter, dimmer, where it fits; Try again's too).
 
-- Picks aim at the most advanced player (highest nominal). Until profiles have a
-  skill rating, a player's rating `m` is their preset's nominal. Bands: Comfy
+- Picks aim at the most advanced player. A player's rating `m` is their learned Overall,
+  for Fixed profiles too (Lee, Dec 25: Fixed at 11, Solid songs were ones they fail), and
+  their preset's nominal for the first 5 songs; the wheel's range shift moves it along. A chart's level is
+  STEPcraft's rating, else the pack's meter, as in the wheel's range. Bands: Comfy
   `[m−3.5, m−1.5)`, Solid `[m−1.5, m+0.5)`, Spicy `[m+0.5, m+2.5)`. Other players get
   their chart in range closest to their nominal, else the closest no harder than
   their max, else the closest. A song that would be a Long Shot (3+ over the rating)
@@ -672,17 +908,25 @@ the banner, and one level chip per player.
   (since the players were picked) or just now is suggested. When a band has no song,
   the nearest chart within 1 level outside it is used and the tile shows the fit it
   really has.
+- Try again shows each player's difficulty and level, starting on the chart just
+  played, and Up/Down change it there as on a song tile (Lee, Dec 24). With 3-4 players
+  the chips sit two to a row and show only the level.
 - Left/Right (P1) move the highlight; Up/Down change that player's level on the
   highlighted song (Up easier, as on the wheel). The highlighted song's preview plays
   (from its sample start, looping); Browse / Try again / Switch replay the song just
   played (`results_music_*` settings).
-- START: in 1P plays the highlighted tile. In multiplayer P1's START on a song picks
-  it and starts a 10 s countdown in which the others pick their level and press
-  START to ready up; it plays when all are ready or the countdown ends. Side tiles
-  act at once.
+- START: in 1P plays the highlighted tile. In multiplayer P1's START on a song
+  or Try again picks it and starts a 10 s countdown in which the others pick their level and press
+  START to ready up; it plays when all are ready or the countdown ends. The other
+  tiles act at once.
+- START twice (P1, within `gameplay.double_tap_ms`, as on the wheel) on a song or Try
+  again opens Modifiers for it with the levels chosen so far (Lee, Dec 24), in Nonstop
+  too; Back there goes to the song wheel on that song. Back between the taps cancels.
 - The highlight starts on the profile's last choice (`profile.toml`
-  `[players.<name>] up_next`), Solid at first. Idle 20 s (6 s on autoplay) goes to
-  the song wheel; Back goes to the launcher. Mouse: click a tile to highlight it,
+  `[players.<name>] up_next`; Favorite isn't remembered), Solid at first. Results
+  waits as long as you like (Lee, Dec 24: "you can wait there forever"); only
+  autoplay goes to the song wheel by itself, after 6 s. Back (Esc) goes to the song
+  wheel, not the launcher (Lee, Dec 24); Switch profile goes there. Mouse: click a tile to highlight it,
   click it again to play; right click = Back.
 
 ### Player totals and the play log
@@ -692,7 +936,7 @@ the banner, and one level chip per player.
 
 Every play by every player (not autoplay) is also appended, in full, to
 `<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
-3), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+8), as raw material for tuning the chart rating, skill, fatigue and outlier checks
 later (Lee, Dec 20): time, local day, profile and session number; the chart (song
 id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
 index, step counts); the setup (mode, player, players, speed mod, modifiers, music
@@ -703,10 +947,17 @@ beat, so `r % 48` is the quantization: 0 = 4th, 24 = 8th, 12/36 = 16th, 16/32 = 
 column, `W1`-`W5` / `Miss` / `OK` / `NG` / `HoldMiss` / `Roll*` / `Mine`, and the real
 offset in ms for hits (negative = early). Since v3 (Lee, Dec 20: per-note early/late
 to find which patterns people fail) a line also has `rating` (algorithm version,
-Overall / Fitness / Technical and the rater's formula inputs by name, 17 since algorithm version 2), `skill` (the
+Overall / Fitness / Technical and the rater's formula inputs by name, 17 in algorithm version 2, 18 since version 3), `skill` (the
 profile's skill before the song, expected accuracy, fit label, whether it counted or
 was held), `nonstop` (mode, song number, group, fatigue and its load-only part) and
-`setup.play_style`. Lines are only ever appended.
+`setup.play_style`. Since v4 the result has `away` (share of steps in long stretches with
+no arrow pressed) and `abandoned`. Since v5 the setup has `input` (what the arrows were
+really pressed on: `keyboard`, `pad`, `encoder`, `gamepad` or `mixed`), `song_fix_ms` (the
+song timing correction in use), `audio_device` and `audio_latency_ms`. Since v6 the result
+has `level_changes` when the level was changed on the pause card. Since v7 it has
+`rate_changes` (`{t, rate}`, song time) when the song's speed changed after steps were
+judged; `setup.music_rate` is the speed it started at. Since v8 songs left before their end are
+logged too, once 5 moments (about 30 s) were played: `left_early` is the song time. Lines are only ever appended.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve. Showcase recordings in a
@@ -721,6 +972,23 @@ audio, banner, background and video side by side, so packs move between those ga
 and STEPcraft unchanged. STEPcraft never writes into song folders except via the
 optimizer (its copy in `.stepcraft-optimizer`, and `.stepcraft-originals` when a copy
 replaces a pack); its own data (cache, scores) lives in the config dir.
+
+## Interface resolution
+Screens are laid out on a 1920x1080 canvas, but everything on them is drawn at the
+display's own resolution (Lee, Dec 2026: "keep everything crisp"):
+- Text: letters are rasterized at the size they have on the screen and placed on
+  whole screen pixels; only their positions come from the canvas. Text that is
+  growing or shrinking scales smoothly instead. Halos blurred over 4 px or more are
+  made at canvas size and stretched (no visible difference, 8x less work at 4K).
+- Boxes, rounded corners, outlines, triangles and slanted bars are computed per
+  screen pixel in the shader with smooth edges, not stretched pictures.
+- Note skins are baked for the display (128 px per note at 1080p, 192 at 1440p, 256 at
+  4K), and again if the window grows. The letter atlas is 4096 px instead of 2048
+  above 1.25x.
+- `--screenshot-path` pictures are what is on the screen, pixel for pixel. Recordings
+  and clips stay 1920x1080.
+- Song pictures are kept at up to 1920 px and background videos at 720p. The
+  visualizer has a resolution of its own (see "Visualizer quality").
 
 ## Backgrounds and visualizer
 Song background image/video, or a projectM visualizer (MilkDrop-compatible, C++,
@@ -754,16 +1022,17 @@ How it works (`crates/stepcraft/src/visualizer/`):
 - projectM 4's C API is opened at run time with `libloading` (never linked, no
   projectm-rs build dependency): `projectM-4.dll` (or `libprojectM-4.dll`) next to
   `stepcraft.exe` on Windows, `libprojectM-4.so` / `.so.4` next to the binary on
-  Linux; `STEPCRAFT_PROJECTM=<file>` overrides the path. On Windows the DLL reaches
-  OpenGL through GLEW, so `glew32.dll` sits beside it and STEPcraft calls its
-  `glewInit` on the render thread.
+  Linux; `STEPCRAFT_PROJECTM=<file>` overrides the path. projectM 4.2 finds
+  OpenGL by itself; a 4.1 DLL that a user puts there reaches it through GLEW, and
+  then STEPcraft calls `glewInit` of the `glew32.dll` it loaded on the render thread.
 - projectM draws with OpenGL; the renderer is wgpu. A hidden SDL OpenGL 3.3 core
   window and context are made on the main thread and handed to a `projectM` thread
-  that renders at the quality plan's size (see "Visualizer quality" below, at most
-  1920x1080) into the window's back buffer, reads it back
+  that renders at the quality plan's size (see "Visualizer quality" below) into the
+  window's back buffer, reads it back
   asynchronously (a ring of pixel buffer objects with fences, so no thread waits on
-  the GPU) and publishes the newest frame; the main thread uploads it into a wgpu
-  texture (`Renderer::update_texture`) and draws it covering the canvas. Preset
+  the GPU) and writes the newest frame straight into a mapped wgpu upload buffer
+  (`stepcraft_render::FrameStream`); the main thread only queues the GPU's copy into
+  a texture and draws it covering the canvas. Preset
   loads (shader compiles) happen on that thread, so they never hitch a song.
 - Audio: the mixer copies each output block (before the master volume) into a
   lock-free ring (`stepcraft-audio` `PcmTap`); the projectM thread feeds what
@@ -778,10 +1047,33 @@ How it works (`crates/stepcraft/src/visualizer/`):
 - Wheel: the visualizer replaces the song's dark background (darker than in a
   song, so the list reads). Song: behind the notefields per `video.song_background`.
   It runs only while a screen shows it (paused elsewhere).
+- Neon glow from the visualizer (Lee, Dec 24): on the wheel, the selected row's glow and
+  outline (songs and groups) take the visualizer's colours, the lower-left glow from the
+  frame's lower-left half and the upper-right glow from the other half. Each is the
+  half's strongest hue, not its average, and follows in about 0.35 s without jumping.
+  It is always neon: brightest channel at least 85%, saturation at least 60%, perceived
+  brightness at least 30% (blue gets some white). Where the picture has no colour to
+  take (black, grey, white), and with the line stand-in, it fades to the theme's pink
+  and cyan. `visualizer/tint.rs`.
+- Logo colours (Lee, Dec 24): on the wheel, the visualizer (or the line stand-in) turns
+  to colours picked from the highlighted song's logo (the art its row shows; for a pack
+  its banner, or the main colour of each banner in its collage; STEPcraft's pink, violet
+  and cyan where there is no art). Not an average: pixels are grouped by hue into up to
+  four colours, each kept as a gradient from its darker to its lighter shades, and small
+  accents count for more than their area. Black, grey and white only count when the logo
+  has nothing else (then it is silver). Each spot of the picture takes one of the colours,
+  by its own hue and its place on the screen, and keeps about its own brightness; the
+  colours move slowly round the screen (a turn a minute).
+  Moving the highlight jumps to the new logo's colours (0.14 s, so racing through the
+  list flows instead of flashing; a logo not loaded yet keeps the last one's). They hold
+  12 s at 92%, then drift back to the visualizer's own over 25 s. The neon glow above
+  follows. Not in songs or on Results. `logo_colors.rs` (picking and timing),
+  `stepcraft-render/src/logo_tint.rs` and `logo_color` in `sprite.wgsl` (drawing).
 - Tone map: `stepcraft_render::ToneMap` (exposure b^1.5, gamma 1 + 0.6(1 - b),
   black point 0.03(1 - b), saturation 1 + 0.35(1 - b), in linear light). Still
   images get it once on the CPU at load. The live backdrop is drawn between
   `Frame::begin_tone_layer(tone)` and `end_tone_layer()`: into an offscreen canvas
+  (1920x1080, or as big as the visualizer frame in it, up to the screen's size)
   composited through the same curve in a shader (`fs_tone`), so projectM frames
   and the line stand-in are darkened per pixel every frame. Brightness b: the
   preset's background brightness; projectM uses 0.7 b in songs and 0.75 x 0.7 b on
@@ -790,7 +1082,9 @@ How it works (`crates/stepcraft/src/visualizer/`):
 
 Presets: MilkDrop `.milk` files are user-installed (their licences are unclear,
 so none ship): anywhere under `<config>/Visualizer/` or a `Visualizer` folder next
-to the executable (textures from those folders and their `textures/` subfolders).
+to the executable. Images for presets are found in any folder below those; projectM only
+gets the folders that hold images, because it searches them again for every preset that
+uses one (0.6 s each with 9,795 presets in the way).
 "Curated" (default) uses the names in a `curated.txt` at either folder's root (one
 per line: a file name with or without `.milk`, a path below the folder, or
 `Folder/` for a whole folder; `#` lines are comments), or without one the lighter
@@ -810,10 +1104,13 @@ Decided with Lee (Dec 2026); the reasons are kept in
 - Frame budget: one projectM frame may take a third of the frame period at the
   target frame rate. `settings.video.target_fps`: `display` (default, the
   display's refresh rate), `60`, `90`, `120`, `144`.
-- Render size at most 1080p (it's drawn dimmed). `settings.video.visualizer_resolution`:
-  `auto` (default), `1080p`, `720p`, `540p`. Auto picks the largest size, not above
-  the window, where at most 30% of the presets are over budget (more than that
-  means the machine is slow for that size).
+- Its own render size, apart from the interface's (see "Interface resolution").
+  `settings.video.visualizer_resolution`: `auto` (default), `2160p`, `1440p`, `1080p`,
+  `720p`, `540p`. Auto picks the largest size, up to the window's, where at most 30%
+  of the presets are over budget (more than that means the machine is slow for that
+  size). Above 1080p it also needs the benchmark's word that copying a frame of that
+  size out of OpenGL fits in the same budget; without a
+  benchmark it stays at 1080p or below.
 - Heavy presets (`settings.video.visualizer_heavy`): `auto` (default) shows a lite
   version (every other frame, one size smaller) and leaves a preset out only if even
   that misses the budget; `skip` leaves every heavy preset out; `keep` shows all.
@@ -821,15 +1118,18 @@ Decided with Lee (Dec 2026); the reasons are kept in
 - Costs: measured live with GPU timer queries per preset and size (kept in
   `<config>/visualizer-costs.json`, per GPU), else the shipped reference table
   `assets/visualizer/preset-costs.csv` (every Cream of the Crop preset at 540p on an
-  RTX 2080 Ti) scaled by this machine's factor per size. A preset that runs over
+  RTX 2080 Ti) scaled by this machine's factor per size. Costs measured with an older table
+  (`COST_TABLE`, bumped when the shipped projectM changes speed) start over; the time to copy a frame out is kept. A preset that runs over
   1.5x the budget while showing is re-planned at once.
 - Benchmark: offered on the first run on a GPU ("Tune the visualizer for this
-  PC?", Run it now / Later) and again when the largest useful size changes; Settings
+  PC?", Run it now / Later) and again when the largest useful size or the cost table changes; Settings
   > Display "Benchmark visualizer" any time. It runs `stepcraft visualizer-bench
-  --calibrate` as a child process (24 presets from cheap to heavy at 540p, 720p and
-  1080p, about 30 s) while the game's visualizer pauses.
-- Measured on the RTX 2080 Ti: median preset 0.49 ms a frame at 540p, 9.7% over a
-  60 fps budget, 1.1% over twice that; 540p to 1080p costs the median preset 1.27x.
+  --calibrate` as a child process (24 presets from cheap to heavy at every size from
+  540p to the display's, and the time to copy a frame of each; under a minute) while
+  the game's visualizer pauses.
+- Measured on the RTX 2080 Ti: median preset 0.36 ms a frame at 540p, 2.2% over a
+  60 fps budget, 0.3% over twice that; 540p to 1080p costs the median preset 1.6x
+  (projectM 4.2; with 4.1.8 it was 0.49 ms, 9.7% and 1.1%).
 - `settings.video.fps_warning` (default on): during songs a small "NN FPS · target
   NN" tag shows top-left after two slow seconds and goes after three good ones.
 
@@ -844,14 +1144,16 @@ screen width within 5 s shows a bar with the SOUND menu, the VISUAL menu (Random
 hold any one preset) and a close button; it hides 10 s after the mouse stops. Here
 projectM may use 80% of the frame.
 
-Shipping (Windows): `projectM-4.dll` (projectM 4.1.8, LGPL-2.1, built with
-mingw-w64, libgcc / libstdc++ / winpthread linked statically, so it needs only
-`glew32.dll`, `opengl32.dll`, `kernel32.dll` and `msvcrt.dll`) and `glew32.dll`
-(GLEW 2.2.0, Modified BSD / MIT) go next to `stepcraft.exe` as separate files,
-with `LICENSE-projectM.txt` (the LGPL-2.1 text), the GLEW licence and a note on
-where the projectM source is (https://github.com/projectM-visualizer/projectm, tag
-v4.1.8, plus our memory leak fixes in `packaging/projectm/leaks.patch`; that folder's
-`build.sh` builds it for Windows and Linux). Users may replace the DLL with their own projectM 4 build
+Shipping (Windows): `projectM-4.dll` (LGPL-2.1, built with Visual C++ and
+its runtime linked statically, so it needs only Windows' own DLLs; a mingw-w64 build
+needs about 1.5x the CPU time per frame) goes
+next to `stepcraft.exe` as a separate file, with `LICENSE-projectM.txt` (the LGPL-2.1
+text) and `README-projectM.txt` (version and source). It is an unmodified development
+version of projectM 4.2, pinned to one commit in `packaging/projectm/build.sh`, which
+builds it for Windows and Linux; every release carries that commit's source as
+`projectm-*-src.tar.gz`. Why not a release (Lee, Dec 2026): 4.2 isn't out yet, but it
+needs less than half the GPU time of 4.1.8 and frees the memory 4.1.8 leaks on every
+preset. Move to the 4.2.0 tag once it exists. Users may replace the DLL with their own projectM 4 build
 (the LGPL's relinking right: STEPcraft only uses the public C API). The exe never
 links it, so STEPcraft stays MIT; leaving the DLLs out just gives the built-in
 visualizer. See `NOTICE`.
@@ -871,9 +1173,11 @@ Audio). Files named `move`, `select` or `back` in `<config>/Sounds` replace
 the shipped ones.
 
 Mines: a hit mine plays an explosion (`mine.ogg`, qubodup's Synthesized
-Explosion `synthetic_explosion_1` cut to 0.32 s, CC0; at most one per frame, full volume, not tied to the
+Explosion `synthetic_explosion_1` at its full 1.2 s, CC0; at most one per frame, full volume, not tied to the
 menu sound volume) and flashes its lane in the Miss colour. A `mine` file in
-`<config>/Sounds` replaces it. Mines are parsed, drawn (the skin's mine),
+`<config>/Sounds` replaces it. The mixer's output limiter turns the mix down for a moment
+when an effect and a loud song together pass full scale (80 ms release) instead of
+clipping it. Mines are parsed, drawn (the skin's mine),
 judged (hit when the panel is held as the mine passes) and scored (life -0.16,
 dance points -8 ITG / -2 DDR, EX -2), with "mines hit / avoided" counted.
 
@@ -881,7 +1185,7 @@ dance points -8 ITG / -2 DDR, EX -2), with "mines hit / avoided" counted.
 Brand art lives in `brand/out` (DesignCraft exports; the sources stay on the
 designer's PC):
 - `STEPcraft-logo.png`: the wide logo (arrows, "STEP", the pink script "craft" in the
-  rounded pink-bordered dark frame). Big on the launcher and the Style screen; small
+  rounded pink-bordered dark frame). In the launcher's header (84 px), big on the Style screen; small
   (about 46-56 px tall, full opacity, never tinted) at the right end of the Settings
   title line and the Results header, in the song wheel's bottom-right corner next to
   the in-song hint, and above the title of the pause card. Never on the playfield
@@ -906,9 +1210,11 @@ plus a smoke test), and by `.github/workflows/release.yml` for releases (see
 "Updates"). SDL3 and
 libopus are built from source and linked statically; SDL loads X11 / Wayland /
 ALSA / PulseAudio / PipeWire / udev at run time, so the only hard runtime
-libraries are glibc, libasound and libgcc. projectM 4 (same tag as Windows) is
+libraries are glibc, libasound and libgcc. projectM 4 (same commit as Windows) is
 built from source as one file, `libprojectM-4.so` (no soname links, so zips and
-SMB shares can't break it), with libstdc++ linked into it.
+SMB shares can't break it), with libstdc++ linked into it and hidden (Mesa drivers
+load the system's libstdc++, and mixing the two crashed projectM at start up to
+0.3.0; `linux.yml` draws a preset on software OpenGL to catch that).
 Packages:
 - `STEPcraft-linux-x64.zip` / `STEPcraft-linux-arm64.zip` (`scripts/package.sh`,
   the zip the in-game updater installs): `STEPcraft/` with `stepcraft`, the
@@ -935,10 +1241,11 @@ User steps: docs/BATOCERA.md. aarch64 is untested on hardware.
 
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
-- **STEPcraft Locked** (kiosk): presets and the mode selector only. No new preset,
+- **STEPcraft Locked** (kiosk): picking the play mode and profiles only. No new preset,
   no settings, no edit. Runs `stepcraft --locked`.
-- **STEPcraft Unlocked**: the same screen plus a "+ New preset" row and a Settings
-  button (controls, audio/video, offset tester, library, pack optimizer, edit/delete
+- **STEPcraft Unlocked**: the same screens plus a "New profile" slab at the end of the
+  one-player row, Edit / Delete buttons there for the mouse (hold Start also edits) and a
+  Settings button in the header, reached with Up (controls, audio/video, offset tester, library, pack optimizer, edit/delete
   presets). Runs `stepcraft --unlocked`.
 Release folders ship both ready to double-click, with no typed flags:
 `STEPcraft Locked` and `STEPcraft Unlocked` (`.exe` on Windows, with the app
@@ -972,25 +1279,81 @@ Preset (a profile): name, speed mod (xN/CN/MN), min / nominal / max difficulty, 
 fail, difficulty Fixed / Adaptive, plays with Dance pad / Keyboard, background brightness.
 
 ### Profiles and the learned skill
-A preset is a player's profile (the launcher is "Who's playing?"). Each row shows the
+A preset is a player's profile (the launcher asks "Who's playing?"). It shows the
 name, a tag (FIXED; ADAPTIVE; ADAPTIVE · LEARNING n/5 for its first 5 songs; ADAPTIVE ·
-SINGLE SESSION for Guest - Beginner), the speed and the LEARNED SKILL: FITNESS (pink)
-and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fitness).
-- Every finished song that isn't autoplay and doesn't use chart-changing mods (Remove,
+SINGLE SESSION for Guest - Beginner), the speed and the LEARNED SKILL: FITNESS (white on the launcher, pink elsewhere)
+and TECHNICAL (yellow on the launcher, cyan elsewhere) on the ITG 1-20 scale ("—" for Fitness when the last song was
+played on a keyboard).
+- Every song that isn't autoplay and doesn't use chart-changing mods (Remove,
   Insert, holds to rolls, shuffles) stores a skill play in `profile.toml`
   (`[[players.<name>.skill]]`, last 150): time, chart key, the chart's Overall /
   Fitness / Technical rating (`stepcraft_chart::rating` of the unmodified chart, the
   pack meter where it can't rate), accuracy (up to the fail point on a fail), failed,
   keyboard, weight and verdict.
+- The stored accuracy has the song's steady offset taken out (Lee, Dec 24): the median of
+  its hits (at least 20, at most 50 ms) is subtracted from every hit and the points are
+  counted again, so a sitting played 30 ms late isn't read as low skill. It is never lower
+  than the score, and scores themselves don't change (`steady_accuracy` in
+  `crates/stepcraft/src/skill.rs`).
+- Keyboard and dance pad are learned apart (Lee, Dec 24: "quite different"). A play is a
+  keyboard one when 90% or more of the song's presses came from the keyboard
+  (`crates/stepcraft/src/pressed.rs`); the profile's Dance pad / Keyboard setting only
+  decides when the presses don't say (another controller, players on different devices).
+  A profile shows, and picks songs by, the skill of whatever its last song was played on.
+- Abandoned songs don't count (Lee, Dec 24): when steps go by missed for 10 s without the
+  player pressing any arrow, that stretch is "away" (at most 2 s counts between two missed
+  steps, so a break in the chart isn't), and a play with 25% or more of its steps in away
+  stretches is abandoned. It is stored with verdict -1 (discarded), so it changes neither
+  the skill nor the 15-song line and a Nonstop run learns nothing from it; Results says
+  why, and MCP `skill_verdict` can still keep it. Trying and missing is never "away", and
+  a player whose life ran out before (or within 1 s after) they stopped made a real attempt, which counts up to
+  the fail. Scores, STEPS TODAY and the play log work as for any play. Code:
+  `stepcraft-gameplay/src/away.rs`; the thresholds are estimates from the first 30 plays.
+- Learned from strong moments (Lee's idea, Dec 25: "look at their performance in chunks, and
+  do average of their good performance from a wide sample of strong moments"). Every play is
+  cut into 6 s moments, each with the rating of a chart that is like it throughout (from its
+  steps a second) and its accuracy (`stepcraft-gameplay/src/moments.rs`). The curve below is
+  laid so that a quarter of the moments *of each difficulty* are above it: easy stretches no
+  longer hide a song's hard ones, and a slip or a pattern read wrong hardly matters. What
+  is expected of a whole song is the curve over a usual song's moments less what the player
+  usually loses to weaker ones.
+  - Why: whole-song scores put Lee at 10.8, so Solid went up to 11.3, but 7 of 10 charts from
+    10 up were failed. Strong moments give 8.7 (Solid 7.2 to 9.2). Replaying the songs in
+    order, no chart it called Solid was failed after the first two songs (0 of 11). It
+    does not predict whole-song scores better: off by about 5 points, and 7 from level 9 up.
+  - Moments are measured when a song ends and kept in `skill-moments.json` beside
+    `profile.toml` (whose format is unchanged, so older versions still read it). Plays without
+    them are measured from the play log when the game starts; the file can be deleted at any
+    time. A play whose log line is gone counts by its score.
+  - Songs left early count from 5 moments on, and songs whose level or speed was changed on
+    the way count too, each moment at the speed it was played. A song left early or with a
+    change of level saves no score, and doesn't count while tired in Nonstop; one with only a
+    change of speed counts like any song (see "Song speed").
+- Abilities (Lee, Dec 25: "profile a player in lots of metrics"): every step is put under
+  the one thing it asks for: streams (8+ even steps), crossovers in them, bursts (4-7),
+  triples, doubles, repeats of an arrow, jumps. An ability's speed limit is the steps a
+  second at which 6% of them are lost (Boo or missed), about where the life bar stops
+  filling, with a likely range (`stepcraft-gameplay/src/abilities.rs`). Shown on the player
+  profile screen only: they don't decide the skill, the labels or the picks.
 - The model (`stepcraft-gameplay/src/skill.rs`, designed in the Dec 20 rating review):
-  expected accuracy is a logistic of (skill - level) (88% at your level, 95.5% two
-  below, 72% two above); each play gives a performance level; Fitness and Technical are
-  recency-weighted means (Fitness ~40 songs, Technical ~30), starting from the preset's
-  nominal as a prior worth 1 song that fades over 10 songs (it was 2, and fails
-  counted 0.6: Lee's profile stayed ~2 levels high through two fails, Dec 20). Repeat
+  expected accuracy is the player's *top accuracy* times a logistic of (skill - level)
+  (88% at your level, 95.5% two below, 72% two above). The top accuracy is what they score
+  on charts far below their level, limited by timing and not by the chart (75-100%,
+  taken as 100% until their scores say otherwise). Both are fitted to the moments of the
+  recent plays by recency-weighted quantile regression (Fitness ~40 songs, Technical ~30), a
+  song counting as 2 minutes at most, so an easy song at the
+  usual top accuracy says little and doesn't lower the skill (Lee, Dec 24; before, everyone
+  was expected to reach 95%+ on easy charts, which pulled Lee from 8.5 to 5.6). Songs far off
+  the rest pull less. No single song holds the skill more than
+  1 level from where the other songs put it, or moves it further at once (3 levels for a
+  profile's first song, 1.5 after 5, 1 from 10 on): one 94% on a 13.6 took a 9.0 test
+  profile to 17.4 before. Nor is it learned more than 2.5 levels above the hardest moments
+  played. It starts from the preset's
+  nominal as a prior that fades over 10 songs (it was 2, and fails counted 0.6: Lee's profile stayed ~2 levels high through two fails, Dec 20). Repeat
   plays of a chart count less, near-perfect plays (98%+) at half weight, fails in full
-  (accuracy up to the fail point), plays at a music rate or away
-  from the usual speed at half weight (rates also re-rate the chart by +6·log2(rate)).
+  (accuracy up to the fail point), slowed songs or plays away
+  from the usual scroll speed at half weight, songs played faster in full (Lee, Dec 25; a
+  song speed also re-rates the chart by +6·log2(rate)).
   Fitness learns from at most ~3 songs' worth per local day (4 AM roll) and, after 2+
   weeks away, older plays count less and Fitness drifts down (up to 2 levels). Keyboard
   plays teach Technical only. Overall = Technical blended with Fitness, Fitness counting
@@ -1005,7 +1368,8 @@ and TECHNICAL (cyan) on the ITG 1-20 scale (keyboard profiles show "—" for Fit
   2 h gap count.
 - Results' profile panel shows the expected % against the actual, the verdict band, and
   OVERALL / TECHNICAL / FITNESS for this song and the profile with ▲ / ▼ changes, plus
-  the last 15 Overall values.
+  the last 15 Overall values. The profile's numbers are the ones for the input the song
+  was played on.
 ### Nonstop
 Opening CRUISE, REDLINE or INTERVALS on the wheel's group list (or inside a group with
 subgroups, or from the Nonstop rows at the top of any song list) starts a run of songs
@@ -1019,36 +1383,38 @@ session; other players get their own closest chart.
 - Targets, as offsets from the player's session level (Overall minus 1.5 x fatigue):
   CRUISE stays near Solid (-0.5); INTERVALS cycles Comfy, Solid, Comfy, Spicy
   (-2.5, -0.5, -2.5, +1.5); REDLINE aims half a level above the best of the last 3
-  performances (or Overall).
+  songs' levels (or Overall). A song's level is the one its accuracy speaks for given the
+  player's skill and top accuracy; an easy song says little, so it stays near their skill.
 - Fatigue (pad profiles only, keyboard has none): three recovery pools (half-lives
   30 s, 15 min, 90 min) filled by each song's minutes, scaled by how its Fitness
   rating compares to the player's (x0.25 to x2.5), plus a bit for falling short of
   the expected accuracy on Solid or harder songs (the first song of a run doesn't
   count). Roughly 28% after one 4-minute song at your level, 60% after four. Below 15%
   is FRESH. Over 60% the next song is an extra Comfy +REST song, never two in a row.
+- Songs with a change of level on the way, or left early, teach the skill only if the player
+  wasn't tired (15%) when they started.
 - Skill: songs count normally while fresh. Once tired (fatigue from minutes and
   intensity alone, not from scores, at 15%+), a song only counts if it clearly beats
-  the profile's expectation (a performance 0.75+ levels above what its Overall
-  predicts) or falls short by more than fatigue explains (1.5 levels x that fatigue,
+  the profile's expectation (played 0.75+ levels above its Overall) or falls short by more than fatigue explains (1.5 levels x that fatigue,
   plus 1). So a small tired dip never lowers the profile, but a run that started too
   high still comes down; Results says so in the profile panel. After each song that
   counts, the run aims its next picks at the updated skill.
 - Results in a run shows "CRUISE · SONG n", one Up Next tile (the next song) and
-  Browse. The next song starts by itself after 8 s; the footer shows the mode, song
-  number, each player's FRESH / TIRED n% · fresh ~m min, and the countdown. BACK
+  Browse and Favorite (the countdown waits while either is highlighted). The next song starts by itself after 8 s: NEXT SONG IN and a big neon
+  countdown in an emptying ring stand right of the tiles, jumping on each second, harder
+  in the last three (Lee, Dec 23: "should be prominent"). Multiplayer's 10 s level pick
+  shows the same dial over the picked song's banner. The footer's right end shows each
+  player's FRESH / TIRED n% · fresh ~m min, shrunk then cut to stay clear of the hints. BACK
   ("End run") or Browse ends the run and goes to the wheel.
 - The constants are first estimates (Claude Opus 5.5, Dec 2026) on the reviewed
   Fable 5.2 design; see AGENTS.md about offering a re-review.
-Play mode is picked on the preset tile itself: a left/right selector on the tile's
-right edge cycles SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE. Config sets the default mode
-(SOLO) and can hide modes; all are shown by default.
-Preset order: easiest at the bottom, harder going up. Sort by nominal, then min, then
+The launcher asks for the play mode first (see "Launcher screens"). Config sets the
+default mode (SOLO) and can hide modes; all are shown by default.
+Preset order: easiest first (left, or bottom in a multiplayer list), then harder. Sort by nominal, then min, then
 max, then speed. For speed, an xN mod counts as N × 150 (so 3X = 450 = C450); on a tie
-the xN mod ranks higher. So 3X sits above C450 and 2X below it. Main-menu launcher ("STEPcraft")
-shows a preset picker of logo tiles. Every preset can be edited and deleted in Unlocked
+the xN mod ranks higher. So 3X sits above C450 and 2X below it. Every preset can be edited and deleted in Unlocked
 (built-ins C450, 1X and C150 included); only the last one left can't be deleted, and a
 launchers file with no presets gets the 1X 3-5 preset back.
-Logo range text ends with a small footprint icon.
 Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset tester
 (metronome tap-along suggests offset), CoinOps export (logo PNG + 30 s autoplay MP4).
 
@@ -1106,14 +1472,16 @@ StepMania 5 (`NoteDataUtil.cpp`, `ArrowEffects.cpp`, the notefield camera in
   effects clock is the song time, so recordings match live play. Hold bodies bend
   along the arrows' path.
 - Hide: Dark (no receptors), Blind (no judgment, combo or OK/NG), Cover (black
-  behind the field). Lane dim 0-80 % (55 % unless set). Music rate is per song.
+  behind the field). Lane dim 0-95 % (70 % unless set; up from 55 %, Lee, Dec 24:
+  "the background is a little distracting"). Song speed is not a preset
+  mod: see "Song speed".
 - Plain play draws exactly as before (the effects path only runs when a modifier
   moves arrows).
 
 ### Modifiers screen
 START twice on a song (within `settings.gameplay.double_tap_ms`, 300 ms) opens it;
-one START plays the song once that time is up. One player gets COMMON (Speed, When
-you fail, Music rate, Remove), an Advanced modifiers row that opens the other 12
+one START plays the song once that time is up. One player gets COMMON (Song speed,
+Speed, When you fail, Remove), an Advanced modifiers row that opens the other 12
 (Accel, Effect, Mini, Appearance, Hide, Turn, Insert, Holds, Scroll, Perspective,
 Noteskin, Lane dim), then OK. Pick-one rows are buttons, stackable rows checkboxes
 tagged STACKS, numbers ◀ value ▶ steppers. The focused row shows a card for every
@@ -1126,19 +1494,8 @@ along a stackable row, START toggles a stackable option, opens Advanced, readies
 on OK and otherwise jumps to OK; the song starts when everyone is ready; BACK
 un-readies, else returns to the wheel. Mouse: hover explains, click picks.
 Choices are saved to each player's preset on leaving (a preset two players share
-keeps P1's); the traditional menu keeps them per player until restart. Music rate
-is shared and for this song only (0.5-2.0x in 0.1 steps). The song is
-time-stretched with its pitch kept (WSOLA, `crates/stepcraft-audio/src/stretch.rs`,
-once on the decoder thread; ~0.6-1 s for a 3-minute song). Song time stays in the
-chart's seconds and runs `rate` times as fast as the wall clock
-(`AudioEngine::play_at_rate`); timing windows widen by the rate in song seconds so
-they keep their real-time width; C and M mods keep their real-time scroll speed (C450
-at 1.5x is C300 in song seconds), X mods follow the faster music (as in StepMania).
-The HUD clock shows real time left. Scores (Lee, Dec 20): each chart keeps a 1.0x
-best and record and, apart from them, a rate-mod best and record (`rate_mod = true`
-on the key, the rate on the score). One slot for every rate: the wheel shows
-"BEST (RATE MOD) 97.10% @1.5×" beside BEST, results say "@1.5× RATE MOD" and tag
-"NEW BEST (RATE MOD)".
+keeps P1's); the traditional menu keeps them per player until restart. Song speed
+is shared and never saved (see "Song speed").
 Speed tiers (Lee, Dec 20: "a 3X best is sometimes much harder than a C best"): every
 chart also keeps three bests and records by scroll speed, **1X** (exactly 1X), **X**
 (any plain multiplier) and **ANY** (C and M too). A play counts in every tier it
@@ -1150,8 +1507,52 @@ before tiers get their 1X / X scores copied into those tiers on load. Speed
 (X/C/M), Mirror / Left / Right turns and visual mods don't matter. Mods that make
 the chart easier or harder (Remove, Insert, holds to rolls, and Shuffle / Soft
 Shuffle / Super Shuffle, which rewrite the patterns; Lee, Dec 20:
-`Modifiers::changes_difficulty`) save nothing for that player; results tag "NOT SAVED · MODS". When you fail offers Drop level, At end of song,
-Immediately and Off (see Gameplay).
+`Modifiers::changes_difficulty`) save nothing for that player; results tag "NOT SAVED · MODS". When you fail offers Drop level, Slow down
+20%, At end of song, Immediately and Off (see Gameplay).
+
+### Song speed
+Plays the song itself slower or faster, to train (Lee, Dec 25). The first row of the
+Modifiers screen, a row on the pause card, and what "Slow down 20%" turns down. Code:
+`speed.rs`, `screens/gameplay/tempo.rs`.
+- 50-200% in 5% steps, one speed for all players. It stays from song to song, but is never
+  saved: it is 100% again when the game starts or players are picked again.
+- Wherever a BPM is shown (wheel, Modifiers, in song, pause card) it reads "150 → 120" when
+  the speed is off 100%.
+- The song is time-stretched with its pitch kept
+  (`crates/stepcraft-audio/src/stretch/`, on the decoder thread; about 1-3 s for a 3-minute
+  song): a phase vocoder, in two bands with frames of 93 ms (lows) and 46 ms (highs, over
+  2 kHz). It replaced splicing (WSOLA; Lee, Dec 25: "a little rough playing slow"), which
+  can't fit every note of a chord at once. Drum hits and other attacks are found first and
+  played at normal speed, so they stay sharp and on the arrows.
+- Song time stays in the chart's seconds and runs `rate` times as fast as the wall clock
+  (`AudioEngine::play_at_rate`); timing windows widen by the rate in song seconds so they
+  keep their real-time width; C and M mods keep their real-time scroll speed (C450 at 1.5x
+  is C300 in song seconds), X mods follow the music (as in StepMania). The HUD clock shows
+  real time left.
+- Mid-song changes: the next slower version is made ahead of time while someone plays with
+  "Slow down 20%", then the audio crosses over to it in 30 ms at the same place in the song
+  (`AudioEngine::switch_rate`). The arrows ease to their new spacing over 0.6 s.
+- A whole song at one other speed saves a best and record of its own, apart from the normal
+  ones (Lee, Dec 20; `rate_mod = true` on the key, the rate on the score; one slot for every
+  speed): the wheel shows "BEST AT 85% SPEED 97.10%" beside BEST, results tag "NEW BEST
+  (85% SPEED)".
+- That slot holds the score worth most, not just the highest percent: 30 points per doubling
+  of the speed are counted in (`Score::beats`), so 90% at 120% beats 95% at 80%. A pass
+  still beats a fail.
+- A faster song is a harder one and a slower one an easier one everywhere (Lee, Dec 25:
+  "playing a song faster should actually increase the ranking too"): STEPcraft's rating
+  moves by 6·log2(speed) levels, +1.6 at 120%, -1.9 at 80% (`skill::chart_at`). The wheel's
+  ratings, fit faces, difficulty range, chart picks and suggested songs, Up Next, Results'
+  level chips, Nonstop's picks and the ratings at the top of Modifiers all use it; the pack's
+  own numbers stay as they are.
+- A song whose speed changed after steps were judged is scored like a whole song at its
+  average speed over the steps (Lee, Dec 25: slowed songs count, as the easier song they
+  become): it goes to the "other speed" best and record, never the normal ones, and to the
+  skill with the chart rated at that speed (its moments each at the speed they were played
+  at). The field shows "SONG SPEED 80%"; Results show
+  the level it counts as, "COUNTS AS 6.4 AT 83% SPEED" (also for whole songs off normal
+  speed). A change on the pause card before the first step is as if it had been picked
+  beforehand.
 
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
@@ -1174,7 +1575,8 @@ theme_parts_list for drop-in skins, judgments, fonts and backgrounds), lights
 (lights_status, lights_test), launchers (CRUD,
 duplicate, render logo; coinops_export writes logos and attract videos),
 input (list devices, live presses, add/remove bindings),
-songs (list/search, import, rescan, charts), calibration, game control (launch
+songs (list/search, import, rescan, charts; song_timing finds and fixes songs that
+are off the music), calibration, game control (launch
 profile, quit, screenshot, read screen state), portability (export/import).
 Transport: stdio, optional localhost HTTP (off by default). Tools tagged read-only/write.
 
@@ -1212,8 +1614,8 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
 - Install, at the next start before anything loads (or from Settings > Updates
   "Restart to install X"): every staged file replaces the one in the folder the
   game runs from. A file in the way is first renamed `<name>.old` (Windows allows
-  this for the running exe); `projectM-4.dll` and `glew32.dll` are only replaced
-  when still there (deleting them picks the built-in visualizer). Files the new
+  this for the running exe); `projectM-4.dll` is only replaced when still
+  there (deleting it picks the built-in visualizer). Files the new
   version doesn't have are left alone, and nothing in the config folder (settings,
   scores, songs) is touched. Any error puts every file back. The new game then
   starts with the same arguments in the old one's place (Unix `exec`; Windows runs
@@ -1234,7 +1636,8 @@ Releasing: bump `version` in the root `Cargo.toml`, merge, push the tag
 `v<version>`. `.github/workflows/release.yml` checks the tag matches the crate
 version (else the updated game would think it is still old and update forever),
 builds the three updater zips (`scripts/package.sh`; Windows is cross-built with
-mingw-w64; projectM comes from `packaging/projectm/build.sh`) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
+mingw-w64; projectM comes from `packaging/projectm/build.sh`, for Windows in a job of its
+own on a Windows runner) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
 publishes them, with `docs/releases/<tag>.md` as the notes when it exists. Other
 assets (starter songs, videos) are added to the release by hand.
 `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux and the Windows

@@ -93,6 +93,19 @@ jobs:
           ls -l "$RUNNER_TEMP/smoke.png"
           tail -n 30 "$STEPCRAFT_HOME/logs/stepcraft.log" || true
 
+      - name: Visualizer smoke test (projectM on software OpenGL)
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libglx-mesa0
+          cfg="$RUNNER_TEMP/pm-home"
+          mkdir -p "$cfg/Visualizer"
+          cp packaging/projectm/test/smoke.milk "$cfg/Visualizer/"
+          STEPCRAFT_PROJECTM="$PWD/pm-out/libprojectM-4.so" \
+            xvfb-run -a -s "-screen 0 1280x720x24" \
+            target/release/stepcraft visualizer-bench --config-dir "$cfg" \
+            --warmup 2 --frames 5 --out "$RUNNER_TEMP/pm.csv" 2>&1 | tee "$RUNNER_TEMP/pm.log"
+          grep "visualizer bench: projectM 4" "$RUNNER_TEMP/pm.log"
+          grep "smoke.milk" "$RUNNER_TEMP/pm.csv"
+
       - name: Package
         run: |
           case "${{ matrix.arch }}" in x86_64) platform=linux-x64 ;; aarch64) platform=linux-arm64 ;; esac

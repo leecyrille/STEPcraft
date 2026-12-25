@@ -639,7 +639,7 @@ impl PresetScreen {
         ui::spaced(
             frame,
             f.xbold,
-            "PREVIEW \u{b7} HOW IT SHOWS ON THE LAUNCHER",
+            "PREVIEW",
             X0,
             TILE_Y - 49.0,
             16.0,
@@ -792,6 +792,9 @@ impl PresetScreen {
                 match l.fail {
                     stepcraft_config::FailSetting::DropLevel => {
                         "Drop level: switch to an easier chart"
+                    }
+                    stepcraft_config::FailSetting::SlowDown => {
+                        "Slow down: the song plays 20% slower"
                     }
                     stepcraft_config::FailSetting::AtEnd => "At end of song: play on",
                     stepcraft_config::FailSetting::Immediately => "Immediately: the song stops",

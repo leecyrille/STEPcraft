@@ -18,6 +18,7 @@ pub mod offer;
 pub mod presets;
 mod projectm;
 pub mod quality;
+pub mod tint;
 mod worker;
 
 use std::path::{Path, PathBuf};
@@ -28,12 +29,17 @@ use std::thread::JoinHandle;
 use sdl3::sys::video as sv;
 use stepcraft_audio::PcmTap;
 use stepcraft_config::{ConfigStore, Quality, VisualizerKind};
-use stepcraft_render::{Color, Frame, Image, Renderer, Sprite, TextureId, ToneMap, UvRect};
+use stepcraft_render::{
+    Color, Frame, FrameStream, LogoTint, Renderer, Sprite, TextureId, ToneMap, UvRect,
+};
 
 use worker::{Config, GlTarget, Msg, Shared, Status};
 
 /// Frames older than this count as stale (the visualizer was paused).
 const FRESH_S: f64 = 0.5;
+/// Seconds the interface takes to pick up the visualizer's colours when it
+/// starts, and to drop them when it stops.
+const TINT_FADE_S: f64 = 0.4;
 /// How often a missing preset folder or library is looked for again.
 const RETRY_S: f64 = 10.0;
 /// projectM frames are darkened more than song backgrounds.
@@ -109,6 +115,10 @@ struct Live {
     thread: Option<JoinHandle<()>>,
     context: sv::SDL_GLContext,
     config: Config,
+    /// The largest size its hidden window can render.
+    largest: quality::Res,
+    /// Its frames.
+    stream: FrameStream,
     tap: PcmTap,
     // Dropped after the context (fields drop after `Drop::drop`).
     _window: sdl3::video::Window,
@@ -148,10 +158,12 @@ pub struct Visualizer {
     lock: Option<String>,
     state: State,
     texture: Option<(TextureId, [u32; 2])>,
-    seq: u64,
     last_frame: f64,
+    /// The frames' colours, and how much of them shows (0..1).
+    tint: tint::Tint,
+    tint_mix: f32,
+    tint_at: f64,
     wanted: bool,
-    image: Image,
     logged: Vec<&'static str>,
 }
 
@@ -164,10 +176,11 @@ impl Visualizer {
             lock: None,
             state: State::Idle { retry_at: 0.0 },
             texture: None,
-            seq: 0,
             last_frame: f64::NEG_INFINITY,
+            tint: tint::Tint::default(),
+            tint_mix: 0.0,
+            tint_at: 0.0,
             wanted: false,
-            image: Image::new(1, 1),
             logged: Vec::new(),
         }
     }
@@ -217,7 +230,7 @@ impl Visualizer {
         (!c.is_empty()).then_some(c)
     }
 
-    /// The largest render size the game window allows (1080p at most).
+    /// The largest render size the game window has the pixels for.
     pub fn largest_res(&self) -> quality::Res {
         quality::Res::largest_for(self.display.1)
     }
@@ -245,6 +258,7 @@ impl Visualizer {
     /// it can and uploads its newest frame.
     pub fn update(&mut self, want: &Want, renderer: &mut Renderer, audio: &PcmTap, now: f64) {
         self.wanted = true;
+        self.follow_tint(now);
         let mut want = want.clone();
         want.config.display_hz = self.display.0;
         want.config.max_height = self.display.1;
@@ -253,6 +267,11 @@ impl Visualizer {
         if !want.projectm() {
             self.set_active(false);
             return;
+        }
+        // The window grew past what the hidden one can render (it went full
+        // screen after the start, or a bigger size was picked): start again.
+        if matches!(&self.state, State::Live(l) if want.config.window_res() < l.largest) {
+            self.state = State::Idle { retry_at: now };
         }
         match &self.state {
             State::Off => return,
@@ -328,33 +347,34 @@ impl Visualizer {
         if live.shared.status() != Status::Running {
             return;
         }
-        let got = match live.shared.frame.lock() {
-            Ok(mut slot) if slot.seq != self.seq && !slot.data.is_empty() => {
-                self.seq = slot.seq;
-                std::mem::swap(&mut slot.data, &mut self.image.data);
-                self.image.width = slot.size[0];
-                self.image.height = slot.size[1];
-                true
-            }
-            _ => false,
-        };
-        if !got {
+        let mut id = self.texture.map(|(t, _)| t);
+        let Some(size) = renderer.update_from_stream(&live.stream, &mut id) else {
             return;
-        }
-        let size = [self.image.width, self.image.height];
-        match self.texture {
-            Some((t, _)) if renderer.update_texture(t, &self.image) => {
-                self.texture = Some((t, size));
-            }
-            old => {
-                // New size (the render size changed): a new texture.
-                if let Some((t, _)) = old {
-                    renderer.free_texture(t);
-                }
-                self.texture = Some((renderer.create_texture(&self.image), size));
-            }
-        }
+        };
+        self.texture = id.map(|t| (t, size));
         self.last_frame = now;
+    }
+
+    fn follow_tint(&mut self, now: f64) {
+        let step = ((now - self.tint_at) / TINT_FADE_S).clamp(0.0, 0.25) as f32;
+        self.tint_at = now;
+        let shows = self.texture(now).is_some();
+        self.tint_mix = (self.tint_mix + if shows { step } else { -step }).clamp(0.0, 1.0);
+        if let State::Live(live) = &self.state {
+            if let Ok(t) = live.shared.tint.lock() {
+                self.tint = *t;
+            }
+        }
+    }
+
+    /// The theme's `[left, middle, right]` colours turned to the
+    /// visualizer's (see [`tint`]); unchanged with the stand-in. `logo`: what
+    /// the screen recolours the visualizer with, if anything.
+    pub fn tinted(&self, theme: [Color; 3], logo: Option<&LogoTint>) -> [Color; 3] {
+        match logo {
+            Some(l) => self.tint.recolored(l).over(theme, self.tint_mix),
+            None => self.tint.over(theme, self.tint_mix),
+        }
     }
 
     /// Call once per frame after the screen's update: pauses projectM when
@@ -425,7 +445,8 @@ impl Visualizer {
         };
         // Big enough for the largest render size; projectM draws into the
         // bottom-left corner at the size the quality plan picks.
-        let size = quality::Res::P1080.size();
+        let largest = want.config.window_res();
+        let size = largest.size();
         // SAFETY: plain SDL calls on the main thread. The attributes are
         // reset once the context exists, so nothing else is affected.
         let window = unsafe {
@@ -469,10 +490,12 @@ impl Visualizer {
             context,
         };
         let tap = audio.clone();
+        let stream = renderer.frame_stream();
+        let out = stream.clone();
         let (s2, c2, t2) = (shared.clone(), want.config.clone(), tap.clone());
         let thread = std::thread::Builder::new()
             .name("projectM".into())
-            .spawn(move || worker::run(lib, target, s2, rx, c2, t2));
+            .spawn(move || worker::run(lib, target, s2, out, rx, c2, t2));
         let thread = match thread {
             Ok(t) => t,
             Err(e) => {
@@ -487,6 +510,8 @@ impl Visualizer {
             thread: Some(thread),
             context,
             config: want.config.clone(),
+            largest,
+            stream,
             tap,
             _window: window,
         })
@@ -536,6 +561,8 @@ mod tests {
     fn without_a_window_the_visualizer_is_the_stand_in() {
         let v = Visualizer::new(None);
         assert_eq!(v.texture(0.0), None);
+        let theme = [Color::BLACK, Color::WHITE, Color::BLACK];
+        assert_eq!(v.tinted(theme, None), theme);
     }
 
     #[test]

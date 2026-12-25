@@ -255,7 +255,7 @@ fn settings_tools() {
 
     let v = h.ok("settings_list", json!({ "prefix": "settings.audio" }));
     let items = v["settings"].as_array().unwrap();
-    assert_eq!(items.len(), 7);
+    assert_eq!(items.len(), 8);
     let off = items
         .iter()
         .find(|i| i["path"] == "settings.audio.global_offset_ms")
@@ -894,6 +894,22 @@ fn coinops_export_arguments() {
     let mut h = Harness::new();
     let e = h.fails("coinops_export", json!({}));
     assert!(e.contains("out"), "{e}");
+}
+
+#[test]
+fn song_timing_arguments() {
+    use stepcraft_mcp::tools::song_timing_args;
+    let dir = std::path::Path::new("/cfg");
+    let of = |action: &str| song_timing_args(dir, &json!({ "action": action }));
+    let base = "--config-dir /cfg check-timing --json";
+    let plain = song_timing_args(dir, &json!({})).unwrap();
+    assert_eq!(plain.join(" "), base);
+    assert_eq!(of("fix").unwrap().join(" "), format!("{base} --fix"));
+    assert_eq!(
+        of("undo").unwrap().join(" "),
+        format!("{base} --undo --no-check")
+    );
+    assert!(of("repair").is_err());
 }
 
 #[test]

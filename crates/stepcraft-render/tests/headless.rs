@@ -188,6 +188,46 @@ fn tone_layer_darkens_like_the_cpu_tone_map() {
 }
 
 #[test]
+fn logo_colours_match_the_cpu_ones() {
+    let Some(mut r) = renderer() else { return };
+    let shades = |d, l| Shades::new(d, l).unwrap();
+    let orange = shades([0.6, 0.05, 0.0], [1.0, 0.5, 0.05]);
+    let blue = shades([0.0, 0.05, 0.4], [0.1, 0.6, 1.0]);
+    let tone = ToneMap {
+        logo: Some(LogoTint {
+            slots: [orange, orange, orange, blue, blue, blue],
+            strength: 0.9,
+            phase: 0.7,
+        }),
+        ..ToneMap::for_brightness(0.6)
+    };
+    r.request_screenshot();
+    let mut frame = r.begin_frame();
+    frame.begin_tone_layer(tone);
+    frame.rect(Rect::new(0.0, 0.0, 640.0, 180.0), Color::hex(0xC8_5A_28));
+    frame.rect(Rect::new(0.0, 180.0, 640.0, 180.0), Color::hex(0xB0_B0_B0));
+    frame.end_tone_layer();
+    frame.end().unwrap();
+    let shot = r.take_screenshot().unwrap();
+    for (y, colour) in [(90u32, [0xC8u8, 0x5A, 0x28]), (270, [0xB0; 3])] {
+        for x in [20u32, 160, 320, 480, 620] {
+            let uv = [(x as f32 + 0.5) / 640.0, (y as f32 + 0.5) / 360.0];
+            let linear = colour.map(|v| srgb_to_linear(f32::from(v) / 255.0));
+            let want = tone
+                .apply_linear_at(linear, uv)
+                .map(|v| (linear_to_srgb(v) * 255.0 + 0.5) as i32);
+            let got = shot.pixel(x, y);
+            for k in 0..3 {
+                assert!(
+                    (got[k] as i32 - want[k]).abs() <= 4,
+                    "at {x},{y}: {got:?}, CPU {want:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn write_texture_pixels_replaces_pixels() {
     let Some(mut r) = renderer() else { return };
     let mut img = Image::new(4, 4);
@@ -237,4 +277,101 @@ fn update_texture_replaces_pixels() {
     assert_eq!(r.texture_size(tex), Some([8, 2]));
     assert_eq!(draw(&mut r), [255, 0, 0, 255]);
     assert!(!r.update_texture(TextureId::ATLAS, &big));
+}
+
+/// Everything is drawn for the screen's own pixels: a screen twice the
+/// canvas size shows what a canvas twice the size would (Lee, Dec 24: the
+/// PAUSED title looked rough on a 4K display).
+#[test]
+fn text_and_shapes_use_the_screens_resolution() {
+    let draw = |canvas: [u32; 2], k: f32| {
+        let mut r = match Renderer::new_headless(RenderConfig {
+            canvas,
+            headless_size: Some([1280, 720]),
+            ..RenderConfig::default()
+        }) {
+            Ok(r) => r,
+            Err(RenderError::NoAdapter(_)) => return None,
+            Err(e) => panic!("renderer init failed: {e}"),
+        };
+        assert_eq!(r.screen_scale(), 1280.0 / canvas[0] as f32);
+        let font = r
+            .load_font(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../brand/fonts/Inter-Black.otf"
+            ))
+            .unwrap();
+        r.request_screenshot();
+        let mut f = r.begin_frame();
+        let style = TextStyle::new(64.0 * k).align(Align::Center);
+        f.text(font, "PAUSED", [320.0 * k, 60.0 * k], &style);
+        let card = Rect::new(40.0 * k, 180.0 * k, 200.0 * k, 120.0 * k);
+        f.round_rect(card, 18.0 * k, Color::rgba(1.0, 0.0, 0.5, 0.5));
+        f.round_border(card, 18.0 * k, 3.0 * k, Color::WHITE);
+        f.triangle(
+            [
+                [300.0 * k, 200.0 * k],
+                [360.0 * k, 230.0 * k],
+                [300.0 * k, 260.0 * k],
+            ],
+            Color::WHITE,
+        );
+        let (bar, at) = ([90.0 * k, 5.0 * k], [450.0 * k, 230.0 * k]);
+        f.shape(Shape::White, at, bar, 0.7, Color::WHITE, Blend::Alpha);
+        f.end().unwrap();
+        r.take_screenshot()
+    };
+    let (Some(small), Some(big)) = (draw([640, 360], 1.0), draw([1280, 720], 2.0)) else {
+        return;
+    };
+    assert_eq!((small.width, small.height), (1280, 720));
+    let off = small
+        .data
+        .iter()
+        .zip(&big.data)
+        .filter(|(a, b)| a.abs_diff(**b) > 8)
+        .count();
+    if let Ok(dir) = std::env::var("STEPCRAFT_SCREENSHOT_DIR") {
+        small
+            .save_png(std::path::Path::new(&dir).join("screen-scale.png"))
+            .unwrap();
+    }
+    assert!(off < 200, "{off} of {} values differ", big.data.len());
+    // The card's fill, its border, the outside of its rounded corner, and
+    // the insides of the triangle and the bar.
+    // Half-covered values land on either side of the rounding, by GPU.
+    let fill = small.pixel(280, 480);
+    for (got, want) in fill.iter().zip([128u8, 0, 64, 255]) {
+        assert!(got.abs_diff(want) <= 1, "{fill:?}");
+    }
+    assert_eq!(small.pixel(280, 362), [255; 4]);
+    assert_eq!(small.pixel(82, 362), [0, 0, 0, 255]);
+    assert_eq!(small.pixel(630, 460), [255; 4]);
+    assert_eq!(small.pixel(900, 460), [255; 4]);
+}
+
+#[test]
+fn slant_leans_right_going_up() {
+    let Some(mut r) = renderer() else { return };
+    r.request_screenshot();
+    let mut f = r.begin_frame();
+    // 100 wide, 200 high, 0.5 px right per pixel up: its left edge runs
+    // from x = 250 at the top to x = 150 at the bottom.
+    f.slant(Rect::new(200.0, 80.0, 100.0, 200.0), 0.5, Color::WHITE);
+    f.end().unwrap();
+    let shot = r.take_screenshot().expect("screenshot");
+    for (x, y, lit) in [
+        (250, 180, true),
+        (255, 85, true),
+        (240, 85, false),
+        (340, 85, true),
+        (160, 275, true),
+        (145, 275, false),
+        (255, 275, false),
+        (250, 70, false),
+        (200, 290, false),
+    ] {
+        let p = shot.pixel(x, y);
+        assert_eq!(p[0] > 128, lit, "at {x}, {y}: {p:?}");
+    }
 }

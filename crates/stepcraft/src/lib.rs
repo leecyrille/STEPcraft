@@ -8,6 +8,7 @@
 //! - [`library`]: song library scanning (StepMania folder layouts) with an
 //!   on-disk cache.
 //! - [`songart`]: banners, row / text colours and step counts for the wheel.
+//! - [`logo_colors`]: a logo's colours, for the visualizer behind the wheel.
 //! - [`images`]: off-thread image decoding and an LRU texture cache.
 //! - [`notes`] / [`autoplay`]: chart data prepared for drawing and the
 //!   autoplay input script (pure, tested).
@@ -39,9 +40,12 @@ pub mod library;
 pub mod lights;
 pub mod localtime;
 pub mod logo;
+pub mod logo_colors;
+pub mod moments;
 pub mod nonstop;
 pub mod notes;
 pub mod playlog;
+pub mod pressed;
 pub mod preview;
 pub mod record;
 pub mod scan;
@@ -50,9 +54,11 @@ pub mod shortcuts;
 pub mod skill;
 pub mod skins;
 pub mod songart;
+pub mod speed;
 pub mod standalone;
 pub mod testsong;
 pub mod theme;
+pub mod timing;
 pub mod ui;
 pub mod uisound;
 pub mod update;

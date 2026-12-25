@@ -38,9 +38,9 @@ https://github.com/user-attachments/assets/777e310e-2f03-48c7-8af4-66986d71416b
   <img src="docs/screenshots/home/song-wheel.jpg" alt="The song wheel over a projectM visualizer" width="100%">
 </p>
 
-| Pick who's playing and a play mode | Play (1 player, Cyber note skin) | Up to 4 players on one screen |
+| Pick how many are playing, then who | Play (1 player, Cyber note skin) | Up to 4 players on one screen |
 |:---:|:---:|:---:|
-| ![Launcher](docs/screenshots/home/launcher.jpg) | ![Gameplay](docs/screenshots/home/gameplay.jpg) | ![Two players](docs/screenshots/home/gameplay-2p.jpg) |
+| ![How many players?](docs/screenshots/home/launcher.jpg) | ![Gameplay](docs/screenshots/home/gameplay.jpg) | ![Two players](docs/screenshots/home/gameplay-2p.jpg) |
 | **Results** | **Every chart at a glance** | **The visualizer follows the music** |
 | ![Results](docs/screenshots/home/results.jpg) | ![Song wheel](docs/screenshots/home/song-wheel-2.jpg) | ![Gameplay with the visualizer](docs/screenshots/home/gameplay-visualizer.jpg) |
 
@@ -135,8 +135,9 @@ fastest steps into a level. Plain streams stay moderate; dense jumps raise the l
 lot, spaced-out ones barely.
 
 On the official charts it rates, the rounded number is within one level of the official
-rating 98.8% of the time for In The Groove singles and 96.8% for DDR A (cross-validated),
-and 95.4% on community contest charts it never saw. The wheel shows it next to the
+rating 98.5% of the time for In The Groove singles and 96.6% for DDR A (cross-validated).
+A song with a long section much harder than the rest is rated higher on purpose, because
+that section is what you have to get through. The wheel shows it next to the
 pack's own number, and the fit faces, skill profiles and Nonstop all use it.
 How it's built and tested: [docs/RATING.md](docs/RATING.md).
 
@@ -157,7 +158,7 @@ speed, difficulty and colour.
   <img src="docs/screenshots/home/modifiers.webp" alt="The Modifiers screen: live previews of X, C and M speeds on a pattern that speeds up and slows down, then the fail options, music rate, Remove and the advanced rows" width="100%">
 </p>
 
-Press Start twice on a song to open Modifiers. Every row explains its options with live previews
+Press Start twice on a song (on the wheel or the results screen) to open Modifiers. Every row explains its options with live previews
 drawn by the game itself: the Speed cards play a pattern whose tempo doubles and halves, so you can
 see how **X** (multiplies the song's tempo), **C** (constant, the easiest to read) and **M** (a cap on
 the fastest part) really differ. Choices are saved to your profile.
@@ -166,7 +167,7 @@ the fastest part) really differ. Choices are saved to your profile.
 
 - **Opens instantly, even with a huge song library.** The wheel opens with the songs from the last run straight away while the song folders are checked in the background. New songs pop in as they're found, a small "Scanning songs" tag shows in the corner until it's done, and the scan pauses while you play so it can't cause a stutter. Measured with 1,000 songs on our test PC (Windows, RTX 2080 Ti): the song list is ready 20 ms after launch and the game is on screen in about 1.3 seconds; reading 1,000 new songs the first time takes 1.5 seconds, and it now happens in the background instead of holding up the start.
 - **Clean launch for front ends.** No console window, so it starts cleanly from CoinOps, LaunchBox or a desktop shortcut. The log goes to `%APPDATA%\STEPcraft\config\logs\stepcraft.log`.
-- **Boots straight to playing.** Pick a launcher preset (for example C450, 1X or a kids' C150) and you're on the song wheel. The Locked mode hides every setting, so it suits a cabinet or a kids' setup.
+- **Boots straight to playing.** Pick how many are playing, then each player's profile (for example C450, 1X or a kids' C150), and you're on the song wheel. The Locked mode hides every setting, so it suits a cabinet or a kids' setup.
 - **Songs at your level.** Each preset has a min / favourite / max difficulty. The wheel shows the songs in your range and picks your chart for you.
 - **Pads that stay put.** Dance pads are tied to their USB VID/PID, Xbox controllers keep their own slots, and the keyboard always works. Unplugging something never shuffles the players.
 - **1 to 4 players**, singles and doubles, each with their own speed, difficulty and colour.
@@ -174,25 +175,30 @@ the fastest part) really differ. Choices are saved to your profile.
 - **Looks good:** a live projectM visualizer (MilkDrop, the classic from Winamp) behind everything, song videos, whole-song previews and an idle jukebox, and a clean neon theme where every colour can be changed.
 - **Cabinet lights:** StepMania's SextetStream (file, pipe or serial), WLED and E1.31 / sACN.
 - **Scriptable:** a built-in MCP server lets a local AI agent change any setting, and `.stepcraft` files move all settings (and songs) between machines.
-- **Light on memory, and it stays that way.** About 200 MB of RAM on the song wheel and in a song, or about 300 MB with the visualizer on ([numbers](#memory-use)). It doesn't creep up while you play.
+- **Light on memory, and it stays that way.** About 215 MB of RAM on the song wheel and in a song, or about 290 MB with the visualizer on ([numbers](#memory-use)). It doesn't creep up while you play.
 - **Fast:** written in Rust on wgpu and SDL3, aimed at low-end PCs and a Raspberry Pi 4 later.
 
 ### Memory use
 
-RAM as Task Manager shows it, at 1080p with the free starter songs on our test PC (Windows 11, RTX 2080 Ti):
+RAM as Task Manager shows it, with the free starter songs on our test PC (Windows 11, RTX 2080 Ti):
 
-| | Visualizer off | Visualizer on |
-|---|---|---|
-| Song wheel | 197 MB | 311 MB |
-| Playing a song | 196 MB | 291 MB |
-| Video memory | 230 to 240 MB | 310 to 330 MB |
+| | Song wheel | Playing a song | Video memory |
+|---|---|---|---|
+| 1080p screen, visualizer off | 213 MB | 216 MB | 230 MB |
+| 1080p screen, visualizer on | 285 MB | 287 MB | 380 MB |
+| 4K screen, visualizer off | 217 MB | 211 MB | 350 to 605 MB |
+| 4K screen, visualizer at 1080p | 284 MB | 291 MB | 565 to 825 MB |
+| 4K screen, visualizer at 1440p | 306 MB | 305 MB | 860 MB |
+| 4K screen, visualizer at 4K | 454 MB | 460 MB | 890 to 970 MB |
+
+The visualizer has its own resolution. On a 4K screen it is 1080p until you run the benchmark, which picks a higher one if your PC can keep up; you can also choose it yourself. Each number is the average over about a minute.
 
 Song titles in Japanese add about 200 MB once the first one is on screen, because the system's Japanese font is loaded then.
 
 We also left it running to look for leaks, watching all the memory the game had reserved:
 
 - **Songs:** 93 plays in a row over 50 minutes, visualizer off, stayed between 395 and 428 MB and ended at 408 MB.
-- **Visualizer:** all 9,795 Cream of the Crop presets, one after another, stayed between 200 and 255 MB from start to finish. Getting there took [fixes for memory leaks in projectM](packaging/projectm/leaks.patch), which ship with STEPcraft.
+- **Visualizer:** all 9,795 Cream of the Crop presets, one after another, went from 213 to 269 MB. At the normal 30 seconds per preset that is less than 1 MB per hour.
 
 ## Brought to you by PactoTech
 
@@ -244,7 +250,7 @@ charts are under free licences (CC BY / CC BY-SA). Their artists and chart autho
 in the `CREDITS.md` inside that zip.
 
 **Also bundled or used:**
-- [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate library with its source and [our memory leak fixes](packaging/projectm/leaks.patch)) and [GLEW](https://github.com/nigels-com/glew), and the MilkDrop preset format by Ryan Geiss.
+- [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate library with its source), and the MilkDrop preset format by Ryan Geiss.
 - Menu sounds from [Kenney](https://kenney.nl)'s Interface Sounds (CC0); the mine explosion is qubodup's [Synthesized Explosion](https://opengameart.org/content/synthesized-explosion) (CC0).
 - The fit faces (Snooze, Comfy, Solid, Spicy, Long Shot) are [Twemoji](https://github.com/jdecked/twemoji) graphics by Twitter, Inc and other contributors (CC BY 4.0; [credits](assets/fit/CREDITS.md)).
 - Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
@@ -259,17 +265,21 @@ are not covered by the MIT licence.
 <details>
 <summary>Launchers, settings, every player count, results and note skins (captured on the free Starter songs)</summary>
 
-| Launcher (Locked) | Launcher (Unlocked) | New profile |
+| Pick a profile, 1 player (Locked) | The same, Unlocked | New profile |
 |---|---|---|
-| ![launcher-locked](docs/screenshots/launcher-locked.png) | ![launcher-unlocked](docs/screenshots/launcher-unlocked.png) | ![new-preset](docs/screenshots/new-preset.png) |
+| ![launcher-locked](docs/screenshots/launcher-locked.jpg) | ![launcher-unlocked](docs/screenshots/launcher-unlocked.jpg) | ![new-preset](docs/screenshots/new-preset.png) |
 
 | Settings | Controls (with the XInput note) | Settings: display |
 |---|---|---|
 | ![settings](docs/screenshots/settings.png) | ![controls](docs/screenshots/controls.png) | ![settings-display](docs/screenshots/settings-display.png) |
 
-| Song wheel: groups | Song wheel, 2 players (P2 picked HARD with Down) | 2 players joining |
+| 2 players pick at the same time | 4 players pick at the same time | |
 |---|---|---|
-| ![wheel](docs/screenshots/wheel.jpg) | ![wheel-2p](docs/screenshots/wheel-2p.jpg) | ![launcher-2p-join](docs/screenshots/launcher-2p-join.png) |
+| ![launcher-2p](docs/screenshots/launcher-2p.jpg) | ![launcher-4p](docs/screenshots/launcher-4p.jpg) | |
+
+| Song wheel: groups | Song wheel, 2 players (P2 picked HARD with Down) | |
+|---|---|---|
+| ![wheel](docs/screenshots/wheel.jpg) | ![wheel-2p](docs/screenshots/wheel-2p.jpg) | |
 
 | Gameplay, 1 player (Cyber) | Gameplay, 2 players | Gameplay, 3 players |
 |---|---|---|
@@ -333,6 +343,11 @@ VideoToolbox or OpenH264. Each preset plays a song from its range picked by its 
 ("CoinOps logos and 30 s videos", into `<config>/CoinOps`) and as the MCP tool
 `coinops_export`.
 
+`stepcraft check-timing` listens to every song and lists the ones whose steps are early,
+late or slightly off tempo; `--fix` lines them up when they are played (song files are
+never changed) and `--undo` goes back. Also in Settings > Song timing and as the MCP tool
+`song_timing`.
+
 On Windows the release `stepcraft.exe` opens no console window. The log is always
 written to `<config>/logs/stepcraft.log` (the run before is kept as
 `stepcraft.prev.log`); started from a terminal it prints there too, and `--console`
@@ -365,36 +380,49 @@ Settings screen or by hand) are picked up within a second. F11 toggles fullscree
 Defaults: arrows / WASD, Enter = Start, Esc = Back (pads and gamepads per the
 bindings). Back + Start quits from anywhere.
 
-- **Launcher:** Up/Down picks a preset (easiest at the bottom), Left/Right the play
-  mode, Start goes (or click a preset, then click its play-mode tile). In a multiplayer mode players join one after another: P1's
-  Start (or one click on a preset) is P1's pick, then a "P2 pick your preset"
-  prompt in P2's colour asks for the next one, and so on. Whoever's turn it is
-  can use any controller or the mouse; picked rows show "P1 ✓" markers; Back or
-  right click undoes the last pick. Unlocked only: hold Start on a preset to edit
-  it, hold Back then press Left, Up, Down within 10 s to delete it (any preset,
-  the built-in ones too, except the last one left), "+ New preset" at the bottom, and the Settings button.
+- **Launcher:** first how many are playing: Left/Right picks 1 to 4 players, Up/Down
+  Solo or Doubles (for two players, one pad or two each), Start continues. Then who:
+  with one player Left/Right picks the profile and Start plays. With 2-4 players
+  everybody picks at the same time on their own controls: Up/Down picks, Start locks
+  in, Back undoes it, and the song wheel opens when all are ready. (With a single
+  controller, keep going after your own pick to pick for the others.) Back goes back
+  to the play mode. Everything works with the mouse too. Unlocked only: hold Start on
+  a profile to edit it, "New profile" at the end of the row, Up for Settings, and
+  Edit / Delete buttons for the mouse (a delete is confirmed with Left, Up, Down within
+  10 s; the last profile can't be deleted).
 - **Song wheel** (pad, keyboard and XInput alike): Left/Right change song (hold to
   repeat), Up/Down change your difficulty (Up easier, Down harder), Up+Down
   together jumps to the next group, Left+Right together (or Tab / L3) shows all
-  songs (out-of-range ones dimmed), PageUp/PageDown or XInput RT/LT shift the
-  difficulty range by one, LB/RB change group, R3 picks a random song, Start
-  plays, Back returns to the launcher (it quits when started with `--profile`).
+  songs (out-of-range ones dimmed), Start plays, Start twice opens Modifiers and Back
+  goes back to the groups, then to the launcher.
+  **Hold Start** for a menu with the rest, so four arrows, Start and Back are all you
+  need: add to favorites, Modifiers, show all songs, move the difficulty range, search
+  (with an on-screen keyboard) and random song. Shortcuts for the same things: F
+  favorites, PageUp/PageDown or RT/LT move the range, `/` searches, R3 is random and
+  LB/RB change group. Favorites have a gold star and their own FAVORITES group.
   In multiplayer Player 1 drives the wheel and each player's Up/Down changes
   their own difficulty.
-- **In a song:** tap Start to pause, hold Start 3 s or press Back to leave. The
-  top bar shows the time left; each player's accuracy % floats over their arrows
-  (Settings > Display can move it below the arrows or hide it). In 1 player the
-  right panel shows score, PACE (the % you are on course for), BEST (your best for
+- **In a song:** tap Start to pause, hold Start 2 s or hold Back 2 s to leave. Switching
+  to another window pauses the song and mutes the game; tap Start to go on. If nobody
+  steps for 10 seconds while arrows go by, the song pauses until a button is pressed. The
+  top bar shows the time left. Each player's pace % (the score they are on course
+  for) floats over their arrows, with how far that is above or below their best, or
+  the result expected of them if they have no best yet (Settings > Display can move
+  it below the arrows or hide it). In 1 player the
+  right panel shows the chart's CALCULATED (STEPcraft) and OFFICIAL (pack) ratings,
+  score, PACE (the % you are on course for), BEST (your best for
   this preset) and EX (ITG-style score), judgment counts, combo, holds and life.
-- **Results:** Start goes to the next song (the wheel), Back to the launcher; after
-  20 s it goes back to the wheel by itself. Each player's score is saved as the best
+- **Results:** Left / Right picks what's next (a suggested song, Browse, Try again,
+  Favorite or Switch profile), Up / Down changes the difficulty of a song or of
+  Try again, and Start does it (F also favorites the song); Back goes to the song wheel.
+  Each player's score is saved as the best
   for their preset (shown as BEST on the wheel); beating every preset's best is a
   NEW RECORD. `scores_get` over MCP reads both.
 - **Settings (Unlocked):** Up/Down picks a section, Right / Start opens it;
   inside, Up/Down picks a row, Left/Right changes it, Start presses buttons,
   removes a binding or starts "+ Add" (press the new button or key within 6 s).
   Sections: controls (P1-P4, Game / Menu layer), timing offset, display
-  (fullscreen, vsync, resolution, quality, song background, accuracy % position), audio (device, buffer, global and
+  (fullscreen, vsync, resolution, quality, song background, pace % position), audio (device, buffer, global and
   visual offset), songs (folders: add by typing a path, move up / down, remove,
   rescan), theme (note skin, player colours and every theme colour as hex), mouse
   & spinner. Timing offset opens the offset tester
@@ -402,7 +430,7 @@ bindings). Back + Start quits from anywhere.
   Start or click Apply to save it).
 
 ### Mouse, trackball and spinner
-Everything works with a mouse: click presets, mode tiles, buttons, settings rows
+Everything works with a mouse: click profiles, play modes, buttons, settings rows
 and wheel rows (click selects, click the selected row or double-click to play);
 right click is Back. The scroll wheel moves the song wheel one song per notch,
 accelerating on fast flicks; horizontal scroll changes group. The cursor hides
@@ -551,7 +579,7 @@ or for a video that won't decode, the fallback is shown (logged once).
 
 Visualizer: on the High tier STEPcraft uses projectM (MilkDrop presets) when it is
 installed, else its built-in lines. projectM is optional and LGPL, so it is a
-separate download: put `projectM-4.dll` and `glew32.dll` next to `stepcraft.exe`
+separate download: put `projectM-4.dll` next to `stepcraft.exe`
 (Linux: `libprojectM-4.so` next to the binary, or set `STEPCRAFT_PROJECTM`), and
 `.milk` presets (e.g. projectM's "Cream of the Crop" pack) in
 `<config>/Visualizer/`. A `curated.txt` there picks which presets play; without
@@ -585,4 +613,5 @@ WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is t
   fonts and are never committed.
   The UI font is Inter (`brand/fonts/Inter-*.otf`, Regular to Black, Latin / Greek /
   Cyrillic subsets, SIL OFL 1.1, `OFL-Inter.txt`); speeds and big numbers use Titan
-  One (OFL), standing in for Bauhaus 93.
+  One (OFL), standing in for Bauhaus 93. The player and profile pickers use Barlow Condensed
+  ExtraBold Italic (`BarlowCondensed-*.ttf`, Latin subsets, SIL OFL 1.1, `OFL-Barlow.txt`).

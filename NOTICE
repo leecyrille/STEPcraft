@@ -19,6 +19,9 @@ This product bundles third-party assets:
 4. Yellowtail (brand/fonts/Yellowtail-Regular.ttf)
    Apache License 2.0 (brand/fonts/LICENSE-Yellowtail.txt).
 
+4a. Barlow Condensed (brand/fonts/BarlowCondensed-*.ttf)
+   The Barlow Project Authors. SIL Open Font License 1.1 (brand/fonts/OFL-Barlow.txt).
+
 4b. Sounds (assets/sounds/)
    Menu sounds from "Interface Sounds" by Kenney (www.kenney.nl) and the mine
    explosion, qubodup's "Synthesized Explosion" (opengameart.org), both
@@ -82,17 +85,14 @@ Optional libraries shipped as separate files (not part of the MIT-licensed
 program, never linked into it; loaded at run time if present):
 
 6. projectM (projectM-4.dll / libprojectM-4.so), the music visualizer
-   https://github.com/projectM-visualizer/projectm, tag v4.1.8, with small
-   memory leak fixes (packaging/projectm/leaks.patch in the STEPcraft source).
+   https://github.com/projectM-visualizer/projectm, an unmodified
+   development version of 4.2 (the commit is in README-projectM.txt beside it
+   and in packaging/projectm/build.sh in the STEPcraft source). Each STEPcraft
+   release on GitHub also has its source as projectm-*-src.tar.gz.
    GNU Lesser General Public License 2.1 (shipped beside it as
    LICENSE-projectM.txt). STEPcraft uses only its public C API, so it can be
    replaced with any compatible projectM 4 build. Deleting it gives the
    built-in visualizer.
-
-7. GLEW, the OpenGL Extension Wrangler (glew32.dll, needed by the Windows
-   projectM-4.dll). https://github.com/nigels-com/glew, release 2.2.0.
-   Modified BSD License and MIT License (shipped beside it as
-   LICENSE-GLEW.txt).
 
 Note skins, judgment graphics, fonts, backgrounds and MilkDrop visualizer
 presets that users put in their own config folders (NoteSkins, Judgments,

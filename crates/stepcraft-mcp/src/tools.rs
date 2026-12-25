@@ -60,7 +60,7 @@ fn launcher_props() -> Value {
         "min": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Lowest difficulty meter shown on the wheel (min <= nominal <= max)." },
         "nominal": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Preferred meter: the chart closest to it is picked (ties go to the lower meter). Need not be centred, e.g. min 5, nominal 9, max 11." },
         "max": { "type": "integer", "minimum": 1, "maximum": 99, "description": "Highest difficulty meter shown on the wheel." },
-        "fail": { "type": "string", "enum": ["drop_level", "at_end", "immediately", "off"], "description": "When you fail: drop_level (default; switch to the next easier chart mid-song, still a fail), at_end (play on, result shows a fail), immediately (the song stops), off (never fail). Old true/false still read as drop_level/at_end." },
+        "fail": { "type": "string", "enum": ["drop_level", "slow_down", "at_end", "immediately", "off"], "description": "When you fail: drop_level (default; switch to the next easier chart mid-song, still a fail), slow_down (the song slows by 20% each time life runs out, not a fail; the score counts as the easier, slower song's), at_end (play on, result shows a fail), immediately (the song stops), off (never fail). Old true/false still read as drop_level/at_end." },
         "background_brightness": { "type": "number", "minimum": 0, "maximum": 1, "description": "0 = black, 1 = full (default 0.5)." },
         "difficulty": { "type": "string", "enum": ["fixed", "adaptive"], "description": "fixed (min / nominal / max as set) or adaptive (the range follows the learned skill rating once it has 5 songs)." },
         "play_style": { "type": "string", "enum": ["pad", "keyboard"], "description": "pad or keyboard (keyboard plays teach Technical only)." },
@@ -97,7 +97,7 @@ fn binding_schema() -> Value {
             "layer": { "type": "string", "enum": ["game", "menu"], "description": "Default game. Menu falls back to game when unset." },
             "action": {
                 "type": "string",
-                "enum": ["left", "down", "up", "right", "start", "back", "prev_group", "next_group", "random", "toggle_filter"]
+                "enum": ["left", "down", "up", "right", "start", "back", "prev_group", "next_group", "random", "toggle_filter", "range_down", "range_up", "search", "favorite"]
             },
             "device": {
                 "type": "object",
@@ -249,7 +249,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "skill_plays",
         "List a profile's skill plays",
-        "The plays that teach a profile's learned skill (newest last, up to 150): time (Unix s), chart, the chart's Overall/Fitness/Technical rating, accuracy, failed, keyboard, weight and verdict (1 = kept, -1 = discarded, 0 = none). Held \"someone else?\" plays are decided by skill_verdict.",
+        "The plays that teach a profile's learned skill (newest last, up to 150): time (Unix s), chart, the chart's Overall/Fitness/Technical rating, accuracy (steady early / late offset taken out), failed, keyboard (learned apart from the dance pad), weight and verdict (1 = kept, -1 = discarded or abandoned mid-song, 0 = none). Held \"someone else?\" plays are decided by skill_verdict.",
         RO,
         || obj(json!({ "profile": { "type": "string", "description": "Profile (launcher preset) name." } }), &["profile"]),
     ),
@@ -465,6 +465,20 @@ pub const TOOLS: &[ToolDef] = &[
                     "logos_only": { "type": "boolean", "description": "Write the logos only (default false)." }
                 }),
                 &["out"],
+            )
+        },
+    ),
+    tool(
+        "song_timing",
+        "Check and fix song timing",
+        "Find songs whose steps are early or late against the music, or whose tempo is slightly off, by listening to the audio, and correct them. action \"check\" checks the songs that weren't checked yet (a few seconds per ten songs; the first run on a large library takes minutes); \"fix\" also uses the corrections whenever a song is played; \"undo\" stops using them; \"report\" only reads the results. Song files are never changed: corrections are kept in song-timing.json in the config folder. Returns counts and every song that isn't on time: verdict (offset, tempo, varies, unclear), lag_ms (positive: steps early), drift_ms and, when the play log has a say, hits (how much later players hit it than their other songs of the same session on the same input). Runs `stepcraft check-timing`.",
+        WRITE_IDEM,
+        || {
+            obj(
+                json!({
+                    "action": { "type": "string", "enum": ["check", "fix", "undo", "report"], "description": "What to do (default check)." }
+                }),
+                &[],
             )
         },
     ),
@@ -818,6 +832,7 @@ pub fn call(
         }
         "coinops_export" => coinops_export(store, args),
         "clip_record" => clip_record(store, args),
+        "song_timing" => song_timing(store, args),
         "bundle_import" => {
             let path = resolve(store, s(args, "path")?);
             let opts = ImportOptions {
@@ -1136,6 +1151,45 @@ pub fn coinops_args(config_dir: &Path, out: &Path, args: &Value) -> Result<Vec<S
         a.push("--logos-only".into());
     }
     Ok(a)
+}
+
+/// `stepcraft` arguments for a `song_timing` call.
+pub fn song_timing_args(config_dir: &Path, args: &Value) -> Result<Vec<String>, String> {
+    let mut a = vec![
+        "--config-dir".to_string(),
+        config_dir.display().to_string(),
+        "check-timing".into(),
+        "--json".into(),
+    ];
+    match opt_s(args, "action").unwrap_or("check") {
+        "check" => {}
+        "fix" => a.push("--fix".into()),
+        "undo" => a.extend(["--undo".into(), "--no-check".into()]),
+        "report" => a.push("--no-check".into()),
+        _ => return Err("action must be check, fix, undo or report".into()),
+    }
+    Ok(a)
+}
+
+fn song_timing(store: &ConfigStore, args: &Value) -> R {
+    let cmd = song_timing_args(store.dir(), args)?;
+    let exe = game_exe();
+    let o = std::process::Command::new(&exe)
+        .args(&cmd)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("couldn't run {}: {e}", exe.display()))?;
+    if !o.status.success() {
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        let tail = stderr.lines().last().unwrap_or_default();
+        return Err(format!("song timing check failed: {tail}"));
+    }
+    let stdout = String::from_utf8_lossy(&o.stdout);
+    stdout
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str(l).ok())
+        .ok_or_else(|| "song timing check printed no report".to_string())
 }
 
 fn coinops_export(store: &ConfigStore, args: &Value) -> R {

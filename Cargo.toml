@@ -10,7 +10,7 @@ repository = "https://github.com/leecyrille/STEPcraft"
 rust-version = "1.87"
 
 [workspace.dependencies]
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 toml = "0.8"
 thiserror = "2"
@@ -26,6 +26,8 @@ sdl3 = { version = "0.23", default-features = false }
 # audio
 cpal = "0.18"
 symphonia = { version = "0.6", default-features = false, features = ["ogg", "vorbis", "mp3", "flac", "wav", "pcm", "aac", "alac", "adpcm", "mp1", "mp2", "isomp4", "mkv", "caf", "aiff"] }
+# fast Fourier transforms (the time stretch)
+rustfft = "6"
 # render
 wgpu = "31"
 raw-window-handle = "0.6"
@@ -44,6 +46,7 @@ stepcraft-render = { path = "crates/stepcraft-render" }
 stepcraft-mcp = { path = "crates/stepcraft-mcp" }
 stepcraft-lights = { path = "crates/stepcraft-lights" }
 stepcraft-pack-optimizer = { path = "crates/stepcraft-pack-optimizer" }
+stepcraft-sync = { path = "crates/stepcraft-sync" }
 
 [profile.release]
 lto = "thin"

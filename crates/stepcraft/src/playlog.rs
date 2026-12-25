@@ -24,12 +24,23 @@ use stepcraft_gameplay::{HoldResult, TapJudgment};
 /// rebuilt), and the record adds `rating` (STEPcraft's chart rating with
 /// the rater's model inputs), `skill` (the prediction before the song and
 /// whether it counted), `nonstop` (run and fatigue) and `setup.play_style`.
-pub const VERSION: u32 = 3;
+/// v4 (Lee, Dec 24: abandoned songs): results add `away` and `abandoned`.
+/// v5 (Lee, Dec 24: keyboard and dance pad timing are "quite different"):
+/// `setup` adds `input` (what the arrows were really pressed on),
+/// `song_fix_ms`, `audio_device` and `audio_latency_ms`.
+/// v6 (Lee, Dec 24: change difficulty from the pause card): results may add
+/// `level_changes`.
+/// v7 (Lee, Dec 25: song speed for training): results may add
+/// `rate_changes`; `setup.music_rate` is the speed the song started at.
+/// v8 (Lee, Dec 25: learn from the parts that were played): songs left before
+/// their end are logged too, with `result.left_early`.
+pub const VERSION: u32 = 8;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct StepLog {
-    /// Song time (chart seconds) of the note.
+    /// Song time (chart seconds) it was judged at: a tap's note was due
+    /// `o` real ms earlier, a missed one as long as the last window.
     pub t: f32,
     /// The note's row in the chart, 48 per beat (StepMania rows): beat is
     /// `r / 48`, quantization is `r % 48` (0 = 4th, 24 = 8th, 16/32 =
@@ -146,8 +157,8 @@ pub struct SkillLog {
     /// Predicted accuracy (0-1) on this chart and the fit label shown.
     pub expected: f64,
     pub fit: String,
-    /// Whether the play taught the skill rating (not: tired in Nonstop,
-    /// chart-changing mods, autoplay).
+    /// Whether the play taught the skill rating (not: abandoned, tired in
+    /// Nonstop, chart-changing mods, autoplay).
     pub counted: bool,
     /// Held as "someone else played?".
     pub held: bool,
@@ -202,12 +213,40 @@ pub struct SetupLog {
     /// The player's modifiers (as in launchers.toml).
     pub mods: serde_json::Value,
     pub music_rate: f64,
-    /// When you fail: "drop_level", "at_end", "immediately" or "off".
+    /// When you fail: "drop_level", "slow_down", "at_end", "immediately" or "off".
     pub fail: String,
     pub global_offset_ms: f64,
     pub visual_offset_ms: f64,
     /// The profile's play style: `pad` or `keyboard`.
     pub play_style: String,
+    /// What the arrows were pressed on: `keyboard`, `pad`, `encoder`,
+    /// `gamepad`, `mixed`, or empty when unknown. The profile's
+    /// `play_style` is only what someone chose.
+    pub input: String,
+    /// ms the song timing correction moved the steps, mid-song (0: none).
+    pub song_fix_ms: f64,
+    /// Where the sound went, and the latency it reported: another output
+    /// can shift every hit of a session.
+    pub audio_device: String,
+    pub audio_latency_ms: f64,
+}
+
+/// A level changed to from the pause card, mid-song: from `t` (song time) on
+/// the events' rows are those of simfile chart `chart`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LevelChange {
+    pub t: f64,
+    pub chart: usize,
+    pub meter: i32,
+}
+
+/// The song played at another speed (music rate) from `t` (song time) on:
+/// the "Slow down" fail option, or the pause card. Offsets stay real
+/// milliseconds.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RateChange {
+    pub t: f64,
+    pub rate: f64,
 }
 
 /// The outcome.
@@ -219,9 +258,26 @@ pub struct ResultLog {
     /// Song time (seconds) the player failed at.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_at: Option<f64>,
+    /// Share (0-1) of the steps that went by in long stretches with no
+    /// arrow pressed, and whether that made the play abandoned (kept out of
+    /// the skill rating; `stepcraft_gameplay::away`).
+    pub away: f64,
+    pub abandoned: bool,
+    /// Song time (seconds) the song was left at, before its end; the rest of
+    /// the result is up to there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_early: Option<f64>,
     /// "Drop level": the meter of the easier chart the song finished on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dropped_to: Option<i32>,
+    /// Levels changed to on the pause card (the result is then `unsaved`
+    /// and says nothing about the chart in `chart`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub level_changes: Vec<LevelChange>,
+    /// Changes of the song's speed after steps were judged (the score is
+    /// then saved for their average speed).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rate_changes: Vec<RateChange>,
     /// Marvelous, Perfect, Great, Good, Boo, Miss (rows, as scored).
     pub judgments: [u32; 6],
     pub holds_ok: u32,
@@ -329,13 +385,22 @@ mod tests {
                 global_offset_ms: 0.0,
                 visual_offset_ms: 0.0,
                 play_style: "pad".into(),
+                input: "keyboard".into(),
+                song_fix_ms: 0.0,
+                audio_device: "Speakers".into(),
+                audio_latency_ms: 20.0,
             },
             result: ResultLog {
                 percent: 95.5,
                 grade: "AA".into(),
                 failed: false,
                 failed_at: None,
+                away: 0.0,
+                abandoned: false,
+                left_early: None,
                 dropped_to: None,
+                level_changes: Vec::new(),
+                rate_changes: Vec::new(),
                 judgments: [1, 2, 3, 4, 5, 6],
                 holds_ok: 1,
                 holds_ng: 0,

@@ -1,10 +1,11 @@
-//! Modifiers: opened by pressing Start twice on a song (see the wheel).
+//! Modifiers: opened by pressing Start twice on a song (see the wheel
+//! and results).
 //!
-//! One player gets the full board: a COMMON section (Speed, When you fail,
-//! Music rate, Remove), an "Advanced modifiers" row that opens the other
+//! One player gets the full board: a COMMON section (Song speed, Speed, When
+//! you fail, Remove), an "Advanced modifiers" row that opens the other
 //! twelve rows, and OK. Pick-one rows show their options as buttons,
 //! stackable rows (Remove, Effect, Appearance, Hide, Insert) as checkboxes
-//! tagged STACKS, number rows (Speed, Music rate, Mini, Lane dim) as
+//! tagged STACKS, number rows (Song speed, Speed, Mini, Lane dim) as
 //! ◀ value ▶ steppers. The focused row opens explainer cards for every one
 //! of its options at once, each with a live, muted preview: a tiny notefield
 //! drawn by the real engine with that option on (see [`crate::preview`]).
@@ -14,7 +15,7 @@
 //! Two to four players get one column each (every row, no cards); each
 //! player moves their own cursor.
 //!
-//! Controls: Up/Down change row (wrapping, Up from Speed lands on OK);
+//! Controls: Up/Down change row (wrapping, Up from the top lands on OK);
 //! Left/Right change a value (holding repeats on steppers) or move along a
 //! stackable row; Start toggles a stackable option, opens Advanced, readies
 //! the player on OK, and anywhere else jumps to OK. The song starts once
@@ -24,7 +25,8 @@
 //!
 //! Choices are saved to each player's preset when leaving (launcher menu);
 //! the traditional menu keeps them per player slot until the game restarts.
-//! Music rate is shared by everyone and applies to this song only.
+//! Song speed is shared by everyone and stays on for the session: it is back
+//! to 100% when players are picked again or the game restarts.
 
 use std::cell::RefCell;
 
@@ -32,7 +34,7 @@ use serde_json::{json, Map, Value};
 use stepcraft_config::bindings::Action;
 use stepcraft_config::mods::{
     Accel, Appearance, Effect, Hide, Insert, Modifiers, Perspective, Remove, Scroll, Turn,
-    MAX_LANE_DIM, MINI_RANGE, MUSIC_RATE_RANGE,
+    MAX_LANE_DIM, MINI_RANGE,
 };
 use stepcraft_config::{FailSetting, SpeedMod};
 use stepcraft_gameplay::{ChartStyle, SpeedMod as PlaySpeed};
@@ -133,6 +135,7 @@ const ADVANCED: [Row; 12] = [
 
 /// Every row, in the 2-4 player order.
 const ALL_ROWS: [Row; 17] = [
+    Row::Rate,
     Row::Speed,
     Row::Accel,
     Row::Effect,
@@ -148,7 +151,6 @@ const ALL_ROWS: [Row; 17] = [
     Row::NoteSkin,
     Row::LaneDim,
     Row::Fail,
-    Row::Rate,
     Row::Ok,
 ];
 
@@ -167,7 +169,7 @@ impl Row {
         match self {
             Row::Speed => "Speed",
             Row::Fail => "When you fail",
-            Row::Rate => "Music rate",
+            Row::Rate => "Song speed",
             Row::Remove => "Remove",
             Row::Advanced => "Advanced",
             Row::Accel => "Accel",
@@ -191,7 +193,7 @@ impl Row {
         match self {
             Row::Speed => "C keeps arrow speed constant through tempo changes. X multiplies the song BPM. M sets the fastest the arrows will go.",
             Row::Fail => "What happens when your life runs out.",
-            Row::Rate => "Speeds the music up or slows it down for this song only, pitch kept. Everyone plays at the same rate.",
+            Row::Rate => "Slows the song down to practice it, or speeds it up. The pitch stays the same, and so does your arrow speed (except X). Everyone plays at the same speed. It goes back to 100% next session.",
             Row::Remove => "Takes notes out of the chart.",
             Row::Advanced => "More ways to change the arrows and the screen. Open it with Start.",
             Row::Accel => "Changes how arrows speed up or slow down as they rise.",
@@ -227,6 +229,9 @@ fn option_about(row: Row, label: &str) -> &'static str {
     match (row, label) {
         (Row::Fail, "Drop level") => {
             "Switch to the next easier chart and keep going (once a song, not near the end). Still counts as a fail."
+        }
+        (Row::Fail, "Slow down 20%") => {
+            "The song slows down and you get half your life back, again if you still struggle. Not a fail; scored as an easier song."
         }
         (Row::Fail, "Immediately") => {
             "The song stops the moment your life runs out, like the arcade."
@@ -390,6 +395,8 @@ pub struct ModifiersScreen {
     request: PlayRequest,
     players: usize,
     picks: Vec<Pick>,
+    /// Song speed, one for everyone ([`Ctx::song_speed`]).
+    song_speed: f64,
     /// The picks as they were when the screen opened (save only changes).
     original: Vec<Pick>,
     cursors: [Cursor; 4],
@@ -504,6 +511,7 @@ impl ModifiersScreen {
             players,
             original: picks.clone(),
             picks,
+            song_speed: ctx.song_speed,
             cursors: [Cursor::default(); 4],
             advanced: false,
             traditional,
@@ -538,7 +546,7 @@ impl ModifiersScreen {
         if !self.solo() {
             return ALL_ROWS.to_vec();
         }
-        let mut v = vec![Row::Speed, Row::Fail, Row::Rate, Row::Remove, Row::Advanced];
+        let mut v = vec![Row::Rate, Row::Speed, Row::Fail, Row::Remove, Row::Advanced];
         if self.advanced {
             v.extend(ADVANCED);
         }
@@ -681,7 +689,7 @@ impl ModifiersScreen {
         let pk = &self.picks[p];
         match row {
             Row::Speed => pk.speed.to_string(),
-            Row::Rate => format!("{:.1}\u{00D7}", pk.mods.music_rate),
+            Row::Rate => crate::speed::label(self.song_speed),
             Row::Mini => format!("{}%", pk.mods.mini),
             Row::LaneDim => format!("{}%", pk.mods.lane_dim),
             _ => String::new(),
@@ -691,15 +699,7 @@ impl ModifiersScreen {
     fn step(&mut self, row: Row, p: usize, dir: i32) {
         match row {
             Row::Speed => self.picks[p].speed = step_speed(self.picks[p].speed, dir),
-            Row::Rate => {
-                // One rate for everyone.
-                let cur = self.picks[p].mods.music_rate;
-                let v = ((cur * 10.0).round() + dir as f32) / 10.0;
-                let v = v.clamp(*MUSIC_RATE_RANGE.start(), *MUSIC_RATE_RANGE.end());
-                for pk in &mut self.picks {
-                    pk.mods.music_rate = v;
-                }
-            }
+            Row::Rate => self.song_speed = crate::speed::step(self.song_speed, dir),
             Row::Mini => {
                 let m = &mut self.picks[p].mods.mini;
                 *m = (*m + dir * 5).clamp(*MINI_RANGE.start(), *MINI_RANGE.end());
@@ -783,6 +783,7 @@ impl ModifiersScreen {
 
     /// Pushes the picks into the session (gameplay reads it).
     fn apply(&self, ctx: &mut Ctx) {
+        ctx.song_speed = self.song_speed;
         if self.traditional {
             for (p, pk) in self.picks.iter().enumerate() {
                 let o = &mut ctx.player_options[p.min(3)];
@@ -826,9 +827,7 @@ impl ModifiersScreen {
                 continue;
             }
             done.push(&l.name);
-            let mut was = self.original[p].clone();
-            was.mods.music_rate = pk.mods.music_rate;
-            if &was == pk {
+            if &self.original[p] == pk {
                 continue;
             }
             let mut patch = Map::new();
@@ -1169,12 +1168,12 @@ impl ModifiersScreen {
         let mut y = PANEL.y + 16.0 + HEAD_H + 6.0;
         let mut out = Vec::new();
         for r in rows {
-            if self.solo() && (r == Row::Speed || r == Row::Accel) {
+            if self.solo() && (r == Row::Rate || r == Row::Accel) {
                 y += 26.0; // section label
             }
             if matches!(
                 (self.solo(), r),
-                (true, Row::Advanced | Row::Ok) | (false, Row::Rate | Row::Ok)
+                (true, Row::Advanced | Row::Ok) | (false, Row::Speed | Row::Ok)
             ) {
                 y += 9.0; // divider
             }
@@ -1292,7 +1291,11 @@ impl ModifiersScreen {
                 pal().text,
                 Align::Left,
             );
-            let line = format!("{} \u{00B7} {} BPM", m.summary.artist, m.bpm_label());
+            let line = format!(
+                "{} \u{00B7} {} BPM",
+                m.summary.artist,
+                m.bpm_label_at(self.song_speed)
+            );
             let line = theme::fit_text(frame, f.semi, &line, 20.0, 760.0);
             ui::label(
                 frame,
@@ -1313,7 +1316,7 @@ impl ModifiersScreen {
         ui::label(
             frame,
             f.body,
-            "Opened with START twice on the song wheel",
+            "Opened with START twice on a song",
             W - 64.0,
             br.y + 32.0,
             18.0,
@@ -1394,7 +1397,12 @@ impl ModifiersScreen {
                     ui::text_on(theme::difficulty_color(ch.difficulty), 0.5),
                     Align::Center,
                 );
-                let d = capitalize(ch.difficulty.as_str());
+                // STEPcraft's rating follows the song speed as it is changed.
+                let mut d = capitalize(ch.difficulty.as_str());
+                let rated = crate::skill::chart_at(ch, self.song_speed);
+                if let Some(r) = super::wheel::rating_text(&rated) {
+                    d = format!("{d}  {r}");
+                }
                 ui::label(
                     frame,
                     f.semi,
@@ -1412,8 +1420,8 @@ impl ModifiersScreen {
     fn draw_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, i: usize, row: Row, r: Rect) {
         let f = &ctx.fonts;
         let solo = self.solo();
-        if solo && (row == Row::Speed || row == Row::Accel) {
-            let t = if row == Row::Speed {
+        if solo && (row == Row::Rate || row == Row::Accel) {
+            let t = if row == Row::Rate {
                 "COMMON"
             } else {
                 "ADVANCED"
@@ -1432,7 +1440,7 @@ impl ModifiersScreen {
         }
         if matches!(
             (solo, row),
-            (true, Row::Advanced | Row::Ok) | (false, Row::Rate | Row::Ok)
+            (true, Row::Advanced | Row::Ok) | (false, Row::Speed | Row::Ok)
         ) {
             frame.rect(
                 Rect::new(r.x, r.y - 6.0, r.w, 1.0),
@@ -1471,8 +1479,8 @@ impl ModifiersScreen {
             }
             // 2-4 players: the wrap hints from the board ("▲ wraps to OK").
             let note = match (solo, row) {
-                (false, Row::Speed) => Some("\u{25B2} wraps to OK"),
-                (false, Row::Ok) => Some("\u{25BC} wraps to Speed"),
+                (false, Row::Rate) => Some("\u{25B2} wraps to OK"),
+                (false, Row::Ok) => Some("\u{25BC} wraps to Song speed"),
                 _ => None,
             };
             if let Some(note) = note {
@@ -1501,7 +1509,7 @@ impl ModifiersScreen {
                 frame.round_rect(cr, 9.0, if on { CELL_FOCUS } else { CELL });
                 frame.round_border(cr, 9.0, if on { 3.0 } else { 2.0 }, col);
                 let v = format!(
-                    "{}  (everyone, this song, pitch kept)",
+                    "{}  (everyone, pitch kept, 100% next session)",
                     self.step_value(row, 0)
                 );
                 ui::label(
@@ -1626,7 +1634,7 @@ impl ModifiersScreen {
             Row::Speed => {
                 "C keeps a constant speed \u{00B7} X multiplies the BPM \u{00B7} M sets a max"
             }
-            Row::Rate => "This song only \u{00B7} pitch kept \u{00B7} everyone plays at this rate",
+            Row::Rate => "Slower to practice, faster for a challenge \u{00B7} pitch kept \u{00B7} 100% again next session",
             Row::Mini => "Shrinks the playfield",
             _ => "Darkens the background behind your lanes",
         };

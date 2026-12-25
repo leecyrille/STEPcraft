@@ -18,6 +18,11 @@ use crate::synth::Metronome;
 /// Maximum simultaneous one-shot sound effects; the oldest is dropped beyond this.
 pub const MAX_SFX_VOICES: usize = 32;
 
+/// How fast the output limiter lets go again (s).
+const LIMIT_RELEASE: f32 = 0.08;
+/// Seconds the master volume takes from silent to full (no click on a mute).
+const MASTER_RAMP: f32 = 0.03;
+
 /// Timing information the backend passes with every callback.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CallbackTiming {
@@ -92,6 +97,13 @@ pub(crate) enum Command {
     Play {
         song: Option<Arc<Sound>>,
         start_frame: i64,
+        epoch: u64,
+    },
+    /// Carry the playing song on in `song`, the same music at another speed:
+    /// the transport moves to `frame * ratio`, with a short crossfade.
+    Switch {
+        song: Arc<Sound>,
+        ratio: f64,
         epoch: u64,
     },
     /// Stop the transport.
@@ -203,6 +215,10 @@ struct PreviewVoice {
 /// Frames a preview hands over from its quick clip to the whole song: a
 /// 10 ms crossfade at 48 kHz hides any sub-sample seek mismatch.
 const HANDOVER_FRAMES: u32 = 480;
+
+/// Crossfade when the song changes speed (30 ms at 48 kHz): its two versions
+/// aren't in phase, so it is longer than a preview's.
+const SWITCH_FRAMES: u32 = 1440;
 
 struct Handover {
     sound: Arc<Sound>,
@@ -326,10 +342,16 @@ pub(crate) struct Mixer {
     transport: Option<i64>,
     running: bool,
     song: Option<Arc<Sound>>,
+    /// The version of the song it just left (a change of speed), fading out.
+    leaving: Option<Handover>,
     metronome: Option<Metronome>,
     sfx: Vec<SfxVoice>,
     preview: Option<PreviewVoice>,
     volumes: Volumes,
+    /// The master volume as heard, on its way to `volumes.master`.
+    master: f32,
+    /// The limiter's gain now (1 = not limiting).
+    limit: f32,
     analyzer: Analyzer,
 }
 
@@ -343,10 +365,13 @@ impl Mixer {
             transport: None,
             running: false,
             song: None,
+            leaving: None,
             metronome: None,
             sfx: Vec::with_capacity(MAX_SFX_VOICES),
             preview: None,
             volumes: Volumes::default(),
+            master: 1.0,
+            limit: 1.0,
             analyzer: Analyzer::new(sample_rate),
         }
     }
@@ -359,13 +384,28 @@ impl Mixer {
                 epoch,
             } => {
                 self.song = song;
+                self.leaving = None;
                 self.transport = Some(start_frame);
                 self.running = true;
                 self.epoch = epoch;
                 self.shared.song_ended.store(false, Ordering::Relaxed);
             }
+            Command::Switch { song, ratio, epoch } => {
+                if let Some(pos) = self.transport {
+                    let old = self.song.replace(song);
+                    self.leaving = old.filter(|_| pos >= 0).map(|sound| Handover {
+                        sound,
+                        pos: pos as usize,
+                        rem: SWITCH_FRAMES,
+                    });
+                    self.transport = Some((pos as f64 * ratio).round() as i64);
+                    self.shared.song_ended.store(false, Ordering::Relaxed);
+                }
+                self.epoch = epoch;
+            }
             Command::Stop { epoch } => {
                 self.song = None;
+                self.leaving = None;
                 self.transport = None;
                 self.running = false;
                 self.epoch = epoch;
@@ -442,7 +482,18 @@ impl Mixer {
             if let Some(song) = &self.song {
                 let g = v.song;
                 for (i, f) in out.chunks_exact_mut(2).enumerate() {
-                    let (l, r) = song.frame(pos + i as i64);
+                    let (mut l, mut r) = song.frame(pos + i as i64);
+                    if let Some(h) = self.leaving.as_mut() {
+                        let w = h.rem as f32 / SWITCH_FRAMES as f32;
+                        let (ol, or) = h.sound.frame(h.pos as i64);
+                        l = l * (1.0 - w) + ol * w;
+                        r = r * (1.0 - w) + or * w;
+                        h.pos += 1;
+                        h.rem -= 1;
+                        if h.rem == 0 {
+                            self.leaving = None;
+                        }
+                    }
                     f[0] += l * g;
                     f[1] += r * g;
                 }
@@ -503,9 +554,21 @@ impl Mixer {
         self.analyzer.process(out, &self.shared.levels);
         self.shared.pcm.push(out);
 
-        let m = v.master;
-        for s in out.iter_mut() {
-            *s = (*s * m).clamp(-1.0, 1.0);
+        let step = 1.0 / (MASTER_RAMP * self.sample_rate as f32);
+        // An effect on top of a loud song goes over full scale. Turn the mix
+        // down for that moment instead of cutting the peaks off, which broke
+        // the explosion up.
+        let release = 1.0 - (-1.0 / (LIMIT_RELEASE * self.sample_rate as f32)).exp();
+        for f in out.chunks_exact_mut(2) {
+            self.master += (v.master - self.master).clamp(-step, step);
+            let (l, r) = (f[0] * self.master, f[1] * self.master);
+            let peak = l.abs().max(r.abs());
+            self.limit += (1.0 - self.limit) * release;
+            if peak * self.limit > 1.0 {
+                self.limit = 1.0 / peak;
+            }
+            f[0] = (l * self.limit).clamp(-1.0, 1.0);
+            f[1] = (r * self.limit).clamp(-1.0, 1.0);
         }
     }
 }
@@ -552,6 +615,34 @@ mod tests {
     }
 
     #[test]
+    fn switching_speed_keeps_the_place_and_crossfades() {
+        let (tx, mut mixer, shared) = setup();
+        tx.send(Command::Play {
+            song: Some(dc(0.5, 10_000)),
+            start_frame: 800,
+            epoch: 1,
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 400];
+        mixer.render(&mut buf, timing());
+        // From 100% to 80%: frame 1000 is frame 1250 of the slower version.
+        tx.send(Command::Switch {
+            song: dc(0.1, 12_500),
+            ratio: 1.25,
+            epoch: 2,
+        })
+        .unwrap();
+        mixer.render(&mut buf, timing());
+        let r = *shared.report.lock().unwrap();
+        assert_eq!((r.epoch, r.frame, r.running), (2, 1250, true));
+        assert!((buf[0] - 0.5).abs() < 1e-3, "starts from the old one");
+        assert!(buf.windows(4).all(|w| w[2] <= w[0] + 1e-6), "no jump");
+        let mut rest = vec![0.0; 4000];
+        mixer.render(&mut rest, timing());
+        assert!((rest[3999] - 0.1).abs() < 1e-3);
+    }
+
+    #[test]
     fn pause_freezes_transport() {
         let (tx, mut mixer, shared) = setup();
         tx.send(Command::Play {
@@ -592,6 +683,33 @@ mod tests {
         // 32 voices at 0.01 plus the song at 0.1.
         assert!((buf[0] - (0.1 + 0.32)).abs() < 1e-5, "{}", buf[0]);
         assert!(mixer.sfx.is_empty());
+    }
+
+    #[test]
+    fn effects_over_a_loud_song_are_turned_down_not_clipped() {
+        let (tx, mut mixer, _) = setup();
+        tx.send(Command::Play {
+            song: Some(dc(0.9, 100_000)),
+            start_frame: 0,
+            epoch: 1,
+        })
+        .unwrap();
+        // Two effect levels, both over full scale on top of the song: they
+        // must keep their ratio (clipping would make them equal).
+        let steps = Arc::new(Sound::from_stereo(vec![0.9, 0.9, 0.45, 0.45], 1000));
+        tx.send(Command::Sfx {
+            sound: steps,
+            volume: 1.0,
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 2_000];
+        mixer.render(&mut buf, timing());
+        assert!((buf[0] - 1.0).abs() < 1e-5, "{}", buf[0]);
+        assert!((buf[2] / buf[0] - 1.35 / 1.8).abs() < 0.02, "{}", buf[2]);
+        assert!(buf.iter().all(|s| s.abs() <= 1.0));
+        // The effect over, the song comes back to its own level.
+        let end = buf[buf.len() - 1];
+        assert!((end - 0.9).abs() < 1e-2, "{end}");
     }
 
     #[test]
@@ -697,6 +815,34 @@ mod tests {
         // After the crossfade: frame 50 + 490 of a 200-frame loop = 140.
         assert!((buf[2 * 490] - 0.140).abs() < 1e-6, "{}", buf[2 * 490]);
         assert!(shared.preview_playing.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn master_mutes_smoothly_and_comes_back() {
+        let (tx, mut mixer, _) = setup();
+        tx.send(Command::Play {
+            song: Some(dc(0.5, 1000)),
+            start_frame: 0,
+            epoch: 1,
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 2 * 100];
+        mixer.render(&mut buf, timing());
+        assert!((buf[2 * 99] - 0.5).abs() < 1e-6);
+        let volumes = |master| {
+            Command::Volumes(Volumes {
+                master,
+                ..Volumes::default()
+            })
+        };
+        tx.send(volumes(0.0)).unwrap();
+        mixer.render(&mut buf, timing());
+        assert!(buf[0] > 0.4, "no jump: {}", buf[0]);
+        assert_eq!(buf[2 * 99], 0.0);
+        tx.send(volumes(1.0)).unwrap();
+        mixer.render(&mut buf, timing());
+        assert!(buf[0] < 0.1, "no jump: {}", buf[0]);
+        assert!((buf[2 * 99] - 0.5).abs() < 1e-6);
     }
 
     #[test]

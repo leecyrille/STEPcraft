@@ -378,6 +378,11 @@ impl Judge {
         }
     }
 
+    /// Judge with other windows from here on (the song's speed changed).
+    pub fn set_windows(&mut self, windows: TimingWindows) {
+        self.windows = windows;
+    }
+
     /// The windows in use.
     pub fn windows(&self) -> &TimingWindows {
         &self.windows

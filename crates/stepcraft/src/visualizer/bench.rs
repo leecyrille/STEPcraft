@@ -208,15 +208,14 @@ fn measure(
     (load_ms, cpu, gpu)
 }
 
-fn load_api() -> Result<(PathBuf, Api)> {
+fn load_api() -> Result<Api> {
     let lib = projectm::find_library().ok_or_else(|| {
         anyhow!(
             "projectM is not installed ({})",
             projectm::search_description()
         )
     })?;
-    let api = Api::load(&lib).map_err(|e| anyhow!(e))?;
-    Ok((lib, api))
+    Api::load(&lib).map_err(|e| anyhow!(e))
 }
 
 /// Runs the benchmark; returns the rows written.
@@ -225,7 +224,7 @@ pub fn run(
     opts: &Options,
     mut progress: impl FnMut(usize, usize, &Row),
 ) -> Result<Vec<Row>> {
-    let (lib, api) = load_api()?;
+    let api = load_api()?;
     let mut list = presets::scan(&opts.dirs, opts.mode);
     if list.is_empty() {
         bail!("no presets in {:?}", opts.dirs);
@@ -237,7 +236,7 @@ pub fn run(
             .collect();
     }
     let g = Gl::open(video, opts.size)?;
-    let _glew = projectm::init_glew(&lib).map_err(|e| anyhow!(e))?;
+    let _glew = projectm::init_glew().map_err(|e| anyhow!(e))?;
     let size = g.fit(opts.size);
     log::info!(
         "visualizer bench: projectM {} on {}, {}x{} ({} presets, {} + {} frames each)",
@@ -311,18 +310,20 @@ pub const CALIBRATION_PRESETS: usize = 24;
 
 /// The quick benchmark offered on the first run (and from Settings > Display
 /// "Benchmark visualizer"): a spread of presets from cheap to heavy (by the
-/// reference table) at 540p, 720p and 1080p. Saves this machine's factors
+/// reference table) at every size from `largest` (the display's) down to
+/// 540p, and how long frames of each size take to copy out. Saves this machine's factors
 /// (measured / reference) and the measured presets in
 /// `<config>/visualizer-costs.json`, so the quality plan predicts every
-/// preset's cost here. About 30 s on a desktop GPU.
+/// preset's cost here. Under a minute on a desktop GPU.
 pub fn calibrate(
     video: &sdl3::VideoSubsystem,
     dirs: &[PathBuf],
     mode: VisualizerPresets,
     config_dir: &Path,
+    largest: Res,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<quality::Measured> {
-    let (lib, api) = load_api()?;
+    let api = load_api()?;
     let reference = super::worker::reference_costs();
     let installed = presets::scan(dirs, mode);
     if installed.is_empty() {
@@ -351,17 +352,21 @@ pub fn calibrate(
     // does. Sizes are measured back to back for each preset so a GPU that
     // is still changing clocks skews every size alike (measured one size
     // after another, Lee's RTX 2080 Ti read 540p dearer than 1080p).
-    let g = Gl::open(video, Res::P1080.size())?;
-    let _glew = projectm::init_glew(&lib).map_err(|e| anyhow!(e))?;
+    let g = Gl::open(video, largest.size())?;
+    let _glew = projectm::init_glew().map_err(|e| anyhow!(e))?;
     let mut measured = quality::Measured::load(&path, &g.renderer);
-    let pm = projectm::Instance::new(&api, g.fit(Res::P1080.size()), 60)
+    let pm = projectm::Instance::new(&api, g.fit(largest.size()), 60)
         .ok_or_else(|| anyhow!("projectm_create failed"))?;
     pm.set_texture_paths(&presets::texture_dirs(dirs));
     // SAFETY: plain GL call on the current context.
     let query = unsafe { g.gl.create_query() }.map_err(|e| anyhow!(e))?;
     let mut t_audio = 0u64;
     warm_up(&g, &pm, &picks, &mut t_audio);
-    let sizes = [Res::P1080, Res::P720, Res::P540];
+    // Sizes the hidden window really got (a driver may cap it).
+    let sizes: Vec<Res> = largest
+        .and_smaller()
+        .filter(|r| *r >= Res::P1080 || g.fit(r.size()) == r.size())
+        .collect();
     let total = sizes.len() * picks.len();
     let mut done = 0;
     let mut ratios: Vec<Vec<f32>> = vec![Vec::new(); sizes.len()];
@@ -378,6 +383,12 @@ pub fn calibrate(
             progress(done, total);
         }
     }
+    measured.transfer.clear();
+    for res in &sizes {
+        measured
+            .transfer
+            .insert(*res, copy_out_ms(&g.gl, g.fit(res.size()))?);
+    }
     for (res, mut r) in sizes.into_iter().zip(ratios) {
         if r.len() >= 5 {
             r.sort_by(f32::total_cmp);
@@ -389,21 +400,51 @@ pub fn calibrate(
     drop(pm);
     measured.save(&path);
     log::info!(
-        "visualizer calibration on {}: factors {:?}",
+        "visualizer calibration on {}: factors {:?}, ms to copy a frame out {:?}",
         g.renderer,
-        measured.factor
+        measured.factor,
+        measured.transfer
     );
     Ok(measured)
+}
+
+/// Median ms to copy a frame of `size` from the back buffer into main
+/// memory, as the game's worker does.
+fn copy_out_ms(gl: &glow::Context, size: [u32; 2]) -> Result<f32> {
+    let [w, h] = size.map(|v| v as i32);
+    let mut ms = Vec::new();
+    // SAFETY: plain GL calls on the current context; the buffer is as big as
+    // the read and nothing maps it.
+    unsafe {
+        let b = gl.create_buffer().map_err(|e| anyhow!(e))?;
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        gl.read_buffer(glow::BACK);
+        gl.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
+        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(b));
+        gl.buffer_data_size(glow::PIXEL_PACK_BUFFER, w * h * 4, glow::STREAM_READ);
+        for _ in 0..16 {
+            gl.finish();
+            let t = Instant::now();
+            let to = glow::PixelPackData::BufferOffset(0);
+            gl.read_pixels(0, 0, w, h, glow::RGBA, glow::UNSIGNED_BYTE, to);
+            gl.finish();
+            ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+        gl.delete_buffer(b);
+    }
+    ms.sort_by(f64::total_cmp);
+    Ok(ms[ms.len() / 2] as f32)
 }
 
 /// How long [`calibrate`] renders flat out before measuring.
 const WARM_UP_S: f64 = 4.0;
 
-/// Render the dearest calibration presets at 1080p flat out (no waiting on
+/// Render the dearest calibration presets at full size flat out (no waiting on
 /// timer queries) for [`WARM_UP_S`], so the GPU leaves its idle clocks
 /// before anything is measured. In a song the card is busy anyway.
 fn warm_up(g: &Gl, pm: &projectm::Instance<'_>, picks: &[&presets::Preset], t_audio: &mut u64) {
-    pm.set_size(g.fit(Res::P1080.size()));
+    pm.set_size(g.drawable);
     let mut pcm = Vec::new();
     let t = Instant::now();
     for p in picks.iter().rev().take(4).cycle() {

@@ -16,7 +16,7 @@
 //! holds_to_rolls = true
 //! scroll = "reverse"
 //! perspective = "hallway"
-//! lane_dim = 40             # percent (55 unless set)
+//! lane_dim = 40             # percent (70 unless set)
 //! music_rate = 1.0
 //! ```
 
@@ -28,9 +28,9 @@ use serde::{Deserialize, Serialize};
 /// Lowest and highest Mini, in percent.
 pub const MINI_RANGE: std::ops::RangeInclusive<i32> = -100..=100;
 /// Highest lane dim, in percent.
-pub const MAX_LANE_DIM: u8 = 80;
+pub const MAX_LANE_DIM: u8 = 95;
 /// Lane dim of plain play, percent.
-pub const DEFAULT_LANE_DIM: u8 = 55;
+pub const DEFAULT_LANE_DIM: u8 = 70;
 /// Slowest and fastest music rate.
 pub const MUSIC_RATE_RANGE: std::ops::RangeInclusive<f32> = 0.5..=2.0;
 
@@ -247,11 +247,11 @@ pub struct Modifiers {
     pub scroll: Scroll,
     /// Camera angle.
     pub perspective: Perspective,
-    /// Darkens the song background behind the notefield, in percent (0-80;
+    /// Darkens the song background behind the notefield, in percent (0-95;
     /// [`DEFAULT_LANE_DIM`] unless changed).
     pub lane_dim: u8,
-    /// Music rate, 0.5-2.0 (pitch kept). For one song only: the menu resets
-    /// it, it is never saved on a preset.
+    /// Music rate, 0.5-2.0 (pitch kept), from the `--mods` list. The song
+    /// speed picked in the menus is the game's, never a preset's.
     #[serde(skip)]
     pub music_rate: f32,
 }
@@ -362,7 +362,7 @@ impl Modifiers {
                 .or_else(|| number("lane dim"))
                 .or_else(|| number("lanedim"))
             {
-                m.lane_dim = u8::try_from(n?).map_err(|_| format!("{tok:?}: 0-80"))?;
+                m.lane_dim = u8::try_from(n?).map_err(|_| format!("{tok:?}: 0-95"))?;
             } else if let Some(r) = lower.strip_prefix("rate") {
                 let r = r.trim_start_matches(['=', ' ', ':']).trim_end_matches('x');
                 m.music_rate = r.parse().map_err(|_| format!("{tok:?}: expected a rate"))?;
@@ -402,7 +402,7 @@ impl Modifiers {
     }
 
     /// The modifiers as menu names, one per entry (see [`summary`](Self::summary)).
-    /// Music rate is per song and left out.
+    /// Music rate belongs to the session and is left out.
     pub fn to_list(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         if self.accel != Accel::Normal {
@@ -523,7 +523,7 @@ mod tests {
         };
         assert!(m.validate().unwrap_err().contains("mini"));
         m.mini = -25;
-        m.lane_dim = 90;
+        m.lane_dim = 96;
         assert!(m.validate().unwrap_err().contains("lane_dim"));
         m.lane_dim = 80;
         assert!(m.validate().is_ok());

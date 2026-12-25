@@ -13,23 +13,37 @@
 //!   interleave work from two contexts finely, so one long projectM frame
 //!   delays the game's next frame; the share is per projectM frame, not
 //!   per second, and the rest of the period is the game's.
-//! - **At most 1080p.** The visualizer is drawn dimmed behind everything
-//!   (see `projectm_tone`), which hides detail: nobody can tell a 1080p
-//!   render from a 4K one there, and 4K can only cost more.
+//! - **Its own resolution, up to the display's (Lee, Dec 24 2026: "I want
+//!   the UI and visualizer resolutions separated so you can keep everything
+//!   crisp").** The interface always draws at the display's resolution; the
+//!   visualizer at the largest size this machine can afford at the target
+//!   frame rate, up to the display's. (It used to stop at 1080p.)
+//! - **Above 1080p only when measured here.** Frames travel from OpenGL
+//!   through main memory to the game's renderer and back to the same GPU: a
+//!   4K one is 33 MB each way, whatever the preset. That time grows with the
+//!   pixels even where projectM's own doesn't, so the benchmark measures it
+//!   per size ([`CostModel::transfer`]) and Auto goes above 1080p only where
+//!   copying a frame out fits in the same budget as drawing it. Without a
+//!   benchmark Auto stays at 1080p or below. Lee's RTX 2080 Ti at 144 Hz
+//!   (Dec 24 2026, budget 2.3 ms): 0.8 ms at 1080p, 1.3 at 1440p, 2.8 at
+//!   4K, so Auto picks 1440p. Forced to 4K a song still held 144 fps, but
+//!   8 of the 20 or so presets shown went over budget and were drawn
+//!   every other frame (4 at 1440p, 2 at 1080p): sharper, less smooth.
 //! - **Heavy presets first, resolution second (the 30% rule).** Heavy
 //!   presets are a small minority, so when only a few blow the budget it is
 //!   better to treat those few than to make every preset blurrier. When more
 //!   than [`MAX_HEAVY_SHARE`] (30%) of the presets are too heavy at a size,
 //!   the machine is simply slow for that size: drop to the next size
-//!   (1080p, then 720p, then 540p) before touching presets.
-//! - **What we measured (Lee's RTX 2080 Ti, Dec 20 2026, all 9,795 presets
-//!   of Cream of the Crop at 540p, plus 600 of them at 720p and 1080p).**
-//!   The median preset costs 0.49 ms a frame; 9.7% go over the 60 fps
-//!   budget (5.6 ms) and 14.6% over the 120 fps one (2.8 ms); only 1.1% are
-//!   over twice the 60 fps budget, and the worst take about 30 ms. So far
-//!   below 30% at any common target: the heavy few get treated and the size
-//!   stays. On a fast GPU size hardly matters anyway: going from 540p to
-//!   1080p (4x the pixels) costs the median preset only 1.27x, and the
+//!   (from the display's down to 540p) before touching presets.
+//! - **What we measured (Lee's RTX 2080 Ti, projectM 4.2, Dec 24 2026, all
+//!   9,795 presets of Cream of the Crop at 540p, plus 600 of them at 720p
+//!   and 1080p).** The median preset costs 0.36 ms a frame; 2.2% go over the
+//!   60 fps budget (5.6 ms) and 3.2% over the 120 fps one (2.8 ms); only
+//!   0.3% are over twice the 60 fps budget, and the worst take about 32 ms.
+//!   (projectM 4.1.8: 9.7%, 14.6% and 1.1%.) So far below 30% at any common
+//!   target: the heavy few get treated and the size stays. On a fast GPU
+//!   size matters little anyway: going from 540p to 1080p (4x the pixels)
+//!   costs the median preset only 1.6x (0.15 ms), and the
 //!   heaviest ones nothing (their cost is per-vertex and per-shape work
 //!   that doesn't grow with pixels), so a smaller size couldn't fix them. A
 //!   slow, fill-rate-bound GPU gains more from a smaller size, which the
@@ -62,12 +76,21 @@ use stepcraft_config::{HeavyPresets, VisualizerResolution};
 
 /// Share of one frame period a projectM frame may take.
 pub const BUDGET_SHARE: f32 = 1.0 / 3.0;
+/// Which measurement of the presets the shipped reference table is. Bump it
+/// whenever the table is measured again for another projectM: costs and
+/// factors measured with the old one no longer fit and start over.
+/// 1 (or missing): projectM 4.1.8. 2: projectM 4.2 (Dec 2026).
+pub const COST_TABLE: u32 = 2;
 /// More presets than this too heavy at a size: use a smaller size.
 pub const MAX_HEAVY_SHARE: f32 = 0.30;
 
 /// Render sizes, largest first. `P360` is only used for lite presets at 540p.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Res {
+    #[serde(rename = "2160p")]
+    P2160,
+    #[serde(rename = "1440p")]
+    P1440,
     #[serde(rename = "1080p")]
     P1080,
     #[serde(rename = "720p")]
@@ -79,10 +102,19 @@ pub enum Res {
 }
 
 impl Res {
-    pub const ALL: [Res; 4] = [Res::P1080, Res::P720, Res::P540, Res::P360];
+    pub const ALL: [Res; 6] = [
+        Res::P2160,
+        Res::P1440,
+        Res::P1080,
+        Res::P720,
+        Res::P540,
+        Res::P360,
+    ];
 
     pub fn size(self) -> [u32; 2] {
         match self {
+            Res::P2160 => [3840, 2160],
+            Res::P1440 => [2560, 1440],
             Res::P1080 => [1920, 1080],
             Res::P720 => [1280, 720],
             Res::P540 => [960, 540],
@@ -93,15 +125,36 @@ impl Res {
     /// The largest size worth rendering for a window `height` pixels tall
     /// (never above the window, but at least 540p).
     pub fn largest_for(height: u32) -> Res {
-        [Res::P1080, Res::P720]
+        [Res::P2160, Res::P1440, Res::P1080, Res::P720]
             .into_iter()
             .find(|r| r.size()[1] <= height)
             .unwrap_or(Res::P540)
     }
 
+    /// The sizes a full preset may be drawn at, from `self` down.
+    pub fn and_smaller(self) -> impl Iterator<Item = Res> {
+        Res::ALL
+            .into_iter()
+            .filter(move |r| *r >= self && *r != Res::P360)
+    }
+
+    /// The size a setting pins, if it does.
+    pub fn pinned(setting: VisualizerResolution) -> Option<Res> {
+        match setting {
+            VisualizerResolution::Auto => None,
+            VisualizerResolution::P2160 => Some(Res::P2160),
+            VisualizerResolution::P1440 => Some(Res::P1440),
+            VisualizerResolution::P1080 => Some(Res::P1080),
+            VisualizerResolution::P720 => Some(Res::P720),
+            VisualizerResolution::P540 => Some(Res::P540),
+        }
+    }
+
     /// One size down (the lite size).
     pub fn smaller(self) -> Res {
         match self {
+            Res::P2160 => Res::P1440,
+            Res::P1440 => Res::P1080,
             Res::P1080 => Res::P720,
             Res::P720 => Res::P540,
             Res::P540 | Res::P360 => Res::P360,
@@ -116,6 +169,8 @@ impl Res {
 
     pub fn label(self) -> &'static str {
         match self {
+            Res::P2160 => "4K",
+            Res::P1440 => "1440p",
             Res::P1080 => "1080p",
             Res::P720 => "720p",
             Res::P540 => "540p",
@@ -144,6 +199,8 @@ pub struct CostModel {
     pub factor: HashMap<Res, f32>,
     /// Measured on this machine: ms per frame by (preset, size).
     pub live: HashMap<(String, Res), f32>,
+    /// ms to copy one frame out of OpenGL, per size (from the benchmark).
+    pub transfer: HashMap<Res, f32>,
 }
 
 /// How cost grows with pixels when nothing better is known (cost ~
@@ -171,6 +228,12 @@ impl CostModel {
             .copied()
             .unwrap_or_else(|| self.factor_540() * res.pixels_vs_540().powf(PIXEL_EXPONENT));
         Some(base * factor)
+    }
+
+    /// Whether frames of `res` can travel to the game within `budget` ms.
+    /// Only sizes above 1080p are in question (see the module docs).
+    fn transfer_fits(&self, res: Res, budget: f32) -> bool {
+        res >= Res::P1080 || self.transfer.get(&res).is_some_and(|ms| *ms <= budget)
     }
 
     fn factor_540(&self) -> f32 {
@@ -223,25 +286,14 @@ pub fn plan(
         }
         known.iter().filter(|c| **c > budget).count() as f32 / known.len() as f32
     };
-    let res = match setting {
-        VisualizerResolution::P1080 => Res::P1080,
-        VisualizerResolution::P720 => Res::P720,
-        VisualizerResolution::P540 => Res::P540,
-        VisualizerResolution::Auto => {
-            // Largest first, never above the window (but at least 540p);
-            // the first size where at most 30% of presets are heavy wins.
-            let largest = Res::largest_for(max_height);
-            let sizes: Vec<Res> = [Res::P1080, Res::P720, Res::P540]
-                .into_iter()
-                .filter(|r| *r >= largest)
-                .collect();
-            sizes
-                .iter()
-                .copied()
-                .find(|r| heavy_share(*r) <= MAX_HEAVY_SHARE)
-                .unwrap_or(Res::P540)
-        }
-    };
+    // Auto: largest first, never above the window (but at least 540p); the
+    // first size where at most 30% of presets are heavy wins.
+    let res = Res::pinned(setting).unwrap_or_else(|| {
+        Res::largest_for(max_height)
+            .and_smaller()
+            .find(|r| model.transfer_fits(*r, budget) && heavy_share(*r) <= MAX_HEAVY_SHARE)
+            .unwrap_or(Res::P540)
+    });
     let treatment = rels
         .iter()
         .map(|rel| {
@@ -301,9 +353,15 @@ pub struct Measured {
     /// The OpenGL renderer string the numbers belong to (a new GPU starts
     /// over).
     pub gpu: String,
+    /// The [`COST_TABLE`] the numbers belong to.
+    #[serde(default)]
+    pub table: u32,
     /// The benchmark's factors per size (measured / reference).
     #[serde(default)]
     pub factor: HashMap<Res, f32>,
+    /// The benchmark's ms to copy a frame out of OpenGL, per size.
+    #[serde(default)]
+    pub transfer: HashMap<Res, f32>,
     /// Live ms per frame: preset -> size -> ms.
     #[serde(default)]
     pub presets: HashMap<String, HashMap<Res, f32>>,
@@ -317,15 +375,28 @@ pub struct Measured {
 }
 
 impl Measured {
+    /// The numbers kept for this GPU; empty ones for another GPU or an older
+    /// [`COST_TABLE`] (which offers the benchmark again, unless the player
+    /// turned it down).
     pub fn load(path: &Path, gpu: &str) -> Self {
-        std::fs::read(path)
+        let old = std::fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice::<Measured>(&b).ok())
-            .filter(|m| m.gpu == gpu)
-            .unwrap_or_else(|| Measured {
-                gpu: gpu.to_string(),
-                ..Measured::default()
-            })
+            .filter(|m| m.gpu == gpu);
+        let (declined, transfer) = match old {
+            Some(m) if m.table == COST_TABLE => return m,
+            // Copying a frame costs the same with any projectM.
+            Some(m) => (m.offered_for.filter(|_| m.declined), m.transfer),
+            None => (None, HashMap::new()),
+        };
+        Measured {
+            gpu: gpu.to_string(),
+            table: COST_TABLE,
+            offered_for: declined,
+            declined: declined.is_some(),
+            transfer,
+            ..Measured::default()
+        }
     }
 
     pub fn save(&self, path: &Path) {
@@ -348,10 +419,8 @@ impl Measured {
 
     /// Whether to offer the visualizer benchmark: never run (or turned
     /// down) on this GPU, or the window now allows a different largest
-    /// render size than when it was offered. The size is capped at 1080p,
-    /// so going from 4K to 1440p doesn't ask again, but a move to a 720p
-    /// window does (Lee: "offer to do it again if they change the
-    /// resolution").
+    /// render size than when it was offered (Lee: "offer to do it again if
+    /// they change the resolution").
     pub fn offer_due(&self, largest: Res) -> bool {
         self.offered_for != Some(largest) || (!self.declined && self.factor.is_empty())
     }
@@ -405,6 +474,7 @@ mod tests {
             reference: costs.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
             factor: HashMap::new(),
             live: HashMap::new(),
+            transfer: HashMap::new(),
         }
     }
 
@@ -503,6 +573,79 @@ mod tests {
             720,
         );
         assert_eq!(p.res, Res::P720);
+    }
+
+    #[test]
+    fn above_1080p_only_where_the_benchmark_says_frames_travel_in_time() {
+        let mut m = model(&[("a", 0.2), ("b", 0.3)]);
+        let auto = |m: &CostModel, fps: f32, height: u32| {
+            plan(
+                &["a", "b"],
+                m,
+                budget_ms(fps),
+                VisualizerResolution::Auto,
+                HeavyPresets::Auto,
+                height,
+            )
+            .res
+        };
+        // Never benchmarked: as before.
+        assert_eq!(auto(&m, 60.0, 2160), Res::P1080);
+        // Measured on an RTX 2080 Ti: 4K at 60 fps, 1440p at 144.
+        m.transfer = [(Res::P2160, 2.78), (Res::P1440, 1.32), (Res::P1080, 0.77)].into();
+        assert_eq!(auto(&m, 60.0, 2160), Res::P2160);
+        assert_eq!(auto(&m, 144.0, 2160), Res::P1440);
+        // Never above the display.
+        assert_eq!(auto(&m, 60.0, 1440), Res::P1440);
+        assert_eq!(auto(&m, 60.0, 1080), Res::P1080);
+        // A slow bus stays at 1080p.
+        m.transfer = [(Res::P2160, 20.0), (Res::P1440, 9.0)].into();
+        assert_eq!(auto(&m, 60.0, 2160), Res::P1080);
+        // Presets too heavy at the bigger sizes count there too.
+        m.transfer = [(Res::P2160, 1.0), (Res::P1440, 1.0)].into();
+        m.factor = [(Res::P2160, 40.0), (Res::P1440, 2.0)].into();
+        assert_eq!(auto(&m, 60.0, 2160), Res::P1440);
+        // Picked by hand: as picked.
+        let p = plan(
+            &["a"],
+            &m,
+            budget_ms(144.0),
+            VisualizerResolution::P2160,
+            HeavyPresets::Keep,
+            2160,
+        );
+        assert_eq!(p.res, Res::P2160);
+    }
+
+    #[test]
+    fn costs_of_an_older_table_start_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("visualizer-costs.json");
+        // Written before the table had a number, i.e. with projectM 4.1.8.
+        std::fs::write(
+            &p,
+            r#"{"gpu":"x","factor":{"540p":2.0},"presets":{"a":{"540p":9.0}},"transfer":{"1440p":1.3},"offered_for":"1080p"}"#,
+        )
+        .unwrap();
+        let m = Measured::load(&p, "x");
+        assert!(m.factor.is_empty() && m.presets.is_empty());
+        // Copying a frame doesn't depend on projectM.
+        assert_eq!(m.transfer.get(&Res::P1440), Some(&1.3));
+        assert!(m.offer_due(Res::P1080));
+        // "Later" still counts, but the numbers don't.
+        std::fs::write(
+            &p,
+            r#"{"gpu":"x","presets":{"a":{"540p":9.0}},"offered_for":"1080p","declined":true}"#,
+        )
+        .unwrap();
+        let mut m = Measured::load(&p, "x");
+        assert!(m.presets.is_empty());
+        assert!(!m.offer_due(Res::P1080));
+        // Numbers of the current table stay.
+        m.record("a", Res::P540, 1.0);
+        m.save(&p);
+        assert_eq!(Measured::load(&p, "x").presets.len(), 1);
+        assert!(Measured::load(&p, "y").presets.is_empty());
     }
 
     #[test]

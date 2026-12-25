@@ -27,6 +27,7 @@ mod atlas;
 mod color;
 mod error;
 mod flat;
+mod logo_tint;
 mod math;
 mod notefield;
 mod renderer;
@@ -34,6 +35,7 @@ mod shapes;
 pub mod skin;
 pub mod smskin;
 mod sprite;
+mod stream;
 mod text;
 mod tonemap;
 
@@ -41,6 +43,7 @@ pub use atlas::{AtlasRect, PackerMark, ShelfPacker};
 pub use color::{Color, Quant};
 pub use error::{RenderError, Result};
 pub use flat::FLAT_ARROW_POLYGON;
+pub use logo_tint::{LogoTint, Shades, SLOTS as LOGO_SLOTS};
 pub use math::{ortho, transform_point, Letterbox, Rect, UvRect};
 pub use notefield::{
     build_notefield, build_skinned, dance_rotation, layout_fields, Explosion, FieldLayout,
@@ -53,6 +56,7 @@ pub use shapes::{
     ARROW_POLYGON, BODY_TILE, BODY_WIDTH, NOTE_TEX,
 };
 pub use sprite::{Batch, BatchKind, Blend, DrawList, Instance, Sprite, TextureId};
+pub use stream::FrameStream;
 pub use text::{measure as measure_text, Align, FallbackSource, FontId, Soft, TextStyle};
 pub use tonemap::{linear_to_srgb, srgb_to_linear, ToneMap};
 pub use wgpu;

@@ -72,7 +72,21 @@ pub struct Instance {
     pub color: [f32; 4],
     /// `cos, sin` of the rotation.
     pub rot: [f32; 2],
+    /// `[kind, a, b, c]`: 0 samples the texture; the others are drawn from
+    /// their geometry with smooth edges at any resolution, `uv` and `a..c`
+    /// holding their dimensions in canvas pixels (see `sprite.wgsl`).
+    pub shape: [f32; 4],
 }
+
+/// [`Instance::shape`] kinds.
+const KIND_BOX: f32 = 1.0;
+const KIND_RING: f32 = 2.0;
+const KIND_TRIANGLE: f32 = 3.0;
+const KIND_SLANT: f32 = 4.0;
+
+/// Canvas pixels a smooth-edged quad reaches past its shape, so the outer
+/// half of the edge isn't cut off (enough down to half-size windows).
+pub(crate) const EDGE: f32 = 1.0;
 
 impl Instance {
     /// Build from parts.
@@ -100,7 +114,71 @@ impl Instance {
             uv: [uv.u0, uv.v0, uv.u1, uv.v1],
             color: c,
             rot: [co, s],
+            shape: [0.0; 4],
         }
+    }
+
+    /// The part inside `quad` of a filled box `rect` with corners of
+    /// `radius`, or with `thickness` of only its outline, drawn inside it.
+    pub(crate) fn rounded(
+        quad: crate::Rect,
+        rect: crate::Rect,
+        radius: f32,
+        thickness: Option<f32>,
+        color: Color,
+        blend: Blend,
+    ) -> Self {
+        let (q, c) = (quad.center(), rect.center());
+        let mut i = Self::new(q, [quad.w, quad.h], 0.0, UvRect::FULL, color, blend);
+        i.uv = [c[0] - q[0], c[1] - q[1], rect.w * 0.5, rect.h * 0.5];
+        i.shape = match thickness {
+            None => [KIND_BOX, radius, 0.0, 0.0],
+            Some(t) => [KIND_RING, radius, t, 0.0],
+        };
+        i
+    }
+
+    /// A filled box with smooth edges, turned by `rotation`.
+    pub(crate) fn smooth_box(
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+        radius: f32,
+        color: Color,
+        blend: Blend,
+    ) -> Self {
+        let quad = [size[0] + 2.0 * EDGE, size[1] + 2.0 * EDGE];
+        let mut i = Self::new(center, quad, rotation, UvRect::FULL, color, blend);
+        i.uv = [0.0, 0.0, size[0] * 0.5, size[1] * 0.5];
+        i.shape = [KIND_BOX, radius, 0.0, 0.0];
+        i
+    }
+
+    /// A filled triangle with smooth edges.
+    pub(crate) fn triangle(p: [[f32; 2]; 3], color: Color) -> Self {
+        let lo = |k: usize| p[0][k].min(p[1][k]).min(p[2][k]) - EDGE;
+        let hi = |k: usize| p[0][k].max(p[1][k]).max(p[2][k]) + EDGE;
+        let c = [(lo(0) + hi(0)) * 0.5, (lo(1) + hi(1)) * 0.5];
+        let size = [hi(0) - lo(0), hi(1) - lo(1)];
+        let mut i = Self::new(c, size, 0.0, UvRect::FULL, color, Blend::Alpha);
+        let l = |q: [f32; 2]| [q[0] - c[0], q[1] - c[1]];
+        let (a, b, d) = (l(p[0]), l(p[1]), l(p[2]));
+        i.uv = [a[0], a[1], b[0], b[1]];
+        i.shape = [KIND_TRIANGLE, d[0], d[1], 0.0];
+        i
+    }
+
+    /// A box whose sides lean: `rect` is where it sits at its middle height,
+    /// and it moves `lean` pixels to the right for every pixel further up.
+    pub(crate) fn slant(rect: crate::Rect, lean: f32, color: Color) -> Self {
+        let quad = [
+            rect.w + rect.h * lean.abs() + 2.0 * EDGE,
+            rect.h + 2.0 * EDGE,
+        ];
+        let mut i = Self::new(rect.center(), quad, 0.0, UvRect::FULL, color, Blend::Alpha);
+        i.uv = [0.0, 0.0, rect.w * 0.5, rect.h * 0.5];
+        i.shape = [KIND_SLANT, lean, 0.0, 0.0];
+        i
     }
 
     /// The four corners in canvas space (for tests and hit-testing).
@@ -373,6 +451,6 @@ mod tests {
 
     #[test]
     fn instance_layout_is_tight() {
-        assert_eq!(std::mem::size_of::<Instance>(), 56);
+        assert_eq!(std::mem::size_of::<Instance>(), 72);
     }
 }

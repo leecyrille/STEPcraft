@@ -361,6 +361,12 @@ pub struct Ctx {
     pub now: f64,
     /// Seconds since the previous frame.
     pub dt: f64,
+    /// The game window lost the keyboard focus: a playing song pauses and
+    /// everything is muted until it is back.
+    pub unfocused: bool,
+    /// A run that drives itself (autoplay, injected input, timed
+    /// screenshots...): songs never pause on their own.
+    pub scripted: bool,
     /// Presets changed on disk since the last frame (hot reload).
     pub launchers_changed: bool,
     /// The STEPcraft logo (brand/out/STEPcraft-logo.png), if found.
@@ -393,6 +399,8 @@ pub struct Ctx {
     pub requests: Vec<Request>,
     /// Preset the launcher should select when it opens (after an edit).
     pub menu_focus: Option<String>,
+    /// Where the player left the pickers, to come back to.
+    pub menu_memory: Option<crate::screens::menu::Memory>,
     /// Note skins by name (textured ones baked in the background).
     pub skins: crate::skins::Skins,
     /// Cabinet / pad lights output (`settings.lights`).
@@ -403,11 +411,18 @@ pub struct Ctx {
     pub broken_audio: std::collections::HashSet<String>,
     /// Menu click / select / back sounds.
     pub ui_sounds: crate::uisound::UiSounds,
+    /// How fast songs play (1.0 = normal), picked on the Modifiers screen or
+    /// the pause card, the same for everyone. Never saved: back to normal
+    /// when players are picked again or the game restarts (Lee, Dec 25).
+    pub song_speed: f64,
     /// Traditional menu: each player slot's options for this run.
     pub player_options: [PlayerOptions; 4],
     /// Song pack optimizer jobs (Settings > Optimize packs), running on a
     /// worker thread.
     pub optimizer: stepcraft_pack_optimizer::job::Manager,
+    /// Song timing check: results, corrections and the running check
+    /// (Settings > Song timing).
+    pub timing: stepcraft_sync::Checker,
     /// The projectM visualizer (or None from `texture()`: the stand-in).
     pub visualizer: crate::visualizer::Visualizer,
     /// Automatic updates (checks and downloads in the background).
@@ -433,6 +448,10 @@ impl Ctx {
         let sounds_dir = store.dir().join("Sounds");
         let scanned_roots = song_roots(&store, &args.songs);
         let scanned_options = scan_options(&store);
+        let timing = crate::timing::open(store.dir());
+        let song_speed = args.mods.as_ref().map_or(crate::speed::NORMAL, |m| {
+            crate::speed::tidy(f64::from(m.music_rate))
+        });
         Ctx {
             store,
             audio,
@@ -461,6 +480,8 @@ impl Ctx {
             footer: String::new(),
             now: 0.0,
             dt: 0.0,
+            unfocused: false,
+            scripted: false,
             launchers_changed: false,
             logo: None,
             sponsor_logo: None,
@@ -476,11 +497,14 @@ impl Ctx {
             mouse_activity: Vec::new(),
             requests: Vec::new(),
             menu_focus: None,
+            menu_memory: None,
             notice: None,
             broken_audio: Default::default(),
             ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
+            song_speed,
             player_options: Default::default(),
             optimizer: stepcraft_pack_optimizer::job::Manager::new(),
+            timing,
             visualizer: crate::visualizer::Visualizer::new(None),
             updater: crate::update::Updater::disabled(),
             update_seen: crate::update::Status::Idle,
@@ -515,12 +539,10 @@ impl Ctx {
             return;
         }
         let presets = self.store.settings().video.visualizer_presets;
-        match crate::visualizer::offer::Job::spawn(self.store.dir(), presets) {
+        let largest = self.visualizer.largest_res();
+        match crate::visualizer::offer::Job::spawn(self.store.dir(), presets, largest) {
             Ok(job) => {
-                self.vis_bench_for = self
-                    .visualizer
-                    .gpu()
-                    .map(|g| (g, self.visualizer.largest_res()));
+                self.vis_bench_for = self.visualizer.gpu().map(|g| (g, largest));
                 self.visualizer.suspend(renderer);
                 self.vis_bench = Some(job);
                 self.vis_tag = None;
@@ -943,6 +965,14 @@ fn apply_audio_settings(store: &ConfigStore, audio: &AudioEngine) {
     audio.set_global_offset(-store.machine().audio.global_offset_ms / 1000.0);
 }
 
+/// Mutes everything while the window is out of focus.
+fn apply_audio_focus(ctx: &Ctx) {
+    ctx.audio.set_volumes(stepcraft_audio::Volumes {
+        master: if ctx.unfocused { 0.0 } else { 1.0 },
+        ..Default::default()
+    });
+}
+
 /// Load the fonts: the shipped OFL fonts, with any of the bold weights,
 /// regular weights or the display face replaced by a font from
 /// `<config>/Fonts` (`settings.theme.fonts`).
@@ -971,6 +1001,9 @@ pub(crate) fn load_fonts(
             Err(e) => log::warn!("{e:#}"),
         }
     }
+    let shipped_display = assets::find_font(assets::DISPLAY_FONT)
+        .ok_or_else(|| anyhow!("font {} not found", assets::DISPLAY_FONT))
+        .and_then(|p| Ok(r.load_display_font(p, 640.0)?));
     let fallback = assets::system_body_font()
         .and_then(|p| r.load_font(&p).ok())
         .unwrap_or(heading);
@@ -981,6 +1014,10 @@ pub(crate) fn load_fonts(
             .next()
             .unwrap_or(fallback)
     };
+    let display = shipped_display.unwrap_or_else(|e| {
+        log::warn!("{e:#}");
+        pick(5)
+    });
     r.set_fallback_fonts(assets::script_fallbacks());
     let mut fonts = Fonts {
         heading,
@@ -990,6 +1027,7 @@ pub(crate) fn load_fonts(
         bold: pick(3),
         xbold: pick(4),
         heavy: pick(5),
+        display,
     };
     let mut custom = |name: &Option<String>| -> Option<stepcraft_render::FontId> {
         let name = name.as_deref()?;
@@ -1182,8 +1220,9 @@ fn startup_mark(step: &str) {
 
 /// Runs the game until quit.
 pub fn run(args: PlayArgs) -> Result<()> {
-    let store = open_store(args.config_dir.as_ref())?;
+    let mut store = open_store(args.config_dir.as_ref())?;
     log::info!("config in {}", store.dir().display());
+    crate::moments::measure_saved(&mut store);
 
     // Validate --profile / --mode early.
     let mut presets = Vec::new();
@@ -1314,6 +1353,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     update_display(&window, &mut ctx);
     startup_mark("menu sounds and visualizer");
 
+    ctx.scripted = no_offer;
     ctx.unlocked = ctx.args.unlocked;
     ctx.has_launcher = ctx.session.is_none();
     log::info!(
@@ -1437,6 +1477,23 @@ pub fn run(args: PlayArgs) -> Result<()> {
                     win_event: WindowEvent::PixelSizeChanged(w, h),
                     ..
                 } => renderer.resize((*w).max(0) as u32, (*h).max(0) as u32),
+                // Only a window that had the focus can lose it, so a game
+                // started behind other windows (or with no window manager)
+                // plays on. Scripted runs never pause or mute.
+                Event::Window {
+                    win_event: WindowEvent::FocusLost,
+                    ..
+                } if !no_offer => {
+                    ctx.unfocused = true;
+                    apply_audio_focus(&ctx);
+                }
+                Event::Window {
+                    win_event: WindowEvent::FocusGained,
+                    ..
+                } => {
+                    ctx.unfocused = false;
+                    apply_audio_focus(&ctx);
+                }
                 Event::Window {
                     win_event: WindowEvent::MouseLeave,
                     ..
@@ -1709,6 +1766,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         if let Some(scan) = &ctx.scan {
             scan.set_paused(playing);
         }
+        ctx.timing.set_paused(playing);
         if screen.takes_library() {
             ctx.poll_scan();
         }
@@ -1758,6 +1816,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                     ctx.audio.stop();
                     ctx.audio = open_audio(&ctx.store);
                     apply_audio_settings(&ctx.store, &ctx.audio);
+                    apply_audio_focus(&ctx);
                 }
                 Request::ApplyAudio => apply_audio_settings(&ctx.store, &ctx.audio),
                 Request::Rescan => rescan(&mut ctx),
@@ -1837,7 +1896,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         // ---- draw -----------------------------------------------------------------
         if shot_pending.is_none() && shots.first().is_some_and(|(t, _)| elapsed >= *t) {
             shot_pending = Some(shots.remove(0).1);
-            renderer.request_screenshot();
+            renderer.request_screen_screenshot();
         }
         if recorder.as_ref().is_some_and(|r| r.wants(frame_start)) {
             renderer.request_screenshot();
@@ -1934,6 +1993,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
     ctx.audio.stop();
     // Stop FFmpeg; a finished optimized copy stays for next time.
     ctx.optimizer.shutdown(Duration::from_secs(5));
+    // The songs checked so far are kept.
+    ctx.timing.cancel();
     drop(renderer);
     drop(window);
     Ok(())

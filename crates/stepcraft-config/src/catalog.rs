@@ -218,7 +218,7 @@ pub(crate) const SHARED: &[Desc] = &[
         || ValueKind::Choice {
             values: vec!["above".into(), "below".into(), "hidden".into()],
         },
-        "Accuracy % in game: \"above\" the arrows at the top of each player's field (default), \"below\" the arrows near the bottom, or \"hidden\".",
+        "Pace % (the final score the player is on course for) in game: \"above\" the arrows at the top of each player's field (default), \"below\" the arrows near the bottom, or \"hidden\".",
     ),
     d(
         "video.song_background",
@@ -271,9 +271,16 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "video.visualizer_resolution",
         || ValueKind::Choice {
-            values: vec!["auto".into(), "1080p".into(), "720p".into(), "540p".into()],
+            values: vec![
+                "auto".into(),
+                "2160p".into(),
+                "1440p".into(),
+                "1080p".into(),
+                "720p".into(),
+                "540p".into(),
+            ],
         },
-        "projectM render size: \"auto\" (the highest that fits the frame budget, at most 1080p; default), \"1080p\", \"720p\" or \"540p\". It is shown dimmed behind everything, so 1080p looks the same as 4K.",
+        "projectM render size: \"auto\" (the highest that fits the frame budget, up to the display's resolution, and above 1080p only once the visualizer benchmark has run; default), \"2160p\", \"1440p\", \"1080p\", \"720p\" or \"540p\". Text and the rest of the interface always draw at the display's resolution.",
     ),
     d(
         "video.visualizer_heavy",
@@ -343,7 +350,7 @@ pub(crate) const SHARED: &[Desc] = &[
             min: 500,
             max: 10_000,
         },
-        "Hold Start this long (ms) to exit a song.",
+        "Hold Start this long (ms) to exit a song (default 2000).",
     ),
     d(
         "gameplay.hold_back_exit_ms",
@@ -351,7 +358,7 @@ pub(crate) const SHARED: &[Desc] = &[
             min: 500,
             max: 10_000,
         },
-        "Hold Back (Esc) this long (ms) to exit a song while it plays; a tap does nothing (default 3000).",
+        "Hold Back (Esc) this long (ms) to exit a song while it plays; a tap does nothing (default 2000).",
     ),
     d(
         "gameplay.debounce_release_ms",
@@ -404,14 +411,14 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "launcher.default_mode",
         mode_k,
-        "Play mode the preset tiles start on (solo, doubles, two_player, three_player, four_player, two_player_double; labels like \"2P\" are accepted).",
+        "Play mode the launcher starts on (solo, doubles, two_player, three_player, four_player, two_player_double; labels like \"2P\" are accepted).",
     ),
     d(
         "launcher.hidden_modes",
         || ValueKind::ChoiceList {
             values: mode_values(),
         },
-        "Play modes left out of the preset tile's mode selector (default: none hidden). The default mode is always shown.",
+        "Play modes left out of the launcher (default: none hidden). The default mode is always shown.",
     ),
     d(
         "launcher.default_preset",
@@ -556,6 +563,11 @@ pub(crate) const MACHINE: &[Desc] = &[
         "Menu sounds in percent (0 = off): a light click when moving, a thunk on select, a softer sound on back / exit. Never during a song or on the pause screen. Default 80.",
     ),
     d(
+        "audio.launcher_music_volume",
+        || ValueKind::Integer { min: 0, max: 100 },
+        "Quiet music on the player and profile pickers, in percent (0 = off): the last song played, then random ones. The visualizer behind the pickers follows it. Default 40.",
+    ),
+    d(
         "audio.results_music_volume",
         || ValueKind::Integer { min: 0, max: 100 },
         "The song just played, replayed on the results screen, in percent (0 = off). Default 50.",
@@ -655,7 +667,7 @@ pub(crate) const LAUNCHER: &[Desc] = &[
                 .map(|f| Value::String(f.key().into()))
                 .collect(),
         },
-        "When you fail: drop_level (switch to the next easier chart mid-song, still a fail; default), at_end (play on, result shows a fail), immediately (the song stops), off (never fail).",
+        "When you fail: drop_level (switch to the next easier chart mid-song, still a fail; default), slow_down (the song slows by 20% each time life runs out, not a fail; the score counts as the easier, slower song's), at_end (play on, result shows a fail), immediately (the song stops), off (never fail).",
     ),
     d(
         "background_brightness",

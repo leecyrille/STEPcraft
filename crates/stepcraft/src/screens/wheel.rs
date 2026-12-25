@@ -25,6 +25,10 @@
 //! screen instead of starting the song (one press starts it once that time
 //! is up).
 //!
+//! Holding Start opens a menu with everything the keyboard and gamepad
+//! shortcuts do (favorite, filter, range, search...), so a dance pad reaches
+//! it all (see [`menu`]).
+//!
 //! Traditional menu (`settings.launcher.menu_style = "traditional"`): no
 //! range filter (every song shows, the range shift is off) and Up/Down set
 //! the meter later songs start on for that player.
@@ -33,6 +37,8 @@
 //! starts the song; the wheel filters by the easiest player's range and every
 //! player's Up/Down changes their own chart (each defaults to the chart
 //! closest to their own nominal).
+
+mod menu;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -46,16 +52,21 @@ use stepcraft_gameplay::{
     charts_by_meter, nearest_chart, pick_chart, ChartStyle, DifficultyRange, FlowCommand,
     FlowConfig, FlowController, GroupKind, Screen as FlowScreen, Wheel, WheelConfig, WheelEntry,
 };
-use stepcraft_render::{Align, Color, Frame, Rect, Renderer, Sprite, TextureId, UvRect};
+use stepcraft_render::{
+    srgb_to_linear, Align, Color, Frame, Rect, Renderer, Sprite, TextureId, ToneMap, UvRect,
+};
 
 use super::{Next, PlayRequest};
 use crate::app::{Ctx, Input, Session, TextKey};
 use crate::images::{Decode, ImageLoader, Job, TextureCache};
 use crate::library::SongMeta;
+use crate::logo_colors::{LogoColors, LogoFade};
 use crate::songart;
 use crate::theme::{self, pal, player_color, rgb8, H, W};
 use crate::ui::{self, hit, Cap};
 use crate::visualizer;
+
+pub(crate) use menu::shortcut;
 
 /// Rows drawn on each side of the selection (plus one for the scroll).
 const HALF_ROWS: i32 = 5;
@@ -294,6 +305,18 @@ struct Preview {
     played_at: Option<f64>,
 }
 
+/// The random song playing for the highlighted row of the group list.
+#[derive(Clone, Copy)]
+struct GroupPick {
+    row: Folder,
+    /// The group it comes from (a Nonstop row: the one its run plays).
+    group: usize,
+    /// Range and "show all" it was picked for.
+    filter: (DifficultyRange, bool),
+    /// `None`: the group has nothing to play.
+    song: Option<usize>,
+}
+
 /// The last single-arrow step, undone when it turns out to start a chord.
 #[derive(Clone, Copy)]
 struct LastStep {
@@ -341,6 +364,8 @@ pub struct WheelScreen {
     held: [[bool; 4]; 5],
     repeat: Option<Repeat>,
     preview: Preview,
+    /// What the group list previews; `None` in a song list.
+    group_pick: Option<GroupPick>,
     entered: f64,
     /// Last input of any kind (pad, keyboard, mouse, spinner).
     last_input: f64,
@@ -361,6 +386,13 @@ pub struct WheelScreen {
     loader: ImageLoader<ImgKey>,
     textures: TextureCache<ImgKey>,
     backdrop: Backdrop,
+    /// The highlighted logo's colours, on the visualizer.
+    logo: LogoFade,
+    /// The highlighted row they are from: the group list's, or the song's
+    /// place in the wheel.
+    logo_row: Option<(Option<Folder>, usize)>,
+    /// Colours of every image loaded so far (`None`: it has none).
+    logo_colors: HashMap<ImgKey, Option<LogoColors>>,
     now: f64,
     hits: RefCell<Hits>,
     /// Songs per group, keyed by the range and filter they were counted for.
@@ -390,6 +422,10 @@ pub struct WheelScreen {
     /// The group list shows the inside of this folder group (its ALL row,
     /// Nonstop rows and subgroups) instead of the top level.
     folder_parent: Option<usize>,
+    /// The Start menu is open, with this row selected.
+    menu: Option<menu::Item>,
+    /// The on-screen keyboard is up (searching from the Start menu).
+    keys: Option<menu::KeyGrid>,
 }
 
 /// A row of the group list.
@@ -450,7 +486,7 @@ impl WheelScreen {
                     .get(&p.name)
                     .cloned()
                     .unwrap_or_else(|| p.clone());
-                let keyboard = base.play_style == stepcraft_config::PlayStyle::Keyboard;
+                let keyboard = crate::skill::on_keyboard(ctx.store.profile(), &base);
                 Some((crate::skill::skill_of(ctx.store.profile(), &base), keyboard))
             })
             .collect();
@@ -474,9 +510,12 @@ impl WheelScreen {
         };
         let flow = FlowController::new(FlowConfig {
             hold_to_exit_seconds: f64::from(g.hold_start_exit_ms) / 1000.0,
+            hold_menu_seconds: menu::HOLD,
             ..FlowConfig::default()
         });
-        let lib = ctx.library.wheel_library(ctx.store.profile());
+        let lib = ctx
+            .library
+            .wheel_library(ctx.store.profile(), ctx.song_speed);
         let mut wheel = Wheel::new(lib, style, range, cfg);
         wheel.set_show_all(ctx.wheel_memory.show_all);
         let mut folders = Some(Folder::Group(0));
@@ -514,6 +553,7 @@ impl WheelScreen {
             held: [[false; 4]; 5],
             repeat: None,
             preview: Preview::default(),
+            group_pick: None,
             entered: ctx.now,
             last_input: ctx.now,
             jukebox: false,
@@ -526,6 +566,9 @@ impl WheelScreen {
             loader: ImageLoader::new(2),
             textures: TextureCache::new(BANNER_CACHE),
             backdrop: Backdrop::default(),
+            logo: LogoFade::default(),
+            logo_row: None,
+            logo_colors: HashMap::new(),
             now: ctx.now,
             hits: RefCell::default(),
             counts: RefCell::default(),
@@ -539,6 +582,8 @@ impl WheelScreen {
             checking: None,
             folders,
             folder_parent: None,
+            menu: None,
+            keys: None,
         };
         w.refresh_suggestions(ctx);
         w
@@ -549,7 +594,13 @@ impl WheelScreen {
     /// played this session (Lee, Dec 20).
     fn refresh_suggestions(&mut self, ctx: &Ctx) {
         let n = self.session.players();
-        let ranges: Vec<DifficultyRange> = (0..n).map(|p| self.player_range(p)).collect();
+        let shift = self.range_shift();
+        let aims: Vec<super::upnext::Aim> = (0..n)
+            .map(|p| {
+                let skill = self.skills.get(p).and_then(|s| s.as_ref()).map(|s| &s.0);
+                super::upnext::Aim::new(skill, preset_range(&self.session.presets[p]), shift)
+            })
+            .collect();
         let skip: std::collections::HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
         let lib = self.wheel.library();
         let picks = if self.session.traditional || lib.songs.len() < 8 {
@@ -558,7 +609,7 @@ impl WheelScreen {
             super::upnext::recommend(
                 lib.songs.iter(),
                 self.style,
-                &ranges,
+                &aims,
                 &skip,
                 self.suggest_seed,
             )
@@ -587,7 +638,7 @@ impl WheelScreen {
             .charts
             .iter()
             .find(|c| c.index == index)
-            .map(|c| c.meter)
+            .map(|c| c.pick_level())
         else {
             return;
         };
@@ -632,15 +683,73 @@ impl WheelScreen {
 
     /// Player `p`'s (0-based) range, moved by the range shift.
     fn player_range(&self, p: usize) -> DifficultyRange {
-        let base = preset_range(&self.session.presets[p]);
+        preset_range(&self.session.presets[p]).shifted(self.range_shift())
+    }
+
+    /// How many levels the filter has been moved up.
+    fn range_shift(&self) -> i32 {
         let lowest = preset_range(&self.session.presets[self.session.lowest()]);
-        base.shifted(self.wheel.range().nominal() - lowest.nominal())
+        self.wheel.range().nominal() - lowest.nominal()
     }
 
     fn selected_song(&self) -> Option<usize> {
         match self.wheel.selected() {
             WheelEntry::Song { song, .. } | WheelEntry::Suggested { song, .. } => Some(song),
             WheelEntry::Random | WheelEntry::Nonstop(_) => None,
+        }
+    }
+
+    /// The song to preview: the selected one, or on the group list the
+    /// random one from the highlighted group.
+    fn preview_song(&self) -> Option<usize> {
+        if self.folders.is_some() {
+            self.group_pick.and_then(|p| p.song)
+        } else {
+            self.selected_song()
+        }
+    }
+
+    /// Keeps [`Self::group_pick`] on the highlighted group: a new random
+    /// song each time the highlight moves to another row, or when a filter
+    /// change hides the one playing.
+    fn update_group_pick(&mut self, ctx: &mut Ctx) {
+        let Some(row) = self.folders else {
+            self.group_pick = None;
+            return;
+        };
+        let group = match row {
+            Folder::Group(g) => g,
+            Folder::Nonstop(_) => self.folder_parent.unwrap_or(0),
+        };
+        let filter = (self.wheel.range(), self.wheel.show_all());
+        if let Some(p) = self.group_pick.as_mut() {
+            if p.row == row && p.group == group {
+                let shown = |s| filter.1 || self.wheel.in_range(s);
+                if p.filter == filter || p.song.is_some_and(shown) {
+                    p.filter = filter;
+                    return;
+                }
+            }
+        }
+        self.roll_group_pick(ctx, row, group);
+    }
+
+    /// Picks another random song of `group` that has music.
+    fn roll_group_pick(&mut self, ctx: &mut Ctx, row: Folder, group: usize) {
+        let roll = ctx.random();
+        let last = self.group_pick.and_then(|p| p.song);
+        let song = self.wheel.random_in_group(group, roll, last, |s| {
+            let m = &ctx.library.songs[s];
+            m.music.is_some() && !ctx.broken_audio.contains(&m.summary.id)
+        });
+        self.group_pick = Some(GroupPick {
+            row,
+            group,
+            filter: (self.wheel.range(), self.wheel.show_all()),
+            song,
+        });
+        if let Some(s) = song {
+            log::debug!("group preview: {}", ctx.library.songs[s].summary.id);
         }
     }
 
@@ -876,13 +985,11 @@ impl WheelScreen {
         });
         let seed = ctx.random();
         let planned = {
+            let rated = ctx.library.summaries_at(ctx.song_speed);
             let songs = || {
-                ctx.library
-                    .songs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| m.music.is_some())
-                    .map(|(i, m)| (i, &m.summary))
+                let all = ctx.library.songs.iter().zip(&rated).enumerate();
+                all.filter(|(_, (m, _))| m.music.is_some())
+                    .map(|(i, (_, s))| (i, s))
             };
             let skip: std::collections::HashSet<&str> =
                 ctx.played.iter().map(String::as_str).collect();
@@ -934,9 +1041,9 @@ impl WheelScreen {
             Action::Left | Action::Up | Action::PrevGroup => self.scroll_folders(-1),
             Action::Right | Action::Down | Action::NextGroup => self.scroll_folders(1),
             Action::Search => self.open_search(ctx),
-            Action::ToggleFilter => {
-                let on = !self.wheel.show_all();
-                self.wheel.set_show_all(on);
+            Action::ToggleFilter => self.toggle_show_all(),
+            Action::RangeDown | Action::RangeUp => {
+                self.shift_range(ctx, i.action == Action::RangeUp);
             }
             _ => {}
         }
@@ -960,6 +1067,7 @@ impl WheelScreen {
     fn end_search(&mut self, ctx: &mut Ctx) {
         self.search = None;
         self.typing = false;
+        self.keys = None;
         ctx.set_text_input(false);
         self.apply_search();
     }
@@ -970,6 +1078,7 @@ impl WheelScreen {
             self.end_search(ctx);
         } else {
             self.typing = false;
+            self.keys = None;
             ctx.set_text_input(false);
         }
     }
@@ -993,6 +1102,8 @@ impl WheelScreen {
             let Some(q) = self.search.as_mut() else { break };
             match k {
                 TextKey::Char(t) => {
+                    // Someone is at a keyboard: no need for the letter grid.
+                    self.keys = None;
                     for c in t.chars().filter(|c| !c.is_control()) {
                         if q.chars().count() < SEARCH_MAX {
                             q.push(c);
@@ -1009,6 +1120,8 @@ impl WheelScreen {
                         self.anim = 0.0;
                     }
                 }
+                // The Enter that opened the letter grid may still repeat.
+                TextKey::Enter if self.keys.is_some() && q.is_empty() => {}
                 TextKey::Enter | TextKey::Tab => {
                     self.stop_typing(ctx);
                     break;
@@ -1041,14 +1154,23 @@ impl WheelScreen {
             Some(w.library().songs.get(i?)?.id.clone())
         };
         let preview = id_of(&self.wheel, self.preview.song);
+        let group_song = id_of(&self.wheel, self.group_pick.and_then(|p| p.song));
         let overrides = id_of(&self.wheel, self.overrides_song);
-        self.wheel
-            .set_library(ctx.library.wheel_library(ctx.store.profile()));
+        self.wheel.set_library(
+            ctx.library
+                .wheel_library(ctx.store.profile(), ctx.song_speed),
+        );
         let index_of = |w: &Wheel, id: Option<String>| -> Option<usize> {
             let id = id?;
             w.library().songs.iter().position(|s| s.id == id)
         };
         self.preview.song = index_of(&self.wheel, preview);
+        // A group song that is gone (or never was) gets picked again.
+        let group_song = index_of(&self.wheel, group_song);
+        self.group_pick = self.group_pick.filter(|_| group_song.is_some());
+        if let Some(p) = self.group_pick.as_mut() {
+            p.song = group_song;
+        }
         self.overrides_song = index_of(&self.wheel, overrides);
         *self.counts.borrow_mut() = None;
         self.totals.borrow_mut().clear();
@@ -1217,9 +1339,7 @@ impl WheelScreen {
                 }
             }
             self.repeat = None;
-            let on = !self.wheel.show_all();
-            self.wheel.set_show_all(on);
-            self.anim = 0.0;
+            self.toggle_show_all();
             return;
         }
         self.scroll(dir);
@@ -1268,8 +1388,18 @@ impl WheelScreen {
         }
         self.update_search_text(ctx);
         let multi = self.multi();
-        let traditional = self.session.traditional;
         for i in inputs {
+            if self.menu.is_some() || self.keys.is_some() {
+                let n = if self.menu.is_some() {
+                    self.menu_input(ctx, i)
+                } else {
+                    self.grid_input(ctx, i)
+                };
+                if !matches!(n, Next::Stay) {
+                    return n;
+                }
+                continue;
+            }
             if self.folders.is_some() {
                 let n = self.folder_input(ctx, i);
                 if !matches!(n, Next::Stay) {
@@ -1339,16 +1469,8 @@ impl WheelScreen {
             }
             match i.action {
                 Action::Up | Action::Down | Action::Left | Action::Right => self.arrow(i),
-                Action::RangeDown | Action::RangeUp
-                    if i.pressed && (!multi || i.player == 1) && !traditional =>
-                {
-                    if i.action == Action::RangeUp {
-                        self.wheel.raise_range();
-                    } else {
-                        self.wheel.lower_range();
-                    }
-                    self.refresh_suggestions(ctx);
-                    self.anim = 0.0;
+                Action::RangeDown | Action::RangeUp if i.pressed && (!multi || i.player == 1) => {
+                    self.shift_range(ctx, i.action == Action::RangeUp);
                 }
                 Action::PrevGroup if i.pressed => {
                     self.wheel.prev_group();
@@ -1360,16 +1482,15 @@ impl WheelScreen {
                 }
                 Action::Random if i.pressed => self.select_random(ctx),
                 Action::Search if i.pressed && !self.typing => self.open_search(ctx),
-                Action::ToggleFilter if i.pressed => {
-                    let on = !self.wheel.show_all();
-                    self.wheel.set_show_all(on);
-                    self.anim = 0.0;
-                }
+                Action::ToggleFilter if i.pressed => self.toggle_show_all(),
+                Action::Favorite if i.pressed => self.toggle_favorite(ctx),
                 _ => {}
             }
         }
-        if let Some(FlowCommand::QuitGame) = self.flow.update(FlowScreen::Wheel, ctx.now) {
-            return Next::Quit;
+        match self.flow.update(FlowScreen::Wheel, ctx.now) {
+            Some(FlowCommand::QuitGame) => return Next::Quit,
+            Some(FlowCommand::OpenMenu) => self.open_menu(ctx),
+            _ => {}
         }
         if self.pending.is_some_and(|t| ctx.now - t > self.double_tap) {
             let n = self.play(ctx);
@@ -1405,6 +1526,7 @@ impl WheelScreen {
         self.check_selected(ctx, settled, false);
         self.update_preview(ctx);
         self.update_images(ctx, renderer);
+        self.update_logo(ctx);
         ctx.update_visualizer(renderer);
         if ctx.args.autoplay && self.folders.is_some() {
             self.folders = None;
@@ -1518,8 +1640,8 @@ impl WheelScreen {
                 });
             }
         }
-        // Background of the selected song, once the selection settles a bit.
-        if let Some(song) = self.selected_song() {
+        // Background of the song previewed, once the selection settles a bit.
+        if let Some(song) = self.preview_song() {
             let key = ImgKey::background(ctx, song);
             if self.backdrop.shown.as_ref().map(|s| &s.0) != Some(&key) {
                 if let Some((old, _)) = self.backdrop.shown.take() {
@@ -1551,7 +1673,14 @@ impl WheelScreen {
         self.loader.set_jobs(jobs);
         for (key, res) in self.loader.finished().into_iter().take(UPLOADS_PER_FRAME) {
             match res {
-                Ok(img) => self.textures.insert(renderer, key, &img),
+                Ok(img) => {
+                    if !matches!(key, ImgKey::Background(_)) {
+                        self.logo_colors
+                            .entry(key.clone())
+                            .or_insert_with(|| LogoColors::of(&img));
+                    }
+                    self.textures.insert(renderer, key, &img);
+                }
                 Err(e) => {
                     log::debug!("image {key:?}: {e:#}");
                     self.textures.mark_failed(key);
@@ -1565,6 +1694,45 @@ impl WheelScreen {
                 *since = ctx.now;
             }
         }
+    }
+
+    /// Turns the visualizer to the highlighted row's logo as soon as its
+    /// colours are known (the last logo's stay until then).
+    fn update_logo(&mut self, ctx: &Ctx) {
+        let row = (self.folders, self.wheel.selected_index());
+        if self.logo_row == Some(row) {
+            return;
+        }
+        let keys = match self.folders {
+            Some(f) => match self.folder_art(ctx, f) {
+                FolderArt::Banner(k) => vec![k],
+                FolderArt::Collage(ks) => ks,
+                FolderArt::Card => Vec::new(),
+            },
+            None => self
+                .selected_song()
+                .and_then(|s| ImgKey::row_art(ctx, s))
+                .into_iter()
+                .collect(),
+        };
+        if !keys.iter().all(|k| self.textures.settled(k)) {
+            return;
+        }
+        self.logo_row = Some(row);
+        let known: Vec<&LogoColors> = keys
+            .iter()
+            .filter_map(|k| self.logo_colors.get(k)?.as_ref())
+            .collect();
+        let logo = match (keys.len(), known.as_slice()) {
+            // A drawn STEPcraft card, or a song without art: our own colours.
+            (0, _) => Some(LogoColors::plain(
+                &ui::hot_colors().map(|c| [c.r, c.g, c.b].map(srgb_to_linear)),
+            )),
+            (_, []) => None,
+            (_, [one]) => Some((*one).clone()),
+            (_, many) => Some(LogoColors::main_of(many.iter().copied())),
+        };
+        self.logo.show(logo.as_ref(), ctx.now);
     }
 
     /// Jukebox (docs/SPEC.md "Song wheel"): after [`JUKEBOX_IDLE`] with no
@@ -1591,20 +1759,28 @@ impl WheelScreen {
             false
         };
         if next {
-            self.select_random(ctx);
-            self.anim = 0.0;
+            // On the group list: another song from the highlighted group.
+            match (self.folders, self.group_pick) {
+                (Some(_), Some(p)) => self.roll_group_pick(ctx, p.row, p.group),
+                (Some(_), None) => {}
+                (None, _) => {
+                    self.select_random(ctx);
+                    self.anim = 0.0;
+                }
+            }
             // Restart the preview even if the roll picked the same song.
             self.preview.song = None;
         }
     }
 
-    /// The selected song's preview: decoded on a worker (up to
+    /// The preview of [`Self::preview_song`]: decoded on a worker (up to
     /// [`PREVIEW_MAX`]), it starts at the song's sample start, plays to the
     /// end and then loops the whole song. In the jukebox it plays from the
     /// top, once. A short clip from the start point plays first so the music
     /// comes in within a tenth of a second ([`PreviewLoad`]).
     fn update_preview(&mut self, ctx: &mut Ctx) {
-        let cur = self.selected_song();
+        self.update_group_pick(ctx);
+        let cur = self.preview_song();
         if cur != self.preview.song {
             if self.preview.started {
                 ctx.audio.stop_preview(0.25);
@@ -1688,10 +1864,17 @@ impl WheelScreen {
             self.draw_list(ctx, frame);
         }
         self.draw_header(ctx, frame, &mut hits);
-        self.draw_footer(ctx, frame);
+        self.draw_grid(ctx, frame, &mut hits);
+        self.draw_menu(ctx, frame, &mut hits);
+        self.draw_footer(ctx, frame, &mut hits);
         self.draw_notice(ctx, frame);
         self.draw_double_tap(ctx, frame);
         ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
+        // Not for a tap: it shows once Start has been down a moment.
+        let hold = self.flow.menu_progress(ctx.now);
+        if hold > 0.4 {
+            ui::hold_bar(frame, &ctx.fonts, hold, "KEEP HOLDING FOR THE MENU");
+        }
         *self.hits.borrow_mut() = hits;
     }
 
@@ -1765,55 +1948,19 @@ impl WheelScreen {
     }
 
     /// Key hints along the bottom, the in-song hint and the logo on the right.
-    fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+    fn draw_footer(&self, ctx: &Ctx, frame: &mut Frame<'_>, hits: &mut Hits) {
         let f = &ctx.fonts;
         let cy = H - 45.0;
         let mut x = PANEL_X;
-        let items: Vec<(Cap<'_>, bool, &str)> = if self.folders.is_some() {
-            vec![
-                (Cap::LeftRight, false, "Group"),
-                (Cap::Text("START"), true, "Open"),
-                (
-                    Cap::Text("BACK"),
-                    false,
-                    if self.folder_parent.is_some() {
-                        "Back"
-                    } else {
-                        "Launcher"
-                    },
-                ),
-                (
-                    Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
-                    false,
-                    "Show all",
-                ),
-            ]
-        } else if self.session.traditional {
-            vec![
-                (Cap::LeftRight, false, "Song"),
-                (Cap::UpDown, false, "Your difficulty"),
-                (Cap::Text("START"), true, "Play"),
-                (Cap::Text("START \u{d7}2"), true, "Modifiers"),
-            ]
-        } else {
-            vec![
-                (Cap::LeftRight, false, "Song"),
-                (Cap::UpDown, false, "Your difficulty"),
-                (Cap::Text("PGUP/PGDN \u{b7} LT/RT"), false, "Range"),
-                (Cap::Text("START"), true, "Play"),
-                (Cap::Text("START \u{d7}2"), true, "Modifiers"),
-                (
-                    Cap::Text("\u{25c0}+\u{25b6} \u{b7} TAB \u{b7} L3"),
-                    false,
-                    "Show all",
-                ),
-                (Cap::Text("/"), false, "Search"),
-            ]
-        };
-        for (cap, filled, text) in items {
+        for (cap, filled, text) in self.footer_items(ctx) {
+            let left = x;
             x += ui::keycap(frame, f, x, cy, cap, filled, 68.0) + 10.0;
             ui::label(frame, f.body, text, x, cy, 19.0, pal().muted, Align::Left);
-            x += frame.measure_text(f.body, text, 19.0)[0] + 40.0;
+            x += frame.measure_text(f.body, text, 19.0)[0];
+            if matches!(cap, Cap::Text("HOLD START")) {
+                hits.more = Some(Rect::new(left, cy - 20.0, x - left, 40.0));
+            }
+            x += 36.0;
         }
         // The small logo in the bottom-right corner, the hint left of it.
         let lw = ui::brand_logo(
@@ -1835,7 +1982,10 @@ impl WheelScreen {
             "In a song: tap Start to pause \u{b7} hold Back (Esc) {} s to exit",
             (secs * 10.0).round() / 10.0
         );
-        let hint = theme::fit_text(frame, f.body, &hint, 19.0, right - x);
+        // Whole or not at all: half a hint helps nobody.
+        if frame.measure_text(f.body, &hint, 19.0)[0] > right - x {
+            return;
+        }
         ui::label(
             frame,
             f.body,
@@ -1851,12 +2001,17 @@ impl WheelScreen {
     /// Dark background: the projectM visualizer reacting to the preview
     /// (High tier, when installed), else the selected song's background
     /// tone-mapped dark under the line stand-in. Both go through the tone
-    /// layer, driven by the preset's background brightness.
+    /// layer, driven by the preset's background brightness, and turn to the
+    /// highlighted logo's colours (see [`crate::logo_colors`]).
     fn draw_backdrop(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         theme::backdrop(frame);
+        let logo = self.logo.tint(ctx.now);
         let b = self.session.p1().background_brightness;
         if let Some((tex, size)) = ctx.visualizer.texture(ctx.now) {
-            frame.begin_tone_layer(visualizer::projectm_tone(VIZ_BRIGHTNESS * b));
+            frame.begin_tone_layer(ToneMap {
+                logo,
+                ..visualizer::projectm_tone(VIZ_BRIGHTNESS * b)
+            });
             visualizer::draw_frame(frame, tex, size, 1.0);
             frame.end_tone_layer();
             return;
@@ -1875,7 +2030,10 @@ impl WheelScreen {
         if let Some((Some(key), _)) = &self.backdrop.shown {
             self.draw_cover(frame, key, alpha_now);
         }
-        frame.begin_tone_layer(visualizer::stand_in_tone(b));
+        frame.begin_tone_layer(ToneMap {
+            logo,
+            ..visualizer::stand_in_tone(b)
+        });
         ui::visualizer_lines(frame, [560.0, 560.0], 1.0, [820.0, 870.0]);
         frame.end_tone_layer();
     }
@@ -2200,7 +2358,9 @@ impl WheelScreen {
         // ESC cap on the right ends the search.
         let esc = "ESC";
         let ew = frame.measure_text(f.xbold, esc, 15.0)[0] + 20.0;
-        let hint = if self.typing {
+        let hint = if self.keys.is_some() {
+            "DONE keeps the list"
+        } else if self.typing {
             "Enter keeps the list"
         } else {
             "/ to type \u{b7} BACK ends"
@@ -2310,9 +2470,11 @@ impl WheelScreen {
                 Align::Center,
             );
             let r = self.wheel.range();
-            let msg = if empty {
+            let msg = if empty && self.search.is_some() {
+                "No song, artist or pack matches your search.".to_string()
+            } else if empty {
                 format!(
-                    "Nothing between {} and {} in this group. PageUp/PageDown or LT/RT shift the range; Left+Right, Tab or L3 shows every song.",
+                    "Nothing between {} and {} in this group. Hold START to show every song or move the range.",
                     r.min(),
                     r.max()
                 )
@@ -2407,7 +2569,7 @@ impl WheelScreen {
         ty += 16.0 + 6.0 + 13.0;
         key(frame, "BPM", x, ty + 2.0);
         let mut cx = vx;
-        let bpm = m.bpm_label();
+        let bpm = m.bpm_label_at(ctx.song_speed);
         ui::label(frame, f.bold, &bpm, cx, ty, 22.0, pal().text, Align::Left);
         cx += frame.measure_text(f.bold, &bpm, 22.0)[0] + 28.0;
         cx += key(frame, "LENGTH", cx, ty + 2.0) + 14.0;
@@ -2548,9 +2710,15 @@ impl WheelScreen {
             .min(charts.len().saturating_sub(max_rows));
         let n = picks.len();
         let slot_w = ((300.0 - 8.0 * (n as f32 - 1.0)) / n as f32).floor();
+        // Six rows in 1P sit closer, so the stats box stays off the footer.
+        let (row_h, gap) = if n == 1 && charts.len() >= max_rows {
+            (39.0, 5.0)
+        } else {
+            (44.0, 6.0)
+        };
         let mut ry = y;
         for c in charts.iter().skip(skip).take(max_rows) {
-            let rr = Rect::new(x, ry, w, 44.0);
+            let rr = Rect::new(x, ry, w, row_h);
             let any = picks.contains(&Some(c.index));
             let hot = hit(ctx.pointer.pos, rr);
             let fill = if any {
@@ -2566,9 +2734,9 @@ impl WheelScreen {
             } else if hot {
                 frame.round_border(rr, 12.0, 2.0, pal().border_strong);
             }
-            let on = r.contains(c.meter) || self.wheel.show_all();
+            let on = r.shows(c) || self.wheel.show_all();
             let text = if on { pal().text } else { pal().muted };
-            let cy = ry + 22.0;
+            let cy = ry + row_h * 0.5;
             ui::spaced(
                 frame,
                 f.semi,
@@ -2583,29 +2751,37 @@ impl WheelScreen {
             // [name 1fr][level 60][slots 300], 16 apart, 8 px right padding.
             let slots_x = x + w - 2.0 - 8.0 - 300.0;
             let level_r = slots_x - 16.0;
+            // STEPcraft's own rating, bright, then how it fits the first
+            // player and the pack's meter, dimmer (Lee, Dec 24). A chart
+            // with no rating has only its meter, bright.
+            let calculated = rating_text(c);
+            if let Some(r) = &calculated {
+                ui::label(
+                    frame,
+                    f.heavy,
+                    r,
+                    level_r - 104.0,
+                    cy,
+                    24.0,
+                    text,
+                    Align::Right,
+                );
+            }
+            let (meter_px, meter_color) = if calculated.is_some() {
+                (18.0, pal().muted)
+            } else {
+                (24.0, text)
+            };
             ui::label(
                 frame,
                 f.heavy,
                 &c.meter.to_string(),
                 level_r - 26.0,
                 cy,
-                24.0,
-                text,
+                meter_px,
+                meter_color,
                 Align::Center,
             );
-            // STEPcraft's own rating and how it fits the first player.
-            if let Some(r10) = c.rating_x10 {
-                ui::label(
-                    frame,
-                    f.body,
-                    &format!("{:.1}", f64::from(r10) / 10.0),
-                    level_r - 104.0,
-                    cy,
-                    17.0,
-                    pal().label,
-                    Align::Right,
-                );
-            }
             ui::fit_face(
                 frame,
                 &ctx.fit_faces,
@@ -2636,7 +2812,7 @@ impl WheelScreen {
                 );
             }
             hits.charts.push((rr, c.index));
-            ry += 50.0;
+            ry += row_h + gap;
         }
         if charts.len() > max_rows {
             let more = format!("{} of {} charts", max_rows, charts.len());
@@ -2655,8 +2831,8 @@ impl WheelScreen {
         ry
     }
 
-    /// Per player: step counts, their BEST on the chart (grade + percent)
-    /// and the machine RECORD with the preset that set it.
+    /// Per player: step counts, their BEST on the chart (grade, percent and
+    /// score) and the machine RECORD with the preset that set it.
     fn draw_stats(
         &self,
         ctx: &Ctx,
@@ -2679,7 +2855,7 @@ impl WheelScreen {
         // value); 2-4P, with less room, only their own tier's on one line.
         let tiers_row = n == 1;
         let best_h = if tiers_row {
-            ls * 0.8 * 1.3 + vs * 1.15 + 6.0
+            ls * 0.8 * 1.3 + vs * 1.15 + ls * 1.2 + 6.0
         } else {
             vs * 1.25
         };
@@ -2797,21 +2973,41 @@ impl WheelScreen {
                 match best {
                     Some(b) => {
                         let grade = if b.failed { "F" } else { b.grade.as_str() };
+                        let v = pct(b.percent);
+                        let score = points(b.percent);
+                        let gw = if grade.is_empty() {
+                            0.0
+                        } else {
+                            ui::spaced_width(frame, f.heavy, grade, gpx, 0.0) + 8.0
+                        };
+                        // The score goes under the percent in 1P, else at the
+                        // right end of the line. A line too long for its
+                        // space is drawn smaller, never cut.
+                        let mut need = gw + frame.measure_text(f.bold, &v, gpx)[0];
+                        if !tiers_row {
+                            need += 10.0 + frame.measure_text(f.bold, &score, ls)[0];
+                        }
+                        let k = ((right - x) / need.max(1.0)).min(1.0);
                         if !grade.is_empty() {
-                            x += ui::gradient_label(
+                            ui::gradient_label(
                                 frame,
                                 f.heavy,
                                 grade,
                                 x,
                                 vy,
-                                gpx,
+                                gpx * k,
                                 0.0,
                                 &ui::ring_hot(),
-                            ) + 8.0;
+                            );
+                            x += gw * k;
                         }
-                        let v = pct(b.percent);
-                        let v = theme::fit_text(frame, f.bold, &v, gpx, right - x);
-                        ui::label(frame, f.bold, &v, x, vy, gpx, pal().text, Align::Left);
+                        ui::label(frame, f.bold, &v, x, vy, gpx * k, pal().text, Align::Left);
+                        let (sx, sy, spx, al) = if tiers_row {
+                            (bx, vy + vs * 0.5 + ls * 0.55, ls, Align::Left)
+                        } else {
+                            (right, vy, ls * k, Align::Right)
+                        };
+                        ui::label(frame, f.bold, &score, sx, sy, spx, pal().text, al);
                     }
                     None => {
                         ui::label(
@@ -2851,14 +3047,23 @@ impl WheelScreen {
                 .and_then(|k| profile.record(&k).map(|(w, s)| (w.to_string(), s.clone())));
             match record {
                 Some((who, r)) => {
-                    let v = pct(r.percent);
-                    ui::label(frame, f.bold, &v, rx, ry, ls, pal().text, Align::Left);
-                    rx += frame.measure_text(f.bold, &v, ls)[0] + 10.0;
                     let who = if who == preset.as_str() {
                         "(you)".to_string()
                     } else {
                         who
                     };
+                    // Percent and score; the score only where the name
+                    // still fits after it.
+                    let mut v = pct(r.percent);
+                    let both = format!("{v}  {}", points(r.percent));
+                    let need = frame.measure_text(f.bold, &both, ls)[0]
+                        + 10.0
+                        + frame.measure_text(f.body, &who, ls)[0];
+                    if need <= cr.x + cr.w - 18.0 - rx {
+                        v = both;
+                    }
+                    ui::label(frame, f.bold, &v, rx, ry, ls, pal().text, Align::Left);
+                    rx += frame.measure_text(f.bold, &v, ls)[0] + 10.0;
                     let who = theme::fit_text(frame, f.body, &who, ls, cr.x + cr.w - 18.0 - rx);
                     ui::label(frame, f.body, &who, rx, ry, ls, pal().text, Align::Left);
                     rx += frame.measure_text(f.body, &who, ls)[0] + 16.0;
@@ -2881,16 +3086,16 @@ impl WheelScreen {
             if let Some(rb) = rate_best {
                 let rate = rb
                     .music_rate
-                    .map(|r| format!(" @{r:.1}\u{d7}"))
-                    .unwrap_or_default();
+                    .map_or_else(|| "?".into(), |r| crate::speed::label(f64::from(r)));
                 // Longest wording that fits; none fits: left out.
                 let px = ls * 0.85;
                 let room = cr.x + cr.w - 18.0 - rx;
                 let v = pct(rb.percent);
                 let options = [
-                    format!("BEST (RATE MOD) {v}{rate}"),
-                    format!("RATE MOD {v}{rate}"),
-                    format!("RATE {v}"),
+                    format!("BEST AT {rate} SPEED {v}  {}", points(rb.percent)),
+                    format!("BEST AT {rate} SPEED {v}"),
+                    format!("AT {rate} SPEED {v}"),
+                    format!("AT {rate} {v}"),
                 ];
                 if let Some(t) = options
                     .iter()
@@ -2931,22 +3136,14 @@ impl WheelScreen {
         (r, s, fade)
     }
 
-    /// A row's glow: pink low-left and cyan high-right on the selection, a
-    /// faint lavender halo on the others, cross-faded by `s` (how selected
+    /// A row's glow: `neon`'s first colour low-left and its last high-right
+    /// (the visualizer's, or pink and cyan) on the selection, a faint lavender halo on the others, cross-faded by `s` (how selected
     /// the row looks) so nothing pops while a row grows or shrinks.
-    fn row_glow(frame: &mut Frame<'_>, r: Rect, radius: f32, s: f32, al: f32) {
+    fn row_glow(frame: &mut Frame<'_>, r: Rect, radius: f32, s: f32, al: f32, neon: [Color; 3]) {
         if s > 0.01 {
             let a = al * s;
-            ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, pal().accent, 0.5 * a);
-            ui::glow(
-                frame,
-                r,
-                radius,
-                [6.0, -6.0],
-                18.0,
-                pal().highlight_end,
-                0.4 * a,
-            );
+            ui::glow(frame, r, radius, [-6.0, 6.0], 18.0, neon[0], 0.5 * a);
+            ui::glow(frame, r, radius, [6.0, -6.0], 18.0, neon[2], 0.4 * a);
         }
         if s < 0.99 {
             let a = 0.3 * al * (1.0 - s);
@@ -2954,15 +3151,23 @@ impl WheelScreen {
         }
     }
 
-    /// A row's border: the hot gradient ring on the selection, the quiet
+    /// A row's border: a gradient ring of `neon` on the selection, the quiet
     /// one (white under the pointer) on the others, blended by `s`.
-    fn row_border(frame: &mut Frame<'_>, r: Rect, radius: f32, s: f32, al: f32, hot: bool) {
+    fn row_border(
+        frame: &mut Frame<'_>,
+        r: Rect,
+        radius: f32,
+        s: f32,
+        al: f32,
+        hot: bool,
+        neon: [Color; 3],
+    ) {
         let quiet = if hot {
             [(0.0, pal().text); 3]
         } else {
             ui::ring_quiet()
         };
-        let ring = ui::ring_hot();
+        let ring = ui::ring_of(neon);
         let stops: [(f32, Color); 3] = std::array::from_fn(|i| {
             let (qp, qc) = quiet[i];
             let (hp, hc) = ring[i];
@@ -2977,6 +3182,9 @@ impl WheelScreen {
         let mut rows = self.visible_rows();
         // Selected last so its ring and glow sit on top.
         rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
+        let neon = ctx
+            .visualizer
+            .tinted(ui::hot_colors(), self.logo.tint(ctx.now).as_ref());
         for (k, idx) in rows {
             let (r, s, al) = Self::row_rect(k as f32 + self.anim);
             if al <= 0.0 {
@@ -2984,7 +3192,7 @@ impl WheelScreen {
             }
             let radius = 12.0;
             let hot = hit(ctx.pointer.pos, r);
-            Self::row_glow(frame, r, radius, s, al);
+            Self::row_glow(frame, r, radius, s, al, neon);
             let fill = pal().row.lerp(pal().accent, 0.03 * s);
             frame.round_rect(r, radius, fill.with_alpha(0.8 * al));
             match entries[idx] {
@@ -3014,11 +3222,13 @@ impl WheelScreen {
                         Align::Left,
                     );
                 }
-                WheelEntry::Song { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
-                WheelEntry::Suggested { song, .. } => self.draw_row(ctx, frame, r, s, al, song),
+                WheelEntry::Song { song, .. } => self.draw_row(ctx, frame, r, s, al, song, None),
+                WheelEntry::Suggested { song, slot, .. } => {
+                    self.draw_row(ctx, frame, r, s, al, song, Some(slot))
+                }
                 WheelEntry::Nonstop(m) => self.draw_nonstop_row(ctx, frame, r, s, al, m),
             }
-            Self::row_border(frame, r, radius, s, al, hot);
+            Self::row_border(frame, r, radius, s, al, hot, neon);
             if let WheelEntry::Suggested { slot, .. } = entries[idx] {
                 self.draw_suggest_tag(ctx, frame, r, al, slot);
             }
@@ -3091,10 +3301,21 @@ impl WheelScreen {
         );
     }
 
-    /// One song row: title and artist on the left; each player's level as
+    /// One song row: title (with a star when it's a favourite) and artist on the left; each player's level as
     /// a chip in their colour; the banner flush right, fitted to the row
     /// height (up to 3.2:1; wider logos scale down to fit that box).
-    fn draw_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, s: f32, al: f32, song: usize) {
+    /// `slot`: a suggestion's place in [`Self::suggest`].
+    #[allow(clippy::too_many_arguments)]
+    fn draw_row(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        r: Rect,
+        s: f32,
+        al: f32,
+        song: usize,
+        slot: Option<usize>,
+    ) {
         let f = &ctx.fonts;
         let sum = &self.wheel.library().songs[song];
         let bw = 1.5 + 1.5 * s;
@@ -3137,19 +3358,37 @@ impl WheelScreen {
             }
         };
         // Level chips, one per player, left of the banner: the player's
-        // fit face over a dark strip, then the level on their colour.
+        // fit face over a dark strip, then on their colour STEPcraft's
+        // rating and (1-2 players) the pack's meter, smaller and dimmer.
         let face = if ctx.fit_faces.is_empty() {
             0.0
         } else {
             (inner * 0.52).min(30.0 + 8.0 * s)
         };
         let face_w = if face > 0.0 { face + 12.0 } else { 0.0 };
-        let cw = 60.0 + 14.0 * s + face_w;
-        let cfs = 28.0 + 6.0 * s;
         let n = self.session.players();
+        let both = n <= 2;
+        let (cfs, calc_w) = if both {
+            (28.0 + 6.0 * s, 76.0 + 14.0 * s)
+        } else {
+            (24.0 + 6.0 * s, 62.0 + 14.0 * s)
+        };
+        let pack_w = if both { 34.0 + 6.0 * s } else { 0.0 };
+        let cw = face_w + calc_w + pack_w;
         let chips_x = right - banner_w - cw * n as f32;
+        // A suggestion shows the charts it was picked for, not each
+        // player's usual one (highlighted, `player_chart` knows them).
+        let suggested = slot
+            .filter(|k| {
+                !matches!(self.wheel.selected(),
+                    WheelEntry::Suggested { slot, .. } if slot == *k)
+            })
+            .and_then(|k| self.suggest.get(k));
         for p in 0..n {
-            let Some(c) = self.player_chart(p, song) else {
+            let chart = suggested
+                .and_then(|k| k.charts.get(p).copied())
+                .or_else(|| self.player_chart(p, song));
+            let Some(c) = chart else {
                 continue;
             };
             let Some(chart) = sum.charts.iter().find(|k| k.index == c) else {
@@ -3173,16 +3412,35 @@ impl WheelScreen {
                     al,
                 );
             }
+            let cy = r.y + r.h * 0.5;
+            let on_pc = ui::text_on(pc, 0.5);
+            let calculated = rating_text(chart);
+            let (main, main_w) = match &calculated {
+                Some(r) => (r.clone(), calc_w),
+                None => (chart.meter.to_string(), calc_w + pack_w),
+            };
             ui::label(
                 frame,
                 f.heavy,
-                &chart.meter.to_string(),
-                cr.x + face_w + (cw - face_w) * 0.5,
-                r.y + r.h * 0.5,
+                &main,
+                cr.x + face_w + main_w * 0.5,
+                cy,
                 cfs,
-                ui::text_on(pc, 0.5).with_alpha(al),
+                on_pc.with_alpha(al),
                 Align::Center,
             );
+            if both && calculated.is_some() {
+                ui::label(
+                    frame,
+                    f.bold,
+                    &chart.meter.to_string(),
+                    cr.x + face_w + calc_w + pack_w * 0.5 - 5.0,
+                    cy,
+                    18.0 + 4.0 * s,
+                    on_pc.with_alpha(0.65 * al),
+                    Align::Center,
+                );
+            }
         }
         // Title (27 / 32 px) over artist (20 / 22 px), centred as a block.
         let tx = r.x + 22.0;
@@ -3191,7 +3449,17 @@ impl WheelScreen {
         let ap = 20.0 + 2.0 * s;
         let block = tp * 1.15 + 2.0 + ap * 1.21;
         let top = r.y + (r.h - block) * 0.5;
-        let title = theme::fit_text(frame, f.semi, &sum.title, tp, max_w);
+        // Favourites carry a star right after the title.
+        let fav = self.wheel.is_favorite(song);
+        let star = tp * 0.95;
+        let star_gap = 10.0;
+        let title_w = if fav { max_w - star - star_gap } else { max_w };
+        let title = theme::fit_text(frame, f.semi, &sum.title, tp, title_w);
+        if fav {
+            let x = tx + frame.measure_text(f.semi, &title, tp)[0] + star_gap + star * 0.5;
+            let c = [x, top + tp * 0.575];
+            ui::star(frame, f.semi, c, star, ui::STAR.with_alpha(al), true);
+        }
         ui::label(
             frame,
             f.semi,
@@ -3223,6 +3491,9 @@ impl WheelScreen {
     /// horizontal scroll changes group, clicks select / play, right click
     /// goes back to the launcher.
     fn update_mouse(&mut self, ctx: &mut Ctx) -> Next {
+        if let Some(n) = self.menu_mouse(ctx) {
+            return n;
+        }
         if self.folders.is_some() {
             return self.folder_mouse(ctx);
         }
@@ -3291,9 +3562,7 @@ impl WheelScreen {
             return Next::Stay;
         }
         if inside(hits.filter) {
-            let on = !self.wheel.show_all();
-            self.wheel.set_show_all(on);
-            self.anim = 0.0;
+            self.toggle_show_all();
             return Next::Stay;
         }
         if let Some((_, g)) = hits.tabs.iter().find(|(r, _)| r.contains(c)) {
@@ -3362,8 +3631,7 @@ impl WheelScreen {
             return Next::Stay;
         }
         if hits.filter.is_some_and(|r| r.contains(c)) {
-            let on = !self.wheel.show_all();
-            self.wheel.set_show_all(on);
+            self.toggle_show_all();
             return Next::Stay;
         }
         if hits.back.is_some_and(|r| r.contains(c)) && ctx.has_launcher {
@@ -3574,7 +3842,9 @@ impl WheelScreen {
                 let ic = [x0 + icon * 0.5, cy];
                 let accent = pal().accent.with_alpha(al);
                 match k {
-                    GroupKind::Favorites => ui::heart(frame, ic, icon, accent, true),
+                    GroupKind::Favorites => {
+                        ui::star(frame, f.semi, ic, icon, ui::STAR.with_alpha(al), true)
+                    }
                     GroupKind::MostPlayed => ui::tri(frame, ic, icon * 0.8, ui::Dir::Right, accent),
                     GroupKind::RecentlyPlayed => {
                         let r = icon * 0.45;
@@ -3660,13 +3930,16 @@ impl WheelScreen {
         let f = &ctx.fonts;
         let mut rows = self.folder_visible();
         rows.sort_by_key(|(k, _)| std::cmp::Reverse(k.abs()));
+        let neon = ctx
+            .visualizer
+            .tinted(ui::hot_colors(), self.logo.tint(ctx.now).as_ref());
         for (k, row) in rows {
             let (r, s, al) = Self::row_rect(k as f32 + self.anim);
             if al <= 0.0 {
                 continue;
             }
             let radius = 12.0;
-            Self::row_glow(frame, r, radius, s, al);
+            Self::row_glow(frame, r, radius, s, al, neon);
             let fill = pal().row.lerp(pal().accent, 0.03 * s);
             frame.round_rect(r, radius, fill.with_alpha(0.8 * al));
             let (name, line) = self.folder_text(row);
@@ -3728,7 +4001,7 @@ impl WheelScreen {
                 );
             }
             self.draw_folder_art(ctx, frame, art, row, al);
-            Self::row_border(frame, r, radius, s, al, false);
+            Self::row_border(frame, r, radius, s, al, false, neon);
         }
     }
 
@@ -3812,6 +4085,13 @@ struct Hits {
     tabs: Vec<(Rect, usize)>,
     /// Chart rows of the selected song: (rect, simfile chart index).
     charts: Vec<(Rect, usize)>,
+    /// The HOLD START hint (a click opens the Start menu).
+    more: Option<Rect>,
+    /// Start menu rows, and its range row's arrows (true: up).
+    menu: Vec<(Rect, menu::Item)>,
+    range: Vec<(Rect, bool)>,
+    /// The on-screen keyboard's keys.
+    keys: Vec<(Rect, menu::Key)>,
 }
 
 /// A percent score as shown on the wheel and results ("97.84%").
@@ -3819,10 +4099,33 @@ pub fn pct(p: f64) -> String {
     format!("{p:.2}%")
 }
 
+/// A saved percent (0-100) as the score shown while playing: "835,200".
+fn points(percent: f64) -> String {
+    super::gameplay::money(percent / 100.0)
+}
+
 /// Profile style key for a chart style.
 pub fn style_name(s: ChartStyle) -> &'static str {
     match s {
         ChartStyle::Single => "dance-single",
         ChartStyle::Double => "dance-double",
+    }
+}
+
+/// STEPcraft's rating of a chart with one decimal (None: not rated).
+pub(super) fn rating_text(c: &stepcraft_gameplay::ChartSummary) -> Option<String> {
+    c.rating_x10
+        .map(|r10| format!("{:.1}", f64::from(r10) / 10.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_percent_as_the_in_game_score() {
+        assert_eq!(points(83.52), "835,200");
+        assert_eq!(points(100.0), "1,000,000");
+        assert_eq!(points(0.0), "0");
     }
 }

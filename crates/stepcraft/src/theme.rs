@@ -164,6 +164,8 @@ pub struct Fonts {
     pub xbold: FontId,
     /// Inter Black (900): difficulty chips, level numbers, grades.
     pub heavy: FontId,
+    /// Barlow Condensed ExtraBold Italic: the player and profile pickers.
+    pub display: FontId,
 }
 
 /// Difficulty slot colour (StepMania-style).

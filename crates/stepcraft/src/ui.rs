@@ -123,7 +123,7 @@ pub fn inset(r: Rect, d: f32) -> Rect {
     )
 }
 
-/// A dashed rounded border (the "+ New preset" row).
+/// A dashed rounded border (empty slots).
 pub fn dashed_border(frame: &mut Frame<'_>, r: Rect, radius: f32, t: f32, color: Color) {
     let (dash, gap): (f32, f32) = (12.0, 8.0);
     let rad = radius.min(r.w * 0.5).min(r.h * 0.5);
@@ -239,8 +239,7 @@ pub fn block_arrow(frame: &mut Frame<'_>, c: [f32; 2], size: f32, dir: Dir, colo
     let a = dir.angle();
     let (s, co) = a.sin_cos();
     let rot = |p: [f32; 2]| [c[0] + p[0] * co - p[1] * s, c[1] + p[0] * s + p[1] * co];
-    // Shaft (pointing +x before rotation), then a head of stacked bars that
-    // narrow towards the tip.
+    // Shaft (pointing +x before rotation), then the head.
     let shaft = rot([-size * 0.22, 0.0]);
     frame.shape(
         Shape::White,
@@ -250,16 +249,11 @@ pub fn block_arrow(frame: &mut Frame<'_>, c: [f32; 2], size: f32, dir: Dir, colo
         color,
         Blend::Alpha,
     );
-    let steps = 12;
-    let head = size * 0.5;
-    for i in 0..steps {
-        let f = i as f32 / steps as f32;
-        let x = f * head;
-        let w = head / steps as f32 + 0.6;
-        let h = size * (1.0 - f) * 0.95;
-        let p = rot([x + w * 0.5, 0.0]);
-        frame.shape(Shape::White, p, [w, h], a, color, Blend::Alpha);
-    }
+    let h = size * 0.475;
+    frame.triangle(
+        [rot([0.0, -h]), rot([size * 0.5, 0.0]), rot([0.0, h])],
+        color,
+    );
 }
 
 /// What a key cap shows.
@@ -326,20 +320,13 @@ pub fn keycap(
     w
 }
 
-/// A small solid triangle (▲) made of stacked bars.
+/// A small solid triangle (▲).
 pub fn tri(frame: &mut Frame<'_>, c: [f32; 2], size: f32, dir: Dir, color: Color) {
     let a = dir.angle();
     let (s, co) = a.sin_cos();
     let rot = |p: [f32; 2]| [c[0] + p[0] * co - p[1] * s, c[1] + p[0] * s + p[1] * co];
-    let steps = 8;
-    let len = size * 0.85;
-    for i in 0..steps {
-        let f = i as f32 / steps as f32;
-        let w = len / steps as f32 + 0.6;
-        let x = -len * 0.5 + f * len + w * 0.5;
-        let h = size * (1.0 - f);
-        frame.shape(Shape::White, rot([x, 0.0]), [w, h], a, color, Blend::Alpha);
-    }
+    let (l, h) = (size * 0.425, size * 0.5);
+    frame.triangle([rot([-l, -h]), rot([l, 0.0]), rot([-l, h])], color);
 }
 
 /// A gear icon (Settings), `r` outer radius.
@@ -482,7 +469,7 @@ pub fn text_on(fill: Color, threshold: f32) -> Color {
 }
 
 /// A pad diagram for a play mode on an 84 x 84 grid scaled by `s`, top-left
-/// at `(x, y)` (the mode tiles' icons).
+/// at `(x, y)` (the Style screen's icons).
 pub fn pad_diagram(frame: &mut Frame<'_>, x: f32, y: f32, s: f32, mode: PlayMode) {
     let layout: &[(f32, f32, usize)] = match mode {
         PlayMode::Solo => &[(23.0, 23.0, 0)],
@@ -665,12 +652,18 @@ pub fn gradient_at(stops: &[(f32, Color)], t: f32) -> Color {
 /// The selection ring gradient (accent, highlight_mid, highlight_end):
 /// selected song row, best results panel, selected settings section.
 pub fn ring_hot() -> [(f32, Color); 3] {
+    ring_of(hot_colors())
+}
+
+/// The selection's colours, left to right.
+pub fn hot_colors() -> [Color; 3] {
     let p = pal();
-    [
-        (0.45, p.accent),
-        (0.75, p.highlight_mid),
-        (1.0, p.highlight_end),
-    ]
+    [p.accent, p.highlight_mid, p.highlight_end]
+}
+
+/// The selection ring in other colours.
+pub fn ring_of([a, b, c]: [Color; 3]) -> [(f32, Color); 3] {
+    [(0.45, a), (0.75, b), (1.0, c)]
 }
 
 /// The quiet row outline: the outline colour, darker at the left.
@@ -884,62 +877,6 @@ pub fn gradient_label(
     total
 }
 
-/// The judgment bar: Miss (red) on the left, then Boo, Good, Great, Perfect
-/// and Marvelous (white) on the right, each as wide as its share of the
-/// steps, with rounded ends (`radius`). Draws nothing before the first step.
-pub fn judgment_bar(
-    frame: &mut Frame<'_>,
-    bar: Rect,
-    radius: f32,
-    c: &stepcraft_gameplay::JudgmentCounts,
-) {
-    use stepcraft_gameplay::TapJudgment;
-    let taps = c.marvelous + c.perfect + c.great + c.good + c.boo + c.miss;
-    if taps == 0 {
-        return;
-    }
-    let order = [
-        (c.miss, TapJudgment::Miss),
-        (c.boo, TapJudgment::Boo),
-        (c.good, TapJudgment::Good),
-        (c.great, TapJudgment::Great),
-        (c.perfect, TapJudgment::Perfect),
-        (c.marvelous, TapJudgment::Marvelous),
-    ];
-    let segs: Vec<(f32, Color)> = order
-        .iter()
-        .filter(|(n, _)| *n > 0)
-        .map(|(n, j)| {
-            (
-                bar.w * *n as f32 / taps as f32,
-                crate::theme::judgment_color(*j),
-            )
-        })
-        .collect();
-    // Rounded ends: the whole bar in the right-most colour, the left-most
-    // segment rounded and stretched under its neighbour, the rest square.
-    if let Some(&(_, last)) = segs.last() {
-        frame.round_rect(bar, radius, last);
-    }
-    let mut bx = bar.x;
-    for (k, &(w, col)) in segs.iter().enumerate() {
-        if k + 1 == segs.len() {
-            break;
-        }
-        if k == 0 {
-            let ext = radius.min(bar.x + bar.w - (bx + w) - radius).max(0.0);
-            frame.round_rect(
-                Rect::new(bx, bar.y, w + ext, bar.h),
-                radius.min((w + ext) / 2.0),
-                col,
-            );
-        } else {
-            frame.rect(Rect::new(bx, bar.y, w, bar.h), col);
-        }
-        bx += w;
-    }
-}
-
 /// A life graph (`life` samples 0..1, oldest first) filling `gr`: the area
 /// under the line in `color` at 22 %, then the line itself.
 pub fn life_graph(frame: &mut Frame<'_>, gr: Rect, life: &[f32], color: Color) {
@@ -1032,7 +969,7 @@ pub struct Neon {
     pub color: Color,
     /// The light behind them; its alpha is the strength.
     pub glow: Color,
-    /// How far the glow reaches (1 = as on the accuracy %).
+    /// How far the glow reaches (1 = as on the pace %).
     pub reach: f32,
     /// Drawn this many times bigger about its centre, for a pop.
     pub zoom: f32,
@@ -1135,31 +1072,33 @@ pub fn hold_bar(frame: &mut Frame<'_>, fonts: &Fonts, progress: f32, text: &str)
     );
 }
 
-/// A heart `size` wide centred on `c`: filled, or an outline.
-pub fn heart(frame: &mut Frame<'_>, c: [f32; 2], size: f32, color: Color, filled: bool) {
-    let draw = |frame: &mut Frame<'_>, s: f32, col: Color| {
-        let r = s * 0.27;
-        let cy = c[1] - s * 0.12;
-        for dx in [-r, r] {
-            frame.round_rect(Rect::new(c[0] + dx - r, cy - r, 2.0 * r, 2.0 * r), r, col);
-        }
-        // The point: a square turned 45 degrees under the two lobes.
-        let side = s * 0.54;
-        frame.shape(
-            stepcraft_render::Shape::White,
-            [c[0], cy + s * 0.17],
-            [side, side],
-            std::f32::consts::FRAC_PI_4,
-            col,
-            stepcraft_render::Blend::Alpha,
-        );
-    };
-    if filled {
-        draw(frame, size, color);
-    } else {
-        draw(frame, size, color);
-        draw(frame, size * 0.62, crate::theme::pal().background);
-    }
+/// The favourites star's gold.
+pub const STAR: Color = Color::rgb(1.0, 0.79, 0.25);
+
+/// The favourites star, `size` wide, centred on `c`: filled, or an outline.
+/// `font` is one of the Inter faces (they have both glyphs).
+pub fn star(
+    frame: &mut Frame<'_>,
+    font: FontId,
+    c: [f32; 2],
+    size: f32,
+    color: Color,
+    filled: bool,
+) {
+    // Inter's stars are 1.05 em wide and sit 0.04 em above the capitals'
+    // middle, which `label` centres on.
+    let px = size / 1.05;
+    let glyph = if filled { "\u{2605}" } else { "\u{2606}" };
+    label(
+        frame,
+        font,
+        glyph,
+        c[0],
+        c[1] + 0.04 * px,
+        px,
+        color,
+        Align::Center,
+    );
 }
 
 /// A banner in `r`: the whole image fitted and centred (logos are never cut

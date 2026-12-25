@@ -2,11 +2,12 @@
 //! they fit the most advanced player (Lee, Dec 20): Comfy, Solid, Solid,
 //! Spicy.
 //!
-//! Until profiles learn a skill rating, a player's rating is their preset's
-//! nominal level `m`. The fit bands are the agreed offsets from the rating
+//! A player's rating `m` is their learned skill ([`Aim`]), for profiles with
+//! a fixed range too (Lee, Dec 25: songs called Solid must feel like it);
+//! until 5 songs have taught it, their preset's nominal level. The fit bands are the agreed offsets from the rating
 //! (docs/SPEC.md "Results"): Comfy `[m-3.5, m-1.5)`, Solid `[m-1.5, m+0.5)`,
-//! Spicy `[m+0.5, m+2.5)`, so with whole-number meters Comfy is `m-3..m-2`,
-//! Solid `m-1..m` and Spicy `m+1..m+2`.
+//! Spicy `[m+0.5, m+2.5)`. A chart's level is STEPcraft's rating, else the
+//! pack's meter ([`ChartSummary::pick_x10`]); levels here are in tenths.
 //!
 //! Picks aim at the most advanced player. Everyone else gets the chart in
 //! their own range closest to their nominal, else the closest chart no
@@ -20,6 +21,7 @@
 
 use std::collections::HashSet;
 
+use stepcraft_gameplay::skill::Skill;
 use stepcraft_gameplay::{
     charts_by_meter, nearest_chart, pick_chart, ChartStyle, ChartSummary, DifficultyRange,
     SongSummary,
@@ -52,22 +54,22 @@ impl Fit {
         }
     }
 
-    /// The band as offsets from the rating, `[lo, hi)`.
-    fn band(self) -> (f32, f32) {
+    /// The band as offsets from the rating in tenths, `[lo, hi)`.
+    fn band(self) -> (i32, i32) {
         match self {
-            Fit::Comfy => (-3.5, -1.5),
-            Fit::Solid => (-1.5, 0.5),
-            Fit::Spicy => (0.5, 2.5),
+            Fit::Comfy => (-35, -15),
+            Fit::Solid => (-15, 5),
+            Fit::Spicy => (5, 25),
         }
     }
 
-    /// Inside the band, the meter offset tried first (the band's middle,
-    /// the harder side of it on a tie: Comfy -2, Solid 0, Spicy +1).
+    /// Inside the band, the offset in tenths tried first (Comfy -2, Solid 0,
+    /// Spicy +1).
     fn preferred(self) -> i32 {
         match self {
-            Fit::Comfy => -2,
+            Fit::Comfy => -20,
             Fit::Solid => 0,
-            Fit::Spicy => 1,
+            Fit::Spicy => 10,
         }
     }
 }
@@ -85,68 +87,103 @@ pub struct Pick {
     pub charts: Vec<usize>,
 }
 
-/// The player Up Next aims at: the highest nominal, then the highest max.
-pub fn most_advanced(ranges: &[DifficultyRange]) -> usize {
-    (0..ranges.len())
-        .max_by_key(|&p| (ranges[p].nominal(), ranges[p].max(), std::cmp::Reverse(p)))
+/// What to pick for one player.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aim {
+    /// Their rating, in tenths.
+    pub x10: i32,
+    /// The levels that suit them when the song is picked for someone else.
+    pub range: DifficultyRange,
+}
+
+impl From<DifficultyRange> for Aim {
+    fn from(range: DifficultyRange) -> Self {
+        Aim {
+            x10: range.nominal() * 10,
+            range,
+        }
+    }
+}
+
+impl Aim {
+    /// From the learned skill once it knows the player, else their preset's
+    /// range; `shift` levels up (the wheel's range shift).
+    pub fn new(skill: Option<&Skill>, preset: DifficultyRange, shift: i32) -> Self {
+        let learned = skill.filter(|s| !s.learning()).and_then(|s| {
+            let (min, nominal, max) = s.range();
+            Some(Aim {
+                x10: (s.overall * 10.0).round() as i32,
+                range: DifficultyRange::new(min, nominal, max).ok()?,
+            })
+        });
+        let aim = learned.unwrap_or_else(|| preset.into());
+        Aim {
+            x10: aim.x10 + shift * 10,
+            range: aim.range.shifted(shift),
+        }
+    }
+}
+
+/// The player Up Next aims at: the highest rating, then the highest max.
+pub fn most_advanced(aims: &[Aim]) -> usize {
+    (0..aims.len())
+        .max_by_key(|&p| (aims[p].x10, aims[p].range.max(), std::cmp::Reverse(p)))
         .unwrap_or(0)
 }
 
-/// How far `meter` lies outside `[lo, hi)` around `m`, in levels (0 inside).
-fn band_distance(meter: i32, m: i32, (lo, hi): (f32, f32)) -> f32 {
-    let d = (meter - m) as f32;
+/// How far level `x10` lies outside `[lo, hi)` around rating `m`, all in tenths (0
+/// inside; half a level more on the harder side).
+fn band_distance(x10: i32, m: i32, (lo, hi): (i32, i32)) -> i32 {
+    let d = x10 - m;
     if d < lo {
         lo - d
     } else if d >= hi {
-        d - hi + 0.5
+        d - hi + 5
     } else {
-        0.0
+        0
     }
 }
 
 /// The top player's chart for a fit on one song: how far outside the band
-/// it is, how far from the band's preferred meter, its index and meter.
+/// it is, how far from the band's preferred level, its index and level (all
+/// levels in tenths).
 fn top_chart(
     charts: &[ChartSummary],
     style: ChartStyle,
     m: i32,
     fit: Fit,
-) -> Option<(f32, i32, usize, i32)> {
+) -> Option<(i32, i32, usize, i32)> {
     charts
         .iter()
         .filter(|c| c.style == style)
         .map(|c| {
-            let dist = band_distance(c.meter, m, fit.band());
-            let pref = (c.meter - m - fit.preferred()).abs();
-            (dist, pref, c.meter, c.difficulty, c.index)
+            let x10 = c.pick_x10();
+            let dist = band_distance(x10, m, fit.band());
+            let pref = (x10 - m - fit.preferred()).abs();
+            (dist, pref, x10, c.difficulty, c.index)
         })
-        .min_by(|a, b| {
-            a.0.total_cmp(&b.0)
-                .then(a.1.cmp(&b.1))
-                .then(a.2.cmp(&b.2))
-                .then(a.3.cmp(&b.3))
-        })
-        .map(|(dist, pref, meter, _, index)| (dist, pref, index, meter))
+        .min_by_key(|&(dist, pref, x10, difficulty, _)| (dist, pref, x10, difficulty))
+        .map(|(dist, pref, x10, _, index)| (dist, pref, index, x10))
 }
 
-/// The fit a meter has for rating `m` (`None` below Comfy or above Spicy:
+/// The fit level `x10` has for rating `m`, both in tenths (`None` below Comfy or above Spicy:
 /// Snooze and Long Shot aren't suggested).
-pub fn fit_of(meter: i32, m: i32) -> Option<Fit> {
-    let d = (meter - m) as f32;
+pub fn fit_of(x10: i32, m: i32) -> Option<Fit> {
+    let d = x10 - m;
     [Fit::Comfy, Fit::Solid, Fit::Spicy].into_iter().find(|f| {
         let (lo, hi) = f.band();
         d >= lo && d < hi
     })
 }
 
-/// A Long Shot: `[m+2.5, ...)`, harder than Spicy.
-pub fn is_long_shot(meter: i32, m: i32) -> bool {
-    (meter - m) as f32 >= Fit::Spicy.band().1
+/// A Long Shot: `[m+2.5, ...)`, harder than Spicy (both in tenths).
+pub fn is_long_shot(x10: i32, m: i32) -> bool {
+    x10 - m >= Fit::Spicy.band().1
 }
 
-/// How far outside its band (in levels) a tile's song may be when songs run
+/// How far outside its band (in tenths of a level) a tile's song may be when songs run
 /// low. The tile is labelled with the fit its chart really has.
-const MAX_OUTSIDE: f32 = 1.0;
+const MAX_OUTSIDE: i32 = 10;
 
 /// Player chart for someone other than the top player: in their range
 /// closest to their nominal (true = in range), else the closest chart no
@@ -161,8 +198,11 @@ pub fn other_chart(
     }
     let easier = charts
         .iter()
-        .filter(|c| c.style == style && c.meter <= range.max())
-        .min_by_key(|c| ((c.meter - range.nominal()).abs(), c.meter, c.difficulty));
+        .filter(|c| c.style == style && c.pick_level() <= range.max())
+        .min_by_key(|c| {
+            let x10 = c.pick_x10();
+            ((x10 - range.nominal() * 10).abs(), x10, c.difficulty)
+        });
     easier
         .or_else(|| nearest_chart(charts, style, range.nominal()))
         .map(|c| (c.index, false))
@@ -183,19 +223,19 @@ fn mix(seed: u64, song: usize) -> u64 {
 pub fn recommend<'a, I>(
     songs: I,
     style: ChartStyle,
-    ranges: &[DifficultyRange],
+    aims: &[Aim],
     skip: &HashSet<&str>,
     seed: u64,
 ) -> Vec<Pick>
 where
     I: IntoIterator<Item = &'a SongSummary> + Clone,
 {
-    if ranges.is_empty() {
+    if aims.is_empty() {
         return Vec::new();
     }
-    let top = most_advanced(ranges);
-    let m = ranges[top].nominal();
-    type Key = (i64, bool, i32, u64);
+    let top = most_advanced(aims);
+    let m = aims[top].x10;
+    type Key = (i32, bool, i32, u64);
     type Cand = (Key, usize, Vec<usize>, i32);
     // Every song that could fill each slot, best first.
     let mut cands: Vec<Vec<Cand>> = SLOTS
@@ -207,21 +247,21 @@ where
                 .enumerate()
                 .filter(|(_, s)| !skip.contains(s.id.as_str()))
                 .filter_map(|(i, s)| {
-                    let (dist, pref, chart, meter) = top_chart(&s.charts, style, m, fit)?;
-                    if dist > MAX_OUTSIDE || fit_of(meter, m).is_none() {
+                    let (dist, pref, chart, x10) = top_chart(&s.charts, style, m, fit)?;
+                    if dist > MAX_OUTSIDE || fit_of(x10, m).is_none() {
                         return None;
                     }
-                    let mut charts = Vec::with_capacity(ranges.len());
+                    let mut charts = Vec::with_capacity(aims.len());
                     let mut fits_all = true;
-                    for (p, r) in ranges.iter().enumerate() {
+                    for (p, a) in aims.iter().enumerate() {
                         if p == top {
                             charts.push(chart);
                         } else {
-                            let (c, ok) = other_chart(&s.charts, style, *r)?;
+                            let (c, ok) = other_chart(&s.charts, style, a.range)?;
                             // Never a Long Shot for anyone (Lee, Dec 20);
                             // Spicy is fine.
-                            let meter = s.charts.iter().find(|x| x.index == c)?.meter;
-                            if is_long_shot(meter, r.nominal()) {
+                            let other = s.charts.iter().find(|x| x.index == c)?.pick_x10();
+                            if is_long_shot(other, a.x10) {
                                 return None;
                             }
                             fits_all &= ok;
@@ -229,9 +269,11 @@ where
                         }
                     }
                     // In the band first, then songs that fit everyone, then
-                    // the band's preferred level, then the shuffle.
-                    let key = ((dist * 2.0).round() as i64, !fits_all, pref, mix(seed, i));
-                    Some((key, i, charts, meter))
+                    // the band's preferred level, then the shuffle. Distances
+                    // go in half and whole levels, so that the shuffle still
+                    // has songs to choose from.
+                    let key = ((dist + 4) / 5, !fits_all, (pref + 5) / 10, mix(seed, i));
+                    Some((key, i, charts, x10))
                 })
                 .collect();
             v.sort_by_key(|c| c.0);
@@ -252,13 +294,13 @@ where
         let Some(pos) = cands[k].iter().position(|c| !used.contains(&c.1)) else {
             continue;
         };
-        let (_, song, charts, meter) = cands[k].swap_remove(pos);
+        let (_, song, charts, x10) = cands[k].swap_remove(pos);
         used.insert(song);
-        let fit = fit_of(meter, m).unwrap_or(SLOTS[k]);
-        out.push((k, meter, Pick { fit, song, charts }));
+        let fit = fit_of(x10, m).unwrap_or(SLOTS[k]);
+        out.push((k, x10, Pick { fit, song, charts }));
     }
     // Left to right: Comfy to Spicy, easier first.
-    out.sort_by_key(|(k, meter, p)| (p.fit as u8, *meter, *k));
+    out.sort_by_key(|(k, x10, p)| (p.fit as u8, *x10, *k));
     out.into_iter().map(|(_, _, p)| p).collect()
 }
 
@@ -333,7 +375,7 @@ mod tests {
         let picks = recommend(
             &songs,
             ChartStyle::Single,
-            &[range(7, 9, 11)],
+            &[range(7, 9, 11).into()],
             &HashSet::new(),
             1,
         );
@@ -352,10 +394,35 @@ mod tests {
     }
 
     #[test]
+    fn it_goes_by_the_skill_learned_whatever_the_preset_says() {
+        // Set to 11, but playing like an 8.7.
+        let preset = range(8, 11, 14);
+        let mut skill = Skill::starting(8.7);
+        assert_eq!(Aim::new(Some(&skill), preset, 0).x10, 110, "still new");
+        skill.songs = 30;
+        let aim = Aim::new(Some(&skill), preset, 0);
+        assert_eq!(aim.x10, 87);
+        assert_eq!(aim.range.nominal(), 9);
+        assert_eq!(Aim::new(Some(&skill), preset, 1).x10, 97);
+        assert_eq!(Aim::new(None, preset, 0), preset.into());
+        let mut songs = vec![song("a", &[10]), song("b", &[9])];
+        songs[0].charts[0].rating_x10 = Some(108);
+        let picks = recommend(&songs, ChartStyle::Single, &[aim], &HashSet::new(), 0);
+        let got: Vec<_> = picks.iter().map(|p| (p.song, p.fit)).collect();
+        assert_eq!(got, [(1, Fit::Solid), (0, Fit::Spicy)]);
+    }
+
+    #[test]
     fn played_songs_are_skipped() {
         let songs = vec![song("a", &[9]), song("b", &[9]), song("c", &[9])];
         let skip: HashSet<&str> = ["a", "b"].into_iter().collect();
-        let picks = recommend(&songs, ChartStyle::Single, &[range(7, 9, 11)], &skip, 3);
+        let picks = recommend(
+            &songs,
+            ChartStyle::Single,
+            &[range(7, 9, 11).into()],
+            &skip,
+            3,
+        );
         assert_eq!(picks.len(), 1);
         assert_eq!(picks[0].song, 2);
     }
@@ -365,7 +432,7 @@ mod tests {
         // P1 is the kid (nominal 3), P2 rates 9. Solid aims at P2's 8-9;
         // P1 gets their own range's chart.
         let songs = vec![song("x", &[2, 3, 9]), song("y", &[1, 12])];
-        let ranges = [range(2, 3, 4), range(7, 9, 11)];
+        let ranges = [range(2, 3, 4).into(), range(7, 9, 11).into()];
         assert_eq!(most_advanced(&ranges), 1);
         let picks = recommend(&songs, ChartStyle::Single, &ranges, &HashSet::new(), 0);
         let solid = picks.iter().find(|p| p.fit == Fit::Solid).unwrap();
@@ -386,7 +453,7 @@ mod tests {
     #[test]
     fn songs_that_fit_everyone_come_first() {
         let songs = vec![song("only-top", &[1, 9]), song("both", &[3, 9])];
-        let ranges = [range(2, 3, 4), range(7, 9, 11)];
+        let ranges = [range(2, 3, 4).into(), range(7, 9, 11).into()];
         for seed in 0..8 {
             let picks = recommend(&songs, ChartStyle::Single, &ranges, &HashSet::new(), seed);
             assert_eq!(picks[0].fit, Fit::Solid, "no Comfy song here");
@@ -402,7 +469,7 @@ mod tests {
         let picks = recommend(
             &songs,
             ChartStyle::Single,
-            &[range(7, 9, 11)],
+            &[range(7, 9, 11).into()],
             &HashSet::new(),
             0,
         );
@@ -413,7 +480,7 @@ mod tests {
         let picks = recommend(
             &[song("x", &[12])],
             ChartStyle::Single,
-            &[range(7, 9, 11)],
+            &[range(7, 9, 11).into()],
             &HashSet::new(),
             0,
         );
@@ -425,11 +492,39 @@ mod tests {
         // The kid rates 3. Song "hard" has only a 9 and a 7 (Long Shots for
         // them); "ok" has a 5 for them (Spicy, allowed) and a 9.
         let songs = vec![song("hard", &[7, 9]), song("ok", &[5, 9])];
-        let ranges = [range(2, 3, 4), range(7, 9, 11)];
+        let ranges = [range(2, 3, 4).into(), range(7, 9, 11).into()];
         let picks = recommend(&songs, ChartStyle::Single, &ranges, &HashSet::new(), 0);
         assert_eq!(picks.len(), 1);
         assert_eq!(picks[0].song, 1);
         assert_eq!(meter(&songs[1], picks[0].charts[0]), 5);
+    }
+
+    #[test]
+    fn picks_go_by_the_calculated_rating() {
+        // The packs say 9 and 6, STEPcraft says 6.8 and 9.2: for a 9 the
+        // first is Comfy and the second Solid. Unrated charts use the meter.
+        let mut songs = vec![song("a", &[9]), song("b", &[6]), song("c", &[10])];
+        songs[0].charts[0].rating_x10 = Some(68);
+        songs[1].charts[0].rating_x10 = Some(92);
+        let picks = recommend(
+            &songs,
+            ChartStyle::Single,
+            &[range(7, 9, 11).into()],
+            &HashSet::new(),
+            0,
+        );
+        let got: Vec<_> = picks.iter().map(|p| (p.song, p.fit)).collect();
+        assert_eq!(got, [(0, Fit::Comfy), (1, Fit::Solid), (2, Fit::Spicy)]);
+        // Easy by the pack's number, a Long Shot by the rating: left out.
+        songs[1].charts[0].rating_x10 = Some(115);
+        let picks = recommend(
+            &songs[1..2],
+            ChartStyle::Single,
+            &[range(7, 9, 11).into()],
+            &HashSet::new(),
+            0,
+        );
+        assert!(picks.is_empty());
     }
 
     #[test]

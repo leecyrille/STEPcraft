@@ -74,15 +74,14 @@ impl PlayerSession {
         self.apply(e)
     }
 
-    /// Switches to another chart mid-song (the "Drop level" fail option):
-    /// notes from `at` on come from `notes`, the score carries on, and life
-    /// refills to `life` with the fail still recorded.
-    pub fn drop_to(&mut self, notes: &[Note], timing: &TimingData, at: f64, life: f64) {
+    /// Switches to another chart mid-song (picked on the pause card, or the
+    /// "Drop level" fail option): notes from `at` on come from `notes`, the
+    /// score carries on, and life stays as it is.
+    pub fn switch_to(&mut self, notes: &[Note], timing: &TimingData, at: f64) {
         let columns = self.judge.columns();
         let windows = self.judge.windows().clone();
         self.judge = Judge::new_from(notes, timing, columns, windows, at);
         self.score.continue_with(self.judge.totals());
-        self.life.revive(life);
     }
 
     /// Failed with Fail On: the song should end for this player.
@@ -203,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn drop_to_carries_the_score_onto_the_rest_of_another_chart() {
+    fn switch_to_carries_the_score_onto_the_rest_of_another_chart() {
         let song = parse_sm(CHART).unwrap();
         let chart = &song.charts[0];
         let config = GameplayConfig {
@@ -217,7 +216,9 @@ mod tests {
         let mut s = PlayerSession::new(&chart.notes, &song.timing, 4, &config);
         s.update(1.2); // three misses
         assert!(s.life.is_failed());
-        s.drop_to(&chart.notes, &song.timing, 1.3, 0.5);
+        s.switch_to(&chart.notes, &song.timing, 1.3);
+        assert_eq!(s.life.life(), 0.0, "life stays as it is");
+        s.life.revive(0.5);
         assert_eq!(s.life.life(), 0.5);
         assert!(s.life.is_failed(), "the fail stays recorded");
         // Only the rows from 1.3 s on are left to judge (1.5, the hold, the jump).
@@ -230,5 +231,18 @@ mod tests {
         );
         assert!(!s.press(3, 1.5).is_empty());
         assert_eq!(s.score.counts().marvelous, 1);
+    }
+
+    #[test]
+    fn switching_before_the_first_step_is_a_fresh_start() {
+        let (mut s, timing, notes) = session(FailMode::On);
+        let fresh = s.clone();
+        s.switch_to(&notes, &timing, -1.0);
+        assert_eq!(s.judge.totals(), fresh.judge.totals());
+        assert_eq!(
+            s.score.possible_dance_points(),
+            fresh.score.possible_dance_points()
+        );
+        assert_eq!(s.life.life(), fresh.life.life());
     }
 }

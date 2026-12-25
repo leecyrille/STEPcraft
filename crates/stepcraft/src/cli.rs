@@ -68,7 +68,8 @@ pub struct PlayArgs {
     /// Synthetic input for captures and tests: `SECS:ACTION[:PLAYER[:HOLD]]`,
     /// e.g. `2.5:start`, `3:right:2`, `4:down:1:3.0` (hold Down 3 s).
     /// ACTION is left, down, up, right, start, back, prev_group, next_group,
-    /// random, toggle_filter, range_down or range_up. Repeatable.
+    /// random, toggle_filter, range_down, range_up, search or favorite.
+    /// Repeatable.
     #[arg(long, hide = true, value_name = "SPEC")]
     pub inject: Vec<String>,
     /// Synthetic pointer / typing steps for captures and tests:
@@ -233,6 +234,27 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Find songs whose steps are early or late against the music, and
+    /// correct them when they are played (song files are never changed).
+    /// Checks the songs that weren't checked yet, then prints the ones that
+    /// aren't on time.
+    CheckTiming {
+        /// Use the corrections when songs are played.
+        #[arg(long, conflicts_with = "undo")]
+        fix: bool,
+        /// Play every song with its own timing again.
+        #[arg(long)]
+        undo: bool,
+        /// Only report what is already known; check nothing.
+        #[arg(long)]
+        no_check: bool,
+        /// Extra song folder (repeatable), scanned after the configured ones.
+        #[arg(long = "songs", value_name = "PATH")]
+        song_dirs: Vec<PathBuf>,
+        /// Print the result as JSON (for the MCP tool).
+        #[arg(long)]
+        json: bool,
+    },
     /// Write the generated test songs (self-authored audio, charts and banners) into DIR/<Pack>/.
     #[command(hide = true)]
     GenTestSong { dir: PathBuf },
@@ -269,11 +291,15 @@ pub enum Command {
         /// CSV file (default: <config>/visualizer-bench.csv).
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Run the quick calibration instead (a spread of presets at 540p,
-        /// 720p and 1080p) and save this machine's costs in
+        /// Run the quick calibration instead (a spread of presets at every
+        /// size from 540p to --max-height) and save this machine's costs in
         /// <config>/visualizer-costs.json, as Settings > Display does.
         #[arg(long)]
         calibrate: bool,
+        /// With --calibrate: the display's height in pixels, the largest
+        /// size worth measuring.
+        #[arg(long, default_value_t = 1080)]
+        max_height: u32,
     },
 }
 
@@ -515,6 +541,7 @@ pub fn run() -> Result<()> {
             presets,
             out,
             calibrate,
+            max_height,
         }) => {
             let store = open_store(cli.play.config_dir.as_ref())?;
             let mode: stepcraft_config::VisualizerPresets =
@@ -529,6 +556,7 @@ pub fn run() -> Result<()> {
                     &dirs,
                     mode,
                     store.dir(),
+                    crate::visualizer::quality::Res::largest_for(max_height),
                     |n, total| println!("progress {n}/{total}"),
                 )?;
                 println!("calibrated {}: {:?}", m.gpu, m.factor);
@@ -561,6 +589,64 @@ pub fn run() -> Result<()> {
                 "measured {} presets into {}",
                 rows.len(),
                 opts.out.display()
+            );
+            Ok(())
+        }
+        Some(Command::CheckTiming {
+            fix,
+            undo,
+            no_check,
+            song_dirs,
+            json,
+        }) => {
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            let library = crate::app::load_library(&store, &song_dirs);
+            let checker = crate::timing::open(store.dir());
+            if !no_check {
+                let n = crate::timing::start(&checker, &library);
+                eprintln!("{n} songs to check");
+                let mut shown = 0;
+                checker.wait(|s| {
+                    if s.done >= shown + 50 {
+                        shown = s.done;
+                        eprintln!("{} of {}", s.done, s.total);
+                    }
+                });
+                let failed = checker.status().failed;
+                if failed > 0 {
+                    eprintln!("{failed} songs couldn't be read");
+                }
+            }
+            if fix || undo {
+                checker.set_enabled(fix).map_err(anyhow::Error::msg)?;
+            }
+            let hits = stepcraft_sync::hits::read(store.dir());
+            let report = crate::timing::report(&checker.timing(), &library, &hits);
+            if json {
+                println!("{}", serde_json::to_string(&report)?);
+                return Ok(());
+            }
+            for f in &report.flagged {
+                println!("{}: {}", f.song, f.describe());
+            }
+            let c = report.counts;
+            println!(
+                "{} songs: {} on time, {} off by a fixed amount, {} with the tempo slightly off, {} that change part way, {} with no clear beat, {} not checked",
+                c.total() + report.unchecked,
+                c.on_time,
+                c.offset,
+                c.tempo,
+                c.varies,
+                c.unclear,
+                report.unchecked
+            );
+            println!(
+                "corrections are {}",
+                if report.fixing {
+                    "used when songs are played"
+                } else {
+                    "off (--fix uses them)"
+                }
             );
             Ok(())
         }

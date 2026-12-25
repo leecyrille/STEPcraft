@@ -163,6 +163,21 @@ impl LifeMeter {
         self.combo_to_regain = 0;
     }
 
+    /// Refills life to `life` and takes the fail back (the "Slow down" fail
+    /// option).
+    pub fn rescue(&mut self, life: f64) {
+        self.revive(life);
+        self.failed = false;
+    }
+
+    /// Another fail option from here on (picked on the pause card). A player
+    /// who has already failed is never stopped by it.
+    pub fn set_mode(&mut self, mode: FailMode) {
+        if !(self.failed && mode == FailMode::On) {
+            self.mode = mode;
+        }
+    }
+
     /// Current life, `0.0..=1.0`.
     pub fn life(&self) -> f64 {
         self.life
@@ -241,6 +256,27 @@ mod tests {
         }
         l.apply(&row(TapJudgment::Marvelous));
         assert!((l.life() - (after_loss + 0.008)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_rescue_takes_the_fail_back_a_revive_does_not() {
+        let mut l = LifeMeter::new(LifeConfig::default(), FailMode::Off);
+        for _ in 0..7 {
+            l.apply(&row(TapJudgment::Miss));
+        }
+        assert!(l.is_failed());
+        l.revive(0.5);
+        assert!(l.is_failed());
+        l.set_mode(FailMode::On);
+        assert!(!l.should_stop(), "already failed: play on");
+        l.rescue(0.5);
+        assert!(!l.is_failed());
+        assert_eq!(l.life(), 0.5);
+        l.set_mode(FailMode::On);
+        for _ in 0..7 {
+            l.apply(&row(TapJudgment::Miss));
+        }
+        assert!(l.should_stop());
     }
 
     #[test]

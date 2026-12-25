@@ -30,6 +30,7 @@ stepcraft-lights.workspace = true
 # FFmpeg discovery (video backgrounds, CoinOps export); FFmpeg runs as a
 # separate process, never linked.
 stepcraft-pack-optimizer.workspace = true
+stepcraft-sync.workspace = true
 fontdue.workspace = true
 sdl3 = { workspace = true, features = ["raw-window-handle"] }
 anyhow.workspace = true

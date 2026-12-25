@@ -20,6 +20,11 @@ pub const UI_FONTS: [&str; 6] = [
     "Inter-ExtraBold.otf",
     "Inter-Black.otf",
 ];
+/// The player and profile pickers' face (Barlow Condensed ExtraBold Italic,
+/// SIL OFL 1.1, basic Latin and Latin-1), in `brand/fonts`.
+pub const DISPLAY_FONT: &str = "BarlowCondensed-ExtraBoldItalic.ttf";
+/// The rest of the same face (accented Latin letters beyond Latin-1).
+pub const DISPLAY_FONT_EXT: &str = "BarlowCondensed-ExtraBoldItalic-Ext.ttf";
 /// The STEPcraft logo (`brand/out/STEPcraft-logo.png`, the DesignCraft
 /// export): launcher header and the small logo on the other menu screens
 /// (see [`crate::logo`]).
@@ -195,6 +200,14 @@ pub fn script_fallbacks() -> Vec<stepcraft_render::FallbackSource> {
         (0x20000, 0x2FA1F),
     ];
     vec![
+        // Central European letters for the pickers' face; the UI sans has
+        // its own.
+        stepcraft_render::FallbackSource {
+            name: "Barlow Condensed (Latin Extended-A)".into(),
+            ranges: vec![(0x0100, 0x017F), (0x0218, 0x021B)],
+            paths: find_font(DISPLAY_FONT_EXT).into_iter().collect(),
+            index: 0,
+        },
         src("Korean", &hangul, &["malgun.ttf", "gulim.ttc"], &cjk_unix),
         src(
             "Japanese",
