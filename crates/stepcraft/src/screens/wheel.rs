@@ -592,7 +592,13 @@ impl WheelScreen {
     /// played this session (Lee, Dec 20).
     fn refresh_suggestions(&mut self, ctx: &Ctx) {
         let n = self.session.players();
-        let ranges: Vec<DifficultyRange> = (0..n).map(|p| self.player_range(p)).collect();
+        let shift = self.range_shift();
+        let aims: Vec<super::upnext::Aim> = (0..n)
+            .map(|p| {
+                let skill = self.skills.get(p).and_then(|s| s.as_ref()).map(|s| &s.0);
+                super::upnext::Aim::new(skill, preset_range(&self.session.presets[p]), shift)
+            })
+            .collect();
         let skip: std::collections::HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
         let lib = self.wheel.library();
         let picks = if self.session.traditional || lib.songs.len() < 8 {
@@ -601,7 +607,7 @@ impl WheelScreen {
             super::upnext::recommend(
                 lib.songs.iter(),
                 self.style,
-                &ranges,
+                &aims,
                 &skip,
                 self.suggest_seed,
             )
@@ -675,9 +681,13 @@ impl WheelScreen {
 
     /// Player `p`'s (0-based) range, moved by the range shift.
     fn player_range(&self, p: usize) -> DifficultyRange {
-        let base = preset_range(&self.session.presets[p]);
+        preset_range(&self.session.presets[p]).shifted(self.range_shift())
+    }
+
+    /// How many levels the filter has been moved up.
+    fn range_shift(&self) -> i32 {
         let lowest = preset_range(&self.session.presets[self.session.lowest()]);
-        base.shifted(self.wheel.range().nominal() - lowest.nominal())
+        self.wheel.range().nominal() - lowest.nominal()
     }
 
     fn selected_song(&self) -> Option<usize> {

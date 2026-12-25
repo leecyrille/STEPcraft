@@ -297,6 +297,7 @@ impl ConfigStore {
             ConfigFile::Profile => {
                 let mut p: Profile = parse_toml(&text).map_err(parse_err)?;
                 dirty = p.fill_speed_tiers();
+                crate::moments::attach(&self.dir, &mut p);
                 self.profile = p;
             }
         }
@@ -884,7 +885,24 @@ impl ConfigStore {
                 let cut = v.len() - crate::SKILL_PLAYS;
                 v.drain(..cut);
             }
-        })
+        })?;
+        crate::moments::save(&self.dir, &self.profile)
+    }
+
+    /// Whether the plays' moments have ever been measured here (else the
+    /// game does it once from the play log).
+    pub fn has_moments(&self) -> bool {
+        crate::moments::saved(&self.dir)
+    }
+
+    /// Changes the skill plays and their moments (`f` gets every player's
+    /// totals by name) and saves both.
+    pub fn update_skill_plays(
+        &mut self,
+        f: impl FnOnce(&mut std::collections::BTreeMap<String, crate::PlayerStats>),
+    ) -> Result<()> {
+        self.update_profile("profile.players", |p| f(&mut p.players))?;
+        crate::moments::save(&self.dir, &self.profile)
     }
 
     /// Keep (`1`) or discard (`-1`) a held "someone else?" play of

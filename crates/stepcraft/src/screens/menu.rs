@@ -8,7 +8,8 @@
 //!
 //! **Profiles** ([`Step::Profile`]): with one player a row of slabs, one per
 //! profile, easiest on the left; Left/Right turn it, the chosen profile
-//! opens in the middle and Start plays. With 2-4 players everybody picks at
+//! opens in the middle and Start plays; Down shows it in detail
+//! ([`super::profile`]). With 2-4 players everybody picks at
 //! the same time ([`Versus`]) on their own controls: Up/Down change your
 //! profile, Start locks it in, Back undoes that, and the song wheel opens
 //! once all are ready.
@@ -26,7 +27,7 @@
 //! Drawing is in [`draw`], colours and shapes in [`look`].
 
 mod draw;
-mod look;
+pub(super) mod look;
 mod music;
 
 use stepcraft_config::bindings::{Action, PlayMode};
@@ -36,9 +37,11 @@ use stepcraft_gameplay::skill::Skill;
 use stepcraft_gameplay::{FlowCommand, FlowController, Screen as FlowScreen};
 use stepcraft_render::{Rect, Renderer};
 
+use super::profile::From;
 use super::Next;
 use crate::app::{Ctx, Input, Session};
 use crate::theme::{H, W};
+pub(super) use draw::backdrop as draw_backdrop;
 use look::Slab;
 
 /// Hold Start this long to edit a profile (Unlocked).
@@ -658,7 +661,14 @@ impl MenuScreen {
         if i.pressed {
             match self.step {
                 Step::Mode => self.mode_input(i.action),
-                Step::Profile => self.solo_input(i.action),
+                Step::Profile => {
+                    // Down: the profile in detail.
+                    let details = i.action == Action::Down && !self.on_settings;
+                    if let (true, Some(Item::Preset(k))) = (details, self.item()) {
+                        return Next::Profile(self.presets[k].name.clone(), From::Launcher);
+                    }
+                    self.solo_input(i.action);
+                }
             }
         }
         Next::Stay
@@ -859,6 +869,9 @@ impl MenuScreen {
         }
         if draw::solo_button().contains(click) {
             return self.activate(ctx);
+        }
+        if let (true, Some(Item::Preset(i))) = (draw::details_area().contains(click), item) {
+            return Next::Profile(self.presets[i].name.clone(), From::Launcher);
         }
         if let (true, Some(Item::Preset(i))) = (self.unlocked, item) {
             let name = self.presets[i].name.clone();

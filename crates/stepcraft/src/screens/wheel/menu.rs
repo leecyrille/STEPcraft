@@ -32,6 +32,8 @@ pub(super) enum Item {
     Range,
     Search,
     Random,
+    /// The profiles in detail, player 1's first.
+    Profile,
 }
 
 /// What the wheel is showing, as far as the menu's rows depend on it.
@@ -59,6 +61,9 @@ pub(super) fn items(s: Scene) -> Vec<Item> {
     v.push(Item::Search);
     if !s.groups {
         v.push(Item::Random);
+    }
+    if !s.traditional {
+        v.push(Item::Profile);
     }
     v
 }
@@ -239,6 +244,11 @@ impl WheelScreen {
             Item::Random => {
                 self.select_random(ctx);
                 self.anim = 0.0;
+            }
+            Item::Profile => {
+                self.remember(ctx);
+                let name = self.session.p1().name.clone();
+                return Next::Profile(name, crate::screens::profile::From::Wheel);
             }
         }
         Next::Stay
@@ -522,6 +532,7 @@ impl WheelScreen {
                 Item::Range => ("Difficulty range", &[Action::RangeDown, Action::RangeUp]),
                 Item::Search => ("Search", &[Action::Search]),
                 Item::Random => ("Random song", &[Action::Random]),
+                Item::Profile => ("Player profiles", &[]),
             };
             let mut x = rr.x + 24.0;
             if *item == Item::Favorite {
@@ -651,14 +662,18 @@ mod tests {
                 Item::ShowAll,
                 Item::Range,
                 Item::Search,
-                Item::Random
+                Item::Random,
+                Item::Profile
             ]
         );
         let groups = Scene {
             groups: true,
             ..Scene::default()
         };
-        assert_eq!(items(groups), [Item::ShowAll, Item::Range, Item::Search]);
+        assert_eq!(
+            items(groups),
+            [Item::ShowAll, Item::Range, Item::Search, Item::Profile]
+        );
         // No range in the traditional menu or while searching.
         for s in [
             Scene {

@@ -30,12 +30,16 @@ use stepcraft_gameplay::{HoldResult, TapJudgment};
 /// `song_fix_ms`, `audio_device` and `audio_latency_ms`.
 /// v6 (Lee, Dec 24: change difficulty from the pause card): results may add
 /// `level_changes`.
-pub const VERSION: u32 = 6;
+/// v8 (Lee, Dec 25: learn from the parts that were played): songs left before
+/// their end are logged too, with `result.left_early`. (v7 is the change of
+/// speed mid-song.)
+pub const VERSION: u32 = 8;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct StepLog {
-    /// Song time (chart seconds) of the note.
+    /// Song time (chart seconds) it was judged at: a tap's note was due
+    /// `o` real ms earlier, a missed one as long as the last window.
     pub t: f32,
     /// The note's row in the chart, 48 per beat (StepMania rows): beat is
     /// `r / 48`, quantization is `r % 48` (0 = 4th, 24 = 8th, 16/32 =
@@ -249,6 +253,10 @@ pub struct ResultLog {
     /// the skill rating; `stepcraft_gameplay::away`).
     pub away: f64,
     pub abandoned: bool,
+    /// Song time (seconds) the song was left at, before its end; the rest of
+    /// the result is up to there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_early: Option<f64>,
     /// "Drop level": the meter of the easier chart the song finished on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dropped_to: Option<i32>,
@@ -375,6 +383,7 @@ mod tests {
                 failed_at: None,
                 away: 0.0,
                 abandoned: false,
+                left_early: None,
                 dropped_to: None,
                 level_changes: Vec::new(),
                 judgments: [1, 2, 3, 4, 5, 6],

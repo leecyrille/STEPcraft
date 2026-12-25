@@ -10,16 +10,20 @@
 //! - [`wheel`]: difficulty range (min / nominal / max), chart pick, groups and the song wheel.
 //! - [`flow`]: pause / exit / quit state machine.
 //! - [`skill`]: the adaptive player skill rating (Fitness, Technical, Overall) and fit labels.
+//! - [`moments`]: a play cut into a few seconds at a time, what the skill learns from.
+//! - [`abilities`]: how fast a player can go, pattern by pattern.
 //! - [`fatigue`]: fatigue during a Nonstop run, from play only.
 //!
 //! Defaults follow StepMania 5 (MIT licensed); see each module for credits.
 
+pub mod abilities;
 pub mod away;
 pub mod fatigue;
 pub mod flow;
 pub mod judge;
 pub mod life;
 pub mod mods;
+pub mod moments;
 pub mod score;
 pub mod session;
 pub mod skill;

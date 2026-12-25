@@ -9,6 +9,7 @@
 //! | `launchers.toml` | [`Launchers`]: launcher presets |
 //! | `bindings.toml` | [`BindingTable`]: input bindings |
 //! | `profile.toml` | [`Profile`]: play counts, favorites, collections, best scores |
+//! | `skill-moments.json` | [`moments`]: what the skill rating learns from, rebuilt from the play log when missing |
 //!
 //! [`ConfigStore`] is the one API over all of it: typed accessors, path based
 //! `get`/`set`/`list`, launcher/binding/profile operations, change
@@ -35,6 +36,7 @@ mod fsutil;
 pub mod launchers;
 pub mod lights;
 pub mod mods;
+pub mod moments;
 pub mod profile;
 pub mod settings;
 pub mod speed;
@@ -52,6 +54,7 @@ pub use lights::{
     LedRange, LightsDriver, LightsSettings, WledProtocol, LIGHT_NAMES, PACTO_HOST, PACTO_PORT,
 };
 pub use mods::Modifiers;
+pub use moments::{Moment, Moments, Tally};
 pub use profile::{
     PlayerStats, Profile, Score, ScoreEntry, ScoreKey, ScoreOutcome, SkillPlay, SongStats,
     SpeedTier, SKILL_PLAYS,

@@ -7,10 +7,11 @@
 
 use stepcraft_chart::{Chart, Song};
 use stepcraft_config::profile::SESSION_GAP_SECS;
-use stepcraft_config::{Launcher, PlayStyle, Profile, SkillPlay};
+use stepcraft_config::{Launcher, Moments, PlayStyle, Profile, SkillPlay};
 use stepcraft_gameplay::skill::{self, Estimate, Options, Skill};
 use stepcraft_gameplay::TimingWindows;
 
+use crate::moments;
 use crate::playlog::StepLog;
 
 /// A chart's (Overall, Fitness, Technical): STEPcraft's own rating, else
@@ -90,26 +91,46 @@ fn plays_on(profile: &Profile, l: &Launcher, keyboard: bool) -> (Vec<SkillPlay>,
 /// a dance pad (they are learned apart). Fixed profiles learn too (the
 /// launcher shows it); only adaptive ones follow it.
 pub fn estimate(profile: &Profile, l: &Launcher, keyboard: bool) -> Estimate {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::sync::{LazyLock, Mutex};
+    /// Estimates already made, by what went into them: the wheel and the
+    /// launcher ask for the same ones over and over.
+    static MADE: LazyLock<Mutex<std::collections::HashMap<u64, Estimate>>> =
+        LazyLock::new(Mutex::default);
     let (plays, o) = plays_on(profile, l, keyboard);
-    skill::estimate(&plays, &o)
+    let mut h = DefaultHasher::new();
+    for p in &plays {
+        (p.at, p.verdict, p.overall.to_bits()).hash(&mut h);
+        (p.accuracy.to_bits(), p.weight.to_bits()).hash(&mut h);
+        p.moments.as_ref().map(|m| m.moments.len()).hash(&mut h);
+    }
+    // The time only matters after days away.
+    (plays.len(), o.start.to_bits(), o.utc_offset, o.now / 3600).hash(&mut h);
+    let key = h.finish();
+    let lock = || MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(e) = lock().get(&key) {
+        return e.clone();
+    }
+    let e = skill::estimate(&plays, &o);
+    let mut made = lock();
+    if made.len() > 200 {
+        made.clear();
+    }
+    made.insert(key, e.clone());
+    e
 }
 
 /// The profile's Overall after each of its last `n` plays that counted on
 /// that input, oldest first.
 pub fn overall_history(profile: &Profile, l: &Launcher, keyboard: bool, n: usize) -> Vec<f64> {
-    let (plays, o) = plays_on(profile, l, keyboard);
-    skill::overall_history(&plays, &o, n)
+    let mut h = estimate(profile, l, keyboard).history;
+    h.split_off(h.len().saturating_sub(n))
 }
 
 /// A profile's learned skill on what it was last played on.
 pub fn skill_of(profile: &Profile, l: &Launcher) -> Skill {
     estimate(profile, l, on_keyboard(profile, l)).skill
 }
-
-/// Hits needed before a song's steady offset can be told.
-const STEADY_MIN_HITS: usize = 20;
-/// The largest steady offset taken out (ms).
-const STEADY_MAX_MS: f64 = 50.0;
 
 /// A play's accuracy with its steady offset (the median of its hits) taken
 /// out: hitting a whole song 30 ms late is a matter of sync or setup, not
@@ -141,19 +162,12 @@ pub fn steady_accuracy(
         }
     }
     let mut hits: Vec<f64> = rows.values().flatten().flatten().copied().collect();
-    if hits.len() < STEADY_MIN_HITS {
+    if hits.len() < moments::STEADY_MIN_HITS {
         return accuracy;
     }
     hits.sort_by(f64::total_cmp);
-    let steady = hits[hits.len() / 2].clamp(-STEADY_MAX_MS, STEADY_MAX_MS);
-    // The percent score's points for a step (Marvelous 3, Perfect 2, Great 1).
-    let points = |ms: f64| {
-        let s = ms.abs() / 1000.0 - windows.add;
-        [windows.marvelous, windows.perfect, windows.great]
-            .iter()
-            .filter(|w| s <= **w)
-            .count() as f64
-    };
+    let steady = hits[hits.len() / 2].clamp(-moments::STEADY_MAX_MS, moments::STEADY_MAX_MS);
+    let points = |ms: f64| moments::points(ms, windows);
     // A row is judged by its last step.
     let gain: f64 = rows
         .values()
@@ -197,6 +211,7 @@ pub fn play_record(
     keyboard: bool,
     played_speed: &str,
     music_rate: f64,
+    up_close: Moments,
 ) -> SkillPlay {
     let (o, f, t) = at_rate(rating, music_rate);
     let mut weight = 1.0f32;
@@ -217,6 +232,7 @@ pub fn play_record(
         keyboard,
         weight,
         verdict: 0,
+        moments: Some(up_close.into()),
     }
 }
 

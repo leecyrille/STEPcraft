@@ -41,6 +41,7 @@ pub mod lights;
 pub mod localtime;
 pub mod logo;
 pub mod logo_colors;
+pub mod moments;
 pub mod nonstop;
 pub mod notes;
 pub mod playlog;

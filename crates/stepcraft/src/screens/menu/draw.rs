@@ -118,6 +118,12 @@ pub fn solo_button() -> Slab {
     look::button_slab(748.0, 560.0)
 }
 
+/// A click on the chosen profile's Fitness and Technical bars shows it in
+/// detail.
+pub fn details_area() -> Slab {
+    Slab::new(1050.0, 1392.0, 140.0, 710.0)
+}
+
 /// Edit and Delete for the mouse, under the skill bars (Unlocked).
 pub fn edit_buttons() -> [Slab; 2] {
     [1130.0, 1312.0].map(|x| look::button_slab(x, 168.0))
@@ -237,18 +243,23 @@ const LEFT_RIGHT: Key<'static> = Key::Arrows(&[Dir::Left, Dir::Right]);
 const UP_DOWN: Key<'static> = Key::Arrows(&[Dir::Up, Dir::Down]);
 const START: Key<'static> = Key::Text("START");
 
+/// The visualizer behind the pickers.
+pub fn backdrop(ctx: &Ctx, frame: &mut Frame<'_>) {
+    theme::backdrop(frame);
+    if let Some((tex, size)) = ctx.visualizer.texture(ctx.now) {
+        frame.begin_tone_layer(visualizer::projectm_tone(VISUALIZER));
+        visualizer::draw_frame(frame, tex, size, 1.0);
+        frame.end_tone_layer();
+    } else {
+        frame.begin_tone_layer(visualizer::stand_in_tone(1.0));
+        ui::visualizer_lines(frame, [560.0, 560.0], 1.0, [820.0, 870.0]);
+        frame.end_tone_layer();
+    }
+}
+
 impl MenuScreen {
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
-        theme::backdrop(frame);
-        if let Some((tex, size)) = ctx.visualizer.texture(ctx.now) {
-            frame.begin_tone_layer(visualizer::projectm_tone(VISUALIZER));
-            visualizer::draw_frame(frame, tex, size, 1.0);
-            frame.end_tone_layer();
-        } else {
-            frame.begin_tone_layer(visualizer::stand_in_tone(1.0));
-            ui::visualizer_lines(frame, [560.0, 560.0], 1.0, [820.0, 870.0]);
-            frame.end_tone_layer();
-        }
+        backdrop(ctx, frame);
         match (&self.versus, self.step) {
             (Some(v), _) if v.players() == 2 => self.draw_two(ctx, frame, v),
             (Some(v), _) => self.draw_reels(ctx, frame, v),
@@ -388,6 +399,9 @@ impl MenuScreen {
             }
             (Step::Profile, None) => {
                 let mut v = vec![(LEFT_RIGHT, "Player"), (START, "Play")];
+                if matches!(self.item(), Some(Item::Preset(_))) {
+                    v.push((Key::Arrows(&[Dir::Down]), "Full profile"));
+                }
                 if !self.only_mode() {
                     v.push(back);
                 }

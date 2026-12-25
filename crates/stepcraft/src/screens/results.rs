@@ -188,6 +188,8 @@ pub struct PlayerResult {
     pub skill: Option<SkillChange>,
     /// Why the play didn't count, when it isn't the usual reason.
     pub skill_note: Option<String>,
+    /// Whether the skill rating learned from the play.
+    pub taught: bool,
 }
 
 /// What a play did to the player's skill rating.
@@ -428,7 +430,15 @@ impl ResultsScreen {
             .as_ref()
             .map(|s| s.presets.clone())
             .unwrap_or_default();
-        let ranges: Vec<_> = presets.iter().map(preset_range).collect();
+        let traditional = ctx.session.as_ref().is_some_and(|s| s.traditional);
+        let aims: Vec<_> = presets
+            .iter()
+            .map(|p| {
+                let base = ctx.store.launchers().get(&p.name).unwrap_or(p);
+                let skill = crate::skill::skill_of(ctx.store.profile(), base);
+                upnext::Aim::new(Some(&skill).filter(|_| !traditional), preset_range(p), 0)
+            })
+            .collect();
         let n = data.players.len();
         // Nonstop: the run picks the one next song.
         let seed = ctx.random();
@@ -469,11 +479,11 @@ impl ResultsScreen {
                 song: p.song,
                 charts: p.charts,
             }]
-        } else if ranges.len() == n && n > 0 {
+        } else if aims.len() == n && n > 0 {
             let mut skip: HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
             skip.insert(data.meta.summary.id.as_str());
             let songs = ctx.library.songs.iter().map(|m| &m.summary);
-            upnext::recommend(songs, style, &ranges, &skip, seed)
+            upnext::recommend(songs, style, &aims, &skip, seed)
         } else {
             Vec::new()
         };

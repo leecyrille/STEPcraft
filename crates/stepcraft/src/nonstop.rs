@@ -363,6 +363,13 @@ impl Run {
         !tired || residual > TIRED_COUNTS_ABOVE || residual < -(1.5 * load + TIRED_EXPLAINS_MARGIN)
     }
 
+    /// Whether player `p` wasn't tired yet at `at` (when the song started).
+    pub fn rested(&self, p: usize, at: f64) -> bool {
+        self.players
+            .get(p)
+            .is_none_or(|pl| pl.keyboard || pl.fatigue.load_level(at) < FRESH)
+    }
+
     /// Player `p` played a song whose score says nothing (the level was
     /// changed mid-song): it only tires them. `fitness` is the chart's.
     pub fn tire(&mut self, p: usize, now: f64, seconds: f64, fitness: f64) {

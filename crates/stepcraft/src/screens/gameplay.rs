@@ -168,7 +168,8 @@ struct Player {
     /// The difficulty row on the pause card.
     pick: pause::LevelPick,
     /// Levels changed to from the pause card after steps were judged. Any
-    /// at all, and the song counts for no best, record or skill.
+    /// at all, and the song counts for no best or record; the skill learns
+    /// from its moments.
     changes: Vec<crate::playlog::LevelChange>,
     /// The fail has been handled (dropped, or too late to drop).
     fail_handled: bool,
@@ -339,6 +340,8 @@ pub struct GameplayScreen {
     state: State,
     flow: FlowController,
     idle: IdleWatch,
+    /// The play has been saved (or there is nothing to save).
+    recorded: bool,
     /// ms the song timing correction moved the steps, mid-song (0: none).
     song_fix_ms: f64,
     /// What the arrows were pressed on (keyboard and pad skill are learned
@@ -628,7 +631,8 @@ fn audio_failed(ctx: &mut Ctx, meta: &SongMeta, why: &str) {
     });
 }
 
-fn windows_from(j: &JudgeWindows) -> TimingWindows {
+/// The timing windows the settings give.
+pub(crate) fn windows_from(j: &JudgeWindows) -> TimingWindows {
     let d = TimingWindows::default();
     let ms = |v: Option<f64>, def: f64| v.map_or(def, |m| m / 1000.0);
     TimingWindows {
@@ -929,6 +933,7 @@ impl GameplayScreen {
             simfile: song,
             pending_seek: None,
             idle: IdleWatch::default(),
+            recorded: false,
             song_fix_ms,
             pressed_on: Default::default(),
             idle_pause: false,
@@ -1233,10 +1238,9 @@ impl GameplayScreen {
         }
     }
 
-    fn results(&self, ctx: &mut Ctx) -> Next {
-        let style = ChartStyle::for_mode(self.mode);
-        let mut players: Vec<PlayerResult> = self
-            .players
+    /// Every player's result as it stands, before anything is saved.
+    fn player_results(&self, ctx: &Ctx) -> Vec<PlayerResult> {
+        self.players
             .iter()
             .map(|p| {
                 let mut life = p.life_trace.clone();
@@ -1282,9 +1286,105 @@ impl GameplayScreen {
                     fail_at,
                     skill: None,
                     skill_note: None,
+                    taught: false,
                 }
             })
+            .collect()
+    }
+
+    /// The song's speed over the song, for measuring the play.
+    fn rates(&self) -> Vec<(f64, f64)> {
+        vec![(0.0, self.music_rate)]
+    }
+
+    /// Player `p`'s play for the skill history: `accuracy` on a chart rated
+    /// `rating`.
+    fn skill_play(
+        &self,
+        p: &Player,
+        rating: (f64, f64, f64),
+        accuracy: f64,
+        failed: bool,
+        up_close: stepcraft_config::Moments,
+    ) -> stepcraft_config::SkillPlay {
+        let style = style_name(ChartStyle::for_mode(self.mode));
+        let keyboard = self
+            .pressed_on
+            .on_keyboard(p.preset.play_style == stepcraft_config::PlayStyle::Keyboard);
+        crate::skill::play_record(
+            &p.preset,
+            format!("{}|{style}|{}", self.meta.summary.id, p.picked.0.as_str()),
+            rating,
+            accuracy,
+            failed,
+            keyboard,
+            &p.preset.speed_mod.to_string(),
+            self.music_rate,
+            up_close,
+        )
+    }
+
+    /// The song was left before its end (exit or quit): what was played
+    /// still teaches the skill rating, and goes in the play log. Nothing
+    /// else is saved (Lee, Dec 25: songs that are too hard are often left).
+    fn left_early(&mut self, ctx: &mut Ctx) {
+        if self.recorded || (self.autoplay && !autoplay::counts_as_player()) {
+            return;
+        }
+        self.recorded = true;
+        let style = ChartStyle::for_mode(self.mode);
+        let windows = windows_from(&ctx.store.settings().gameplay.judge_windows);
+        let rates = self.rates();
+        let mut results = self.player_results(ctx);
+        let now = stepcraft_config::now_unix() as f64;
+        let seconds = self.song_time.max(0.0) / self.music_rate.max(0.1);
+        let mut any = false;
+        for (k, (r, p)) in results.iter_mut().zip(&self.players).enumerate() {
+            r.unsaved = true;
+            let (steps, up_close) = crate::moments::of_events(&p.events, &rates, &windows, style);
+            if up_close.moments.len() < crate::moments::LEFT_EARLY_MOMENTS {
+                continue;
+            }
+            any = true;
+            let rested = ctx
+                .nonstop
+                .as_ref()
+                .is_none_or(|n| n.rested(k, now - seconds));
+            if p.abandoned() || p.mods.changes_difficulty() || !rested {
+                continue;
+            }
+            let play = self.skill_play(
+                p,
+                p.playing_rating,
+                crate::moments::accuracy(&steps),
+                r.failed,
+                up_close,
+            );
+            match ctx.store.record_skill_play(&p.preset.name, play) {
+                Ok(()) => r.taught = true,
+                Err(e) => log::warn!("skill play: {e}"),
+            }
+        }
+        if !any {
+            return;
+        }
+        log::info!("left at {:.0} s: skill and play log only", self.song_time);
+        let sessions: Vec<u32> = self
+            .players
+            .iter()
+            .map(|p| {
+                let totals = ctx.store.profile().players.get(&p.preset.name);
+                totals.map_or(0, |d| d.sessions_total)
+            })
             .collect();
+        let day = crate::localtime::play_day();
+        self.write_play_log(ctx, &results, &day, &sessions, Some(self.song_time));
+    }
+
+    fn results(&mut self, ctx: &mut Ctx) -> Next {
+        self.recorded = true;
+        let style = ChartStyle::for_mode(self.mode);
+        let mut players = self.player_results(ctx);
         ctx.stage += 1;
         // Up Next never suggests a song already played this session.
         if !ctx.played.contains(&self.meta.summary.id) {
@@ -1305,6 +1405,12 @@ impl GameplayScreen {
                 crate::skill::steady_accuracy(&p.events, p.failed_at, &windows, acc)
             })
             .collect();
+        let rates = self.rates();
+        let mut up_close: Vec<_> = self
+            .players
+            .iter()
+            .map(|p| crate::moments::of_events(&p.events, &rates, &windows, style))
+            .collect();
         let mut may_count = vec![true; players.len()];
         if let Some(run) = ctx.nonstop.as_mut() {
             let now = stepcraft_config::now_unix() as f64;
@@ -1315,7 +1421,9 @@ impl GameplayScreen {
                 }
                 if !p.changes.is_empty() {
                     // Two charts' worth of score says nothing about either,
-                    // but it was still exercise.
+                    // but it was still exercise, and its moments still
+                    // teach the skill of a player who isn't tired.
+                    may_count[k] = run.rested(k, now - seconds);
                     let (_, fi, _) = crate::skill::at_rate(p.playing_rating, self.music_rate);
                     run.tire(k, now, seconds, fi);
                     continue;
@@ -1360,7 +1468,9 @@ impl GameplayScreen {
                 if p.mods.changes_difficulty() {
                     continue;
                 }
-                if !p.changes.is_empty() {
+                let changed = !p.changes.is_empty();
+                let (steps, moments) = std::mem::take(&mut up_close[k]);
+                if changed && (abandoned[k] || !may_count[k] || moments.moments.is_empty()) {
                     r.skill_note = Some(
                         "You changed the difficulty mid-song, so this song didn't count toward your bests or your skill."
                             .into(),
@@ -1381,16 +1491,13 @@ impl GameplayScreen {
                 // starting level) set from the skill.
                 let base = saved_preset(ctx, &p.preset);
                 let before = crate::skill::estimate(ctx.store.profile(), &base, keyboard).skill;
-                let mut play = crate::skill::play_record(
-                    &p.preset,
-                    format!("{}|{}|{}", id, style_name(style), p.picked.0.as_str()),
-                    p.rating,
-                    steady[k],
-                    r.failed,
-                    keyboard,
-                    &p.preset.speed_mod.to_string(),
-                    self.music_rate,
-                );
+                // After a change of level, only the moments say something.
+                let (rating, accuracy) = if changed {
+                    (p.playing_rating, crate::moments::accuracy(&steps))
+                } else {
+                    (p.rating, steady[k])
+                };
+                let mut play = self.skill_play(p, rating, accuracy, r.failed, moments);
                 if abandoned[k] {
                     play.verdict = -1;
                 }
@@ -1413,6 +1520,14 @@ impl GameplayScreen {
                 let est = crate::skill::estimate(ctx.store.profile(), &base, keyboard);
                 if let Some(run) = ctx.nonstop.as_mut() {
                     run.relearn(k, est.skill, keyboard);
+                }
+                r.taught = true;
+                if changed {
+                    r.skill_note = Some(format!(
+                        "You changed the difficulty mid-song, so there is no score to save. Your skill still learned from how you played: {:.1} before, {:.1} now.",
+                        before.overall, est.skill.overall
+                    ));
+                    continue;
                 }
                 let (o, fi, te) = crate::skill::at_rate(p.rating, self.music_rate);
                 let played = |level, on| before.song_level(level, on, steady[k]);
@@ -1506,7 +1621,7 @@ impl GameplayScreen {
                     Err(e) => log::warn!("record score: {e}"),
                 }
             }
-            self.write_play_log(ctx, &players, &day, &sessions);
+            self.write_play_log(ctx, &players, &day, &sessions, None);
         }
         Next::Results(Box::new(ResultsData {
             meta: self.meta.clone(),
@@ -1521,7 +1636,15 @@ impl GameplayScreen {
     }
 
     /// One line per player in the play log (docs/SPEC.md "Play log").
-    fn write_play_log(&self, ctx: &Ctx, results: &[PlayerResult], day: &str, sessions: &[u32]) {
+    /// `left`: the song time it was left at, before its end.
+    fn write_play_log(
+        &self,
+        ctx: &Ctx,
+        results: &[PlayerResult],
+        day: &str,
+        sessions: &[u32],
+        left: Option<f64>,
+    ) {
         use crate::playlog::{
             ChartLog, NonstopLog, PlayRecord, RatingLog, ResultLog, SetupLog, SkillLog,
         };
@@ -1584,6 +1707,7 @@ impl GameplayScreen {
                         failed_at: p.fail_sample.map(|k| k as f64 * LIFE_SAMPLE),
                         away: r2(p.away.share()),
                         abandoned: p.abandoned(),
+                        left_early: left.map(r2),
                         dropped_to: p.dropped_to,
                         level_changes: p.changes.clone(),
                         judgments: [c.marvelous, c.perfect, c.great, c.good, c.boo, c.miss],
@@ -1605,7 +1729,7 @@ impl GameplayScreen {
                             songs: b.songs,
                             expected: r2(b.expected(o) * 100.0) / 100.0,
                             fit: b.fit(o).label().into(),
-                            counted: r.skill.is_some(),
+                            counted: r.taught,
                             held: r.skill.as_ref().is_some_and(|s| s.held),
                         }
                     }),
@@ -2133,6 +2257,7 @@ impl GameplayScreen {
 
     pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
         ctx.audio.stop();
+        self.left_early(ctx);
         // Left mid-song (exit, quit): the song ends uncleared.
         self.end_signals(false);
         self.send_signals(ctx);

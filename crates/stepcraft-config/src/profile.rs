@@ -108,6 +108,11 @@ pub struct SkillPlay {
     /// discard (also set by the game on an abandoned song), 0 = none.
     #[serde(skip_serializing_if = "is_zero_i8")]
     pub verdict: i8,
+    /// The play up close, from `skill-moments.json` ([`crate::moments`]);
+    /// `None` where only the whole song's score is known.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub moments: Option<std::sync::Arc<crate::Moments>>,
 }
 
 fn is_zero_i8(v: &i8) -> bool {

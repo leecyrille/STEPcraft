@@ -1212,8 +1212,9 @@ fn startup_mark(step: &str) {
 
 /// Runs the game until quit.
 pub fn run(args: PlayArgs) -> Result<()> {
-    let store = open_store(args.config_dir.as_ref())?;
+    let mut store = open_store(args.config_dir.as_ref())?;
     log::info!("config in {}", store.dir().display());
+    crate::moments::measure_saved(&mut store);
 
     // Validate --profile / --mode early.
     let mut presets = Vec::new();
