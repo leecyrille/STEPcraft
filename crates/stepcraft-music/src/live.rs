@@ -376,7 +376,7 @@ impl Session {
     /// returns them (never after an outro).
     pub fn update(&mut self, song_time: f64) -> Option<Segment> {
         let now = (song_time * self.sr as f64) as i64;
-        let keep = 6 * self.sr as i64;
+        let keep = (RING + 2) * self.sr as i64;
         while self
             .placed
             .front()
@@ -470,7 +470,10 @@ impl Drop for Session {
 /// Frames mixed at a time: gains move in steps this fine.
 const CHUNK: usize = 64;
 const MAX_PLACED: usize = 16;
-const MAX_SHOTS: usize = 24;
+const MAX_SHOTS: usize = 40;
+/// Seconds a section is kept after its end, and a thrown-in sound after its
+/// start: longer than the slowest fanfare.
+const RING: i64 = 7;
 
 struct Playing {
     start: i64,
@@ -721,7 +724,7 @@ impl Stream {
                 }
             }
         }
-        let far = 3 * self.sr as i64;
+        let far = RING * self.sr as i64;
         self.active.retain(|s| pos < s.at + far);
         self.master(&mut mix[..n], out, slow);
     }
@@ -795,7 +798,7 @@ impl StreamSource for Stream {
                 fade: [1.0; LAYERS],
             });
         }
-        let ring = 4 * self.sr as i64;
+        let ring = RING * self.sr as i64;
         self.playing
             .retain(|p| pos < p.start + p.section.frames as i64 + ring);
         for (i, c) in out.chunks_mut(CHUNK * 2).enumerate() {
