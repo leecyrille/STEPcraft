@@ -32,7 +32,7 @@ cp -r assets "$game/assets"
 mkdir -p "$game/fonts" "$game/images"
 cp brand/fonts/*.otf brand/fonts/*.ttf brand/fonts/*.txt "$game/fonts/"
 cp -r brand/out/. "$game/images/"
-cp LICENSE NOTICE README.md "$game/"
+cp LICENSE NOTICE THIRD-PARTY-LICENSES.txt README.md "$game/"
 if [ -n "$pm_dir" ] && [ -e "$pm_dir/libprojectM-4.so" ]; then
     # One real file (no soname symlinks, which zips and Windows shares mangle);
     # the game dlopens it by this name.
