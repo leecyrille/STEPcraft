@@ -29,12 +29,10 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use stepcraft_config::UpdateMode;
+use stepcraft_config::{version_label, UpdateMode, Version};
 
 /// The GitHub repository releases come from.
 pub const REPO: &str = "leecyrille/STEPcraft";
-/// This build's version.
-pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// The release asset listing every other asset's SHA-256 (`sha256sum` format).
 pub const SUMS_ASSET: &str = "SHA256SUMS.txt";
 /// Seconds between checks while the game runs (and the least time between
@@ -81,40 +79,6 @@ fn asset_for(os: &str, arch: &str) -> Option<String> {
     Some(format!("STEPcraft-{os}-{arch}.zip"))
 }
 
-/// A release version: `major.minor.patch`. Pre-releases (`-beta`) aren't
-/// offered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version(pub u64, pub u64, pub u64);
-
-impl Version {
-    /// `"v1.2.3"`, `"1.2.3"`, `"1.2"`; None for pre-releases and anything else.
-    pub fn parse(s: &str) -> Option<Version> {
-        let s = s.trim().trim_start_matches(['v', 'V']);
-        if s.is_empty() || s.contains(['-', '+']) {
-            return None;
-        }
-        let mut parts = s.split('.');
-        let major = parts.next()?.parse().ok()?;
-        let minor = parts.next().map_or(Some(0), |p| p.parse().ok())?;
-        let patch = parts.next().map_or(Some(0), |p| p.parse().ok())?;
-        if parts.next().is_some() {
-            return None;
-        }
-        Some(Version(major, minor, patch))
-    }
-
-    /// This build's version.
-    pub fn current() -> Version {
-        Version::parse(CURRENT).unwrap_or(Version(0, 0, 0))
-    }
-}
-
-impl std::fmt::Display for Version {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}.{}.{}", self.0, self.1, self.2)
-    }
-}
-
 /// The parts of a GitHub release the updater uses.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
@@ -125,8 +89,8 @@ pub struct Release {
     pub sums_url: String,
 }
 
-/// Reads `GET /repos/{REPO}/releases/latest`. None when the release isn't a
-/// plain version, is a draft or pre-release, or has no zip for `asset` or no
+/// Reads `GET /repos/{REPO}/releases/latest`. None when the release's tag
+/// isn't a version, is a draft or pre-release, or has no zip for `asset` or no
 /// checksums (such a release can't be installed safely).
 pub fn parse_release(json: &str, asset: &str) -> Result<Option<Release>> {
     let v: serde_json::Value = serde_json::from_str(json).context("release JSON")?;
@@ -313,7 +277,8 @@ pub fn apply_staged(config: &Path) -> Result<bool> {
         }
     };
     log::info!(
-        "installing STEPcraft {version} over {CURRENT} in {}",
+        "installing STEPcraft {version} over {} in {}",
+        version_label(),
         dir.display()
     );
     // Before the install: on Linux the running exe's path follows it when
@@ -321,7 +286,7 @@ pub fn apply_staged(config: &Path) -> Result<bool> {
     let exe = std::env::current_exe().context("finding the game")?;
     let olds = install_files(&staged, &dir).with_context(|| format!("installing {version}"))?;
     state.staged = None;
-    state.updated_from = Some(CURRENT.to_string());
+    state.updated_from = Some(version_label().to_string());
     state.cleanup = olds;
     save_state(config, &state)?;
     let _ = fs::remove_dir_all(&staged);
@@ -768,18 +733,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn versions_parse_and_order() {
-        assert_eq!(Version::parse("v0.2.0"), Some(Version(0, 2, 0)));
-        assert_eq!(Version::parse("1.10"), Some(Version(1, 10, 0)));
-        assert_eq!(Version::parse("v1.0.0-beta.1"), None);
-        assert_eq!(Version::parse("nightly"), None);
-        assert_eq!(Version::parse("1.2.3.4"), None);
-        assert!(Version(0, 10, 0) > Version(0, 9, 9));
-        assert!(Version(1, 0, 0) > Version(0, 99, 99));
-        assert_eq!(Version::current().to_string(), CURRENT);
-    }
-
-    #[test]
     fn asset_names() {
         assert_eq!(
             asset_for("windows", "x86_64").as_deref(),
@@ -820,6 +773,9 @@ mod tests {
         assert_eq!(r.version, Version(0, 3, 1));
         assert!(r.asset_url.ends_with("/v0.3.1/STEPcraft-linux-x64.zip"));
         assert!(r.sums_url.ends_with("/SHA256SUMS.txt"));
+        let dated = release_json("20270105.0907", &[asset, SUMS_ASSET], false);
+        let r = parse_release(&dated, asset).unwrap().unwrap();
+        assert_eq!(r.version, Version(20270105, 907, 0));
         let no_sums = release_json("v0.3.1", &[asset], false);
         assert_eq!(parse_release(&no_sums, asset).unwrap(), None);
         let other = release_json("v0.3.1", &["STEPcraft-windows-x64.zip", SUMS_ASSET], false);
@@ -947,6 +903,11 @@ mod tests {
         assert_eq!(
             status_line(&Status::Ready(v)),
             "STEPcraft 0.2.0 installs at the next start"
+        );
+        let dated = Version::parse("20270105.0907").unwrap();
+        assert_eq!(
+            button_label(&Status::Ready(dated)),
+            "Restart to install 20270105_0907"
         );
     }
 }

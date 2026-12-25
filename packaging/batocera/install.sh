@@ -7,7 +7,7 @@
 # Options (after "bash -s --" when piped, e.g. "| bash -s -- --no-presets"):
 #   --no-songs      skip the 16 free starter songs
 #   --no-presets    skip the MilkDrop presets for the visualizer (about 10,000 files)
-#   --version TAG   install a given release (e.g. v0.2.0) instead of the latest
+#   --version TAG   install a given release (e.g. 20270105_0907 or v0.3.0) instead of the latest
 #
 # What goes where:
 #   /userdata/roms/ports/STEPcraft.sh, "STEPcraft (Unlocked).sh"   launchers (Ports system)
@@ -51,10 +51,13 @@ fi
 if [ -n "${STEPCRAFT_BASE_URL:-}" ]; then
     base="$STEPCRAFT_BASE_URL" # testing: a folder of release files (file:// works)
 elif [ -n "$version" ]; then
-    base="https://github.com/$REPO/releases/download/$version"
+    # Release 20270105_0907 has the tag 20270105.0907.
+    base="https://github.com/$REPO/releases/download/${version/_/.}"
 else
     base="https://github.com/$REPO/releases/latest/download"
 fi
+# The starter songs are only on the first release.
+songs_base="${STEPCRAFT_BASE_URL:-https://github.com/$REPO/releases/download/v0.1.0}"
 
 tmp="$(mktemp -d /userdata/system/.stepcraft-install.XXXXXX)"
 trap 'rm -rf "$tmp"' EXIT
@@ -118,7 +121,7 @@ echo "Game installed in $PORTS/.data/STEPcraft"
 if [ "$want_songs" = 1 ]; then
     if [ -n "$(ls -A "$SONGS" 2>/dev/null)" ]; then
         echo "Songs folder $SONGS isn't empty: starter songs skipped."
-    elif fetch "$base/STEPcraft-Starter-Songs.zip" "$tmp/songs.zip"; then
+    elif fetch "$songs_base/STEPcraft-Starter-Songs.zip" "$tmp/songs.zip"; then
         unpack "$tmp/songs.zip" "$SONGS"
         echo "Starter songs in $SONGS"
     else

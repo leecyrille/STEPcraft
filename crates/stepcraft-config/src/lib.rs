@@ -42,6 +42,7 @@ pub mod settings;
 pub mod speed;
 mod store;
 pub mod theme;
+pub mod version;
 
 use std::path::{Path, PathBuf};
 
@@ -68,6 +69,7 @@ pub use settings::{
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};
 pub use theme::{PlayerColors, Rgb, ThemeColors, ThemeFonts, ThemeSettings};
+pub use version::{version_label, Version};
 
 /// Errors from the config API.
 #[derive(Debug, thiserror::Error)]

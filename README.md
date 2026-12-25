@@ -11,12 +11,12 @@
   &nbsp;
   <a href="docs/BATOCERA.md"><img alt="Batocera and Linux" src="https://img.shields.io/badge/Batocera%20%2F%20Linux-x86__64%20%C2%B7%20arm64-ff2d95?style=for-the-badge&logo=linux&logoColor=white"></a>
   &nbsp;
-  <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Free starter songs" src="https://img.shields.io/badge/Starter%20songs-16%20free%20songs-2ed18a?style=for-the-badge"></a>
+  <a href="https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip"><img alt="Free starter songs" src="https://img.shields.io/badge/Starter%20songs-16%20free%20songs-2ed18a?style=for-the-badge"></a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-3aa0ff"></a>
-  <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/leecyrille/STEPcraft?color=ff2d95"></a>
+  <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/leecyrille/STEPcraft?display_name=release&color=ff2d95"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20Batocera-555">
 </p>
 
@@ -76,7 +76,7 @@ same projectM visualizer on its own, full screen, reacting to whatever your PC i
 ## Download and play (Windows)
 
 1. Download **`STEPcraft-windows-x64.zip`** from the [latest release](https://github.com/leecyrille/STEPcraft/releases/latest) and unzip it anywhere.
-2. Optional: download **`STEPcraft-Starter-Songs.zip`** from the same page and unzip it into `%APPDATA%\STEPcraft\config\Songs`. You can also point STEPcraft at your existing StepMania, ITGmania or OutFox `Songs` folder in Settings > Songs.
+2. Optional: download [**`STEPcraft-Starter-Songs.zip`**](https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip) and unzip it into `%APPDATA%\STEPcraft\config\Songs`. You can also point STEPcraft at your existing StepMania, ITGmania or OutFox `Songs` folder in Settings > Songs.
 3. Double-click **STEPcraft Unlocked** in the folder the first time to reach Settings (controls, song folders, audio offset). **STEPcraft Locked** is the kiosk mode for everyday play: presets only, nothing to break. Optionally run `stepcraft.exe shortcuts` to put both in the Start menu and on the desktop. (Releases before 0.2.0 have no launchers: run `stepcraft.exe --unlocked`.)
 4. Plug in a dance pad and play. Keyboard: arrows or WASD to step, Enter is Start, Esc is Back.
 

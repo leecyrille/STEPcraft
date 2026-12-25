@@ -16,7 +16,7 @@ platform=$1
 bin=$2
 extras=${3:-}
 cd "$(dirname "$0")/.."
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+version=$(scripts/version.sh label)
 
 exe=""
 case "$platform" in

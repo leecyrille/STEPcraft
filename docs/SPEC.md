@@ -1601,7 +1601,7 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
   often than every 12 hours across restarts (`<config>/updates/state.json` keeps
   the last check). One unauthenticated request to
   `api.github.com/repos/leecyrille/STEPcraft/releases/latest`; drafts,
-  pre-releases and tags that aren't plain `vX.Y.Z` are ignored. Scripted runs
+  pre-releases and tags that aren't a version are ignored. Scripted runs
   (`--autoplay`, `--inject`, `--pointer`, `--record`, `--screenshot-after`,
   `--quit-after`) and `STEPCRAFT_NO_UPDATE=1` never check or install.
 - Downloads use the system's `curl` (Windows 10 1803+ and 11 have it built in; no
@@ -1632,13 +1632,21 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
   Download X / Restart to install X) and a status line. Locked kiosks update at
   their next start.
 
-Releasing: bump `version` in the root `Cargo.toml`, merge, push the tag
-`v<version>`. `.github/workflows/release.yml` checks the tag matches the crate
+Labels: a release is called `YYYYMMDD_HHMM`, the date and time it was made in
+America/Edmonton, in the release title, the game, the READMEs and the notes' file
+name. 0.1.0 to 0.3.0 came before this. Two places can't hold the label itself:
+- `version` in `Cargo.toml` is `YYYYMMDD.HMM.0` (no leading zeros in the time).
+- The git tag is `YYYYMMDD.HHMM`, with a dot. The updaters in 0.2.0 and 0.3.0
+  ignore a tag with an underscore, so those installs would never update again.
+`stepcraft_config::Version` reads all of them and prints the label.
+
+Releasing: run `scripts/version.sh set`, write `docs/releases/<label>.md`, merge,
+push the tag `scripts/version.sh tag` prints. `.github/workflows/release.yml` checks the tag matches the crate
 version (else the updated game would think it is still old and update forever),
 builds the three updater zips (`scripts/package.sh`; Windows is cross-built with
 mingw-w64; projectM comes from `packaging/projectm/build.sh`, for Windows in a job of its
 own on a Windows runner) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
-publishes them, with `docs/releases/<tag>.md` as the notes when it exists. Other
+publishes them, with `docs/releases/<label>.md` as the notes when it exists. Other
 assets (starter songs, videos) are added to the release by hand.
 `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux and the Windows
 cross-build on every pull request.
