@@ -118,7 +118,8 @@ def main():
                 heard = asr({"raw": librosa.resample(np.pad(a, sr // 4), orig_sr=sr, target_sr=16000), "sampling_rate": 16000})["text"]
                 secs, m = len(a) / sr, match(l["text"], heard)
                 pace = len(re.sub(r"[^a-z]", "", l["text"].lower())) / secs
-                off = abs(12 * np.log2(max(pitch(a, sr), 1) / ref_pitch))
+                hz = pitch(a, sr)  # 0 when a word is too short to tell
+                off = abs(12 * np.log2(hz / ref_pitch)) if hz else 0.0
                 good = m > 0.93 and 5 <= pace <= 20 and off < 5
                 if not good:
                     print(f"  retry {l['id']}: {l['text']!r} heard {heard.strip()!r} ({m:.2f}, {pace:.0f}, {off:.1f})", flush=True)

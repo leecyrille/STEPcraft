@@ -42,19 +42,19 @@ chance = 0.6
 id = "hub.back.01"
 moment = "hub.back"
 text = "Welcome back."
-secs = 0.0
+secs = 0.72
 
 [[line]]
 id = "hub.back.02"
 moment = "hub.back"
 text = "Back again. Let's work."
-secs = 0.0
+secs = 1.57
 
 [[line]]
 id = "hub.back.03"
 moment = "hub.back"
 text = "Good to see you."
-secs = 0.0
+secs = 0.7
 
 [[moment]]
 id = "hub.suggest"
@@ -160,14 +160,14 @@ id = "intro.try.left.02"
 moment = "intro.try.left"
 device = "pad"
 text = "Left arrow, left foot."
-secs = 0.0
+secs = 1.76
 
 [[line]]
 id = "intro.try.left.03"
 moment = "intro.try.left"
 device = "keys"
 text = "Press left."
-secs = 0.0
+secs = 0.61
 
 [[moment]]
 id = "intro.try.right"
@@ -188,14 +188,14 @@ id = "intro.try.right.02"
 moment = "intro.try.right"
 device = "pad"
 text = "Right arrow, right foot."
-secs = 0.0
+secs = 1.81
 
 [[line]]
 id = "intro.try.right.03"
 moment = "intro.try.right"
 device = "keys"
 text = "Now press right."
-secs = 0.0
+secs = 0.86
 
 [[moment]]
 id = "intro.try.up"
@@ -223,7 +223,7 @@ id = "intro.try.up.03"
 moment = "intro.try.up"
 device = "keys"
 text = "Now press up."
-secs = 0.0
+secs = 0.74
 
 [[moment]]
 id = "intro.try.down"
@@ -251,7 +251,7 @@ id = "intro.try.down.03"
 moment = "intro.try.down"
 device = "keys"
 text = "Now press down."
-secs = 0.0
+secs = 0.84
 
 [[moment]]
 id = "intro.try.help"
@@ -697,7 +697,7 @@ id = "intro.jump.help.03"
 moment = "intro.jump.help"
 device = "keys"
 text = "Two keys, one sound."
-secs = 0.0
+secs = 1.4
 
 [[moment]]
 id = "intro.hold"
@@ -866,7 +866,7 @@ secs = 0.0
 id = "intro.done.good.02"
 moment = "intro.done.good"
 text = "Solid first song."
-secs = 0.0
+secs = 1.1
 
 [[moment]]
 id = "intro.done.ok"
@@ -942,7 +942,7 @@ chance = 1
 id = "assess.next.timing.01"
 moment = "assess.next.timing"
 text = "Timing."
-secs = 0.0
+secs = 0.49
 
 [[moment]]
 id = "assess.next.streams"
@@ -955,7 +955,7 @@ chance = 1
 id = "assess.next.streams.01"
 moment = "assess.next.streams"
 text = "Streams."
-secs = 0.0
+secs = 0.67
 
 [[moment]]
 id = "assess.next.bursts"
@@ -968,7 +968,7 @@ chance = 1
 id = "assess.next.bursts.01"
 moment = "assess.next.bursts"
 text = "Bursts."
-secs = 0.0
+secs = 0.6
 
 [[moment]]
 id = "assess.next.triples"
@@ -981,7 +981,7 @@ chance = 1
 id = "assess.next.triples.01"
 moment = "assess.next.triples"
 text = "Triples."
-secs = 0.0
+secs = 0.59
 
 [[moment]]
 id = "assess.next.doubles"
@@ -994,7 +994,7 @@ chance = 1
 id = "assess.next.doubles.01"
 moment = "assess.next.doubles"
 text = "Doubles."
-secs = 0.0
+secs = 0.51
 
 [[moment]]
 id = "assess.next.crossovers"
@@ -1007,7 +1007,7 @@ chance = 1
 id = "assess.next.crossovers.01"
 moment = "assess.next.crossovers"
 text = "Crossovers."
-secs = 0.0
+secs = 0.71
 
 [[moment]]
 id = "assess.next.repeats"
@@ -1033,7 +1033,7 @@ chance = 1
 id = "assess.next.jumps.01"
 moment = "assess.next.jumps"
 text = "Jumps."
-secs = 0.0
+secs = 0.5
 
 [[moment]]
 id = "assess.next.holds"
@@ -1046,7 +1046,7 @@ chance = 1
 id = "assess.next.holds.01"
 moment = "assess.next.holds"
 text = "Holds."
-secs = 0.0
+secs = 0.54
 
 [[moment]]
 id = "assess.next.offbeat"
@@ -1059,7 +1059,7 @@ chance = 1
 id = "assess.next.offbeat.01"
 moment = "assess.next.offbeat"
 text = "Off the beat."
-secs = 0.0
+secs = 0.7
 
 [[moment]]
 id = "assess.next.stamina"
@@ -1072,7 +1072,7 @@ chance = 1
 id = "assess.next.stamina.01"
 moment = "assess.next.stamina"
 text = "A long one. Pace yourself."
-secs = 0.0
+secs = 1.61
 
 [[moment]]
 id = "assess.next.bombs"
@@ -1085,7 +1085,7 @@ chance = 1
 id = "assess.next.bombs.01"
 moment = "assess.next.bombs"
 text = "Watch for bombs."
-secs = 0.0
+secs = 0.86
 
 [[moment]]
 id = "assess.harder"
@@ -1098,25 +1098,25 @@ chance = 0.6
 id = "assess.harder.01"
 moment = "assess.harder"
 text = "Faster."
-secs = 0.0
+secs = 0.49
 
 [[line]]
 id = "assess.harder.02"
 moment = "assess.harder"
 text = "A little more."
-secs = 0.0
+secs = 0.61
 
 [[line]]
 id = "assess.harder.03"
 moment = "assess.harder"
 text = "Too easy. Moving up."
-secs = 0.0
+secs = 1.55
 
 [[line]]
 id = "assess.harder.04"
 moment = "assess.harder"
 text = "Next gear."
-secs = 0.0
+secs = 0.72
 
 [[moment]]
 id = "assess.limit"
@@ -1135,7 +1135,7 @@ secs = 0.0
 id = "assess.limit.02"
 moment = "assess.limit"
 text = "Found it. Moving on."
-secs = 0.0
+secs = 1.42
 
 [[line]]
 id = "assess.limit.03"
@@ -1192,7 +1192,7 @@ chance = 1
 id = "assess.strength.streams.01"
 moment = "assess.strength.streams"
 text = "Streams are your thing."
-secs = 0.0
+secs = 1.03
 
 [[moment]]
 id = "assess.strength.bursts"
@@ -1218,7 +1218,7 @@ chance = 1
 id = "assess.strength.triples.01"
 moment = "assess.strength.triples"
 text = "Your triples are sharp."
-secs = 0.0
+secs = 1.12
 
 [[moment]]
 id = "assess.strength.doubles"
@@ -1231,7 +1231,7 @@ chance = 1
 id = "assess.strength.doubles.01"
 moment = "assess.strength.doubles"
 text = "Your doubles are crisp."
-secs = 0.0
+secs = 0.9
 
 [[moment]]
 id = "assess.strength.crossovers"
@@ -1244,7 +1244,7 @@ chance = 1
 id = "assess.strength.crossovers.01"
 moment = "assess.strength.crossovers"
 text = "You cross over well."
-secs = 0.0
+secs = 1.06
 
 [[moment]]
 id = "assess.strength.repeats"
@@ -1270,7 +1270,7 @@ chance = 1
 id = "assess.strength.jumps.01"
 moment = "assess.strength.jumps"
 text = "Your jumps land clean."
-secs = 0.0
+secs = 1.11
 
 [[moment]]
 id = "assess.strength.holds"
@@ -1283,7 +1283,7 @@ chance = 1
 id = "assess.strength.holds.01"
 moment = "assess.strength.holds"
 text = "You don't drop holds."
-secs = 0.0
+secs = 1.01
 
 [[moment]]
 id = "assess.strength.offbeat"
@@ -1296,7 +1296,7 @@ chance = 1
 id = "assess.strength.offbeat.01"
 moment = "assess.strength.offbeat"
 text = "You're solid off the beat."
-secs = 0.0
+secs = 1.1
 
 [[moment]]
 id = "assess.strength.stamina"
@@ -1309,7 +1309,7 @@ chance = 1
 id = "assess.strength.stamina.01"
 moment = "assess.strength.stamina"
 text = "You don't tire easily."
-secs = 0.0
+secs = 0.97
 
 [[moment]]
 id = "assess.strength.bombs"
@@ -1322,7 +1322,7 @@ chance = 1
 id = "assess.strength.bombs.01"
 moment = "assess.strength.bombs"
 text = "You read bombs well."
-secs = 0.0
+secs = 1.01
 
 [[moment]]
 id = "assess.weakness.timing"
@@ -1426,7 +1426,7 @@ chance = 1
 id = "assess.weakness.jumps.01"
 moment = "assess.weakness.jumps"
 text = "Jumps cost you the most."
-secs = 0.0
+secs = 1.31
 
 [[moment]]
 id = "assess.weakness.holds"
@@ -1478,7 +1478,7 @@ chance = 1
 id = "assess.weakness.bombs.01"
 moment = "assess.weakness.bombs"
 text = "Bombs are catching you."
-secs = 0.0
+secs = 1.04
 
 [[moment]]
 id = "assess.range"
@@ -1563,7 +1563,7 @@ chance = 1
 id = "lesson.timing.done.01"
 moment = "lesson.timing.done"
 text = "Your timing got tighter."
-secs = 0.0
+secs = 1.04
 
 [[line]]
 id = "lesson.timing.done.02"
@@ -1643,13 +1643,13 @@ chance = 1
 id = "lesson.streams.done.01"
 moment = "lesson.streams.done"
 text = "That stream was even."
-secs = 0.0
+secs = 0.97
 
 [[line]]
 id = "lesson.streams.done.02"
 moment = "lesson.streams.done"
 text = "Smooth, start to finish."
-secs = 0.0
+secs = 1.65
 
 [[moment]]
 id = "lesson.bursts.intro"
@@ -1716,13 +1716,13 @@ chance = 1
 id = "lesson.bursts.done.01"
 moment = "lesson.bursts.done"
 text = "Those bursts cleaned up."
-secs = 0.0
+secs = 1.27
 
 [[line]]
 id = "lesson.bursts.done.02"
 moment = "lesson.bursts.done"
 text = "Fast, and under control."
-secs = 0.0
+secs = 1.79
 
 [[moment]]
 id = "lesson.triples.intro"
@@ -1771,7 +1771,7 @@ id = "lesson.triples.tip.03"
 moment = "lesson.triples.tip"
 device = "pad"
 text = "Keep the middle step tiny."
-secs = 0.0
+secs = 1.35
 
 [[line]]
 id = "lesson.triples.tip.04"
@@ -1797,7 +1797,7 @@ chance = 1
 id = "lesson.triples.done.01"
 moment = "lesson.triples.done"
 text = "Your triples are landing."
-secs = 0.0
+secs = 1.1
 
 [[line]]
 id = "lesson.triples.done.02"
@@ -1870,13 +1870,13 @@ chance = 1
 id = "lesson.doubles.done.01"
 moment = "lesson.doubles.done"
 text = "Those pairs are tight now."
-secs = 0.0
+secs = 1.18
 
 [[line]]
 id = "lesson.doubles.done.02"
 moment = "lesson.doubles.done"
 text = "Clean doubles."
-secs = 0.0
+secs = 0.79
 
 [[moment]]
 id = "lesson.crossovers.intro"
@@ -2115,13 +2115,13 @@ chance = 1
 id = "lesson.jumps.done.01"
 moment = "lesson.jumps.done"
 text = "Both together, every time."
-secs = 0.0
+secs = 1.96
 
 [[line]]
 id = "lesson.jumps.done.02"
 moment = "lesson.jumps.done"
 text = "Those jumps are clean."
-secs = 0.0
+secs = 1.07
 
 [[moment]]
 id = "lesson.holds.intro"
@@ -2195,7 +2195,7 @@ secs = 0.0
 id = "lesson.holds.done.02"
 moment = "lesson.holds.done"
 text = "Holds are solid now."
-secs = 0.0
+secs = 0.98
 
 [[moment]]
 id = "lesson.offbeat.intro"
@@ -2260,7 +2260,7 @@ secs = 0.0
 id = "lesson.offbeat.done.02"
 moment = "lesson.offbeat.done"
 text = "Right in the gap. Nice."
-secs = 0.0
+secs = 1.54
 
 [[moment]]
 id = "lesson.stamina.intro"
@@ -2295,21 +2295,21 @@ id = "lesson.stamina.tip.01"
 moment = "lesson.stamina.tip"
 device = "pad"
 text = "Breathe. People forget."
-secs = 0.0
+secs = 1.56
 
 [[line]]
 id = "lesson.stamina.tip.02"
 moment = "lesson.stamina.tip"
 device = "pad"
 text = "Quieter feet last longer."
-secs = 0.0
+secs = 1.41
 
 [[line]]
 id = "lesson.stamina.tip.03"
 moment = "lesson.stamina.tip"
 device = "pad"
 text = "Drop your shoulders."
-secs = 0.0
+secs = 0.94
 
 [[line]]
 id = "lesson.stamina.tip.04"
@@ -2342,7 +2342,7 @@ secs = 0.0
 id = "lesson.stamina.done.02"
 moment = "lesson.stamina.done"
 text = "That's more in the tank."
-secs = 0.0
+secs = 1.0
 
 [[moment]]
 id = "lesson.bombs.intro"
@@ -2417,7 +2417,7 @@ chance = 1
 id = "lesson.bombs.done.01"
 moment = "lesson.bombs.done"
 text = "Not one bomb touched you."
-secs = 0.0
+secs = 1.34
 
 [[line]]
 id = "lesson.bombs.done.02"
@@ -2436,25 +2436,25 @@ chance = 0.7
 id = "drill.watch.01"
 moment = "drill.watch"
 text = "Watch this one."
-secs = 0.0
+secs = 0.76
 
 [[line]]
 id = "drill.watch.02"
 moment = "drill.watch"
 text = "Watch first, then you."
-secs = 0.0
+secs = 1.49
 
 [[line]]
 id = "drill.watch.03"
 moment = "drill.watch"
 text = "Two bars to watch."
-secs = 0.0
+secs = 1.03
 
 [[line]]
 id = "drill.watch.04"
 moment = "drill.watch"
 text = "Have a look."
-secs = 0.0
+secs = 0.6
 
 [[moment]]
 id = "drill.start"
@@ -2467,25 +2467,25 @@ chance = 0.7
 id = "drill.start.01"
 moment = "drill.start"
 text = "Your turn."
-secs = 0.0
+secs = 0.48
 
 [[line]]
 id = "drill.start.02"
 moment = "drill.start"
 text = "Now you."
-secs = 0.0
+secs = 0.65
 
 [[line]]
 id = "drill.start.03"
 moment = "drill.start"
 text = "Go ahead."
-secs = 0.0
+secs = 0.59
 
 [[line]]
 id = "drill.start.04"
 moment = "drill.start"
 text = "You try."
-secs = 0.0
+secs = 0.56
 
 [[moment]]
 id = "drill.slow_down"
@@ -2498,7 +2498,7 @@ chance = 1
 id = "drill.slow_down.01"
 moment = "drill.slow_down"
 text = "Let's take some speed off."
-secs = 0.0
+secs = 1.12
 
 [[line]]
 id = "drill.slow_down.02"
@@ -2510,19 +2510,19 @@ secs = 0.0
 id = "drill.slow_down.03"
 moment = "drill.slow_down"
 text = "Back it off a little."
-secs = 0.0
+secs = 0.82
 
 [[line]]
 id = "drill.slow_down.04"
 moment = "drill.slow_down"
 text = "Same thing, slower."
-secs = 0.0
+secs = 1.63
 
 [[line]]
 id = "drill.slow_down.05"
 moment = "drill.slow_down"
 text = "Down a notch. No rush."
-secs = 0.0
+secs = 1.7
 
 [[moment]]
 id = "drill.speed_up"
@@ -2535,13 +2535,13 @@ chance = 0.8
 id = "drill.speed_up.01"
 moment = "drill.speed_up"
 text = "Bringing it back up."
-secs = 0.0
+secs = 0.9
 
 [[line]]
 id = "drill.speed_up.02"
 moment = "drill.speed_up"
 text = "A bit faster now."
-secs = 0.0
+secs = 1.03
 
 [[line]]
 id = "drill.speed_up.03"
@@ -2553,13 +2553,13 @@ secs = 0.0
 id = "drill.speed_up.04"
 moment = "drill.speed_up"
 text = "Up we go."
-secs = 0.0
+secs = 0.6
 
 [[line]]
 id = "drill.speed_up.05"
 moment = "drill.speed_up"
 text = "Let's push it."
-secs = 0.0
+secs = 0.69
 
 [[moment]]
 id = "drill.limit"
@@ -2609,7 +2609,7 @@ secs = 0.0
 id = "shake.03"
 moment = "shake"
 text = "Switching it up."
-secs = 0.0
+secs = 0.7
 
 [[line]]
 id = "shake.04"
@@ -2634,13 +2634,13 @@ chance = 1
 id = "record.01"
 moment = "record"
 text = "That's your fastest yet."
-secs = 0.0
+secs = 1.21
 
 [[line]]
 id = "record.02"
 moment = "record"
 text = "New personal best."
-secs = 0.0
+secs = 1.09
 
 [[line]]
 id = "record.03"
@@ -2665,7 +2665,7 @@ chance = 1
 id = "drill.boss.01"
 moment = "drill.boss"
 text = "Last one. Full speed."
-secs = 0.0
+secs = 1.65
 
 [[line]]
 id = "drill.boss.02"
@@ -2677,7 +2677,7 @@ secs = 0.0
 id = "drill.boss.03"
 moment = "drill.boss"
 text = "This is the test."
-secs = 0.0
+secs = 1.16
 
 [[moment]]
 id = "drill.boss.won"
@@ -2702,7 +2702,7 @@ secs = 0.0
 id = "drill.boss.won.03"
 moment = "drill.boss.won"
 text = "Test done. Well played."
-secs = 0.0
+secs = 1.59
 
 [[moment]]
 id = "drill.boss.lost"
@@ -2721,7 +2721,7 @@ secs = 0.0
 id = "drill.boss.lost.02"
 moment = "drill.boss.lost"
 text = "Not yet, but it's coming."
-secs = 0.0
+secs = 1.4
 
 [[line]]
 id = "drill.boss.lost.03"
@@ -2740,25 +2740,25 @@ chance = 0.7
 id = "drill.rest.01"
 moment = "drill.rest"
 text = "Take a breather."
-secs = 0.0
+secs = 0.67
 
 [[line]]
 id = "drill.rest.02"
 moment = "drill.rest"
 text = "Shake it out."
-secs = 0.0
+secs = 0.7
 
 [[line]]
 id = "drill.rest.03"
 moment = "drill.rest"
 text = "Rest for a few bars."
-secs = 0.0
+secs = 1.19
 
 [[line]]
 id = "drill.rest.04"
 moment = "drill.rest"
 text = "Breathe."
-secs = 0.0
+secs = 0.51
 
 [[moment]]
 id = "lesson.next"
@@ -2777,7 +2777,7 @@ secs = 0.0
 id = "lesson.next.02"
 moment = "lesson.next"
 text = "Here's what I'd do next."
-secs = 0.0
+secs = 0.99
 
 [[line]]
 id = "lesson.next.03"
@@ -2808,7 +2808,7 @@ secs = 0.0
 id = "lesson.summary.up.03"
 moment = "lesson.summary.up"
 text = "Real progress today."
-secs = 0.0
+secs = 1.3
 
 [[line]]
 id = "lesson.summary.up.04"
@@ -2827,7 +2827,7 @@ chance = 1
 id = "lesson.summary.same.01"
 moment = "lesson.summary.same"
 text = "Held steady. That counts."
-secs = 0.0
+secs = 1.61
 
 [[line]]
 id = "lesson.summary.same.02"
@@ -2839,7 +2839,7 @@ secs = 0.0
 id = "lesson.summary.same.03"
 moment = "lesson.summary.same"
 text = "It'll show up next time."
-secs = 0.0
+secs = 1.02
 
 [[moment]]
 id = "diag.early"
@@ -2864,7 +2864,7 @@ secs = 0.0
 id = "diag.early.03"
 moment = "diag.early"
 text = "Let the arrow come to you."
-secs = 0.0
+secs = 1.17
 
 [[moment]]
 id = "diag.late"
@@ -2934,7 +2934,7 @@ secs = 0.0
 id = "diag.rushing.03"
 moment = "diag.rushing"
 text = "Easy. Let the music lead."
-secs = 0.0
+secs = 1.77
 
 [[moment]]
 id = "diag.dragging"
@@ -2960,7 +2960,7 @@ secs = 0.0
 id = "diag.dragging.03"
 moment = "diag.dragging"
 text = "Stay up with the drums."
-secs = 0.0
+secs = 1.14
 
 [[moment]]
 id = "diag.arrow.left"
@@ -2979,7 +2979,7 @@ secs = 0.0
 id = "diag.arrow.left.02"
 moment = "diag.arrow.left"
 text = "Keep an eye on left."
-secs = 0.0
+secs = 1.0
 
 [[moment]]
 id = "diag.arrow.down"
@@ -3054,7 +3054,7 @@ secs = 0.0
 id = "diag.arrow.right.02"
 moment = "diag.arrow.right"
 text = "Keep an eye on right."
-secs = 0.0
+secs = 0.9
 
 [[moment]]
 id = "diag.hold_dropped"
@@ -3067,13 +3067,13 @@ chance = 1
 id = "diag.hold_dropped.01"
 moment = "diag.hold_dropped"
 text = "Stay on the long ones."
-secs = 0.0
+secs = 1.09
 
 [[line]]
 id = "diag.hold_dropped.02"
 moment = "diag.hold_dropped"
 text = "Hold until the tail ends."
-secs = 0.0
+secs = 1.2
 
 [[line]]
 id = "diag.hold_dropped.03"
@@ -3107,7 +3107,7 @@ id = "diag.jump_split.03"
 moment = "diag.jump_split"
 device = "pad"
 text = "One landing, not two."
-secs = 0.0
+secs = 1.58
 
 [[moment]]
 id = "diag.tired"
@@ -3126,14 +3126,14 @@ secs = 0.0
 id = "diag.tired.02"
 moment = "diag.tired"
 text = "Good time for some water."
-secs = 0.0
+secs = 0.96
 
 [[line]]
 id = "diag.tired.03"
 moment = "diag.tired"
 device = "pad"
 text = "Stop if anything hurts."
-secs = 0.0
+secs = 1.18
 
 [[moment]]
 id = "praise.small"
@@ -3146,49 +3146,49 @@ chance = 0.35
 id = "praise.small.01"
 moment = "praise.small"
 text = "Good."
-secs = 0.0
+secs = 0.43
 
 [[line]]
 id = "praise.small.02"
 moment = "praise.small"
 text = "Nice."
-secs = 0.0
+secs = 0.47
 
 [[line]]
 id = "praise.small.03"
 moment = "praise.small"
 text = "There you go."
-secs = 0.0
+secs = 0.59
 
 [[line]]
 id = "praise.small.04"
 moment = "praise.small"
-text = "Yep."
-secs = 0.0
+text = "Spot on."
+secs = 0.62
 
 [[line]]
 id = "praise.small.05"
 moment = "praise.small"
 text = "That's it."
-secs = 0.0
+secs = 0.44
 
 [[line]]
 id = "praise.small.06"
 moment = "praise.small"
 text = "Clean."
-secs = 0.0
+secs = 0.45
 
 [[line]]
 id = "praise.small.07"
 moment = "praise.small"
 text = "Better."
-secs = 0.0
+secs = 0.37
 
 [[line]]
 id = "praise.small.08"
 moment = "praise.small"
 text = "Like that."
-secs = 0.0
+secs = 0.51
 
 [[moment]]
 id = "praise.good"
@@ -3201,43 +3201,43 @@ chance = 0.5
 id = "praise.good.01"
 moment = "praise.good"
 text = "That's the way."
-secs = 0.0
+secs = 0.68
 
 [[line]]
 id = "praise.good.02"
 moment = "praise.good"
 text = "Looking comfortable."
-secs = 0.0
+secs = 0.87
 
 [[line]]
 id = "praise.good.03"
 moment = "praise.good"
 text = "You've got this one."
-secs = 0.0
+secs = 0.83
 
 [[line]]
 id = "praise.good.04"
 moment = "praise.good"
 text = "That was tidy."
-secs = 0.0
+secs = 0.7
 
 [[line]]
 id = "praise.good.05"
 moment = "praise.good"
 text = "Good control."
-secs = 0.0
+secs = 0.69
 
 [[line]]
 id = "praise.good.06"
 moment = "praise.good"
 text = "Much better."
-secs = 0.0
+secs = 0.61
 
 [[line]]
 id = "praise.good.07"
 moment = "praise.good"
 text = "Now it's working."
-secs = 0.0
+secs = 0.79
 
 [[moment]]
 id = "praise.great"
@@ -3250,37 +3250,37 @@ chance = 0.7
 id = "praise.great.01"
 moment = "praise.great"
 text = "That was sharp."
-secs = 0.0
+secs = 0.74
 
 [[line]]
 id = "praise.great.02"
 moment = "praise.great"
 text = "Now you're moving."
-secs = 0.0
+secs = 0.78
 
 [[line]]
 id = "praise.great.03"
 moment = "praise.great"
 text = "Really well played."
-secs = 0.0
+secs = 0.95
 
 [[line]]
 id = "praise.great.04"
 moment = "praise.great"
 text = "That looked effortless."
-secs = 0.0
+secs = 1.11
 
 [[line]]
 id = "praise.great.05"
 moment = "praise.great"
 text = "You make that look easy."
-secs = 0.0
+secs = 1.16
 
 [[line]]
 id = "praise.great.06"
 moment = "praise.great"
 text = "Okay. I'm impressed."
-secs = 0.0
+secs = 1.5
 
 [[moment]]
 id = "praise.perfect"
@@ -3293,31 +3293,31 @@ chance = 0.9
 id = "praise.perfect.01"
 moment = "praise.perfect"
 text = "Perfect."
-secs = 0.0
+secs = 0.51
 
 [[line]]
 id = "praise.perfect.02"
 moment = "praise.perfect"
 text = "Not one out of place."
-secs = 0.0
+secs = 1.12
 
 [[line]]
 id = "praise.perfect.03"
 moment = "praise.perfect"
 text = "Flawless."
-secs = 0.0
+secs = 0.67
 
 [[line]]
 id = "praise.perfect.04"
 moment = "praise.perfect"
 text = "Every single one."
-secs = 0.0
+secs = 0.9
 
 [[line]]
 id = "praise.perfect.05"
 moment = "praise.perfect"
 text = "Can't do that any better."
-secs = 0.0
+secs = 1.04
 
 [[moment]]
 id = "streak.25"
@@ -3330,13 +3330,13 @@ chance = 0.5
 id = "streak.25.01"
 moment = "streak.25"
 text = "Twenty-five in a row."
-secs = 0.0
+secs = 1.06
 
 [[line]]
 id = "streak.25.02"
 moment = "streak.25"
 text = "Twenty-five straight."
-secs = 0.0
+secs = 0.93
 
 [[moment]]
 id = "streak.50"
@@ -3349,13 +3349,13 @@ chance = 0.8
 id = "streak.50.01"
 moment = "streak.50"
 text = "Fifty in a row."
-secs = 0.0
+secs = 0.78
 
 [[line]]
 id = "streak.50.02"
 moment = "streak.50"
 text = "Fifty. Keep it rolling."
-secs = 0.0
+secs = 1.33
 
 [[moment]]
 id = "streak.100"
@@ -3368,13 +3368,13 @@ chance = 1
 id = "streak.100.01"
 moment = "streak.100"
 text = "One hundred in a row."
-secs = 0.0
+secs = 1.16
 
 [[line]]
 id = "streak.100.02"
 moment = "streak.100"
 text = "One hundred. Still going."
-secs = 0.0
+secs = 1.78
 
 [[moment]]
 id = "recover"
@@ -3387,25 +3387,25 @@ chance = 0.7
 id = "recover.01"
 moment = "recover"
 text = "And you're back."
-secs = 0.0
+secs = 0.62
 
 [[line]]
 id = "recover.02"
 moment = "recover"
 text = "Good recovery."
-secs = 0.0
+secs = 0.77
 
 [[line]]
 id = "recover.03"
 moment = "recover"
 text = "Found it again."
-secs = 0.0
+secs = 0.7
 
 [[line]]
 id = "recover.04"
 moment = "recover"
 text = "Right back on it."
-secs = 0.0
+secs = 0.84
 
 [[moment]]
 id = "struggle"
@@ -3430,13 +3430,13 @@ secs = 0.0
 id = "struggle.03"
 moment = "struggle"
 text = "That's a tricky one."
-secs = 0.0
+secs = 0.9
 
 [[line]]
 id = "struggle.04"
 moment = "struggle"
 text = "Shake it off."
-secs = 0.0
+secs = 0.71
 
 [[line]]
 id = "struggle.05"
@@ -3455,19 +3455,19 @@ chance = 1
 id = "idle.01"
 moment = "idle"
 text = "Still there?"
-secs = 0.0
+secs = 0.65
 
 [[line]]
 id = "idle.02"
 moment = "idle"
 text = "Ready when you are."
-secs = 0.0
+secs = 0.69
 
 [[line]]
 id = "idle.03"
 moment = "idle"
 text = "Take your time."
-secs = 0.0
+secs = 0.67
 
 [[moment]]
 id = "quit"
@@ -3480,16 +3480,16 @@ chance = 1
 id = "quit.01"
 moment = "quit"
 text = "See you next time."
-secs = 0.0
+secs = 0.85
 
 [[line]]
 id = "quit.02"
 moment = "quit"
 text = "Good session."
-secs = 0.0
+secs = 0.64
 
 [[line]]
 id = "quit.03"
 moment = "quit"
 text = "Same time tomorrow?"
-secs = 0.0
+secs = 1.02
