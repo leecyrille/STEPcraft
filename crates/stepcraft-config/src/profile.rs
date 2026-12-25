@@ -267,10 +267,27 @@ impl ScoreOutcome {
     }
 }
 
+/// Percentage points a score is worth per doubling of the music rate: 6
+/// levels (`skill::at_rate` in the game) at about 5 points each, between the
+/// 3.5 and 8 a level costs just below and above a player's own. An estimate.
+const RATE_POINTS: f64 = 30.0;
+
 impl Score {
-    /// True if `self` beats `other`: a pass beats a fail, then higher percent.
+    /// True if `self` beats `other`: a pass beats a fail, then higher
+    /// percent. Between scores at different music rates (the "other speed"
+    /// best, [`ScoreKey::rate_mod`]) the faster one gets a head start, so 90%
+    /// at 120% beats 95% at 80%.
     pub fn beats(&self, other: &Score) -> bool {
-        (!self.failed, self.percent) > (!other.failed, other.percent)
+        (!self.failed, self.worth()) > (!other.failed, other.worth())
+    }
+
+    /// The percent with the music rate counted in: [`RATE_POINTS`] per
+    /// doubling, nothing at 1.0x.
+    fn worth(&self) -> f64 {
+        match self.music_rate {
+            Some(r) if r > 0.0 => self.percent + RATE_POINTS * f64::from(r).log2(),
+            _ => self.percent,
+        }
     }
 }
 
@@ -552,6 +569,26 @@ mod tests {
         assert_eq!(t.matches("rate_mod").count(), 1);
         let back: Profile = toml::from_str(&t).unwrap();
         assert_eq!(back, p);
+    }
+
+    #[test]
+    fn a_faster_song_beats_a_slowed_one() {
+        let at = |percent: f64, rate: f32| Score {
+            percent,
+            music_rate: Some(rate),
+            ..Score::default()
+        };
+        assert!(at(90.0, 1.2).beats(&at(95.0, 0.8)));
+        assert!(!at(95.0, 0.8).beats(&at(90.0, 1.2)));
+        // Same speed: the percent alone. A much better score still wins.
+        assert!(at(91.0, 1.2).beats(&at(90.0, 1.2)));
+        assert!(at(95.0, 1.1).beats(&at(60.0, 1.2)));
+        // A pass still beats a fail at any speed.
+        let failed = Score {
+            failed: true,
+            ..at(90.0, 1.5)
+        };
+        assert!(at(70.0, 0.8).beats(&failed));
     }
 
     #[test]

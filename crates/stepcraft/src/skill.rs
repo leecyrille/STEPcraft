@@ -9,7 +9,7 @@ use stepcraft_chart::{Chart, Song};
 use stepcraft_config::profile::SESSION_GAP_SECS;
 use stepcraft_config::{Launcher, PlayStyle, Profile, SkillPlay};
 use stepcraft_gameplay::skill::{self, Estimate, Options, Skill};
-use stepcraft_gameplay::TimingWindows;
+use stepcraft_gameplay::{ChartSummary, TimingWindows};
 
 use crate::playlog::StepLog;
 
@@ -33,6 +33,31 @@ pub fn at_rate(r: (f64, f64, f64), rate: f64) -> (f64, f64, f64) {
     }
     let d = 6.0 * rate.log2();
     (r.0 + d, r.1 + d, r.2 + d)
+}
+
+/// A chart as the song pickers see it at music rate `rate`: STEPcraft's
+/// rating moved like [`at_rate`], the pack's meter as it is.
+pub fn chart_at(c: &ChartSummary, rate: f64) -> ChartSummary {
+    let moved = |x10: i32| {
+        let o = f64::from(x10) / 10.0;
+        (at_rate((o, o, o), rate).0 * 10.0).round() as i32
+    };
+    ChartSummary {
+        rating_x10: c.rating_x10.map(moved),
+        ..c.clone()
+    }
+}
+
+/// How much a play at music rate `rate` counts toward the skill: a slowed
+/// song half, a faster one in full, as the harder song it is (Lee, Dec 25,
+/// 2026: "playing a song faster should actually increase the ranking too";
+/// until then half as well).
+pub fn rate_weight(rate: f64) -> f32 {
+    if rate < 1.0 - 1e-6 {
+        0.5
+    } else {
+        1.0
+    }
 }
 
 /// The plays a profile's skill learns from: all of them, or for a
@@ -185,8 +210,8 @@ pub fn effective(profile: &Profile, l: &Launcher) -> Launcher {
 
 /// One play for the skill history (the caller leaves out autoplay and
 /// chart-changing mods), `accuracy` from [`steady_accuracy`], `keyboard` as
-/// it was really played. Half weight at a music rate or away from the
-/// profile's speed.
+/// it was really played. Half weight on a slowed song
+/// ([`rate_weight`]) or away from the profile's scroll speed.
 #[allow(clippy::too_many_arguments)]
 pub fn play_record(
     l: &Launcher,
@@ -199,10 +224,7 @@ pub fn play_record(
     music_rate: f64,
 ) -> SkillPlay {
     let (o, f, t) = at_rate(rating, music_rate);
-    let mut weight = 1.0f32;
-    if (music_rate - 1.0).abs() > 1e-6 {
-        weight *= 0.5;
-    }
+    let mut weight = rate_weight(music_rate);
     if !played_speed.eq_ignore_ascii_case(&l.speed_mod.to_string()) {
         weight *= 0.5;
     }
@@ -329,5 +351,7 @@ mod tests {
         let r = at_rate((10.0, 9.0, 11.0), 1.5);
         assert!((r.0 - 13.5).abs() < 0.05);
         assert_eq!(at_rate((10.0, 9.0, 11.0), 1.0), (10.0, 9.0, 11.0));
+        // Faster counts in full, slowed half.
+        assert_eq!([0.8, 1.0, 1.2].map(rate_weight), [0.5, 1.0, 1.0]);
     }
 }

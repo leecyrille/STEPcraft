@@ -64,6 +64,9 @@
 //! - Claude Opus 5.6, Dec 24, 2026: the limit on one song, after a single 94%
 //!   on a 13.6 took a 9.0 test profile of 14 songs to 17.4. No other number
 //!   changed.
+//! - Claude Opus 5.6, Dec 25, 2026 (Lee's ask): songs played faster than
+//!   normal count in full, not half, as the harder songs they are; slowed ones
+//!   stay at half. Reasoned, not checked against play data.
 //!
 //! These numbers are estimates, not exact rules. A significantly newer or more
 //! capable model, or anyone with a much larger set of play data, should offer
