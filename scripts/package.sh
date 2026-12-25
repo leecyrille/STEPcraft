@@ -37,7 +37,7 @@ fi
 # Double-click launchers (docs/SPEC.md "Locked and Unlocked launchers").
 cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Locked$exe"
 cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Unlocked$exe"
-cp LICENSE NOTICE "$root/"
+cp LICENSE NOTICE THIRD-PARTY-LICENSES.txt "$root/"
 sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$arch/" "$readme" > "$root/README.txt"
 if [[ -n "$exe" ]]; then
   # Windows line endings for Notepad.

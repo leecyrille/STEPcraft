@@ -39,5 +39,6 @@ Optional extras
 Licences
 --------
 STEPcraft is MIT licensed (LICENSE). Bundled third-party parts and their
-licences are listed in NOTICE. projectM is LGPL 2.1 and is a separate,
-DLL: README-projectM.txt says which version it is and where its source is.
+licences are listed in NOTICE, and the libraries in
+THIRD-PARTY-LICENSES.txt. projectM is LGPL 2.1 and is a separate DLL:
+README-projectM.txt says which version it is and where its source is.

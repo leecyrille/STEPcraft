@@ -20,6 +20,9 @@ cargo test --workspace --no-fail-fast
 - Bundled assets need a licence that doesn't restrict MIT: attribution-only
   (CC BY, OFL, Apache, MIT, CC0) is fine; NC, ND and GPL assets are not.
   Credit authors in the README and the asset's CREDITS.md.
+- After adding, removing or updating a dependency, run
+  `python3 scripts/third-party-licenses.py` and commit THIRD-PARTY-LICENSES.txt
+  (it ships in every download). Credit libraries that do a big job in the README.
 - projectM (LGPL) and FFmpeg stay separate or dynamically loaded, never linked
   statically.
 
