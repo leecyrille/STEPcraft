@@ -449,16 +449,17 @@ impl ResultsScreen {
         let n = data.players.len();
         // Nonstop: the run picks the one next song.
         let seed = ctx.random();
+        // The next song plays at the speed this one ended at, and is picked
+        // by its ratings at that speed.
+        let speed = ctx.song_speed;
+        let rated = ctx.library.summaries_at(speed);
         let mut nonstop_pick = None;
         if let Some(run) = ctx.nonstop.as_mut() {
             let now = stepcraft_config::now_unix() as f64;
             let songs = || {
-                ctx.library
-                    .songs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| m.music.is_some())
-                    .map(|(i, m)| (i, &m.summary))
+                let all = ctx.library.songs.iter().zip(&rated).enumerate();
+                all.filter(|(_, (m, _))| m.music.is_some())
+                    .map(|(i, (_, s))| (i, s))
             };
             let skip: HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
             nonstop_pick = run
@@ -489,8 +490,7 @@ impl ResultsScreen {
         } else if aims.len() == n && n > 0 {
             let mut skip: HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
             skip.insert(data.meta.summary.id.as_str());
-            let songs = ctx.library.songs.iter().map(|m| &m.summary);
-            upnext::recommend(songs, style, &aims, &skip, seed)
+            upnext::recommend(&rated, style, &aims, &skip, seed)
         } else {
             Vec::new()
         };
@@ -498,7 +498,11 @@ impl ResultsScreen {
             .into_iter()
             .map(|pick| {
                 let m = &ctx.library.songs[pick.song];
-                let charts = pick.charts.iter().map(|&c| (c, level_of(m, c))).collect();
+                let charts = pick
+                    .charts
+                    .iter()
+                    .map(|&c| (c, level_of(m, c, speed)))
+                    .collect();
                 NextSong {
                     title: m.summary.title.clone(),
                     artist: m.summary.artist.clone(),
@@ -565,7 +569,7 @@ impl ResultsScreen {
                 .request
                 .charts
                 .iter()
-                .map(|&c| (c, level_of(&data.meta, c)))
+                .map(|&c| (c, level_of(&data.meta, c, speed)))
                 .collect(),
             data,
             entered: ctx.now,
@@ -658,7 +662,7 @@ impl ResultsScreen {
             return;
         };
         if let Some(c) = upnext::step_chart(&m.summary.charts, self.style, chart.0, dir) {
-            *chart = (c, level_of(m, c));
+            *chart = (c, level_of(m, c, ctx.song_speed));
         }
     }
 
@@ -2947,14 +2951,14 @@ struct Level {
     meter: i32,
 }
 
-/// A chart's ratings (0 if it's gone).
-fn level_of(m: &SongMeta, chart: usize) -> Level {
+/// A chart's ratings (0 if it's gone), STEPcraft's at song speed `speed`.
+fn level_of(m: &SongMeta, chart: usize, speed: f64) -> Level {
     m.summary
         .charts
         .iter()
         .find(|c| c.index == chart)
         .map_or_else(Level::default, |c| Level {
-            calculated: super::wheel::rating_text(c),
+            calculated: super::wheel::rating_text(&crate::skill::chart_at(c, speed)),
             meter: c.meter,
         })
 }
