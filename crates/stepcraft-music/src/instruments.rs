@@ -3,6 +3,9 @@
 use crate::dsp::*;
 use std::f32::consts::TAU;
 
+/// Samples between updates of a gliding pitch.
+const PITCH_STEP: usize = 16;
+
 /// A note for a pitched instrument, in samples.
 #[derive(Clone, Copy, Debug)]
 pub struct Voice {
@@ -366,14 +369,17 @@ pub fn guitar(voices: &[Voice], n: usize, sr: f32) -> Stereo {
             let tune = rng.noise() * 0.05;
             let mut o: Vec<Osc> = (0..4).map(|_| Osc::new(rng.unit())).collect();
             let mut lp = Svf::default();
+            let mut root = 0.0;
             let at = v.at + late;
             for i in 0..len.min(n.saturating_sub(at)) {
                 let t = i as f32 / sr;
                 let e = env.at(t, gate);
-                let bend = 0.25 * (-t * 45.0).exp();
+                if i % PITCH_STEP == 0 {
+                    root = hz(v.note + tune + 0.25 * (-t * 45.0).exp());
+                }
                 let mut x = 0.0;
-                for (k, iv) in [0.0, 7.0, 12.0].into_iter().enumerate() {
-                    let f = hz(v.note + iv + tune + bend);
+                for (k, ratio) in [1.0, 1.498_307, 2.0].into_iter().enumerate() {
+                    let f = root * ratio;
                     let w = [1.0, 0.8, 0.55][k];
                     x += o[k].pulse(f / sr, 0.28 + 0.07 * k as f32) * w * 0.5
                         + if k == 0 { o[3].saw(f / sr) * 0.5 } else { 0.0 };

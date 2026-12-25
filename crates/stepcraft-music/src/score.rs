@@ -388,14 +388,13 @@ impl Score {
         };
         let step = |i: usize| t0 + i as f64 * 0.25;
         for (i, c) in p.kick[odd].bytes().enumerate() {
-            if c != b'.' {
-                self.hit(
-                    Layer::Kick,
-                    step(i),
-                    Drum::Kick,
-                    if c == b'x' { 1.0 } else { 0.7 },
-                );
-            }
+            let vel = match c {
+                b'x' => 1.0,
+                b'g' => 0.7,
+                b'q' => 0.35,
+                _ => continue,
+            };
+            self.hit(Layer::Kick, step(i), Drum::Kick, vel);
         }
         if self.kind == SectionKind::Build {
             // The roll: quarters, eighths, sixteenths.
@@ -635,5 +634,93 @@ impl Score {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn every() -> impl Iterator<Item = Score> {
+        Track::all().iter().flat_map(|t| {
+            SectionKind::ALL.into_iter().flat_map(move |k| {
+                (0..4).flat_map(move |v| {
+                    [(2, 0), (4, 0), (4, 4), (8, 0), (16, 0)]
+                        .into_iter()
+                        .map(move |(bars, from)| Score::new(t, k, 120.0, bars, from, v))
+                })
+            })
+        })
+    }
+
+    #[test]
+    fn every_section_of_every_track_is_well_formed() {
+        for s in every() {
+            let end = s.beats();
+            for (l, n) in &s.notes {
+                assert!(n.beat >= 0.0 && n.beat < end, "{l:?} {n:?}");
+                assert!(n.len > 0.0 && n.beat + n.len <= end + 1e-9, "{l:?} {n:?}");
+                assert!((27..=108).contains(&n.note), "{l:?} {n:?}");
+            }
+            for (l, h) in &s.hits {
+                assert!(h.beat >= 0.0 && h.beat < end, "{l:?} {h:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_pulse_is_on_every_beat_even_at_rest() {
+        for s in every() {
+            let quiet = match s.kind {
+                // The stop before the drop, and the last chord ringing out.
+                SectionKind::Build => 1,
+                SectionKind::Outro => 3,
+                _ => 0,
+            };
+            for b in 0..s.beats() as usize - quiet {
+                let on = s
+                    .hits
+                    .iter()
+                    .any(|(l, h)| *l == Layer::Kick && h.beat == b as f64);
+                assert!(on, "{:?} beat {b}", s.kind);
+            }
+        }
+        assert!(Layer::Kick.gain(0.0) > 0.5);
+    }
+
+    #[test]
+    fn hints_are_in_order_and_thin_out_by_strength() {
+        for s in every() {
+            let h = s.hints();
+            assert!(h.windows(2).all(|w| w[0].beat < w[1].beat));
+            assert!(h.iter().all(|h| (0.0..=1.0).contains(&h.strength)));
+            // The strong ones are on the grid people can feel first.
+            let on = |x: f32| h.iter().filter(|h| h.strength >= x).count();
+            assert!(on(0.8) <= on(0.5) && on(0.5) <= h.len());
+        }
+        let drop = Score::new(Track::all()[0], SectionKind::Drop, 120.0, 8, 0, 0);
+        let h = drop.hints();
+        assert!(h
+            .iter()
+            .any(|h| h.role == Role::Lead && h.length_beats > 1.0));
+        // With only the pulse playing, only the pulse is hinted at.
+        assert!(drop.hints_at(0.0).iter().all(|h| h.role == Role::Kick));
+    }
+
+    #[test]
+    fn a_build_stops_dead_before_the_drop() {
+        for t in Track::all() {
+            let s = Score::new(t, SectionKind::Build, 120.0, 4, 0, 0);
+            assert!(s.hits.iter().all(|(_, h)| h.beat < 15.0));
+            assert!(s.notes.iter().all(|(_, n)| n.beat + n.len <= 15.0));
+        }
+    }
+
+    #[test]
+    fn layers_come_in_one_by_one() {
+        let heard = |x: f32| Layer::ALL.iter().filter(|l| l.gain(x) > 0.3).count();
+        let steps: Vec<usize> = (0..=10).map(|i| heard(i as f32 / 10.0)).collect();
+        assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+        assert!(steps[0] <= 3 && steps[10] == LAYERS, "{steps:?}");
     }
 }
