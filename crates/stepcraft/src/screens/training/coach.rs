@@ -72,6 +72,8 @@ struct Lines {
 
 /// A moment that wasn't acted on by then is let go (s).
 const STALE: f64 = 1.5;
+/// The same for what teaches: later than this it is about something past (s).
+const STALE_MATTERS: f64 = 6.0;
 /// Air between two lines (s).
 const GAP: f64 = 0.35;
 
@@ -193,6 +195,10 @@ impl Coach {
                 return;
             }
         }
+        // An arrow found before its line came up needs no line any more.
+        if moment.starts_with("intro.") {
+            self.wants.retain(|w| !w.moment.starts_with("intro.try."));
+        }
         self.wants.push(Wants {
             moment: moment.to_string(),
             at: now,
@@ -214,7 +220,8 @@ impl Coach {
         if self.now.as_ref().is_some_and(|n| now >= n.until + GAP) {
             self.now = None;
         }
-        self.wants.retain(|w| w.matters || now - w.at < STALE);
+        self.wants
+            .retain(|w| now - w.at < if w.matters { STALE_MATTERS } else { STALE });
         if self.now.is_some() || self.wants.is_empty() {
             return;
         }
@@ -259,9 +266,14 @@ impl Coach {
 
     /// The line of this moment that was used longest ago (or never).
     fn pick(&mut self, moment: &str) -> Option<usize> {
-        let all: Vec<usize> = (0..self.lines.len())
+        let mut all: Vec<usize> = (0..self.lines.len())
             .filter(|&i| self.lines[i].moment == moment && self.fits(i))
             .collect();
+        // Lines with a recording before those without.
+        let voiced = |i: &usize| self.sounds.contains_key(&self.lines[*i].id);
+        if all.iter().any(voiced) {
+            all.retain(voiced);
+        }
         let fresh: Vec<usize> = all
             .iter()
             .copied()
@@ -345,6 +357,10 @@ kind = "teach"
         c.say("praise.good", 10.0);
         c.update(12.0, &audio);
         assert!(c.caption(12.2).is_none());
+        // What teaches is let go too when its time has passed.
+        c.say("intro.stand", 12.0);
+        c.update(20.0, &audio);
+        assert!(c.caption(20.2).is_none());
         c.say("praise.good", 30.0);
         c.update(30.0, &audio);
         let second = c.caption(30.2).unwrap().0;
