@@ -27,6 +27,14 @@ This product bundles third-party assets:
    explosion, qubodup's "Synthesized Explosion" (opengameart.org), both
    CC0 1.0 (public domain). Details: assets/sounds/CREDITS.md
 
+4c. Fit faces (assets/fit/)
+   Twemoji graphics, Copyright Twitter, Inc and other contributors
+   (https://github.com/jdecked/twemoji). CC BY 4.0
+   (https://creativecommons.org/licenses/by/4.0/). Details: assets/fit/CREDITS.md
+
+The libraries compiled into the programs, with their licences, are in
+THIRD-PARTY-LICENSES.txt.
+
 This product includes code ported from StepMania 5:
 
 5. SextetStream lights encoding (crates/stepcraft-lights/src/sextet.rs)

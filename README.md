@@ -278,10 +278,15 @@ in the `CREDITS.md` inside that zip.
 - [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate library with its source), and the MilkDrop preset format by Ryan Geiss.
 - Menu sounds from [Kenney](https://kenney.nl)'s Interface Sounds (CC0); the mine explosion is qubodup's [Synthesized Explosion](https://opengameart.org/content/synthesized-explosion) (CC0).
 - The fit faces (Snooze, Comfy, Solid, Spicy, Long Shot) are [Twemoji](https://github.com/jdecked/twemoji) graphics by Twitter, Inc and other contributors (CC BY 4.0; [credits](assets/fit/CREDITS.md)).
-- Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
-- Rust libraries including [wgpu](https://wgpu.rs), [SDL3](https://libsdl.org) (zlib), [cpal](https://github.com/RustAudio/cpal), [Symphonia](https://github.com/pdeljanov/Symphonia), libopus and [tiny-skia](https://github.com/RazrFalcon/tiny-skia); the full list is in `Cargo.lock`.
+- Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL), [Barlow Condensed](https://fonts.google.com/specimen/Barlow+Condensed) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
+- Song speed: the pitch-keeping stretch follows ["Phase Vocoder Done Right"](https://arxiv.org/abs/2202.07382) by Zdeněk Průša and Nicki Holighaus, and runs on [RustFFT](https://github.com/ejmahler/RustFFT) by Allen Welkie and Elliott Mahler (MIT or Apache 2.0).
+- Sound: [Symphonia](https://github.com/pdeljanov/Symphonia) by Philip Deljanov (MPL 2.0) and [libopus](https://opus-codec.org) (BSD) decode the songs, and [cpal](https://github.com/RustAudio/cpal) (Apache 2.0) plays them.
+- Graphics: [wgpu](https://wgpu.rs) and [glow](https://github.com/grovesNL/glow) draw on the graphics card, [tiny-skia](https://github.com/linebender/tiny-skia) (BSD) and [fontdue](https://github.com/mooman219/fontdue) draw shapes and text, and [image](https://github.com/image-rs/image) loads the art.
+- Pads, controllers and lights: [SDL 3](https://libsdl.org) (zlib) through [sdl3-rs](https://github.com/vhspace/sdl3-rs) (MIT), and [serialport](https://github.com/serialport/serialport-rs) (MPL 2.0).
+- [FFmpeg](https://ffmpeg.org) for song videos, recording and the pack optimizer. It is a separate program you add yourself, not part of the download.
+- Every other library built into the game is listed with its licence in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt), which also comes with the downloads.
 
-Full licence texts and notices: [NOTICE](NOTICE). The PactoTech name and logo
+Full licence texts and notices: [NOTICE](NOTICE) and [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt). The PactoTech name and logo
 (`brand/out/pactotech-logo.png`) are PactoTech's trademarks, included with permission; they
 are not covered by the MIT licence.
 
