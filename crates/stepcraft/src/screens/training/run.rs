@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use stepcraft_chart::{Note, NoteKind};
 use stepcraft_gameplay::training::{
-    Assess, Auto, Finished, Foot, Hint, Intro, Know, Lesson, Log, Pattern, Phrase, PhraseKind,
-    Plan, Rng, Section,
+    lost_at, Assess, Auto, Finished, Foot, Hint, Intro, Know, Lesson, Log, Pattern, Phrase,
+    PhraseKind, Plan, Rng, Section,
 };
 use stepcraft_gameplay::{HoldResult, Judge, JudgeEvent, TapJudgment, TimingWindows};
 use stepcraft_music::{Role, SectionKind, Segment, Session, Stream, Track};
@@ -168,7 +168,7 @@ impl Run {
         let mut run = Run {
             course,
             log: Log::default(),
-            judge: Judge::empty(4, windows),
+            judge: Judge::empty(4, windows.clone()),
             music,
             stream: Some(stream),
             feet: Feet::default(),
@@ -240,7 +240,7 @@ impl Run {
                     beat: h.beat,
                     strength: f64::from(h.strength),
                     melody: matches!(h.role, Role::Lead | Role::Arp),
-                    pitch: f64::from(h.pitch),
+                    pitch: i8::try_from(h.pitch).unwrap_or(i8::MAX),
                     length: h.length_beats,
                 })
                 .collect();
@@ -403,7 +403,7 @@ impl Run {
         let (music, stream) = Session::new(self.music.track(), self.rate);
         self.music = music;
         self.stream = Some(stream);
-        self.judge = Judge::empty(4, self.windows);
+        self.judge = Judge::empty(4, self.windows.clone());
         self.feet = Feet::default();
         self.arrows.clear();
         self.lives.clear();
@@ -862,7 +862,7 @@ fn section(s: Section) -> SectionKind {
 
 /// Plays along, for autoplay, pictures and tests.
 pub struct Robot {
-    /// Steps a second where half are lost (infinite: never misses).
+    /// Limit in streams, steps a second (infinite: never misses).
     limit: f64,
     /// How far off its hits land (ms).
     spread: f64,
@@ -894,8 +894,9 @@ impl Robot {
             .filter(|a| a.time > t - 0.2 && a.time < t + 0.5)
             .collect();
         for a in &fresh {
-            let speed = run.log.phrases[a.phrase].speed.max(0.5);
-            let miss = 1.0 / (1.0 + (-5.0 * (speed / self.limit).log2()).exp());
+            let o = &run.log.phrases[a.phrase];
+            let share = o.lesson.map_or(1.0, |l| l.usual_share());
+            let miss = lost_at(o.speed, self.limit * share);
             if self.limit.is_finite() && self.rng.chance(miss) {
                 continue;
             }
@@ -980,7 +981,14 @@ mod tests {
         assert!(run.log.steps() > 100, "{}", run.log.steps());
         assert!(run.time > 120.0, "{}", run.time);
         for w in run.lives.windows(2) {
-            assert!((w[0].end - w[1].start).abs() < 1e-6, "a hole in the music");
+            assert!(
+                (w[0].end - w[1].start).abs() < 1e-6,
+                "a hole after {:?} {}: {} {}",
+                w[0].phrase.kind,
+                w[0].phrase.title,
+                w[0].end,
+                w[1].start
+            );
         }
         for (l, o) in run.lives.iter().zip(&run.log.phrases) {
             assert_eq!(o.due, o.total, "{}", l.phrase.title);

@@ -18,10 +18,10 @@ pub mod log;
 pub mod pattern;
 pub mod plan;
 
-pub use belief::Belief;
+pub use belief::{lost_at, Belief};
 pub use log::{Finding, Log, Outcome};
 pub use pattern::{Foot, Hint, Pattern, Step};
-pub use plan::{Assess, Auto, Intro, Know, Phrase, PhraseKind, Plan, Section};
+pub use plan::{Assess, Auto, Finished, Intro, Know, Phrase, PhraseKind, Plan, Section};
 
 use crate::abilities::Ability;
 

@@ -2575,10 +2575,12 @@ dependencies = [
  "stepcraft-input",
  "stepcraft-lights",
  "stepcraft-mcp",
+ "stepcraft-music",
  "stepcraft-pack-optimizer",
  "stepcraft-render",
  "stepcraft-sync",
  "tempfile",
+ "toml",
  "windows-sys 0.61.2",
  "zip",
 ]

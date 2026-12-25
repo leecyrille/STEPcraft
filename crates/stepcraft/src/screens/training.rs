@@ -18,10 +18,10 @@ mod progress;
 mod run;
 
 use stepcraft_config::bindings::{Action, DeviceKey};
-use stepcraft_config::{now_unix, Launcher};
+use stepcraft_config::{now_unix, Launcher, SpeedMod};
 use stepcraft_gameplay::training::{Assess, Auto, Finished, Intro, Know, Lesson, PhraseKind};
 use stepcraft_gameplay::{
-    FlowCommand, FlowConfig, FlowController, Screen as FlowScreen, SpeedMod, TapJudgment,
+    FlowCommand, FlowConfig, FlowController, Screen as FlowScreen, TapJudgment,
 };
 use stepcraft_input::column;
 use stepcraft_music::{SectionKind, Session as Music, Stream, Track};
@@ -142,7 +142,6 @@ pub struct TrainingScreen {
     kept: Vec<Stream>,
     song_time: f64,
     visual_offset: f64,
-    leaving: Option<Next>,
 }
 
 fn palette(track: &str) -> [[f32; 3]; 3] {
@@ -187,7 +186,6 @@ impl TrainingScreen {
             kept: Vec::new(),
             song_time: 0.0,
             visual_offset: ctx.store.machine().audio.visual_offset_ms / 1000.0,
-            leaving: None,
         };
         s.learn_about(ctx);
         s.open_hub(ctx, true);

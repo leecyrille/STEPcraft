@@ -110,9 +110,8 @@ impl Training {
         let Ok(text) = std::fs::read_to_string(&path) else {
             return Training::default();
         };
-        serde_json::from_str(&text).unwrap_or_else(|e| {
-            log::warn!("{}: {e}; starting over", path.display());
-            // Kept for whoever wants to look at it.
+        serde_json::from_str(&text).unwrap_or_else(|_| {
+            // Starts over; the broken one is kept for whoever wants to look.
             let _ = std::fs::rename(&path, path.with_extension("json.broken"));
             Training::default()
         })

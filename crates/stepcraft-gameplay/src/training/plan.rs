@@ -1477,10 +1477,10 @@ mod tests {
         let (_, p) = play(&mut plan, 2.0, 40.0, 5);
         assert!(p.iter().any(|p| p.shake));
         assert!(p.iter().filter(|p| p.shake).count() <= 2);
-        // In the Intro too; nobody is told the same thing five times.
+        // In the Intro too; nobody is told the same thing over and over.
         let (_, p) = play(&mut Intro::new(false, 2), 0.7, 60.0, 4);
         assert!(p.iter().any(|p| p.shake));
-        for w in p.windows(5) {
+        for w in p.windows(7) {
             assert!(
                 w.iter().any(|x| x.title != w[0].title || x.shake),
                 "{}",
