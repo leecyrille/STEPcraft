@@ -25,6 +25,7 @@ use stepcraft_render::{
 };
 
 mod panel;
+pub(super) use panel::{ComboRun, Graphs, Plot};
 mod pause;
 mod versus;
 
@@ -272,7 +273,7 @@ const DROP_GRACE: f64 = 0.75;
 const DROP_BAND: f64 = 2.0;
 
 /// Song seconds between life samples for the results graph.
-const LIFE_SAMPLE: f64 = 0.5;
+pub(super) const LIFE_SAMPLE: f64 = 0.5;
 /// Receptor glow while a panel stays down, after the step's flash.
 const RECEPTOR_HELD_GLOW: f32 = 0.3;
 
@@ -1250,7 +1251,16 @@ impl GameplayScreen {
                     .fail_sample
                     .or(p.session.life.is_failed().then_some(life.len() - 1))
                     .map(|i| i as f32 / (life.len() - 1).max(1) as f32);
+                let song = super::results::SongLog {
+                    events: p.events.clone(),
+                    runs: p.runs.clone(),
+                    end: self.last_time,
+                    edges: panel::window_edges(&windows_from(
+                        &ctx.store.settings().gameplay.judge_windows,
+                    )),
+                };
                 PlayerResult {
+                    song,
                     grade: p.session.grade(),
                     percent: p.session.score.percent(),
                     counts: *p.session.score.counts(),

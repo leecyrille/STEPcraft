@@ -6,9 +6,11 @@
 //! - One board per player, P1 on the left: P tag, profile name, speed mod,
 //!   TOP SCORE (multiplayer), difficulty and level; the grade and score with
 //!   NEW BEST / NEW RECORD tags; every judgment with its count and share;
-//!   holds and max combo; the judgment mix bar (Miss left, Marvelous right);
-//!   and the life graph, greyed after a fail with a red line where it
-//!   happened.
+//!   holds and max combo; the judgment mix bar (Miss left, Marvelous right).
+//! - The song's timing over its life, on one time scale, drawn as in the game
+//!   ([`super::gameplay::Graphs`]), greyed after a fail with a red line where
+//!   it happened: 1P in a panel of its own with the combos, 2P at the bottom
+//!   of each board. 3 and 4 players: just life.
 //! - With 1 or 2 players, a profile panel beside each board (1P: right; 2P:
 //!   outside each board): player skill (Overall / Technical / Fitness,
 //!   filled in once profiles learn a rating), STEPS TODAY and the song's
@@ -38,7 +40,7 @@ use stepcraft_gameplay::{ChartStyle, Grade, JudgmentCounts, TapJudgment};
 use stepcraft_render::{Align, Color, Frame, Rect, Renderer, TextureId};
 
 use super::gameplay::ring;
-use super::gameplay::PlayRequest;
+use super::gameplay::{ComboRun, Graphs, PlayRequest, Plot, LIFE_SAMPLE};
 use super::upnext::{self, Fit, Pick};
 use super::wheel::{pct, preset_range};
 use super::Next;
@@ -122,8 +124,20 @@ impl TimingStats {
     }
 }
 
+/// What the timing, life and combo graphs are drawn from.
+#[derive(Debug, Clone)]
+pub struct SongLog {
+    pub events: Vec<crate::playlog::StepLog>,
+    pub(super) runs: Vec<ComboRun>,
+    /// Song time of the last note.
+    pub end: f64,
+    /// Where the timing windows end, ms.
+    pub edges: [f32; 6],
+}
+
 #[derive(Debug, Clone)]
 pub struct PlayerResult {
+    pub song: SongLog,
     pub grade: Grade,
     /// 0..=1.
     pub percent: f64,
@@ -934,7 +948,11 @@ impl ResultsScreen {
         let top = 112.0;
         let bottom = if show_next { H - 344.0 } else { H - 72.0 };
         let boards_w = board_w * n as f32 + gap * (n as f32 - 1.0);
-        let total = if ana {
+        // 1P: the song's graphs between the board and the profile panel.
+        let graphs_w = if n == 1 { 528.0 } else { 0.0 };
+        let total = if n == 1 {
+            boards_w + gap + graphs_w + gap + ana_w
+        } else if ana {
             boards_w + (ana_w + gap) * n as f32
         } else {
             boards_w
@@ -946,7 +964,7 @@ impl ResultsScreen {
         match (ana, n) {
             (true, 1) => {
                 boards.push(Rect::new(x0, top, board_w, bottom - top));
-                anas.push(Some(ana_rect(x0 + board_w + gap)));
+                anas.push(Some(ana_rect(x0 + board_w + gap + graphs_w + gap)));
             }
             (true, _) => {
                 // [ana1][board1][board2][ana2]
@@ -971,14 +989,27 @@ impl ResultsScreen {
         // The header spans exactly the boards (at least 1100 px wide with
         // 3-4 players).
         let bx = boards[0].x;
-        let head_w = if ana { boards_w } else { boards_w.max(1100.0) };
+        let head_w = if n == 1 {
+            boards_w + gap + graphs_w
+        } else if ana {
+            boards_w
+        } else {
+            boards_w.max(1100.0)
+        };
         let head_x = if ana { bx } else { (W - head_w) * 0.5 };
         let small = n >= 4;
         Layout {
             boards,
             anas,
             head: (head_x, head_w),
+            graphs: (n == 1).then(|| Rect::new(x0 + board_w + gap, top, graphs_w, bottom - top)),
             row_h: match (show_next, small) {
+                // 1P: the life graph is in its own panel, so the rows get
+                // its room.
+                _ if n == 1 => {
+                    let grade = if show_next { 146.0 } else { 160.0 };
+                    ((bottom - top - 64.0 - grade - 6.0 - 54.0) / 8.0).min(64.0)
+                }
                 (true, true) => 26.0,
                 (true, false) => 28.0,
                 (false, true) => 44.0,
@@ -986,6 +1017,9 @@ impl ResultsScreen {
             },
             grade_h: if n >= 3 {
                 164.0
+            } else if n == 2 && show_next {
+                // 2P: room for the timing graph over life.
+                116.0
             } else if show_next {
                 146.0
             } else {
@@ -1102,6 +1136,9 @@ impl ResultsScreen {
         for (i, p) in self.data.players.iter().enumerate() {
             let top = n > 1 && p.percent >= top_pct && !p.failed;
             self.draw_board(ctx, frame, &l, l.boards[i], i, p, top);
+            if let Some(g) = l.graphs {
+                draw_song_panel(ctx, frame, g, player_color(i + 1), p);
+            }
             if let Some(Some(a)) = l.anas.get(i) {
                 self.draw_analysis(ctx, frame, *a, i, p);
             }
@@ -1535,8 +1572,49 @@ impl ResultsScreen {
         frame.round_rect(bar, 6.0, pal().text.with_alpha(0.06));
         ui::judgment_bar(frame, bar, 6.0, c);
 
-        // LIFE (and, with 3-4 players, STEPS TODAY) over a full-width graph.
-        let ly = bar.y + bar.h + 14.0 + 7.0;
+        if l.graphs.is_none() {
+            let top = bar.y + bar.h + 14.0;
+            let area = Rect::new(r.x, top, r.w, r.y + r.h - 10.0 - top);
+            if l.anas.get(i).is_some_and(|a| a.is_some()) {
+                // 2P: timing over life, on the same time scale.
+                let strip = 20.0;
+                let room = area.h - 2.0 * strip;
+                let timing_h = (room * 0.62).round();
+                let plot = Plot {
+                    x0: area.x + 3.0,
+                    x1: area.x + area.w - 3.0,
+                    top: area.y,
+                    strip,
+                    timing_h,
+                    life_h: room - timing_h,
+                    combo_h: 0.0,
+                };
+                draw_song_graphs(ctx, frame, &plot, pc, p);
+            } else {
+                self.draw_board_life(ctx, frame, area, pc, p);
+            }
+        }
+
+        // Ring last (gradient on the top score).
+        if top {
+            ui::gradient_border(frame, r, radius, 3.0, &ui::ring_hot());
+        } else {
+            ui::gradient_border(frame, r, radius, 1.5, &ui::ring_quiet());
+        }
+    }
+
+    /// 3-4 players: LIFE and STEPS TODAY over a full-width life graph.
+    fn draw_board_life(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        pc: Color,
+        p: &PlayerResult,
+    ) {
+        let f = &ctx.fonts;
+        let (lx, rx) = (area.x + 28.0, area.x + area.w - 28.0);
+        let ly = area.y + 7.0;
         ui::spaced(
             frame,
             f.bold,
@@ -1548,39 +1626,37 @@ impl ResultsScreen {
             pal().text,
             Align::Left,
         );
-        if l.anas.get(i).is_none_or(|a| a.is_none()) {
-            let plus = format!("+{}", group(p.steps_song));
-            let mut sx = rx;
-            ui::label(frame, f.semi, &plus, sx, ly, 14.0, pc, Align::Right);
-            sx -= frame.measure_text(f.semi, &plus, 14.0)[0] + 10.0;
-            if !self.data.autoplay {
-                let today = group(p.steps_today);
-                ui::label(
-                    frame,
-                    f.xbold,
-                    &today,
-                    sx,
-                    ly,
-                    22.0,
-                    pal().text,
-                    Align::Right,
-                );
-                sx -= frame.measure_text(f.xbold, &today, 22.0)[0] + 10.0;
-            }
-            ui::spaced(
+        let plus = format!("+{}", group(p.steps_song));
+        let mut sx = rx;
+        ui::label(frame, f.semi, &plus, sx, ly, 14.0, pc, Align::Right);
+        sx -= frame.measure_text(f.semi, &plus, 14.0)[0] + 10.0;
+        if !self.data.autoplay {
+            let today = group(p.steps_today);
+            ui::label(
                 frame,
-                f.bold,
-                "STEPS TODAY",
+                f.xbold,
+                &today,
                 sx,
                 ly,
-                14.0,
-                3.0,
+                22.0,
                 pal().text,
                 Align::Right,
             );
+            sx -= frame.measure_text(f.xbold, &today, 22.0)[0] + 10.0;
         }
+        ui::spaced(
+            frame,
+            f.bold,
+            "STEPS TODAY",
+            sx,
+            ly,
+            14.0,
+            3.0,
+            pal().text,
+            Align::Right,
+        );
         let gy = ly + 7.0 + 6.0;
-        let gr = Rect::new(r.x, gy, r.w, (r.y + r.h - 10.0 - gy).max(22.0));
+        let gr = Rect::new(area.x, gy, area.w, (area.y + area.h - gy).max(22.0));
         frame.rect(gr, pal().text.with_alpha(0.04));
         if let Some(fa) = p.fail_at {
             let fx = gr.x + gr.w * fa.clamp(0.0, 1.0);
@@ -1592,13 +1668,6 @@ impl ResultsScreen {
             frame.rect(Rect::new(fx - 1.5, gr.y, 3.0, gr.h), Color::hex(0xFF3B3B));
         } else {
             ui::life_graph(frame, gr, &p.life, pc);
-        }
-
-        // Ring last (gradient on the top score).
-        if top {
-            ui::gradient_border(frame, r, radius, 3.0, &ui::ring_hot());
-        } else {
-            ui::gradient_border(frame, r, radius, 1.5, &ui::ring_quiet());
         }
     }
 
@@ -2683,6 +2752,8 @@ struct Layout {
     anas: Vec<Option<Rect>>,
     /// Header x and width.
     head: (f32, f32),
+    /// 1P: the panel with the song's timing, life and combos.
+    graphs: Option<Rect>,
     row_h: f32,
     grade_h: f32,
     grade_pad: f32,
@@ -2691,6 +2762,51 @@ struct Layout {
     judg_px: f32,
     pct_px: f32,
     pct_w: f32,
+}
+
+/// 1P: the song's timing, life and combos in a panel of their own, as in the
+/// game (Lee, Dec 24).
+fn draw_song_panel(ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, color: Color, p: &PlayerResult) {
+    let radius = 16.0;
+    ui::glow(frame, r, radius, [0.0, 0.0], 7.0, pal().outline, 0.3);
+    frame.round_rect(r, radius, Color::BLACK.with_alpha(0.8));
+    let (pad, strip) = (18.0, 28.0);
+    let room = r.h - 2.0 * pad - 3.0 * strip;
+    let timing_h = (room * 0.6).round();
+    let life_h = (room * 0.27).round();
+    let plot = Plot {
+        x0: r.x + pad,
+        x1: r.x + r.w - pad,
+        top: r.y + pad,
+        strip,
+        timing_h,
+        life_h,
+        combo_h: room - timing_h - life_h,
+    };
+    draw_song_graphs(ctx, frame, &plot, color, p);
+    ui::gradient_border(frame, r, radius, 1.5, &ui::ring_quiet());
+}
+
+/// A player's song in the in-game graphs.
+fn draw_song_graphs(ctx: &Ctx, frame: &mut Frame<'_>, plot: &Plot, color: Color, p: &PlayerResult) {
+    let span = p.life.len().saturating_sub(1) as f64 * LIFE_SAMPLE;
+    let fail = p.fail_at.map(|f| f64::from(f) * span);
+    let life: Vec<(f64, f32)> = p
+        .life
+        .iter()
+        .enumerate()
+        .map(|(k, v)| (k as f64 * LIFE_SAMPLE, *v))
+        .collect();
+    let graphs = Graphs {
+        events: &p.song.events,
+        runs: &p.song.runs,
+        life: &life,
+        end: p.song.end,
+        edges: p.song.edges,
+        fail,
+        color,
+    };
+    graphs.draw(ctx, frame, plot);
 }
 
 /// The pink retry button, `d` wide: a circular arrow.

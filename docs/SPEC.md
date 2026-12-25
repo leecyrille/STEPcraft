@@ -815,9 +815,12 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
   in the pink to cyan gradient, the percent score and tags (FAILED in red, NEW RECORD /
   NEW BEST +x.xx% / speed-tier and rate-mod variants, NOT SAVED · MODS); each judgment
   with count and share, HOLDS OK, MAX COMBO; the judgment mix bar (Miss left,
-  Marvelous right); LIFE over a full-width graph. After a fail the graph is grey from
-  the fail point with a red line there; a fail that ended the song still spans the
-  whole song.
+  Marvelous right). After a fail the graphs are grey from the fail point with a red
+  line there; a fail that ended the song still spans the whole song.
+- **Song graphs** (Lee, Dec 24: a graph like the one in the game), drawn by the same code
+  as the in-game panel's (`gameplay/panel.rs`, `Graphs`). 1P: a panel between the board
+  and the profile with TIMING, LIFE and COMBO, as wide as the room left. 2P: TIMING over
+  LIFE at the bottom of each board. 3P / 4P: only LIFE, in the player colour.
 - **Profile panel** beside each board with 1-2 players (1P: right of the board; 2P:
   outside each board): VS YOUR EXPECTED (the five verdicts WEAK / SUBPAR / TYPICAL /
   STRONG / PEAK), PLAYER SKILL with OVERALL / TECHNICAL / FITNESS stacked (this song

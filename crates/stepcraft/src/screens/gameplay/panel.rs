@@ -49,7 +49,7 @@ const BANDS: [f32; 6] = [0.0, 0.358, 0.695, 0.853, 0.937, 1.0];
 
 /// One unbroken run of steps, for the combo strip.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct ComboRun {
+pub(in crate::screens) struct ComboRun {
     /// Song time of its first and last row.
     pub start: f64,
     pub end: f64,
@@ -210,7 +210,7 @@ fn reach(ms: f32, edges: &[f32; 6]) -> f32 {
 }
 
 /// Where the timing windows end, in milliseconds.
-fn window_edges(w: &TimingWindows) -> [f32; 6] {
+pub(super) fn window_edges(w: &TimingWindows) -> [f32; 6] {
     [0.0, w.marvelous, w.perfect, w.great, w.good, w.boo].map(|s| (s * 1000.0) as f32)
 }
 
@@ -293,6 +293,239 @@ fn numbers(
         right -= cw.max(frame.measure_text(f.heavy, value, px)[0]) + 30.0;
     }
     right
+}
+
+/// What the graphs show: one player's song so far.
+pub(in crate::screens) struct Graphs<'a> {
+    pub events: &'a [StepLog],
+    pub runs: &'a [ComboRun],
+    /// Life (0-1) at each song time, oldest first.
+    pub life: &'a [(f64, f32)],
+    /// Song time the graphs end at.
+    pub end: f64,
+    pub edges: [f32; 6],
+    /// Song time life ran out (Results).
+    pub fail: Option<f64>,
+    pub color: Color,
+}
+
+/// Where the graphs go: three captioned strips with a graph under each.
+pub(in crate::screens) struct Plot {
+    pub x0: f32,
+    pub x1: f32,
+    pub top: f32,
+    pub strip: f32,
+    pub timing_h: f32,
+    pub life_h: f32,
+    /// 0: no combos.
+    pub combo_h: f32,
+}
+
+impl Graphs<'_> {
+    /// Timing, life and combos, one above the other on the same time scale.
+    pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>, p: &Plot) {
+        let f = &ctx.fonts;
+        let pc = self.color;
+        let (x0, x1, strip) = (p.x0, p.x1, p.strip);
+        // Edges sit on whole screen pixels, so the bars stay crisp and even
+        // at any resolution.
+        let scale = frame.screen_scale().max(0.1);
+        let snap = |v: f32| (v * scale).round() / scale;
+        let hair = snap(2.0).max(1.0 / scale);
+        let slice_w = snap(6.0).max(1.0 / scale);
+        let gap = snap(1.0).max(1.0 / scale);
+        let n = ((x1 - x0) / slice_w).floor().max(1.0) as usize;
+        let w = n as f32 * slice_w;
+        let end = self.end.max(0.001);
+        let x_of = |t: f64| x0 + w * (t / end).clamp(0.0, 1.0) as f32;
+
+        let timing = Rect::new(x0, p.top + strip, w, p.timing_h);
+        let life = Rect::new(x0, timing.y + p.timing_h + strip, w, p.life_h);
+        let combo = Rect::new(x0, life.y + p.life_h + strip, w, p.combo_h);
+        // Small graphs (2P Results) have no room for combos or the captions
+        // inside them.
+        let small = p.timing_h < 150.0;
+        let captions = [(timing, "TIMING"), (life, "LIFE"), (combo, "COMBO")];
+        let shown = if p.combo_h > 0.0 { 3 } else { 2 };
+        for (r, name) in captions.into_iter().take(shown) {
+            let y = r.y - strip;
+            frame.rect(Rect::new(x0, y, x1 - x0, strip), tint(0.10));
+            cap(
+                frame,
+                ctx,
+                name,
+                x0 + 12.0,
+                y + strip * 0.5,
+                (strip * 0.54).round(),
+                false,
+            );
+        }
+
+        let (song, misses) = slices(self.events, end, n);
+
+        // Timing: how far early (up) and late (down) the steps of each slice
+        // went, coloured by timing window.
+        let edges = self.edges;
+        let mid = snap(timing.y + timing.h * 0.5);
+        let half = timing.h * 0.5;
+        for (i, s) in song.iter().enumerate() {
+            let x = x0 + i as f32 * slice_w;
+            for (far, up) in [(s.early, true), (s.late, false)] {
+                let Some(far) = far else { continue };
+                let far = reach(far, &edges);
+                for (k, j) in JUDGMENTS.iter().take(5).enumerate() {
+                    if far <= BANDS[k] {
+                        break;
+                    }
+                    let (a, b) = (
+                        snap(BANDS[k] * half),
+                        snap(BANDS[k + 1].min(far) * half).max(hair),
+                    );
+                    let y = if up { mid - b } else { mid + a };
+                    let bar = Rect::new(x, y, slice_w - gap, b - a);
+                    frame.rect(bar, judgment_color(*j).with_alpha(0.8));
+                }
+            }
+        }
+        frame.rect(Rect::new(x0, mid - hair * 0.5, x1 - x0, hair), tint(0.8));
+
+        // Life, coloured by how well the steps were going.
+        let form = form(&song);
+        let color_at = |x: f32| {
+            let at = ((x - x0) / slice_w - 0.5).max(0.0);
+            let k = (at as usize).min(form.len() - 1);
+            let next = (k + 1).min(form.len() - 1);
+            form_color(form[k] + (form[next] - form[k]) * at.fract())
+        };
+        let y_of = |v: f32| life.y + life.h - 2.0 - v.clamp(0.0, 1.0) * (life.h - 6.0);
+        let pts: Vec<[f32; 2]> = self
+            .life
+            .iter()
+            .map(|(t, v)| [x_of(*t), y_of(*v)])
+            .collect();
+        let floor = life.y + life.h;
+        let step = 2.0_f32;
+        let mut k = 0;
+        if let (Some(first), Some(last)) = (pts.first().copied(), pts.last().copied()) {
+            let mut x = first[0];
+            while x < last[0] {
+                let cw = step.min(last[0] - x);
+                let cx = x + cw * 0.5;
+                while k + 2 < pts.len() && pts[k + 1][0] < cx {
+                    k += 1;
+                }
+                let (a, b) = (pts[k], pts[(k + 1).min(pts.len() - 1)]);
+                let t = ((cx - a[0]) / (b[0] - a[0]).max(0.001)).clamp(0.0, 1.0);
+                let y = a[1] + (b[1] - a[1]) * t;
+                frame.rect(
+                    Rect::new(x, y, cw, floor - y),
+                    color_at(cx).with_alpha(0.42),
+                );
+                x += step;
+            }
+            // Darker towards the floor.
+            let bands = 13;
+            let bh = life.h / bands as f32;
+            for b in 0..bands {
+                let y = life.y + b as f32 * bh;
+                let a = 0.55 * (b as f32 + 0.5) / bands as f32;
+                let r = Rect::new(first[0], y, last[0] - first[0], bh);
+                frame.rect(r, Color::BLACK.with_alpha(a));
+            }
+        }
+        for seg in pts.windows(2) {
+            let c = color_at((seg[0][0] + seg[1][0]) * 0.5);
+            ui::polyline(frame, seg, if small { 3.0 } else { 4.0 }, c);
+        }
+        for y in [life.y, floor - hair] {
+            frame.rect(Rect::new(x0, y, x1 - x0, hair), tint(0.35));
+        }
+
+        // Misses: thin red lines down through timing and life.
+        let red = judgment_color(TapJudgment::Miss);
+        for t in misses {
+            let x = snap(x_of(f64::from(t)));
+            for r in [timing, life] {
+                frame.rect(Rect::new(x, r.y, hair, r.h), red);
+            }
+        }
+
+        // Where life ran out, and greyed from there on.
+        if let Some(t) = self.fail {
+            let x = snap(x_of(t));
+            for r in [timing, life] {
+                frame.rect(
+                    Rect::new(x, r.y, x1 - x, r.h),
+                    Color::hex(0x8C8C99).with_alpha(0.28),
+                );
+                frame.rect(Rect::new(x, r.y, hair * 1.5, r.h), Color::hex(0xFF3B3B));
+            }
+        }
+
+        // The average, over it all, with a dark edge.
+        let line: Vec<[f32; 2]> = drift(&song)
+            .iter()
+            .map(|(i, ms)| {
+                let d = reach(ms.abs(), &edges) * half * ms.signum();
+                [x0 + (*i as f32 + 0.5) * slice_w, mid + d]
+            })
+            .collect();
+        let thin = if small { 2.0 } else { 3.0 };
+        ui::polyline(frame, &line, thin * 2.0, Color::rgb(0.03, 0.03, 0.045));
+        ui::polyline(frame, &line, thin, pc);
+        let (inset, px) = if small { (11.0, 12.0) } else { (19.0, 17.0) };
+        for (s, cy, px) in [
+            ("EARLY", timing.y + inset, px),
+            ("LATE", timing.y + timing.h - inset, px),
+            ("ON THE BEAT", mid - 15.0, 14.0),
+        ]
+        .into_iter()
+        .take(if small { 2 } else { 3 })
+        {
+            // Outlined: the bars get here at the end of the song.
+            ui::outlined(
+                frame,
+                f.xbold,
+                s,
+                x1 - 8.0,
+                cy,
+                px,
+                1.5,
+                pal().text,
+                2.5,
+                None,
+                Align::Right,
+            );
+        }
+
+        if p.combo_h <= 0.0 {
+            return;
+        }
+        // Combos: a bar as long as each lasted, brighter the longer.
+        frame.rect(Rect::new(x0, combo.y, x1 - x0, combo.h), tint(0.07));
+        for r in self.runs {
+            let a = snap(x_of(r.start));
+            let b = snap(x_of(r.end)).max(a + hair);
+            let bar = Rect::new(a, combo.y, (b - a - gap).max(gap), combo.h);
+            let strength = (0.34 + 0.5 * r.count as f32 / 100.0).min(0.84);
+            frame.rect(bar, pc.with_alpha(strength));
+            let text = r.count.to_string();
+            let tw = frame.measure_text(f.heavy, &text, 20.0)[0];
+            if tw + 12.0 < bar.w {
+                let [cx, cy] = bar.center();
+                ui::label(
+                    frame,
+                    f.heavy,
+                    &text,
+                    cx,
+                    cy,
+                    20.0,
+                    pal().text,
+                    Align::Center,
+                );
+            }
+        }
+    }
 }
 
 impl GameplayScreen {
@@ -503,181 +736,39 @@ impl GameplayScreen {
         }
     }
 
-    /// Timing, life and combos, one above the other on the same time scale.
+    /// Timing, life and combos, beside the counts.
     fn panel_graphs(&self, ctx: &Ctx, frame: &mut Frame<'_>, pl: &Player) {
-        let f = &ctx.fonts;
-        let pc = player_color(1);
-        // Edges sit on whole screen pixels, so the bars stay crisp and even
-        // at any resolution.
-        let scale = frame.screen_scale().max(0.1);
-        let snap = |v: f32| (v * scale).round() / scale;
-        let hair = snap(2.0).max(1.0 / scale);
         let x0 = X0 + STEPS_W;
-        let slice_w = snap(6.0).max(1.0 / scale);
-        let gap = snap(1.0).max(1.0 / scale);
-        let n = ((X1 - x0) / slice_w).floor().max(1.0) as usize;
-        let w = n as f32 * slice_w;
-        let end = self.last_time.max(0.001);
-        let x_of = |t: f64| x0 + w * (t / end).clamp(0.0, 1.0) as f32;
-
-        let timing = Rect::new(x0, TOP + STRIP, w, TIMING_H);
-        let life = Rect::new(x0, timing.y + TIMING_H + STRIP, w, LIFE_H);
-        let combo = Rect::new(x0, life.y + LIFE_H + STRIP, w, COMBO_H);
-        for (r, name) in [(timing, "TIMING"), (life, "LIFE"), (combo, "COMBO")] {
-            let y = r.y - STRIP;
-            frame.rect(Rect::new(x0, y, X1 - x0, STRIP), tint(0.10));
-            cap(frame, ctx, name, x0 + 12.0, y + STRIP * 0.5, 16.0, false);
-        }
-
-        let (song, misses) = slices(&pl.events, end, n);
-
-        // Timing: how far early (up) and late (down) the steps of each slice
-        // went, coloured by timing window.
         let windows = windows_from(&ctx.store.settings().gameplay.judge_windows);
-        let edges = window_edges(&windows);
-        let mid = snap(timing.y + timing.h * 0.5);
-        let half = timing.h * 0.5;
-        for (i, s) in song.iter().enumerate() {
-            let x = x0 + i as f32 * slice_w;
-            for (far, up) in [(s.early, true), (s.late, false)] {
-                let Some(far) = far else { continue };
-                let far = reach(far, &edges);
-                for (k, j) in JUDGMENTS.iter().take(5).enumerate() {
-                    if far <= BANDS[k] {
-                        break;
-                    }
-                    let (a, b) = (
-                        snap(BANDS[k] * half),
-                        snap(BANDS[k + 1].min(far) * half).max(hair),
-                    );
-                    let y = if up { mid - b } else { mid + a };
-                    let bar = Rect::new(x, y, slice_w - gap, b - a);
-                    frame.rect(bar, judgment_color(*j).with_alpha(0.8));
-                }
-            }
-        }
-        frame.rect(Rect::new(x0, mid - hair * 0.5, X1 - x0, hair), tint(0.8));
-
-        // Life, coloured by how well the steps were going.
-        let form = form(&song);
-        let color_at = |x: f32| {
-            let at = ((x - x0) / slice_w - 0.5).max(0.0);
-            let k = (at as usize).min(form.len() - 1);
-            let next = (k + 1).min(form.len() - 1);
-            form_color(form[k] + (form[next] - form[k]) * at.fract())
-        };
-        let mut pts: Vec<[f32; 2]> = Vec::with_capacity(pl.life_trace.len() + 1);
-        let y_of = |v: f32| life.y + life.h - 2.0 - v.clamp(0.0, 1.0) * (life.h - 6.0);
-        for (k, v) in pl.life_trace.iter().enumerate() {
-            pts.push([x_of(k as f64 * LIFE_SAMPLE), y_of(*v)]);
-        }
-        if self.song_time > 0.0 {
-            let now = [x_of(self.song_time), y_of(pl.session.life.life() as f32)];
-            pts.retain(|p| p[0] < now[0]);
-            pts.push(now);
-        }
-        let floor = life.y + life.h;
-        let step = 2.0_f32;
-        let mut k = 0;
-        if let (Some(first), Some(last)) = (pts.first().copied(), pts.last().copied()) {
-            let mut x = first[0];
-            while x < last[0] {
-                let cw = step.min(last[0] - x);
-                let cx = x + cw * 0.5;
-                while k + 2 < pts.len() && pts[k + 1][0] < cx {
-                    k += 1;
-                }
-                let (a, b) = (pts[k], pts[(k + 1).min(pts.len() - 1)]);
-                let t = ((cx - a[0]) / (b[0] - a[0]).max(0.001)).clamp(0.0, 1.0);
-                let y = a[1] + (b[1] - a[1]) * t;
-                frame.rect(
-                    Rect::new(x, y, cw, floor - y),
-                    color_at(cx).with_alpha(0.42),
-                );
-                x += step;
-            }
-            // Darker towards the floor.
-            let bands = 13;
-            let bh = life.h / bands as f32;
-            for b in 0..bands {
-                let y = life.y + b as f32 * bh;
-                let a = 0.55 * (b as f32 + 0.5) / bands as f32;
-                let r = Rect::new(first[0], y, last[0] - first[0], bh);
-                frame.rect(r, Color::BLACK.with_alpha(a));
-            }
-        }
-        for p in pts.windows(2) {
-            let c = color_at((p[0][0] + p[1][0]) * 0.5);
-            ui::polyline(frame, p, 4.0, c);
-        }
-        for y in [life.y, floor - hair] {
-            frame.rect(Rect::new(x0, y, X1 - x0, hair), tint(0.35));
-        }
-
-        // Misses: thin red lines down through timing and life.
-        let red = judgment_color(TapJudgment::Miss);
-        for t in misses {
-            let x = snap(x_of(f64::from(t)));
-            for r in [timing, life] {
-                frame.rect(Rect::new(x, r.y, hair, r.h), red);
-            }
-        }
-
-        // The average, over it all, with a dark edge.
-        let line: Vec<[f32; 2]> = drift(&song)
+        let mut life: Vec<(f64, f32)> = pl
+            .life_trace
             .iter()
-            .map(|(i, ms)| {
-                let d = reach(ms.abs(), &edges) * half * ms.signum();
-                [x0 + (*i as f32 + 0.5) * slice_w, mid + d]
-            })
+            .enumerate()
+            .map(|(k, v)| (k as f64 * LIFE_SAMPLE, *v))
             .collect();
-        ui::polyline(frame, &line, 6.0, Color::rgb(0.03, 0.03, 0.045));
-        ui::polyline(frame, &line, 3.0, pc);
-        for (s, cy, px) in [
-            ("EARLY", timing.y + 20.0, 17.0),
-            ("ON THE BEAT", mid - 15.0, 14.0),
-            ("LATE", timing.y + timing.h - 18.0, 17.0),
-        ] {
-            // Outlined: the bars get here at the end of the song.
-            ui::outlined(
-                frame,
-                f.xbold,
-                s,
-                X1 - 8.0,
-                cy,
-                px,
-                1.5,
-                pal().text,
-                2.5,
-                None,
-                Align::Right,
-            );
+        if self.song_time > 0.0 {
+            life.retain(|p| p.0 < self.song_time);
+            life.push((self.song_time, pl.session.life.life() as f32));
         }
-
-        // Combos: a bar as long as each lasted, brighter the longer.
-        frame.rect(Rect::new(x0, combo.y, X1 - x0, combo.h), tint(0.07));
-        for r in &pl.runs {
-            let a = snap(x_of(r.start));
-            let b = snap(x_of(r.end)).max(a + hair);
-            let bar = Rect::new(a, combo.y, (b - a - gap).max(gap), combo.h);
-            let strength = (0.34 + 0.5 * r.count as f32 / 100.0).min(0.84);
-            frame.rect(bar, pc.with_alpha(strength));
-            let text = r.count.to_string();
-            let tw = frame.measure_text(f.heavy, &text, 20.0)[0];
-            if tw + 12.0 < bar.w {
-                let [cx, cy] = bar.center();
-                ui::label(
-                    frame,
-                    f.heavy,
-                    &text,
-                    cx,
-                    cy,
-                    20.0,
-                    pal().text,
-                    Align::Center,
-                );
-            }
-        }
+        let graphs = Graphs {
+            events: &pl.events,
+            runs: &pl.runs,
+            life: &life,
+            end: self.last_time,
+            edges: window_edges(&windows),
+            fail: None,
+            color: player_color(1),
+        };
+        let plot = Plot {
+            x0,
+            x1: X1,
+            top: TOP,
+            strip: STRIP,
+            timing_h: TIMING_H,
+            life_h: LIFE_H,
+            combo_h: COMBO_H,
+        };
+        graphs.draw(ctx, frame, &plot);
         frame.rect(Rect::new(x0, TOP, 1.0, BLOCK_H), tint(0.3));
     }
 
