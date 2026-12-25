@@ -175,6 +175,11 @@ pub struct PlayerResult {
     /// Not saved: the player's mods changed the chart (Remove, Insert...), or
     /// they changed the level mid-song.
     pub unsaved: bool,
+    /// The song speed the score counts for (the average, if it changed on
+    /// the way).
+    pub song_speed: f64,
+    /// The song's level at that speed, when it isn't the normal one.
+    pub counts_as: Option<f64>,
     /// Step timing on this song.
     pub timing: TimingStats,
     /// Arrows hit on this song.
@@ -1406,13 +1411,19 @@ impl ResultsScreen {
             let why = match p.changed_to {
                 Some(to) if to != p.meter => format!("LV {} \u{2192} {to}", p.meter),
                 Some(_) => "LEVEL CHANGED".into(),
-                None if self.data.ended_at_rate.is_some() => "SPEED CHANGED".into(),
                 None => "MODS".into(),
             };
             tags.push((format!("NOT SAVED \u{b7} {why}"), pal().highlight_end));
         }
-        if let Some(t) = new_tag(p, self.data.music_rate) {
+        if let Some(t) = new_tag(p, p.song_speed) {
             tags.push((t, pal().highlight_end));
+        }
+        if let Some(level) = p.counts_as {
+            let speed = crate::speed::label(p.song_speed);
+            tags.push((
+                format!("COUNTS AS {level:.1} AT {speed} SPEED"),
+                pal().accent,
+            ));
         }
         let gy = r.y + bar_h + l.grade_pad;
         let gcy = gy + (l.grade_h - l.grade_pad) * 0.5 - 2.0;

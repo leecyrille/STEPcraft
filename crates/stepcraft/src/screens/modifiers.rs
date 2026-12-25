@@ -231,7 +231,7 @@ fn option_about(row: Row, label: &str) -> &'static str {
             "Switch to the next easier chart and keep going (once a song, not near the end). Still counts as a fail."
         }
         (Row::Fail, "Slow down 20%") => {
-            "The song slows down and you get half your life back, again if you still struggle. For practice: not a fail, score not saved."
+            "The song slows down and you get half your life back, again if you still struggle. Not a fail; scored as an easier song."
         }
         (Row::Fail, "Immediately") => {
             "The song stops the moment your life runs out, like the arcade."

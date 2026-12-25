@@ -267,8 +267,8 @@ pub struct ResultLog {
     /// and says nothing about the chart in `chart`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub level_changes: Vec<LevelChange>,
-    /// Changes of the song's speed after steps were judged (the result is
-    /// then `unsaved`).
+    /// Changes of the song's speed after steps were judged (the score is
+    /// then saved for their average speed).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rate_changes: Vec<RateChange>,
     /// Marvelous, Perfect, Great, Good, Boo, Miss (rows, as scored).
