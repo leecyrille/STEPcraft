@@ -2668,6 +2668,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stepcraft-music"
+version = "20261225.1552.0"
+dependencies = [
+ "log",
+ "stepcraft-audio",
+]
+
+[[package]]
 name = "stepcraft-pack-optimizer"
 version = "0.1.0"
 dependencies = [
