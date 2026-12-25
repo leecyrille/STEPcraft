@@ -90,6 +90,9 @@
 //!   average of the best quarter of all moments reads far too low when only
 //!   easy songs are played, hence the comparison at equal difficulty. One
 //!   player's data.
+//! - Claude Opus 5.6, Dec 25, 2026 (Lee's ask): songs played faster than
+//!   normal count in full, not half, as the harder songs they are; slowed ones
+//!   stay at half. Reasoned, not checked against play data.
 //!
 //! These numbers are estimates, not exact rules. A significantly newer or more
 //! capable model, or anyone with a much larger set of play data, should offer

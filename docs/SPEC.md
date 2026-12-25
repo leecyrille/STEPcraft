@@ -1347,8 +1347,9 @@ played on a keyboard).
   played. It starts from the preset's
   nominal as a prior that fades over 10 songs (it was 2, and fails counted 0.6: Lee's profile stayed ~2 levels high through two fails, Dec 20). Repeat
   plays of a chart count less, near-perfect plays (98%+) at half weight, fails in full
-  (accuracy up to the fail point), plays at a music rate or away
-  from the usual speed at half weight (rates also re-rate the chart by +6·log2(rate)).
+  (accuracy up to the fail point), slowed songs or plays away
+  from the usual scroll speed at half weight, songs played faster in full (Lee, Dec 25; a
+  song speed also re-rates the chart by +6·log2(rate)).
   Fitness learns from at most ~3 songs' worth per local day (4 AM roll) and, after 2+
   weeks away, older plays count less and Fitness drifts down (up to 2 levels). Keyboard
   plays teach Technical only. Overall = Technical blended with Fitness, Fitness counting
@@ -1531,6 +1532,15 @@ Modifiers screen, a row on the pause card, and what "Slow down 20%" turns down. 
   ones (Lee, Dec 20; `rate_mod = true` on the key, the rate on the score; one slot for every
   speed): the wheel shows "BEST AT 85% SPEED 97.10%" beside BEST, results tag "NEW BEST
   (85% SPEED)".
+- That slot holds the score worth most, not just the highest percent: 30 points per doubling
+  of the speed are counted in (`Score::beats`), so 90% at 120% beats 95% at 80%. A pass
+  still beats a fail.
+- A faster song is a harder one and a slower one an easier one everywhere (Lee, Dec 25:
+  "playing a song faster should actually increase the ranking too"): STEPcraft's rating
+  moves by 6·log2(speed) levels, +1.6 at 120%, -1.9 at 80% (`skill::chart_at`). The wheel's
+  ratings, fit faces, difficulty range, chart picks and suggested songs, Up Next, Results'
+  level chips, Nonstop's picks and the ratings at the top of Modifiers all use it; the pack's
+  own numbers stay as they are.
 - A song whose speed changed after steps were judged is scored like a whole song at its
   average speed over the steps (Lee, Dec 25: slowed songs count, as the easier song they
   become): it goes to the "other speed" best and record, never the normal ones, and to the

@@ -215,7 +215,7 @@ fn read(line: &str, windows: &TimingWindows) -> Option<(String, Logged)> {
             "pad" => false,
             _ => on("play_style") == "keyboard",
         },
-        weight: if (rate - 1.0).abs() > 1e-6 { 0.5 } else { 1.0 },
+        weight: crate::skill::rate_weight(rate),
         moments: Some(measure(&steps, columns).into()),
         ..SkillPlay::default()
     };

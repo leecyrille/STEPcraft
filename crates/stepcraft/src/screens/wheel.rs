@@ -513,7 +513,9 @@ impl WheelScreen {
             hold_menu_seconds: menu::HOLD,
             ..FlowConfig::default()
         });
-        let lib = ctx.library.wheel_library(ctx.store.profile());
+        let lib = ctx
+            .library
+            .wheel_library(ctx.store.profile(), ctx.song_speed);
         let mut wheel = Wheel::new(lib, style, range, cfg);
         wheel.set_show_all(ctx.wheel_memory.show_all);
         let mut folders = Some(Folder::Group(0));
@@ -983,13 +985,11 @@ impl WheelScreen {
         });
         let seed = ctx.random();
         let planned = {
+            let rated = ctx.library.summaries_at(ctx.song_speed);
             let songs = || {
-                ctx.library
-                    .songs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| m.music.is_some())
-                    .map(|(i, m)| (i, &m.summary))
+                let all = ctx.library.songs.iter().zip(&rated).enumerate();
+                all.filter(|(_, (m, _))| m.music.is_some())
+                    .map(|(i, (_, s))| (i, s))
             };
             let skip: std::collections::HashSet<&str> =
                 ctx.played.iter().map(String::as_str).collect();
@@ -1156,8 +1156,10 @@ impl WheelScreen {
         let preview = id_of(&self.wheel, self.preview.song);
         let group_song = id_of(&self.wheel, self.group_pick.and_then(|p| p.song));
         let overrides = id_of(&self.wheel, self.overrides_song);
-        self.wheel
-            .set_library(ctx.library.wheel_library(ctx.store.profile()));
+        self.wheel.set_library(
+            ctx.library
+                .wheel_library(ctx.store.profile(), ctx.song_speed),
+        );
         let index_of = |w: &Wheel, id: Option<String>| -> Option<usize> {
             let id = id?;
             w.library().songs.iter().position(|s| s.id == id)

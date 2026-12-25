@@ -825,9 +825,22 @@ impl SongLibrary {
         Some(snapshot(&slots, stats, false))
     }
 
+    /// Every song's summary, in order, with the charts rated at song speed
+    /// `speed` ([`crate::skill::chart_at`]): what the wheel, Up Next and
+    /// Nonstop pick from, so 120% is a harder library and 80% an easier one.
+    pub fn summaries_at(&self, speed: f64) -> Vec<SongSummary> {
+        let mut songs: Vec<SongSummary> = self.songs.iter().map(|m| m.summary.clone()).collect();
+        if !crate::speed::is_normal(speed) {
+            for c in songs.iter_mut().flat_map(|s| s.charts.iter_mut()) {
+                *c = crate::skill::chart_at(c, speed);
+            }
+        }
+        songs
+    }
+
     /// The wheel's view: songs plus favorites, play counts, recent plays and
     /// collections from the profile.
-    pub fn wheel_library(&self, profile: &Profile) -> Library {
+    pub fn wheel_library(&self, profile: &Profile, speed: f64) -> Library {
         let mut recent: Vec<(&String, u64)> = profile
             .songs
             .iter()
@@ -836,7 +849,7 @@ impl SongLibrary {
             .collect();
         recent.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
         Library {
-            songs: self.songs.iter().map(|m| m.summary.clone()).collect(),
+            songs: self.summaries_at(speed),
             favorites: profile.favorites.iter().cloned().collect(),
             play_counts: profile
                 .songs
@@ -1246,9 +1259,34 @@ mod tests {
         p.record_play("B", 20);
         p.record_play("A", 5);
         p.favorites.insert("B".into());
-        let w = lib.wheel_library(&p);
+        let w = lib.wheel_library(&p, 1.0);
         assert_eq!(w.recently_played, vec!["B".to_string(), "A".to_string()]);
         assert_eq!(w.play_counts["A"], 2);
         assert!(w.favorites.contains("B"));
+    }
+
+    #[test]
+    fn a_faster_song_is_a_harder_one() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::testsong::write_test_songs(dir.path()).unwrap();
+        let lib = SongLibrary::scan(&[dir.path().to_path_buf()], None);
+        let ratings = |speed: f64| -> Vec<i32> {
+            let w = lib.wheel_library(&Profile::default(), speed);
+            let charts = w.songs.iter().flat_map(|s| &s.charts);
+            charts.filter_map(|c| c.rating_x10).collect()
+        };
+        let normal = ratings(1.0);
+        assert!(!normal.is_empty());
+        for (n, (fast, slow)) in normal.iter().zip(ratings(1.2).iter().zip(ratings(0.8))) {
+            // 6 levels per doubling: +1.6 at 120%, -1.9 at 80%.
+            assert_eq!((fast - n, slow - n), (16, -19));
+        }
+        // The pack's own numbers never move.
+        let meters = |speed: f64| -> Vec<i32> {
+            let songs = lib.summaries_at(speed);
+            let charts = songs.iter().flat_map(|s| &s.charts);
+            charts.map(|c| c.meter).collect()
+        };
+        assert_eq!(meters(1.0), meters(1.2));
     }
 }
