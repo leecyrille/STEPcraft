@@ -1,0 +1,965 @@
+//! A run of training as it is played: asks the plan for the next phrase
+//! while the music plays on, lays its steps on the music's beats, judges
+//! them and keeps the log the plan goes by. Knows nothing about drawing or
+//! the audio device, so it can be played by a simulated player in tests.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use stepcraft_chart::{Note, NoteKind};
+use stepcraft_gameplay::training::{
+    Assess, Auto, Finished, Foot, Hint, Intro, Know, Lesson, Log, Pattern, Phrase, PhraseKind,
+    Plan, Rng, Section,
+};
+use stepcraft_gameplay::{HoldResult, Judge, JudgeEvent, TapJudgment, TimingWindows};
+use stepcraft_music::{Role, SectionKind, Segment, Session, Stream, Track};
+use stepcraft_render::Quant;
+
+use super::feet::{Feet, Move};
+
+/// Silence before the first beat (s).
+pub const LEAD_IN: f64 = 2.0;
+/// The next phrase is chosen this long before the current one ends (s).
+const LEAD: f64 = 3.5;
+/// The same while waiting for arrows to be found: there the next steps
+/// can't be known early.
+const TRY_LEAD: f64 = 2.2;
+/// Seconds of missed steps (or of nothing pressed while waiting) before the
+/// run pauses.
+const IDLE_STEPS: f64 = 10.0;
+const IDLE_WAIT: f64 = 60.0;
+/// Combos worth a word.
+const STREAKS: [u32; 3] = [25, 50, 100];
+
+/// What is being played.
+pub enum Course {
+    Intro(Intro),
+    Assess(Assess),
+    Lessons(Auto),
+}
+
+impl Course {
+    fn plan(&mut self) -> &mut dyn Plan {
+        match self {
+            Course::Intro(p) => p,
+            Course::Assess(p) => p,
+            Course::Lessons(p) => p,
+        }
+    }
+
+    fn track(&self) -> &'static str {
+        match self {
+            Course::Intro(_) => "power-on",
+            Course::Assess(_) => "red-line",
+            Course::Lessons(_) => "afterglow",
+        }
+    }
+}
+
+/// Something the screen should react to.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cue {
+    /// A moment for the coach.
+    Say(String),
+    /// A row was judged (its columns).
+    Row(TapJudgment, Vec<u8>),
+    /// A hold was kept (or let go).
+    Hold(bool, u8),
+    Bomb(u8),
+    /// One of the arrows to find was found.
+    Found(u8),
+    /// All of them were.
+    AllFound,
+    /// A combo worth lights.
+    Streak(u32),
+}
+
+/// A step on the timeline, as drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Arrow {
+    pub time: f64,
+    pub end: f64,
+    pub column: u8,
+    pub kind: NoteKind,
+    pub quant: Quant,
+    /// Shown by the feet; the player only watches.
+    pub shown: bool,
+    pub foot: Option<Foot>,
+    /// The judge's row (player's steps).
+    pub row: i32,
+    /// Index into the log.
+    pub phrase: usize,
+}
+
+/// A phrase on the timeline.
+pub struct Live {
+    pub phrase: Phrase,
+    pub start: f64,
+    pub end: f64,
+    /// Arrows still to find ([`PhraseKind::Try`]).
+    pub left: VecDeque<u8>,
+    /// When the last one was found, and if help was given since.
+    since: f64,
+    helped: bool,
+    begun: bool,
+}
+
+impl Live {
+    /// When it's the player's turn, for a demonstration.
+    pub fn turn(&self) -> Option<f64> {
+        (self.phrase.kind == PhraseKind::Show).then(|| 0.5 * (self.start + self.end))
+    }
+}
+
+struct Row {
+    phrase: usize,
+    quick: bool,
+    columns: Vec<u8>,
+    /// The first foot's offset (jumps).
+    first: Option<f64>,
+}
+
+pub struct Run {
+    pub course: Course,
+    pub log: Log,
+    pub judge: Judge,
+    pub music: Session,
+    stream: Option<Stream>,
+    pub feet: Feet,
+    pub arrows: Vec<Arrow>,
+    pub lives: Vec<Live>,
+    segments: Vec<Segment>,
+    rows: BTreeMap<i32, Row>,
+    next_row: i32,
+    /// Moments before slow steps when a foot should be on an arrow:
+    /// time, phrase.
+    waits: VecDeque<(f64, usize)>,
+    pub cues: Vec<Cue>,
+    keys: bool,
+    rate: u32,
+    windows: TimingWindows,
+    rng: Rng,
+    /// How well it goes, 0-1, slowly.
+    pub form: f32,
+    /// How badly, 0-1, quicker.
+    pub trouble: f32,
+    /// Hits since the last bad patch, while recovering.
+    mending: Option<u32>,
+    pub combo: u32,
+    pub best_combo: u32,
+    idle: f64,
+    last_miss: Option<f64>,
+    last_press: f64,
+    pub time: f64,
+}
+
+impl Run {
+    pub fn new(course: Course, keys: bool, windows: TimingWindows, rate: u32, seed: u64) -> Self {
+        let track = Track::by_id(course.track()).unwrap_or(Track::all()[0]);
+        let (music, stream) = Session::new(track, rate);
+        let mut run = Run {
+            course,
+            log: Log::default(),
+            judge: Judge::empty(4, windows),
+            music,
+            stream: Some(stream),
+            feet: Feet::default(),
+            arrows: Vec::new(),
+            lives: Vec::new(),
+            segments: Vec::new(),
+            rows: BTreeMap::new(),
+            next_row: 0,
+            waits: VecDeque::new(),
+            cues: Vec::new(),
+            keys,
+            rate,
+            windows,
+            rng: Rng::new(seed ^ 0x57E9),
+            form: 0.4,
+            trouble: 0.0,
+            mending: None,
+            combo: 0,
+            best_combo: 0,
+            idle: 0.0,
+            last_miss: None,
+            last_press: 0.0,
+            time: -LEAD_IN,
+        };
+        run.go_on();
+        run
+    }
+
+    /// The music, once: hand it to the audio engine, starting at
+    /// -[`LEAD_IN`]. There is a new one after [`skip`](Self::skip).
+    pub fn take_stream(&mut self) -> Option<Stream> {
+        self.stream.take()
+    }
+
+    // ---- the timeline ---------------------------------------------------------
+
+    /// Puts the plan's next phrase after what is queued.
+    fn go_on(&mut self) {
+        let mut phrase = self.course.plan().next(&self.log);
+        if let Some(t) = self.track_for(&phrase) {
+            if t.id != self.music.track().id {
+                self.music.set_track(t);
+            }
+        }
+        let bars = if matches!(phrase.kind, PhraseKind::Try(_)) {
+            1
+        } else {
+            phrase.bars.clamp(1, 16)
+        };
+        let seg = self.music.queue(section(phrase.section), phrase.bpm, bars);
+        if let PhraseKind::Song {
+            min_gap,
+            holds,
+            jumps,
+        } = phrase.kind
+        {
+            let hints: Vec<Hint> = seg
+                .hints()
+                .iter()
+                .map(|h| Hint {
+                    beat: h.beat,
+                    strength: f64::from(h.strength),
+                    melody: matches!(h.role, Role::Lead | Role::Arp),
+                    pitch: f64::from(h.pitch),
+                    length: h.length_beats,
+                })
+                .collect();
+            phrase.steps = Pattern::from_hints(&hints, min_gap, holds, jumps, &mut self.rng);
+        }
+        if phrase.section == Section::Build {
+            // The music holds its breath there.
+            let beats = phrase.beats();
+            phrase.steps.breathe(beats);
+        }
+        let k = self.log.phrases.len();
+        self.log.phrases.push(phrase.outcome());
+        self.place(&phrase, &seg, k);
+        let left = match &phrase.kind {
+            PhraseKind::Try(a) => a.iter().copied().collect(),
+            _ => VecDeque::new(),
+        };
+        self.lives.push(Live {
+            phrase,
+            start: seg.start_time,
+            end: seg.end_time(),
+            left,
+            since: seg.start_time,
+            helped: false,
+            begun: false,
+        });
+        self.segments.push(seg);
+    }
+
+    /// Lessons change their music with what is going on in them.
+    fn track_for(&self, p: &Phrase) -> Option<&'static Track> {
+        if !matches!(self.course, Course::Lessons(_)) {
+            return None;
+        }
+        Track::by_id(match p.kind {
+            PhraseKind::Boss => "red-line",
+            PhraseKind::Drill if p.bpm >= 148.0 => "overclock",
+            PhraseKind::Talk if self.music.track().id == "red-line" => "red-line",
+            _ => "afterglow",
+        })
+    }
+
+    fn place(&mut self, p: &Phrase, seg: &Segment, k: usize) {
+        for (pattern, shown) in [(&p.shown, true), (&p.steps, false)] {
+            let mut last: Option<f64> = None;
+            let mut bombs = pattern.bombs.iter().peekable();
+            let mut moves = Vec::new();
+            // Steps and bombs in time order, as the judge wants them.
+            let mut steps = pattern.steps.iter().peekable();
+            loop {
+                let bomb_first = match (steps.peek(), bombs.peek()) {
+                    (Some(s), Some(b)) => b.0 < s.beat - 1e-9,
+                    (None, Some(_)) => true,
+                    (Some(_), None) => false,
+                    (None, None) => break,
+                };
+                let row = self.next_row;
+                self.next_row += 1;
+                if bomb_first {
+                    let Some(&(beat, column)) = bombs.next() else {
+                        break;
+                    };
+                    let time = seg.time_of(beat);
+                    self.arrow(Arrow {
+                        time,
+                        end: time,
+                        column,
+                        kind: NoteKind::Mine,
+                        quant: Quant::from_beat(beat),
+                        shown,
+                        foot: None,
+                        row,
+                        phrase: k,
+                    });
+                    continue;
+                }
+                let Some(s) = steps.next() else {
+                    break;
+                };
+                let time = seg.time_of(s.beat);
+                let end = seg.time_of(s.beat + s.hold);
+                for &(column, foot) in &s.arrows {
+                    self.arrow(Arrow {
+                        time,
+                        end,
+                        column,
+                        kind: if s.hold > 0.0 {
+                            NoteKind::Hold
+                        } else {
+                            NoteKind::Tap
+                        },
+                        quant: Quant::from_beat(s.beat),
+                        shown,
+                        foot: Some(foot),
+                        row,
+                        phrase: k,
+                    });
+                }
+                moves.push(Move {
+                    time,
+                    end,
+                    arrows: s.arrows.clone(),
+                });
+                if !shown {
+                    self.rows.insert(
+                        row,
+                        Row {
+                            phrase: k,
+                            quick: s.quick,
+                            columns: s.arrows.iter().map(|a| a.0).collect(),
+                            first: None,
+                        },
+                    );
+                    if !self.keys && last.is_some_and(|l| time - l > 0.55) {
+                        self.waits.push_back((time - 0.16, k));
+                    }
+                    last = Some(time);
+                }
+            }
+            let bombs: Vec<(f64, u8)> = pattern
+                .bombs
+                .iter()
+                .map(|b| (seg.time_of(b.0), b.1))
+                .collect();
+            let wrong = if shown && p.wrong_until > 0.0 {
+                seg.time_of(p.wrong_until)
+            } else {
+                f64::NEG_INFINITY
+            };
+            self.feet.add(&moves, &bombs, wrong);
+        }
+    }
+
+    fn arrow(&mut self, a: Arrow) {
+        if !a.shown {
+            let note = Note {
+                row: a.row,
+                column: a.column,
+                kind: a.kind,
+                end_row: None,
+            };
+            self.judge.append(note, a.time, a.end);
+        }
+        self.arrows.push(a);
+    }
+
+    /// Leaves out the rest of what is being taught: the music starts afresh
+    /// with what comes after it (take the new [`stream`](Self::take_stream)).
+    pub fn skip(&mut self) {
+        self.course.plan().skip();
+        let (music, stream) = Session::new(self.music.track(), self.rate);
+        self.music = music;
+        self.stream = Some(stream);
+        self.judge = Judge::empty(4, self.windows);
+        self.feet = Feet::default();
+        self.arrows.clear();
+        self.lives.clear();
+        self.segments.clear();
+        self.rows.clear();
+        self.waits.clear();
+        self.last_miss = None;
+        self.combo = 0;
+        self.trouble = 0.0;
+        self.time = -LEAD_IN;
+        self.last_press = 0.0;
+        self.go_on();
+    }
+
+    /// The phrase playing at `t` (the first one during the lead-in).
+    pub fn at(&self, t: f64) -> Option<&Live> {
+        let i = self.lives.partition_point(|l| l.start <= t).max(1);
+        self.lives.get(i - 1)
+    }
+
+    /// Music beats at `t`, counted through the whole run.
+    pub fn beat(&self, t: f64) -> f64 {
+        let i = self.segments.partition_point(|s| s.start_time <= t).max(1);
+        self.segments
+            .get(i - 1)
+            .map_or(0.0, |s| s.start_beat + (t - s.start_time) * s.bpm / 60.0)
+    }
+
+    /// The run is over: the last music has begun.
+    pub fn over(&self) -> bool {
+        self.at(self.time)
+            .is_some_and(|l| l.phrase.kind == PhraseKind::End && l.begun)
+    }
+
+    pub fn progress(&mut self) -> f32 {
+        self.course.plan().progress()
+    }
+
+    /// The arrow to find now.
+    pub fn wanted(&self) -> Option<u8> {
+        self.at(self.time)?.left.front().copied()
+    }
+
+    /// Nobody has stepped for a while.
+    pub fn is_idle(&self) -> bool {
+        self.idle >= IDLE_STEPS
+    }
+
+    pub fn wake(&mut self) {
+        self.idle = 0.0;
+        self.last_miss = None;
+        self.last_press = self.time;
+    }
+
+    /// Every frame, at song time `t`.
+    pub fn update(&mut self, t: f64) {
+        self.time = t;
+        while let Some(&(when, k)) = self.waits.front().filter(|w| w.0 <= t) {
+            self.waits.pop_front();
+            let held = (0..4).any(|c| self.judge.is_held(c));
+            // Only while playing along.
+            if when - self.last_press < 3.0 {
+                let o = &mut self.log.phrases[k];
+                o.waits += 1;
+                o.empty += u32::from(!held);
+            }
+        }
+        let ev = self.judge.update(t);
+        self.take(ev);
+        self.begin(t);
+        self.find(t);
+        // The next phrase, once this one is nearly over.
+        for _ in 0..4 {
+            let Some(last) = self.lives.last() else {
+                break;
+            };
+            if last.phrase.kind == PhraseKind::End {
+                break;
+            }
+            let waiting = !last.left.is_empty();
+            let trying = matches!(last.phrase.kind, PhraseKind::Try(_));
+            let lead = if trying { TRY_LEAD } else { LEAD };
+            if self.music.end_time() - t > lead {
+                break;
+            }
+            if waiting {
+                let seg = self
+                    .music
+                    .queue(section(last.phrase.section), last.phrase.bpm, 1);
+                if let Some(l) = self.lives.last_mut() {
+                    l.end = seg.end_time();
+                }
+                self.segments.push(seg);
+            } else {
+                self.go_on();
+            }
+        }
+        // Only after a long stall: the music went on by itself.
+        if let Some(extra) = self.music.update(t) {
+            self.segments.push(extra);
+        }
+        self.music.set_intensity(self.intensity());
+        let talk = self
+            .at(t)
+            .is_some_and(|l| l.phrase.kind == PhraseKind::Talk && t >= 0.0);
+        self.music.set_muffle(if talk { 0.3 } else { 0.0 });
+        if self.wanted().is_some() && t - self.last_press > IDLE_WAIT {
+            self.idle = IDLE_STEPS;
+        }
+        // What has gone by is not needed any more.
+        let gone = self
+            .arrows
+            .iter()
+            .take_while(|a| a.end.max(a.time) < t - 4.0)
+            .count();
+        if gone > 64 {
+            self.arrows.drain(..gone);
+        }
+    }
+
+    /// Words that go with a phrase, as it starts.
+    fn begin(&mut self, t: f64) {
+        for i in 0..self.lives.len() {
+            if self.lives[i].begun || self.lives[i].start - 0.1 > t {
+                continue;
+            }
+            self.lives[i].begun = true;
+            let mut say = self.lives[i].phrase.say.clone();
+            // How the one before went, when there is nothing else to say.
+            let base = self.log.phrases.len() - self.lives.len();
+            let before = i.checked_sub(1).map(|b| &self.log.phrases[base + b]);
+            if say.is_empty() {
+                if let Some(o) = before {
+                    if o.due >= 6 && o.clean() >= 0.99 {
+                        say.push(
+                            match o.sharp() {
+                                s if s >= 0.95 => "praise.perfect",
+                                s if s >= 0.7 => "praise.great",
+                                _ => "praise.good",
+                            }
+                            .into(),
+                        );
+                    }
+                }
+            }
+            self.cues.extend(say.into_iter().map(Cue::Say));
+        }
+    }
+
+    /// Looking for the arrows, one after the other, with no hurry.
+    fn find(&mut self, t: f64) {
+        let i = self.lives.partition_point(|l| l.start <= t);
+        let Some(l) = i.checked_sub(1).and_then(|i| self.lives.get_mut(i)) else {
+            return;
+        };
+        if !l.left.is_empty() && !l.helped && t - l.since > 10.0 {
+            l.helped = true;
+            self.cues.push(Cue::Say("intro.try.help".into()));
+        }
+    }
+
+    fn intensity(&self) -> f32 {
+        let (lo, hi) = match self.at(self.time).map(|l| (&l.phrase.kind, l.phrase.section)) {
+            // The first song deserves the whole band.
+            Some((PhraseKind::Song { .. }, Section::Calm)) => (0.55, 0.7),
+            Some((PhraseKind::Song { .. }, _)) => (0.8, 1.0),
+            Some((PhraseKind::Boss, _)) => (0.9, 1.0),
+            Some((_, Section::Calm)) => (0.12, 0.4),
+            Some((_, Section::Groove)) => (0.32, 0.88),
+            Some((_, Section::Build)) => (0.45, 0.85),
+            Some((_, Section::Drop)) => (0.7, 1.0),
+            Some((_, Section::Break)) => (0.25, 0.5),
+            Some((_, Section::Outro)) => (0.6, 0.8),
+            None => (0.1, 0.1),
+        };
+        (lo + (hi - lo) * self.form).clamp(0.1, 1.0)
+    }
+
+    // ---- stepping -------------------------------------------------------------
+
+    pub fn press(&mut self, column: u8, t: f64) {
+        self.idle = 0.0;
+        self.last_miss = None;
+        self.last_press = t;
+        let i = self.lives.partition_point(|l| l.start <= t);
+        if let Some(k) = i.checked_sub(1) {
+            // The offsets count for the phrase the press falls in.
+            let base = self.log.phrases.len() - self.lives.len();
+            self.log.phrases[base + k].presses += 1;
+            let l = &mut self.lives[k];
+            if l.left.front() == Some(&column) {
+                l.left.pop_front();
+                l.since = t;
+                l.helped = false;
+                self.cues.push(Cue::Found(column));
+                if let Some(&next) = l.left.front() {
+                    let foot = if matches!(next, 0 | 1) {
+                        Foot::Left
+                    } else {
+                        Foot::Right
+                    };
+                    self.feet.add(
+                        &[Move {
+                            time: t + 1.1,
+                            end: t + 1.1,
+                            arrows: vec![(next, foot)],
+                        }],
+                        &[],
+                        f64::NEG_INFINITY,
+                    );
+                    let name = ["left", "down", "up", "right"][usize::from(next)];
+                    self.cues.push(Cue::Say(format!("intro.try.{name}")));
+                } else {
+                    self.cues.push(Cue::Say("intro.try.done".into()));
+                    self.cues.push(Cue::AllFound);
+                    self.form = self.form.max(0.7);
+                }
+            }
+        }
+        let ev = self.judge.press(column, t);
+        self.take(ev);
+    }
+
+    pub fn release(&mut self, column: u8, t: f64) {
+        let ev = self.judge.release(column, t);
+        self.take(ev);
+    }
+
+    fn take(&mut self, events: Vec<JudgeEvent>) {
+        for e in events {
+            match e {
+                JudgeEvent::Tap {
+                    column,
+                    row,
+                    judgment,
+                    offset,
+                    ..
+                } => {
+                    let Some(r) = self.rows.get_mut(&row) else {
+                        continue;
+                    };
+                    let o = &mut self.log.phrases[r.phrase];
+                    let c = usize::from(column);
+                    o.arrow_due[c] += 1;
+                    o.arrow_lost[c] += u32::from(lost(judgment));
+                    if judgment != TapJudgment::Miss {
+                        o.offsets.push((offset * 1000.0) as f32);
+                        match r.first {
+                            Some(f) => o.jump_gaps.push(((offset - f).abs() * 1000.0) as f32),
+                            None => r.first = Some(offset),
+                        }
+                    }
+                }
+                JudgeEvent::Row {
+                    time,
+                    row,
+                    judgment,
+                    ..
+                } => {
+                    let Some(r) = self.rows.remove(&row) else {
+                        continue;
+                    };
+                    let o = &mut self.log.phrases[r.phrase];
+                    let bad = lost(judgment);
+                    o.due += 1;
+                    o.lost += u32::from(bad);
+                    o.great += u32::from(judgment.at_least(TapJudgment::Great));
+                    o.perfect += u32::from(judgment.at_least(TapJudgment::Perfect));
+                    if r.quick {
+                        o.quick += 1;
+                        o.quick_lost += u32::from(bad);
+                    }
+                    self.row(time, judgment);
+                    self.cues.push(Cue::Row(judgment, r.columns));
+                }
+                JudgeEvent::Hold {
+                    column,
+                    row,
+                    result,
+                    ..
+                } => {
+                    if result == HoldResult::Missed {
+                        continue;
+                    }
+                    let kept = result == HoldResult::Held;
+                    if let Some(k) = self.phrase_of(row) {
+                        let o = &mut self.log.phrases[k];
+                        o.holds += 1;
+                        o.holds_dropped += u32::from(!kept);
+                    }
+                    self.cues.push(Cue::Hold(kept, column));
+                }
+                JudgeEvent::Mine {
+                    column, row, hit, ..
+                } => {
+                    if let Some(k) = self.phrase_of(row) {
+                        let o = &mut self.log.phrases[k];
+                        o.bombs += 1;
+                        o.bombs_hit += u32::from(hit);
+                    }
+                    if hit {
+                        self.combo = 0;
+                        self.trouble = (self.trouble + 0.3).min(1.0);
+                        self.cues.push(Cue::Bomb(column));
+                    }
+                }
+            }
+        }
+    }
+
+    fn phrase_of(&self, row: i32) -> Option<usize> {
+        self.arrows.iter().find(|a| a.row == row).map(|a| a.phrase)
+    }
+
+    /// Combo, form and the moments that hang on them.
+    fn row(&mut self, time: f64, j: TapJudgment) {
+        let good = match j {
+            TapJudgment::Marvelous | TapJudgment::Perfect => 1.0,
+            TapJudgment::Great => 0.8,
+            TapJudgment::Good => 0.4,
+            _ => 0.0,
+        };
+        self.form += (good - self.form) * 0.12;
+        if good > 0.0 {
+            self.trouble *= 0.8;
+        } else {
+            self.trouble += (1.0 - self.trouble) * 0.22;
+        }
+        if j.at_least(TapJudgment::Great) {
+            self.combo += 1;
+            self.best_combo = self.best_combo.max(self.combo);
+            if STREAKS.contains(&self.combo) || (self.combo > 100 && self.combo % 100 == 0) {
+                self.cues.push(Cue::Streak(self.combo));
+                self.cues.push(Cue::Say(format!("streak.{}", self.combo)));
+            }
+        } else {
+            self.combo = 0;
+        }
+        if self.trouble > 0.55 {
+            self.mending = Some(0);
+        } else if let Some(n) = self.mending.filter(|_| good > 0.5) {
+            self.mending = Some(n + 1).filter(|n| *n < 8);
+            if self.mending.is_none() {
+                self.cues.push(Cue::Say("recover".into()));
+            }
+        }
+        if j == TapJudgment::Miss {
+            if let Some(l) = self.last_miss {
+                self.idle += (time - l).clamp(0.0, 2.5);
+            }
+            self.last_miss = Some(time);
+        }
+    }
+
+    // ---- afterwards -----------------------------------------------------------
+
+    /// What is known of the player after this run.
+    pub fn know(&self, before: &Know) -> Know {
+        let mut k = before.clone();
+        k.learn(&self.log);
+        k
+    }
+
+    /// The lessons with enough steps in this run to say something.
+    pub fn measured(&self) -> Vec<Lesson> {
+        Lesson::ALL
+            .into_iter()
+            .filter(|l| {
+                let of = self.log.phrases.iter();
+                of.filter(|o| o.lesson == Some(*l) && !o.away())
+                    .map(|o| o.quick)
+                    .sum::<u32>()
+                    >= 12
+            })
+            .collect()
+    }
+
+    pub fn finished(&self) -> &[Finished] {
+        match &self.course {
+            Course::Lessons(a) => &a.finished,
+            _ => &[],
+        }
+    }
+}
+
+fn lost(j: TapJudgment) -> bool {
+    matches!(j, TapJudgment::Boo | TapJudgment::Miss)
+}
+
+fn section(s: Section) -> SectionKind {
+    match s {
+        Section::Calm => SectionKind::Intro,
+        Section::Groove => SectionKind::Verse,
+        Section::Build => SectionKind::Build,
+        Section::Drop => SectionKind::Drop,
+        Section::Break => SectionKind::Breakdown,
+        Section::Outro => SectionKind::Outro,
+    }
+}
+
+// ---- a player who isn't there --------------------------------------------------
+
+/// Plays along, for autoplay, pictures and tests.
+pub struct Robot {
+    /// Steps a second where half are lost (infinite: never misses).
+    limit: f64,
+    /// How far off its hits land (ms).
+    spread: f64,
+    rng: Rng,
+    /// Presses and releases to come: time, column, pressed.
+    planned: Vec<(f64, u8, bool)>,
+    /// Rows already looked at.
+    row: i32,
+    found: Option<(u8, f64)>,
+}
+
+impl Robot {
+    pub fn new(limit: f64, spread: f64, seed: u64) -> Self {
+        Robot {
+            limit,
+            spread,
+            rng: Rng::new(seed),
+            planned: Vec::new(),
+            row: -1,
+            found: None,
+        }
+    }
+
+    pub fn due(&mut self, run: &Run, t: f64) -> Vec<(f64, u8, bool)> {
+        let fresh: Vec<&Arrow> = run
+            .arrows
+            .iter()
+            .filter(|a| !a.shown && a.row > self.row && a.kind != NoteKind::Mine)
+            .filter(|a| a.time > t - 0.2 && a.time < t + 0.5)
+            .collect();
+        for a in &fresh {
+            let speed = run.log.phrases[a.phrase].speed.max(0.5);
+            let miss = 1.0 / (1.0 + (-5.0 * (speed / self.limit).log2()).exp());
+            if self.limit.is_finite() && self.rng.chance(miss) {
+                continue;
+            }
+            // Roughly normal.
+            let n: f64 = (0..6).map(|_| self.rng.unit() - 0.5).sum::<f64>() * 1.41;
+            let at = a.time + n * self.spread / 1000.0;
+            // Stay there until that foot is needed again.
+            let next = run
+                .arrows
+                .iter()
+                .find(|b| b.time > a.end + 0.01 && b.foot.is_some() && b.foot == a.foot)
+                .map_or(a.end + 0.6, |b| (b.time - 0.12).min(a.end + 1.5));
+            self.planned.push((at, a.column, true));
+            self.planned.push((next.max(a.end + 0.03).max(at + 0.04), a.column, false));
+        }
+        if let Some(r) = fresh.iter().map(|a| a.row).max() {
+            self.row = r;
+        }
+        match (run.wanted(), self.found) {
+            (Some(a), Some((b, since))) if a == b => {
+                if t - since > 1.6 {
+                    self.planned.push((t, a, true));
+                    self.planned.push((t + 0.5, a, false));
+                    self.found = None;
+                }
+            }
+            (Some(a), _) if t >= 0.0 => self.found = Some((a, t)),
+            _ => {}
+        }
+        let (mut now, later): (Vec<_>, Vec<_>) = self.planned.drain(..).partition(|p| p.0 <= t);
+        self.planned = later;
+        now.sort_by(|a, b| a.0.total_cmp(&b.0));
+        now
+    }
+
+    /// The run started its clock again.
+    pub fn restart(&mut self) {
+        self.planned.clear();
+        self.found = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Plays a whole run; the longest gap between player's steps allowed is
+    /// checked by the caller through the log.
+    fn play(course: Course, mut robot: Robot, longest: f64) -> (Run, Vec<Cue>) {
+        let mut run = Run::new(course, false, TimingWindows::default(), 8000, 3);
+        let mut cues = Vec::new();
+        let mut t = -LEAD_IN;
+        while !run.over() {
+            t += 1.0 / 30.0;
+            for (at, c, down) in robot.due(&run, t) {
+                if down {
+                    run.press(c, at);
+                } else {
+                    run.release(c, at);
+                }
+            }
+            run.update(t);
+            cues.append(&mut run.cues);
+            assert!(t < longest, "still going after {t:.0} s");
+        }
+        (run, cues)
+    }
+
+    fn said(cues: &[Cue], what: &str) -> bool {
+        cues.iter().any(|c| matches!(c, Cue::Say(s) if s == what))
+    }
+
+    #[test]
+    fn the_intro_from_start_to_end() {
+        let robot = Robot::new(4.0, 20.0, 5);
+        let (run, cues) = play(Course::Intro(Intro::new(false, 1)), robot, 420.0);
+        assert!(cues.contains(&Cue::AllFound));
+        assert!(said(&cues, "intro.welcome") && said(&cues, "intro.song"));
+        // Someone who leaves their feet where they land isn't told to.
+        assert!(!said(&cues, "intro.stay.help"));
+        assert!(run.log.steps() > 100, "{}", run.log.steps());
+        assert!(run.time > 120.0, "{}", run.time);
+        for w in run.lives.windows(2) {
+            assert!((w[0].end - w[1].start).abs() < 1e-6, "a hole in the music");
+        }
+        for (l, o) in run.lives.iter().zip(&run.log.phrases) {
+            assert_eq!(o.due, o.total, "{}", l.phrase.title);
+        }
+    }
+
+    #[test]
+    fn the_assessment_finds_the_limit() {
+        for limit in [3.0, 6.5] {
+            let course = Course::Assess(Assess::new(Know::default(), 2));
+            let (run, _) = play(course, Robot::new(limit, 25.0, 9), 400.0);
+            let k = run.know(&Know::default());
+            let off = (k.streams() / limit).log2().abs();
+            assert!(off < 0.4, "{limit}: {}", k.streams());
+            assert!(run.measured().contains(&Lesson::Streams));
+        }
+    }
+
+    #[test]
+    fn lessons_and_skipping() {
+        let mut know = Know::default();
+        for l in Lesson::ALL {
+            know.limits.insert(l, (5.0 * l.usual_share(), 0.1));
+        }
+        let course = Course::Lessons(Auto::new(know, Some(Lesson::Jumps), 4));
+        let (run, _) = play(course, Robot::new(5.0, 20.0, 1), 300.0);
+        assert_eq!(run.finished().len(), 1);
+
+        let mut run = Run::new(
+            Course::Intro(Intro::new(true, 1)),
+            true,
+            TimingWindows::default(),
+            8000,
+            3,
+        );
+        assert!(run.take_stream().is_some());
+        run.update(3.0);
+        for n in 0..10 {
+            run.skip();
+            assert!(run.take_stream().is_some(), "{n}");
+            run.update(0.5);
+        }
+        // Past every stage, at the song.
+        assert!(matches!(
+            run.lives[0].phrase.kind,
+            PhraseKind::Song { .. }
+        ));
+    }
+
+    #[test]
+    fn nobody_there() {
+        let course = Course::Assess(Assess::new(Know::default(), 2));
+        let mut run = Run::new(course, false, TimingWindows::default(), 8000, 3);
+        let mut t = -LEAD_IN;
+        while !run.is_idle() {
+            t += 0.05;
+            run.update(t);
+            assert!(t < 60.0);
+        }
+        run.wake();
+        assert!(!run.is_idle());
+    }
+}

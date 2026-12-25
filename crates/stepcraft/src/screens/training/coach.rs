@@ -35,6 +35,27 @@ struct Moment {
     cooldown_s: f64,
     #[serde(default = "always")]
     chance: f64,
+    #[serde(default)]
+    kind: Kind,
+}
+
+/// What a moment is for. The voice set to "Less" speaks the first two.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Teach,
+    Result,
+    Drill,
+    Diag,
+    #[default]
+    React,
+}
+
+impl Kind {
+    /// Always said, however long it has to wait.
+    fn matters(self) -> bool {
+        matches!(self, Kind::Teach | Kind::Result)
+    }
 }
 
 fn always() -> f64 {
@@ -58,7 +79,7 @@ struct Wants {
     moment: String,
     at: f64,
     priority: i32,
-    teaches: bool,
+    matters: bool,
 }
 
 struct Now {
@@ -82,15 +103,6 @@ pub struct Coach {
     sounds: BTreeMap<String, Arc<Sound>>,
     loading: Option<Receiver<(String, Arc<Sound>)>>,
     rng: Rng,
-}
-
-/// Said whatever the chance: it teaches, or tells how it went.
-fn teaches(moment: &str) -> bool {
-    ["intro.", "assess.", "lesson.", "drill."]
-        .iter()
-        .any(|p| moment.starts_with(p))
-        && moment != "drill.speed_up"
-        && moment != "assess.harder"
 }
 
 impl Coach {
@@ -171,11 +183,11 @@ impl Coach {
         if !self.lines.iter().any(|l| l.moment == moment) {
             return;
         }
-        let teaches = teaches(moment);
         let m = self.moments.get(moment);
         let (priority, cooldown, chance) =
             m.map_or((0, 0.0, 1.0), |m| (m.priority, m.cooldown_s, m.chance));
-        if !teaches {
+        let matters = m.is_some_and(|m| m.kind.matters());
+        if !matters {
             let again = self.came.get(moment).is_some_and(|t| now - t < cooldown);
             if again || !self.rng.chance(chance) {
                 return;
@@ -185,7 +197,7 @@ impl Coach {
             moment: moment.to_string(),
             at: now,
             priority,
-            teaches,
+            matters,
         });
     }
 
@@ -202,7 +214,7 @@ impl Coach {
         if self.now.as_ref().is_some_and(|n| now >= n.until + GAP) {
             self.now = None;
         }
-        self.wants.retain(|w| w.teaches || now - w.at < STALE);
+        self.wants.retain(|w| w.matters || now - w.at < STALE);
         if self.now.is_some() || self.wants.is_empty() {
             return;
         }
@@ -223,7 +235,7 @@ impl Coach {
         let l = &self.lines[line];
         let aloud = match self.voice {
             CoachVoice::Full => true,
-            CoachVoice::Less => w.teaches,
+            CoachVoice::Less => w.matters,
             CoachVoice::Off => false,
         };
         let sound = self.sounds.get(&l.id).filter(|_| aloud);
@@ -231,7 +243,7 @@ impl Coach {
             audio.play_sfx(s, 1.0);
         }
         // Long enough to read.
-        let read = 1.0 + l.text.split_whitespace().count() as f64 * 0.3;
+        let read = (0.35 * l.text.split_whitespace().count() as f64).max(1.5);
         let length = if sound.is_some() {
             l.secs.max(1.0)
         } else {
@@ -302,6 +314,9 @@ device = "keys"
 id = "praise.good"
 priority = 1
 cooldown_s = 20
+[[moment]]
+id = "intro.stand"
+kind = "teach"
 "#;
 
     fn coach(keys: bool) -> Coach {

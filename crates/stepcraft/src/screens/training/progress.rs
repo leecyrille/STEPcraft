@@ -1,94 +1,10 @@
-//! What training remembers of a player: `training.json` in the config
-//! folder, per profile and per kind of controller. The profile's own skill
-//! rating comes from songs only and is not touched.
+//! What is known of a player from their songs and from training, and what a
+//! run adds to it ([`stepcraft_config::training`]).
 
-use std::collections::BTreeMap;
-
-use serde::{Deserialize, Serialize};
-use stepcraft_config::{ConfigStore, Launcher};
+use stepcraft_config::{ConfigStore, Launcher, Trained, TrainedLimit};
 use stepcraft_gameplay::abilities::{self, Known};
 use stepcraft_gameplay::skill::Verdict;
-use stepcraft_gameplay::training::{Know, Lesson};
-
-const FILE: &str = "training.json";
-/// Lessons remembered (so the same one doesn't come again at once).
-const RECENT: usize = 6;
-
-/// A measured limit: steps a second, how unsure (doublings), and when.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Limit {
-    pub speed: f64,
-    pub unsure: f64,
-    pub at: u64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Saved {
-    pub limits: BTreeMap<String, Limit>,
-    pub spread_ms: Option<f64>,
-    pub recent: Vec<String>,
-    /// The Intro was finished.
-    pub intro: bool,
-    /// When the last assessment was.
-    pub assessed: Option<u64>,
-    pub runs: u32,
-    pub steps: u64,
-}
-
-/// `profiles[name]["pad" or "keys"]`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct File {
-    pub profiles: BTreeMap<String, BTreeMap<String, Saved>>,
-}
-
-fn kind(keys: bool) -> &'static str {
-    if keys {
-        "keys"
-    } else {
-        "pad"
-    }
-}
-
-impl File {
-    pub fn load(store: &ConfigStore) -> File {
-        let path = store.dir().join(FILE);
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return File::default();
-        };
-        serde_json::from_str(&text).unwrap_or_else(|e| {
-            log::warn!("{}: {e}; starting over", path.display());
-            // Kept for whoever wants to look at it.
-            let _ = std::fs::rename(&path, path.with_extension("json.broken"));
-            File::default()
-        })
-    }
-
-    pub fn save(&self, store: &ConfigStore) {
-        let path = store.dir().join(FILE);
-        let text = serde_json::to_string_pretty(self).unwrap_or_default();
-        if let Err(e) = stepcraft_config::atomic_write(&path, text.as_bytes()) {
-            log::warn!("{}: {e}", path.display());
-        }
-    }
-
-    pub fn of(&self, profile: &str, keys: bool) -> Saved {
-        self.profiles
-            .get(profile)
-            .and_then(|p| p.get(kind(keys)))
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    pub fn of_mut(&mut self, profile: &str, keys: bool) -> &mut Saved {
-        self.profiles
-            .entry(profile.to_string())
-            .or_default()
-            .entry(kind(keys).to_string())
-            .or_default()
-    }
-}
+use stepcraft_gameplay::training::{Finished, Know, Lesson};
 
 /// Two estimates of the same thing: the surer one counts more.
 fn both(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
@@ -99,9 +15,10 @@ fn both(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     )
 }
 
-impl Saved {
-    /// What is known of the player: the songs played and training so far.
-    pub fn know(&self, store: &ConfigStore, l: &Launcher, keys: bool, now: u64) -> Know {
+/// What is known of the player: the songs played and training so far.
+pub fn know(store: &ConfigStore, l: &Launcher, keys: bool, now: u64) -> Know {
+        let none = Trained::default();
+        let trained_so_far = store.profile().training.of(&l.name, keys).unwrap_or(&none);
         let profile = store.profile();
         let e = crate::skill::estimate(profile, l, keys);
         let plays = crate::skill::plays_for(profile, l, now);
@@ -120,11 +37,16 @@ impl Saved {
         let readings = abilities::read(up_close.iter().copied());
         let mut know = Know {
             keys,
-            spread_ms: self.spread_ms,
-            recent: self
+            spread_ms: trained_so_far.spread_ms,
+            recent: trained_so_far
                 .recent
                 .iter()
                 .filter_map(|r| Lesson::from_id(r))
+                .collect(),
+            best: trained_so_far
+                .best
+                .iter()
+                .filter_map(|(l, v)| Some((Lesson::from_id(l)?, *v)))
                 .collect(),
             ..Know::default()
         };
@@ -148,7 +70,7 @@ impl Saved {
                     (r.limit, sd)
                 })
             });
-            let trained = self.limits.get(lesson.id()).map(|l| {
+            let trained = trained_so_far.limits.get(lesson.id()).map(|l| {
                 let days = now.saturating_sub(l.at) as f64 / 86_400.0;
                 (l.speed, l.unsure.max(0.05).hypot(0.01 * days))
             });
@@ -164,28 +86,37 @@ impl Saved {
         know
     }
 
-    /// Keeps what a run showed: `know` after it, of the lessons `measured`.
-    pub fn learned(&mut self, know: &Know, measured: &[Lesson], now: u64) {
-        for l in measured {
-            if let Some((speed, unsure)) = know.limits.get(l) {
-                self.limits.insert(
-                    l.id().to_string(),
-                    Limit {
-                        speed: *speed,
-                        unsure: *unsure,
-                        at: now,
-                    },
-                );
-            }
+/// Keeps what a run showed: `know` after it, of the lessons `measured`.
+pub fn learned(t: &mut Trained, know: &Know, measured: &[Lesson], now: u64) {
+    for l in measured {
+        if let Some((speed, unsure)) = know.limits.get(l) {
+            t.limits.insert(
+                l.id().to_string(),
+                TrainedLimit {
+                    speed: *speed,
+                    unsure: *unsure,
+                    at: now,
+                },
+            );
         }
-        self.spread_ms = know.spread_ms;
     }
+    t.spread_ms = know.spread_ms;
+    if know.limits.contains_key(&Lesson::Streams) {
+        t.level = Some(know.level());
+        t.level_at = now;
+    }
+}
 
-    pub fn did(&mut self, l: Lesson) {
-        self.recent.push(l.id().to_string());
-        let n = self.recent.len().saturating_sub(RECENT);
-        self.recent.drain(..n);
+/// Keeps a finished lesson.
+pub fn finished(t: &mut Trained, f: &Finished) {
+    let id = f.lesson.id().to_string();
+    t.did(&id);
+    if f.medal() > 0 {
+        let m = t.medals.entry(id.clone()).or_default();
+        *m = (*m).max(f.medal());
     }
+    let b = t.best.entry(id).or_default();
+    *b = b.max(f.best);
 }
 
 #[cfg(test)]
@@ -193,42 +124,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remembers_by_profile_and_controller() {
+    fn training_and_songs_come_together() {
         let dir = tempfile::tempdir().unwrap();
-        let store = ConfigStore::open(dir.path()).unwrap();
+        let mut store = ConfigStore::open(dir.path()).unwrap();
         let l = store.default_launcher().clone();
-        let mut f = File::load(&store);
-        assert_eq!(f, File::default());
-        let know = Know {
+        let k = Know {
             limits: [(Lesson::Streams, (5.0, 0.1))].into(),
             spread_ms: Some(20.0),
             ..Know::default()
         };
-        let s = f.of_mut(&l.name, false);
-        s.learned(&know, &[Lesson::Streams, Lesson::Jumps], 1000);
-        for _ in 0..9 {
-            s.did(Lesson::Jumps);
-        }
-        assert_eq!(s.recent.len(), RECENT);
-        f.save(&store);
-        let f = File::load(&store);
-        let k = f.of(&l.name, false).know(&store, &l, false, 1000);
+        store
+            .update_training(&l.name, false, |t| {
+                learned(t, &k, &[Lesson::Streams, Lesson::Jumps], 1000);
+            })
+            .unwrap();
+        let k = know(&store, &l, false, 1000);
         assert_eq!(k.limits.len(), 1);
         assert!((k.streams() - 5.0).abs() < 0.2, "{}", k.streams());
-        assert_eq!(k.recent, vec![Lesson::Jumps; RECENT]);
         // The keyboard is something else.
-        assert_eq!(f.of(&l.name, true), Saved::default());
+        assert!(know(&store, &l, true, 1000).limits.is_empty());
         // A month later it is less sure.
-        let later = f.of(&l.name, false).know(&store, &l, false, 1000 + 86_400 * 30);
+        let later = know(&store, &l, false, 1000 + 86_400 * 30);
         assert!(later.limits[&Lesson::Streams].1 > 0.3);
-    }
-
-    #[test]
-    fn a_broken_file_is_set_aside() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = ConfigStore::open(dir.path()).unwrap();
-        std::fs::write(dir.path().join(FILE), "{nope").unwrap();
-        assert_eq!(File::load(&store), File::default());
-        assert!(dir.path().join("training.json.broken").is_file());
+        // A new profile now starts where training found it, near level 8.
+        let s = crate::skill::estimate(store.profile(), &l, false).skill;
+        assert!((7.0..9.0).contains(&s.overall), "{}", s.overall);
     }
 }

@@ -9,6 +9,7 @@
 //! | `launchers.toml` | [`Launchers`]: launcher presets |
 //! | `bindings.toml` | [`BindingTable`]: input bindings |
 //! | `profile.toml` | [`Profile`]: play counts, favorites, collections, best scores |
+//! | `training.json` | [`training`]: what training mode remembers |
 //! | `skill-moments.json` | [`moments`]: what the skill rating learns from, rebuilt from the play log when missing |
 //!
 //! [`ConfigStore`] is the one API over all of it: typed accessors, path based
@@ -42,6 +43,7 @@ pub mod settings;
 pub mod speed;
 mod store;
 pub mod theme;
+pub mod training;
 pub mod version;
 
 use std::path::{Path, PathBuf};
@@ -69,6 +71,7 @@ pub use settings::{
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};
 pub use theme::{PlayerColors, Rgb, ThemeColors, ThemeFonts, ThemeSettings};
+pub use training::{Trained, TrainedLimit, Training};
 pub use version::{version_label, Version};
 
 /// Errors from the config API.

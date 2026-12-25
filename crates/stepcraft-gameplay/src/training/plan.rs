@@ -65,6 +65,13 @@ pub struct Phrase {
     pub say: Vec<String>,
     pub title: String,
     pub text: String,
+    /// How far the lesson (or stage) has come, 0-1: the music fills out and
+    /// lifts with it.
+    pub stage: f64,
+    /// Something new to shake things up: the music changes with it.
+    pub shake: bool,
+    /// The player just got past what they were stuck on, or beat their best.
+    pub through: bool,
 }
 
 impl Phrase {
@@ -82,6 +89,9 @@ impl Phrase {
             say: Vec::new(),
             title: String::new(),
             text: String::new(),
+            stage: 0.0,
+            shake: false,
+            through: false,
         }
     }
 
@@ -218,6 +228,10 @@ pub struct Intro {
     /// Stages passed without a slip, in a row.
     easy: u32,
     song_from: usize,
+    /// Changed things up in this stage, and the phrase after that.
+    shaken: bool,
+    /// It was hard going in this stage.
+    stuck: bool,
 }
 
 const SONG_PHRASES: u32 = 5;
@@ -234,6 +248,8 @@ impl Intro {
             helped: false,
             easy: 0,
             song_from: 0,
+            shaken: false,
+            stuck: false,
         }
     }
 
@@ -317,6 +333,7 @@ impl Intro {
         let s = &STAGES[k];
         let grid = s.ladder[rung.min(s.ladder.len() - 1)];
         let mut p = Phrase::new(PhraseKind::Drill, 4, self.bpm, Section::Groove);
+        p.stage = (rung + 1) as f64 / s.ladder.len() as f64;
         p.steps = self.pattern(k, rung, 0.0, 16.0, grid);
         p.speed = grid * self.bpm / 60.0;
         let text = if self.keys { s.keys } else { s.text };
@@ -325,6 +342,8 @@ impl Intro {
 
     fn enter(&mut self, k: usize, log: &Log) -> Phrase {
         self.helped = false;
+        self.shaken = false;
+        self.stuck = false;
         self.from = log.phrases.len();
         if k >= STAGES.len() {
             self.at = IntroAt::Song(0);
@@ -356,6 +375,35 @@ impl Intro {
         let mut p = Phrase::new(kind, 4, self.bpm, section);
         p.speed = self.bpm / 60.0 / min_gap;
         p.words("YOUR FIRST SONG", "Everything you've learned")
+    }
+
+    /// Stuck on a stage: something else for a moment. One easy arrow at a
+    /// time over the biggest music there is, slower, and then back to it.
+    fn shake(&mut self) -> Phrase {
+        self.shaken = true;
+        self.stuck = true;
+        self.easy = 0;
+        self.bpm = (self.bpm - 8.0).max(INTRO_BPM.0);
+        let mut p = Phrase::new(PhraseKind::Drill, 4, self.bpm, Section::Drop);
+        let (l, r) = (Foot::Left, Foot::Right);
+        // Two of one, two of the other: nothing to read, only the beat.
+        let of = [(0, l), (0, l), (3, r), (3, r)];
+        for i in 0..8 {
+            p.steps.steps.push(Step {
+                beat: i as f64 * 2.0,
+                arrows: vec![of[i % 4]],
+                hold: 0.0,
+                quick: true,
+            });
+        }
+        p.speed = 0.5 * self.bpm / 60.0;
+        p.shake = true;
+        let text = if self.keys {
+            "Forget the rest: only the beat"
+        } else {
+            "Forget the rest: two left, two right"
+        };
+        p.say("struggle").words("JUST THE BEAT", text)
     }
 
     /// How the stage is going: its last two phrases together.
@@ -432,8 +480,17 @@ impl Plan for Intro {
                     self.at = IntroAt::Show(k);
                     return self.show(k, true);
                 }
+                if clean < 0.7 && !self.shaken && tried >= 3 {
+                    return self.shake();
+                }
+                if clean < 0.78 && self.shaken && tried < 6 {
+                    // Back to it, as slow as it goes.
+                    self.stuck = true;
+                    return self.drill(k, 0);
+                }
                 // Never stuck: after a few tries it goes on anyway.
                 if clean < 0.78 && tried < 4 {
+                    self.stuck = true;
                     return self.drill(k, rung).say("struggle");
                 }
                 let last = rung + 1 >= STAGES[k].ladder.len();
@@ -443,11 +500,17 @@ impl Plan for Intro {
                 } else if clean >= 0.78 {
                     self.bpm = (self.bpm + 2.0).min(INTRO_BPM.1);
                 }
+                let through = self.stuck && clean >= 0.78;
+                self.stuck = false;
                 if !last && clean >= 0.78 {
                     self.at = IntroAt::Drill(k, rung + 1);
-                    return self.drill(k, rung + 1).say("praise.good");
+                    let mut p = self.drill(k, rung + 1).say("praise.good");
+                    p.through = through;
+                    return p;
                 }
-                self.enter(k + 1, log)
+                let mut p = self.enter(k + 1, log);
+                p.through = through;
+                p
             }
             IntroAt::Song(n) if n + 1 < SONG_PHRASES => {
                 self.at = IntroAt::Song(n + 1);
@@ -516,6 +579,8 @@ pub struct Know {
     pub spread_ms: Option<f64>,
     /// Lessons done lately, newest last.
     pub recent: Vec<Lesson>,
+    /// The fastest that went well per lesson, ever.
+    pub best: BTreeMap<Lesson, f64>,
     pub keys: bool,
 }
 
@@ -624,6 +689,19 @@ impl Know {
             }
             let b = seen(self.belief(lesson), &of);
             self.limits.insert(lesson, (b.limit(), b.sd()));
+        }
+        // After the Intro alone, the fastest that went well says roughly
+        // where the player is.
+        if !self.limits.contains_key(&Lesson::Streams) {
+            let best = log
+                .phrases
+                .iter()
+                .filter(|o| o.lesson.is_none() && o.due >= 6 && o.clean() >= 0.85)
+                .map(|o| o.speed)
+                .fold(0.0, f64::max);
+            if best > 0.0 {
+                self.limits.insert(Lesson::Streams, (best * 1.2, 0.5));
+            }
         }
         let mut spreads: Vec<f64> = log.phrases.iter().filter_map(Outcome::spread).collect();
         if spreads.len() >= 3 {
@@ -899,6 +977,21 @@ pub struct Finished {
     pub after: f64,
     /// Steps of the last test that were hit, 0-1.
     pub boss: f64,
+    /// The fastest that went well (steps a second), and if it is a record.
+    pub best: f64,
+    pub record: bool,
+}
+
+impl Finished {
+    /// 0 to 3 for the last test.
+    pub fn medal(&self) -> u8 {
+        match self.boss {
+            b if b >= 0.97 => 3,
+            b if b >= 0.9 => 2,
+            b if b >= 0.8 => 1,
+            _ => 0,
+        }
+    }
 }
 
 /// Lessons, one after the other: chosen for the player, or just one.
@@ -918,6 +1011,13 @@ pub struct Auto {
     rested: bool,
     /// The log entries already acted on.
     told: bool,
+    /// Phrases in a row that didn't go well.
+    stuck: u32,
+    /// Times it changed things up in this lesson.
+    shaken: u32,
+    /// The lesson's record (steps a second), and if it was beaten now.
+    record: f64,
+    beaten: bool,
     bpm: f64,
     rng: Rng,
     pub finished: Vec<Finished>,
@@ -938,6 +1038,10 @@ impl Auto {
             slowed: 0,
             rested: false,
             told: false,
+            stuck: 0,
+            shaken: 0,
+            record: 0.0,
+            beaten: false,
             bpm: 120.0,
             rng: Rng::new(seed),
             finished: Vec::new(),
@@ -1003,11 +1107,51 @@ impl Auto {
         self.slowed = 0;
         self.rested = false;
         self.told = false;
+        self.stuck = 0;
+        self.shaken = 0;
+        self.beaten = false;
+        self.record = self.know.best.get(&self.lesson).copied().unwrap_or(0.0);
         self.at = LessonAt::Warm;
         let mut p = self.phrase(PhraseKind::Show, 4, 0.2);
         p.text = self.lesson.about().into();
         p.section = Section::Break;
         p.say(format!("lesson.{}.intro", self.lesson.id()))
+    }
+
+    /// Stuck: first another way of doing the same (sparser and slower),
+    /// then something it is built on.
+    fn shake(&mut self) -> Phrase {
+        self.shaken += 1;
+        self.slowed += 1;
+        self.speed *= 0.8;
+        let other = match self.lesson {
+            Lesson::Streams | Lesson::Timing => Lesson::Offbeat,
+            Lesson::Jumps | Lesson::Holds | Lesson::Bombs => Lesson::Timing,
+            Lesson::Doubles | Lesson::Triples | Lesson::Bursts => Lesson::Repeats,
+            _ => Lesson::Streams,
+        };
+        let mut p = if self.shaken == 1 {
+            self.phrase(PhraseKind::Drill, 4, 0.0)
+        } else {
+            let speed = (self.know.belief(other).limit() * 0.7).max(1.0);
+            let mut p = drill(
+                PhraseKind::Drill,
+                other,
+                speed,
+                4,
+                0.3,
+                self.bpm,
+                &mut self.rng,
+            );
+            self.bpm = p.bpm;
+            let text = speed_text(p.speed);
+            p = p.words(other.name().to_uppercase(), text);
+            p
+        };
+        p.section = Section::Drop;
+        p.shake = true;
+        p.title = format!("CHANGE OF SCENE \u{b7} {}", p.title);
+        p.say("struggle")
     }
 
     fn boss(&mut self, log: &Log) -> Phrase {
@@ -1016,6 +1160,7 @@ impl Auto {
         self.speed = self.best.max(self.belief(log).limit() * 0.95);
         let mut p = self.phrase(PhraseKind::Boss, 8, 1.0);
         p.section = Section::Drop;
+        p.stage = 1.0;
         p.title = format!("{} \u{b7} LAST TEST", self.lesson.name().to_uppercase());
         p.say("drill.boss")
     }
@@ -1035,8 +1180,25 @@ impl Plan for Auto {
                 let last = log.phrases.iter().rev().find(|o| o.enough() && !o.away());
                 let went = last.map_or(0.85, |o| self.went(o));
                 let mut say = Vec::new();
+                let mut through = false;
+                if went < 0.75 {
+                    self.stuck += 1;
+                } else {
+                    through = went >= 0.85 && self.stuck >= 2;
+                    self.stuck = 0;
+                }
+                // The same thing again and again doesn't help: something
+                // else, over other music, and then back.
+                if self.stuck >= 2 && self.shaken < 2 && n < CLIMB {
+                    self.at = LessonAt::Climb(n + 1);
+                    return self.shake();
+                }
                 if went >= 0.92 {
                     self.best = self.best.max(self.speed);
+                    if self.record > 0.0 && self.best > self.record * 1.01 && !self.beaten {
+                        self.beaten = true;
+                        through = true;
+                    }
                     let sure = last.is_some_and(|o| o.sharp() > 0.6 && o.clean() > 0.97);
                     // Climb quickly while far below where they should be.
                     let far = self.speed < 0.92 * self.belief(log).limit();
@@ -1077,6 +1239,8 @@ impl Plan for Auto {
                     _ => Section::Groove,
                 };
                 p.say = say;
+                p.stage = f64::from(n) / f64::from(CLIMB);
+                p.through = through;
                 p
             }
             LessonAt::Boss => {
@@ -1088,6 +1252,8 @@ impl Plan for Auto {
                     before: self.before,
                     after,
                     boss,
+                    best: self.best,
+                    record: self.best > self.record * 1.01,
                 });
                 let how = if boss >= 0.8 { "won" } else { "lost" };
                 Phrase::new(PhraseKind::Talk, 4, self.bpm, Section::Break)
@@ -1291,6 +1457,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn being_stuck_changes_things() {
+        // Way over their head: something else comes, with other music, and
+        // the lesson still ends.
+        let mut know = Know::default();
+        for l in Lesson::ALL {
+            know.limits.insert(l, (8.0 * l.usual_share(), 0.1));
+        }
+        let mut plan = Auto::new(know, Some(Lesson::Crossovers), 3);
+        let (_, p) = play(&mut plan, 2.0, 40.0, 5);
+        assert!(p.iter().any(|p| p.shake));
+        assert!(p.iter().filter(|p| p.shake).count() <= 2);
+        // In the Intro too; nobody is told the same thing five times.
+        let (_, p) = play(&mut Intro::new(false, 2), 0.7, 60.0, 4);
+        assert!(p.iter().any(|p| p.shake));
+        for w in p.windows(5) {
+            assert!(
+                w.iter().any(|x| x.title != w[0].title || x.shake),
+                "{}",
+                w[0].title
+            );
+        }
+        // Someone who gets on isn't bothered with it.
+        let (_, p) = play(&mut Intro::new(false, 2), 9.0, 30.0, 4);
+        assert!(!p.iter().any(|p| p.shake));
+    }
+
+    #[test]
+    fn beating_the_record_is_noticed() {
+        let mut know = Know::default();
+        know.limits.insert(Lesson::Streams, (5.0, 0.2));
+        know.best.insert(Lesson::Streams, 4.0);
+        let mut plan = Auto::new(know, Some(Lesson::Streams), 7);
+        let (_, p) = play(&mut plan, 7.0, 40.0, 11);
+        assert!(p.iter().any(|p| p.through));
+        assert!(plan.finished[0].record && plan.finished[0].best > 4.0);
     }
 
     #[test]

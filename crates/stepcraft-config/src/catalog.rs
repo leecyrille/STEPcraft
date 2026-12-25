@@ -568,6 +568,13 @@ pub(crate) const MACHINE: &[Desc] = &[
         "Quiet music on the player and profile pickers, in percent (0 = off): the last song played, then random ones. The visualizer behind the pickers follows it. Default 40.",
     ),
     d(
+        "audio.coach_voice",
+        || ValueKind::Choice {
+            values: vec!["full".into(), "less".into(), "off".into()],
+        },
+        "How much the training coach says aloud: \"full\" (default), \"less\" (only what teaches something, and the results) or \"off\". The words are always on screen.",
+    ),
+    d(
         "audio.results_music_volume",
         || ValueKind::Integer { min: 0, max: 100 },
         "The song just played, replayed on the results screen, in percent (0 = off). Default 50.",
