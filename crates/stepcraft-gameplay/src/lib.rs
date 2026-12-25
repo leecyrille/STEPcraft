@@ -13,6 +13,7 @@
 //! - [`moments`]: a play cut into a few seconds at a time, what the skill learns from.
 //! - [`abilities`]: how fast a player can go, pattern by pattern.
 //! - [`fatigue`]: fatigue during a Nonstop run, from play only.
+//! - [`training`]: the Intro, Assessment and Lessons, phrase by phrase.
 //!
 //! Defaults follow StepMania 5 (MIT licensed); see each module for credits.
 
@@ -28,6 +29,7 @@ pub mod score;
 pub mod session;
 pub mod skill;
 pub mod speed;
+pub mod training;
 pub mod wheel;
 
 pub use flow::{FlowCommand, FlowConfig, FlowController, Screen};

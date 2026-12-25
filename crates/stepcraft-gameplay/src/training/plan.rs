@@ -1,0 +1,1254 @@
+//! What comes next: the three kinds of run.
+//!
+//! The game asks [`Plan::next`] a few seconds before the current phrase
+//! ends, with the log so far (the current phrase about half judged), and
+//! plays what comes back straight after it. Phrases and [`Log::phrases`]
+//! go one to one, talk and all.
+
+use std::collections::BTreeMap;
+
+use super::pattern::{tempo_for, GRIDS, TEMPO};
+use super::{Belief, Foot, Lesson, Log, Outcome, Pattern, Rng, Step};
+use crate::moments::level_of_load;
+
+/// What the music does under a phrase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Calm,
+    Groove,
+    Build,
+    Drop,
+    Break,
+    Outro,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PhraseKind {
+    /// Words only.
+    Talk,
+    /// Press these arrows, in order, with no hurry: the phrase lasts until
+    /// it is done.
+    Try(Vec<u8>),
+    /// The first half is shown by the feet on the pad, the second half is
+    /// the player's.
+    Show,
+    Drill,
+    /// The last test of a lesson.
+    Boss,
+    /// Steps made from the music's own notes.
+    Song {
+        min_gap: f64,
+        holds: bool,
+        jumps: bool,
+    },
+    /// The run is over; the game shows how it went.
+    End,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Phrase {
+    pub kind: PhraseKind,
+    pub lesson: Option<Lesson>,
+    pub bars: u32,
+    pub bpm: f64,
+    pub section: Section,
+    /// The player's steps, beats from the start of the phrase.
+    pub steps: Pattern,
+    /// Steps the feet show first.
+    pub shown: Pattern,
+    /// Until this beat the feet show how *not* to do it: back to the middle
+    /// after every step.
+    pub wrong_until: f64,
+    /// Steps a second.
+    pub speed: f64,
+    /// The coach's moments, best first (it may leave some out).
+    pub say: Vec<String>,
+    pub title: String,
+    pub text: String,
+}
+
+impl Phrase {
+    fn new(kind: PhraseKind, bars: u32, bpm: f64, section: Section) -> Self {
+        Phrase {
+            kind,
+            lesson: None,
+            bars,
+            bpm,
+            section,
+            steps: Pattern::default(),
+            shown: Pattern::default(),
+            wrong_until: 0.0,
+            speed: 0.0,
+            say: Vec::new(),
+            title: String::new(),
+            text: String::new(),
+        }
+    }
+
+    fn say(mut self, m: impl Into<String>) -> Self {
+        self.say.push(m.into());
+        self
+    }
+
+    fn words(mut self, title: impl Into<String>, text: impl Into<String>) -> Self {
+        self.title = title.into();
+        self.text = text.into();
+        self
+    }
+
+    pub fn beats(&self) -> f64 {
+        f64::from(self.bars) * 4.0
+    }
+
+    /// The log entry it starts with.
+    pub fn outcome(&self) -> Outcome {
+        Outcome {
+            lesson: self.lesson,
+            speed: self.speed,
+            total: self.steps.steps.len() as u32,
+            ..Default::default()
+        }
+    }
+}
+
+/// Decides the phrases of a run.
+pub trait Plan {
+    fn next(&mut self, log: &Log) -> Phrase;
+    /// Leave out the rest of what is being taught now.
+    fn skip(&mut self);
+    /// How far along the run is, 0-1.
+    fn progress(&self) -> f32;
+}
+
+// ---- Intro ------------------------------------------------------------------
+
+struct Stage {
+    id: &'static str,
+    title: &'static str,
+    text: &'static str,
+    /// For the arrow keys, where the words differ.
+    keys: &'static str,
+    /// Steps per beat, one phrase after the other.
+    ladder: &'static [f64],
+}
+
+const STAGES: [Stage; 8] = [
+    Stage {
+        id: "beat",
+        title: "STEP ON THE BEAT",
+        text: "Step when the arrow fills its outline",
+        keys: "Press when the arrow fills its outline",
+        ladder: &[0.5],
+    },
+    Stage {
+        id: "sides",
+        title: "LEFT AND RIGHT",
+        text: "One foot for each side",
+        keys: "One hand for each side, if you like",
+        ladder: &[0.5, 1.0],
+    },
+    Stage {
+        id: "four",
+        title: "ALL FOUR",
+        text: "Front and back join in",
+        keys: "Up and down join in",
+        ladder: &[0.5],
+    },
+    Stage {
+        id: "stay",
+        title: "STAY WHERE YOU LAND",
+        text: "Leave your foot on the arrow until it's needed again",
+        keys: "Rest on the keys between steps",
+        ladder: &[0.5, 1.0],
+    },
+    Stage {
+        id: "alternate",
+        title: "ONE FOOT, THEN THE OTHER",
+        text: "Small steps, light on the balls of your feet",
+        keys: "Small presses, loose fingers",
+        ladder: &[1.0],
+    },
+    Stage {
+        id: "jump",
+        title: "JUMPS",
+        text: "Two arrows at once: land on both together",
+        keys: "Two arrows at once",
+        ladder: &[0.5],
+    },
+    Stage {
+        id: "hold",
+        title: "HOLDS",
+        text: "Stay on the long ones until the tail runs out",
+        keys: "Keep the key down until the tail runs out",
+        ladder: &[0.5, 1.0],
+    },
+    Stage {
+        id: "double_time",
+        title: "TWICE AS FAST",
+        text: "Two steps in the time of one",
+        keys: "Two presses in the time of one",
+        ladder: &[2.0],
+    },
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IntroAt {
+    Welcome,
+    Try,
+    Read,
+    /// Stage, and where in it.
+    Show(usize),
+    Drill(usize, usize),
+    Song(u32),
+    Done,
+    End,
+}
+
+/// The Intro: from standing on the pad to a first whole song.
+pub struct Intro {
+    at: IntroAt,
+    keys: bool,
+    bpm: f64,
+    rng: Rng,
+    /// Log entries of the stage being taught.
+    from: usize,
+    helped: bool,
+    /// Stages passed without a slip, in a row.
+    easy: u32,
+    song_from: usize,
+}
+
+const SONG_PHRASES: u32 = 5;
+const INTRO_BPM: (f64, f64) = (92.0, 126.0);
+
+impl Intro {
+    pub fn new(keys: bool, seed: u64) -> Self {
+        Intro {
+            at: IntroAt::Welcome,
+            keys,
+            bpm: 104.0,
+            rng: Rng::new(seed),
+            from: 0,
+            helped: false,
+            easy: 0,
+            song_from: 0,
+        }
+    }
+
+    fn pattern(&mut self, stage: usize, from: f64, beats: f64, grid: f64) -> Pattern {
+        let one = |arrows: &[(u8, Foot)]| {
+            let mut p = Pattern::default();
+            let n = (beats * grid).round() as usize;
+            for i in 0..n {
+                p.steps.push(Step {
+                    beat: from + i as f64 / grid,
+                    arrows: vec![arrows[i % arrows.len()]],
+                    hold: 0.0,
+                    quick: true,
+                });
+            }
+            p
+        };
+        let (l, r) = (Foot::Left, Foot::Right);
+        let rng = &mut self.rng;
+        match STAGES[stage].id {
+            "beat" => one(&[(0, l)]),
+            "sides" => one(&[(0, l), (3, r)]),
+            "four" => one(&[(0, l), (2, r), (1, l), (3, r)]),
+            "jump" => Pattern::drill(Lesson::Jumps, from, beats, grid, 0.0, rng),
+            "hold" => Pattern::drill(Lesson::Holds, from, beats, grid.max(1.0), 0.0, rng),
+            "double_time" => Pattern::drill(Lesson::Doubles, from, beats, grid, 0.0, rng),
+            _ => Pattern::drill(Lesson::Streams, from, beats, grid, 0.0, rng),
+        }
+    }
+
+    fn show(&mut self, k: usize, help: bool) -> Phrase {
+        let s = &STAGES[k];
+        let grid = s.ladder[0];
+        let bpm = self.bpm;
+        let mut p = Phrase::new(PhraseKind::Show, 4, bpm, Section::Groove);
+        // Seen and done are the same steps.
+        let a = self.pattern(k, 0.0, 8.0, grid);
+        p.steps = a.moved(8.0);
+        p.shown = a;
+        p.speed = grid * bpm / 60.0;
+        if s.id == "stay" && !self.keys {
+            p.wrong_until = 4.0;
+        }
+        let m = if help { ".help" } else { "" };
+        let text = if self.keys { s.keys } else { s.text };
+        p.say(format!("intro.{}{m}", s.id)).words(s.title, text)
+    }
+
+    fn drill(&mut self, k: usize, rung: usize) -> Phrase {
+        let s = &STAGES[k];
+        let grid = s.ladder[rung.min(s.ladder.len() - 1)];
+        let mut p = Phrase::new(PhraseKind::Drill, 4, self.bpm, Section::Groove);
+        p.steps = self.pattern(k, 0.0, 16.0, grid);
+        p.speed = grid * self.bpm / 60.0;
+        let text = if self.keys { s.keys } else { s.text };
+        p.words(s.title, text)
+    }
+
+    fn enter(&mut self, k: usize, log: &Log) -> Phrase {
+        self.helped = false;
+        self.from = log.phrases.len();
+        if k >= STAGES.len() {
+            self.at = IntroAt::Song(0);
+            self.song_from = log.phrases.len();
+            return self.song(0).say("intro.song");
+        }
+        self.at = IntroAt::Show(k);
+        self.show(k, false)
+    }
+
+    fn song(&mut self, n: u32) -> Phrase {
+        let section = match n {
+            0 => Section::Calm,
+            1 => Section::Groove,
+            2 => Section::Build,
+            n if n + 1 < SONG_PHRASES => Section::Drop,
+            _ => Section::Drop,
+        };
+        let min_gap = match (n, self.easy) {
+            (0, _) => 2.0,
+            (_, e) if e >= 3 && n >= 3 => 0.5,
+            _ => 1.0,
+        };
+        let kind = PhraseKind::Song {
+            min_gap,
+            holds: n >= 1,
+            jumps: n >= 2,
+        };
+        let mut p = Phrase::new(kind, 4, self.bpm, section);
+        p.speed = self.bpm / 60.0 / min_gap;
+        p.words("YOUR FIRST SONG", "Everything you've learned")
+    }
+
+    /// How the stage is going: its last two phrases together.
+    fn going(&self, log: &Log) -> Option<(f64, f64)> {
+        let recent: Vec<&Outcome> = log.phrases[self.from.min(log.phrases.len())..]
+            .iter()
+            .rev()
+            .take(2)
+            .collect();
+        let due: u32 = recent.iter().map(|o| o.due).sum();
+        (due >= 3).then(|| {
+            let share = |f: fn(&Outcome) -> f64| {
+                recent.iter().map(|o| f(o) * f64::from(o.due)).sum::<f64>() / f64::from(due)
+            };
+            (share(Outcome::clean), share(Outcome::sharp))
+        })
+    }
+}
+
+impl Plan for Intro {
+    fn next(&mut self, log: &Log) -> Phrase {
+        match self.at {
+            IntroAt::Welcome => {
+                self.at = IntroAt::Try;
+                Phrase::new(PhraseKind::Talk, 4, self.bpm, Section::Calm)
+                    .say("intro.welcome")
+                    .words("WELCOME", "Four arrows, one beat")
+            }
+            IntroAt::Try => {
+                self.at = IntroAt::Read;
+                let text = if self.keys {
+                    "Find the arrow keys"
+                } else {
+                    "Stand in the middle, a foot on either side"
+                };
+                Phrase::new(PhraseKind::Try(vec![0, 3, 2, 1]), 4, self.bpm, Section::Calm)
+                    .say("intro.stand")
+                    .words("MEET THE ARROWS", text)
+            }
+            IntroAt::Read => {
+                let mut p = self.enter(0, log);
+                p.say.insert(0, "intro.read".into());
+                p
+            }
+            IntroAt::Show(k) => {
+                self.at = IntroAt::Drill(k, 0);
+                self.drill(k, 0)
+            }
+            IntroAt::Drill(k, rung) => {
+                let (clean, sharp) = self.going(log).unwrap_or((0.8, 0.0));
+                let tried = log.phrases.len().saturating_sub(self.from);
+                if clean < 0.6 && !self.helped && tried < 5 {
+                    self.helped = true;
+                    self.easy = 0;
+                    self.bpm = (self.bpm - 6.0).max(INTRO_BPM.0);
+                    self.at = IntroAt::Show(k);
+                    return self.show(k, true);
+                }
+                // Never stuck: after a few tries it goes on anyway.
+                if clean < 0.78 && tried < 4 {
+                    return self.drill(k, rung).say("struggle");
+                }
+                let last = rung + 1 >= STAGES[k].ladder.len();
+                if clean >= 0.95 && sharp >= 0.5 {
+                    self.easy += 1;
+                    self.bpm = (self.bpm + 5.0).min(INTRO_BPM.1);
+                } else if clean >= 0.78 {
+                    self.bpm = (self.bpm + 2.0).min(INTRO_BPM.1);
+                }
+                if !last && clean >= 0.78 {
+                    self.at = IntroAt::Drill(k, rung + 1);
+                    return self.drill(k, rung + 1).say("praise.good");
+                }
+                self.enter(k + 1, log)
+            }
+            IntroAt::Song(n) if n + 1 < SONG_PHRASES => {
+                self.at = IntroAt::Song(n + 1);
+                self.song(n + 1)
+            }
+            IntroAt::Song(_) => {
+                self.at = IntroAt::Done;
+                let song = &log.phrases[self.song_from.min(log.phrases.len())..];
+                let due: u32 = song.iter().map(|o| o.due).sum();
+                let lost: u32 = song.iter().map(|o| o.lost).sum();
+                let hit = 1.0 - f64::from(lost) / f64::from(due.max(1));
+                let how = match hit {
+                    h if h >= 0.9 => "great",
+                    h if h >= 0.7 => "good",
+                    _ => "ok",
+                };
+                Phrase::new(PhraseKind::Talk, 4, self.bpm, Section::Outro)
+                    .say(format!("intro.done.{how}"))
+                    .words("THAT'S A SONG", format!("{:.0}% of the steps hit", hit * 100.0))
+            }
+            IntroAt::Done | IntroAt::End => {
+                self.at = IntroAt::End;
+                Phrase::new(PhraseKind::End, 4, self.bpm, Section::Outro).say("intro.next")
+            }
+        }
+    }
+
+    fn skip(&mut self) {
+        self.at = match self.at {
+            IntroAt::Welcome | IntroAt::Try => IntroAt::Read,
+            IntroAt::Show(k) | IntroAt::Drill(k, _) => {
+                // Straight past: as if every rung was done.
+                self.from = usize::MAX;
+                self.helped = true;
+                IntroAt::Drill(k, usize::MAX - 1)
+            }
+            other => other,
+        };
+    }
+
+    fn progress(&self) -> f32 {
+        let n = STAGES.len() as f32 + 3.0;
+        match self.at {
+            IntroAt::Welcome => 0.0,
+            IntroAt::Try => 0.3 / n,
+            IntroAt::Read => 1.0 / n,
+            IntroAt::Show(k) => (k as f32 + 1.0) / n,
+            IntroAt::Drill(k, _) => (k as f32 + 1.5) / n,
+            IntroAt::Song(k) => (n - 2.0 + 2.0 * k as f32 / SONG_PHRASES as f32) / n,
+            IntroAt::Done | IntroAt::End => 1.0,
+        }
+    }
+}
+
+// ---- What is known of a player ------------------------------------------------
+
+/// Speed limits by lesson, from songs, the assessment and lessons.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Know {
+    /// Limit (steps a second), how unsure (doublings), and lessons done.
+    pub limits: BTreeMap<Lesson, (f64, f64)>,
+    /// How far the hits spread (ms).
+    pub spread_ms: Option<f64>,
+    /// Lessons done lately, newest last.
+    pub recent: Vec<Lesson>,
+    pub keys: bool,
+}
+
+/// A first guess at the stream limit.
+fn usual(keys: bool) -> (f64, f64) {
+    if keys {
+        (6.0, 0.8)
+    } else {
+        (3.8, 0.8)
+    }
+}
+
+impl Know {
+    /// Where to start with `lesson`: what is known, else what is usual next
+    /// to the player's streams.
+    pub fn belief(&self, lesson: Lesson) -> Belief {
+        if let Some((limit, sd)) = self.limits.get(&lesson) {
+            // People change from day to day.
+            return Belief::around(*limit, sd.hypot(0.12));
+        }
+        let (streams, sd) = self
+            .limits
+            .get(&Lesson::Streams)
+            .copied()
+            .unwrap_or_else(|| usual(self.keys));
+        Belief::around(streams * lesson.usual_share(), sd.hypot(0.3))
+    }
+
+    pub fn streams(&self) -> f64 {
+        self.belief(Lesson::Streams).limit()
+    }
+
+    /// Enough to suggest lessons without an assessment.
+    pub fn enough(&self) -> bool {
+        self.limits.get(&Lesson::Streams).is_some_and(|l| l.1 < 0.35)
+            && self.limits.values().filter(|l| l.1 < 0.45).count() >= 3
+    }
+
+    /// How far `lesson` lags the player's streams, in doublings (positive:
+    /// a weakness).
+    pub fn behind(&self, lesson: Lesson) -> Option<f64> {
+        if lesson == Lesson::Timing {
+            // 25 ms is good; every doubling from there counts half.
+            return self.spread_ms.map(|s| 0.5 * (s / 25.0).log2());
+        }
+        let (limit, _) = self.limits.get(&lesson)?;
+        let (streams, _) = self.limits.get(&Lesson::Streams)?;
+        Some((streams * lesson.usual_share() / limit).log2())
+    }
+
+    /// What helps most next: the weakest thing worth training, new things
+    /// before known ones, not the same one again.
+    pub fn suggest(&self, skip: &[Lesson]) -> Vec<Lesson> {
+        let streams = self.streams();
+        let mut all: Vec<(f64, Lesson)> = Lesson::ALL
+            .into_iter()
+            .filter(|l| l.from_speed() <= streams && !skip.contains(l))
+            // Nothing to dodge with on a keyboard.
+            .filter(|l| !(self.keys && matches!(l, Lesson::Bombs | Lesson::Crossovers)))
+            .map(|l| {
+                let behind = self.behind(l).unwrap_or(0.1);
+                let ago = self.recent.iter().rev().position(|r| *r == l);
+                let again = ago.map_or(0.0, |k| 0.6 / (1.0 + k as f64));
+                // Streams carry everything else.
+                let core = if l == Lesson::Streams { 0.15 } else { 0.0 };
+                (behind + core - again, l)
+            })
+            .collect();
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        all.into_iter().map(|(_, l)| l).collect()
+    }
+
+    /// The chart level where streams at the limit sit, everything else
+    /// pulling it a little.
+    pub fn level(&self) -> f64 {
+        let streams = self.streams();
+        let (mut sum, mut n) = (streams.log2() * 3.0, 3.0);
+        for l in [
+            Lesson::Jumps,
+            Lesson::Doubles,
+            Lesson::Triples,
+            Lesson::Repeats,
+            Lesson::Bursts,
+            Lesson::Crossovers,
+        ] {
+            if let Some((limit, _)) = self.limits.get(&l) {
+                sum += (limit / l.usual_share()).log2();
+                n += 1.0;
+            }
+        }
+        level_of_load((sum / n).exp2(), 4).clamp(1.0, 20.0)
+    }
+
+    /// Takes in what a run showed.
+    pub fn learn(&mut self, log: &Log) {
+        for lesson in Lesson::ALL {
+            let of: Vec<&Outcome> = log
+                .phrases
+                .iter()
+                .filter(|o| o.lesson == Some(lesson) && !o.away())
+                .collect();
+            if of.iter().map(|o| o.quick).sum::<u32>() < 12 {
+                continue;
+            }
+            let b = seen(self.belief(lesson), &of);
+            self.limits.insert(lesson, (b.limit(), b.sd()));
+        }
+        let mut spreads: Vec<f64> = log.phrases.iter().filter_map(Outcome::spread).collect();
+        if spreads.len() >= 3 {
+            spreads.sort_by(f64::total_cmp);
+            let s = spreads[spreads.len() / 2];
+            self.spread_ms = Some(self.spread_ms.map_or(s, |old| 0.5 * (old + s)));
+        }
+    }
+}
+
+/// `b` after these phrases.
+fn seen(mut b: Belief, of: &[&Outcome]) -> Belief {
+    for o in of {
+        b.observe(o.speed, o.quick, o.quick_lost);
+    }
+    b
+}
+
+/// Steps per beat and tempo that ask for `speed` in `lesson`.
+fn pace(lesson: Lesson, speed: f64, now: f64) -> (f64, f64) {
+    match lesson {
+        // Written in half beats.
+        Lesson::Offbeat => ((speed * 30.0).clamp(TEMPO.0, TEMPO.1), 2.0),
+        // Holds need the other foot on whole or half beats.
+        Lesson::Holds => {
+            let grid = if speed * 60.0 > TEMPO.1 { 2.0 } else { 1.0 };
+            ((speed * 60.0 / grid).clamp(TEMPO.0, TEMPO.1), grid)
+        }
+        // Quick groups need at least two steps a beat to stand out.
+        Lesson::Doubles | Lesson::Triples | Lesson::Bursts => {
+            let speed = speed.max(2.0 * TEMPO.0 / 60.0);
+            let g = GRIDS
+                .into_iter()
+                .filter(|g| *g >= 2.0 && (*g != 3.0 || lesson == Lesson::Triples))
+                .map(|g| (speed * 60.0 / g, g))
+                .min_by(|a, b| {
+                    let c = |x: f64| {
+                        8.0 * (x / x.clamp(TEMPO.0, TEMPO.1)).log2().abs() + (x / now).log2().abs()
+                    };
+                    c(a.0).total_cmp(&c(b.0))
+                })
+                .unwrap_or((now, 2.0));
+            (g.0.clamp(TEMPO.0, TEMPO.1), g.1)
+        }
+        _ => tempo_for(speed, now, false),
+    }
+}
+
+fn drill(
+    kind: PhraseKind,
+    lesson: Lesson,
+    speed: f64,
+    bars: u32,
+    busy: f64,
+    now: f64,
+    rng: &mut Rng,
+) -> Phrase {
+    let (bpm, grid) = pace(lesson, speed, now);
+    let mut p = Phrase::new(kind, bars, bpm, Section::Groove);
+    p.lesson = Some(lesson);
+    p.speed = grid * bpm / 60.0;
+    let beats = p.beats();
+    if p.kind == PhraseKind::Show {
+        let half = beats / 2.0;
+        let a = Pattern::drill(lesson, 0.0, half, grid, busy, rng);
+        p.steps = a.moved(half);
+        p.shown = a;
+    } else {
+        p.steps = Pattern::drill(lesson, 0.0, beats, grid, busy, rng);
+    }
+    p
+}
+
+fn speed_text(speed: f64) -> String {
+    format!("{speed:.1} steps a second")
+}
+
+// ---- Assessment -----------------------------------------------------------------
+
+/// What the assessment tries, in order.
+const ASKED: [Lesson; 8] = [
+    Lesson::Timing,
+    Lesson::Streams,
+    Lesson::Jumps,
+    Lesson::Doubles,
+    Lesson::Repeats,
+    Lesson::Triples,
+    Lesson::Crossovers,
+    Lesson::Bursts,
+];
+
+/// The Assessment: each thing faster and faster until it stops working.
+pub struct Assess {
+    start: Know,
+    /// 0: hasn't started; then one past the index in [`ASKED`].
+    at: usize,
+    tried: u32,
+    bpm: f64,
+    rng: Rng,
+    ended: bool,
+}
+
+impl Assess {
+    pub fn new(know: Know, seed: u64) -> Self {
+        Assess {
+            start: know,
+            at: 0,
+            tried: 0,
+            bpm: 120.0,
+            rng: Rng::new(seed),
+            ended: false,
+        }
+    }
+
+    /// What is known now.
+    pub fn know(&self, log: &Log) -> Know {
+        let mut k = self.start.clone();
+        k.learn(log);
+        k
+    }
+
+    fn belief(&self, lesson: Lesson, log: &Log) -> Belief {
+        let of: Vec<&Outcome> = log
+            .phrases
+            .iter()
+            .filter(|o| o.lesson == Some(lesson))
+            .collect();
+        // Without anything known of it, the streams just measured say most.
+        let mut k = self.start.clone();
+        if lesson != Lesson::Streams {
+            k.limits.remove(&lesson);
+            k.learn(log);
+            k.limits.remove(&lesson);
+            if let Some(old) = self.start.limits.get(&lesson) {
+                k.limits.insert(lesson, *old);
+            }
+        }
+        seen(k.belief(lesson), &of)
+    }
+
+    fn ask(&mut self, log: &Log, first: bool) -> Phrase {
+        let lesson = ASKED[self.at - 1];
+        let b = self.belief(lesson, log);
+        let last = log
+            .phrases
+            .iter()
+            .rev()
+            .find(|o| o.lesson == Some(lesson))
+            .map(|o| o.speed);
+        let mut speed = if lesson == Lesson::Timing {
+            2.0
+        } else if first {
+            // Start where it should go well.
+            b.limit() * 0.9
+        } else {
+            b.ask()
+        };
+        if let Some(last) = last {
+            // Not the same thing again, and no leaps.
+            speed = speed.clamp(last * 0.6, last * 1.5);
+            if (speed / last).log2().abs() < 0.05 {
+                speed = last * 1.06;
+            }
+        }
+        let mut p = drill(
+            PhraseKind::Drill,
+            lesson,
+            speed,
+            4,
+            0.5,
+            self.bpm,
+            &mut self.rng,
+        );
+        self.bpm = p.bpm;
+        p.section = if first { Section::Groove } else { Section::Build };
+        if first {
+            p = p.say(format!("assess.next.{}", lesson.id()));
+        } else if last.is_some_and(|l| p.speed > l) {
+            p = p.say("assess.harder");
+        }
+        let text = speed_text(p.speed);
+        self.tried += 1;
+        p.words(lesson.name().to_uppercase(), text)
+    }
+}
+
+impl Plan for Assess {
+    fn next(&mut self, log: &Log) -> Phrase {
+        if self.at == 0 {
+            self.at = 1;
+            return Phrase::new(PhraseKind::Talk, 4, self.bpm, Section::Calm)
+                .say("assess.welcome")
+                .words("ASSESSMENT", "It gets harder until it's too much. That's the point.");
+        }
+        while self.at <= ASKED.len() {
+            let lesson = ASKED[self.at - 1];
+            if self.tried == 0 {
+                let streams = self.belief(Lesson::Streams, log).limit();
+                let keyboard = self.start.keys && lesson == Lesson::Crossovers;
+                if lesson.from_speed() > streams || keyboard {
+                    self.at += 1;
+                    continue;
+                }
+                return self.ask(log, true);
+            }
+            let (most, sure) = match lesson {
+                Lesson::Timing => (1, 1.0),
+                Lesson::Streams => (6, 0.13),
+                _ => (3, 0.2),
+            };
+            let b = self.belief(lesson, log);
+            if self.tried < most && (b.sd() > sure || self.tried < 2) {
+                return self.ask(log, false);
+            }
+            self.at += 1;
+            self.tried = 0;
+        }
+        if !self.ended {
+            self.ended = true;
+            return Phrase::new(PhraseKind::Talk, 4, self.bpm, Section::Outro)
+                .say("assess.done")
+                .words("THAT'S IT", "Working out where you are");
+        }
+        Phrase::new(PhraseKind::End, 4, self.bpm, Section::Outro)
+    }
+
+    fn skip(&mut self) {
+        if self.at > 0 {
+            self.at += 1;
+            self.tried = 0;
+        }
+    }
+
+    fn progress(&self) -> f32 {
+        if self.ended {
+            return 1.0;
+        }
+        let part = (self.tried as f32 / 4.0).min(0.9);
+        ((self.at as f32 - 1.0).max(0.0) + part) / ASKED.len() as f32
+    }
+}
+
+// ---- Lessons --------------------------------------------------------------------
+
+/// Phrases of climbing in a lesson.
+const CLIMB: u32 = 8;
+/// Lessons in a row before it stops to ask.
+const ROUND: usize = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LessonAt {
+    Choose,
+    Warm,
+    Climb(u32),
+    Boss,
+    Wrap,
+    End,
+}
+
+/// A lesson that was finished.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Finished {
+    pub lesson: Lesson,
+    /// The speed limit before and after (steps a second).
+    pub before: f64,
+    pub after: f64,
+    /// Steps of the last test that were hit, 0-1.
+    pub boss: f64,
+}
+
+/// Lessons, one after the other: chosen for the player, or just one.
+pub struct Auto {
+    know: Know,
+    only: Option<Lesson>,
+    at: LessonAt,
+    lesson: Lesson,
+    /// Log entries of this lesson start here.
+    from: usize,
+    boss_at: usize,
+    before: f64,
+    speed: f64,
+    /// The fastest phrase that went well.
+    best: f64,
+    slowed: u32,
+    rested: bool,
+    /// The log entries already acted on.
+    told: bool,
+    bpm: f64,
+    rng: Rng,
+    pub finished: Vec<Finished>,
+}
+
+impl Auto {
+    pub fn new(know: Know, only: Option<Lesson>, seed: u64) -> Self {
+        Auto {
+            know,
+            only,
+            at: LessonAt::Choose,
+            lesson: Lesson::Streams,
+            from: 0,
+            boss_at: 0,
+            before: 0.0,
+            speed: 2.0,
+            best: 0.0,
+            slowed: 0,
+            rested: false,
+            told: false,
+            bpm: 120.0,
+            rng: Rng::new(seed),
+            finished: Vec::new(),
+        }
+    }
+
+    pub fn know(&self, log: &Log) -> Know {
+        let mut k = self.know.clone();
+        k.learn(log);
+        for f in &self.finished {
+            k.recent.push(f.lesson);
+        }
+        let old = k.recent.len().saturating_sub(12);
+        k.recent.drain(..old);
+        k
+    }
+
+    fn belief(&self, log: &Log) -> Belief {
+        let of: Vec<&Outcome> = log.phrases[self.from.min(log.phrases.len())..]
+            .iter()
+            .filter(|o| o.lesson == Some(self.lesson) && !o.away())
+            .collect();
+        seen(self.know.belief(self.lesson), &of)
+    }
+
+    /// How well a phrase went, for this lesson.
+    fn went(&self, o: &Outcome) -> f64 {
+        if self.lesson == Lesson::Timing {
+            // On the beat is what counts here.
+            0.4 * o.clean() + 0.6 * (o.sharp() * 1.25).min(1.0)
+        } else {
+            o.clean()
+        }
+    }
+
+    fn phrase(&mut self, kind: PhraseKind, bars: u32, busy: f64) -> Phrase {
+        let mut p = drill(
+            kind,
+            self.lesson,
+            self.speed,
+            bars,
+            busy,
+            self.bpm,
+            &mut self.rng,
+        );
+        self.bpm = p.bpm;
+        let text = speed_text(p.speed);
+        p = p.words(self.lesson.name().to_uppercase(), text);
+        p
+    }
+
+    fn choose(&mut self, log: &Log) -> Phrase {
+        let done: Vec<Lesson> = self.finished.iter().map(|f| f.lesson).collect();
+        self.lesson = self
+            .only
+            .or_else(|| self.know(log).suggest(&done).first().copied())
+            .unwrap_or(Lesson::Streams);
+        self.from = log.phrases.len();
+        let b = self.know.belief(self.lesson);
+        self.before = b.limit();
+        self.speed = (b.limit() * 0.7).max(1.0);
+        self.best = self.speed;
+        self.slowed = 0;
+        self.rested = false;
+        self.told = false;
+        self.at = LessonAt::Warm;
+        let mut p = self.phrase(PhraseKind::Show, 4, 0.2);
+        p.text = self.lesson.about().into();
+        p.section = Section::Break;
+        p.say(format!("lesson.{}.intro", self.lesson.id()))
+    }
+
+    fn boss(&mut self, log: &Log) -> Phrase {
+        self.at = LessonAt::Boss;
+        self.boss_at = log.phrases.len();
+        self.speed = self.best.max(self.belief(log).limit() * 0.95);
+        let mut p = self.phrase(PhraseKind::Boss, 8, 1.0);
+        p.section = Section::Drop;
+        p.title = format!("{} \u{b7} LAST TEST", self.lesson.name().to_uppercase());
+        p.say("drill.boss")
+    }
+}
+
+impl Plan for Auto {
+    fn next(&mut self, log: &Log) -> Phrase {
+        match self.at {
+            LessonAt::Choose => self.choose(log),
+            LessonAt::Warm => {
+                self.at = LessonAt::Climb(0);
+                self.speed = (self.before * 0.8).max(1.0);
+                self.phrase(PhraseKind::Drill, 4, 0.3)
+                    .say(format!("lesson.{}.tip", self.lesson.id()))
+            }
+            LessonAt::Climb(n) => {
+                let last = log.phrases.iter().rev().find(|o| o.enough() && !o.away());
+                let went = last.map_or(0.85, |o| self.went(o));
+                let mut say = Vec::new();
+                if went >= 0.92 {
+                    self.best = self.best.max(self.speed);
+                    let sure = last.is_some_and(|o| o.sharp() > 0.6 && o.clean() > 0.97);
+                    // Climb quickly while far below where they should be.
+                    let far = self.speed < 0.92 * self.belief(log).limit();
+                    self.speed *= if sure && far { 1.16 } else { 1.08 };
+                    say.push("drill.speed_up".to_string());
+                } else if went < 0.75 {
+                    self.slowed += 1;
+                    self.speed *= 0.86;
+                    say.push("drill.slow_down".into());
+                } else {
+                    self.best = self.best.max(self.speed * 0.96);
+                }
+                // One thing to fix, when it is clear; else a tip on how.
+                let found = last.and_then(Outcome::finding).filter(|_| !self.told);
+                self.told = found.is_some();
+                if let Some(f) = found {
+                    say.insert(0, f.moment().into());
+                } else if n % 2 == 1 {
+                    say.push(format!("lesson.{}.tip", self.lesson.id()));
+                }
+                if n >= 4 && !self.rested && self.lesson != Lesson::Stamina {
+                    self.rested = true;
+                    let mut p = Phrase::new(PhraseKind::Talk, 4, self.bpm, Section::Break)
+                        .say("drill.rest")
+                        .words("BREATHE", "Shake it out");
+                    p.lesson = None;
+                    return p;
+                }
+                if n >= CLIMB || (self.slowed >= 2 && n >= 4) {
+                    return self.boss(log);
+                }
+                self.at = LessonAt::Climb(n + 1);
+                let busy = 0.3 + 0.7 * f64::from(n) / f64::from(CLIMB);
+                let mut p = self.phrase(PhraseKind::Drill, 4, busy);
+                p.section = match n % 4 {
+                    2 => Section::Build,
+                    3 => Section::Drop,
+                    _ => Section::Groove,
+                };
+                p.say = say;
+                p
+            }
+            LessonAt::Boss => {
+                self.at = LessonAt::Wrap;
+                let after = self.belief(log).limit();
+                let boss = log.phrases.get(self.boss_at).map_or(0.0, |o| o.clean());
+                self.finished.push(Finished {
+                    lesson: self.lesson,
+                    before: self.before,
+                    after,
+                    boss,
+                });
+                let how = if boss >= 0.8 { "won" } else { "lost" };
+                Phrase::new(PhraseKind::Talk, 4, self.bpm, Section::Break)
+                    .say(format!("drill.boss.{how}"))
+                    .say(format!("lesson.{}.done", self.lesson.id()))
+                    .words(
+                        format!("{} DONE", self.lesson.name().to_uppercase()),
+                        format!("{:.0}% of the last test hit", boss * 100.0),
+                    )
+            }
+            LessonAt::Wrap => {
+                if self.only.is_some() || self.finished.len() >= ROUND {
+                    self.at = LessonAt::End;
+                    let up = self.finished.iter().any(|f| f.after > f.before * 1.02);
+                    let how = if up { "up" } else { "same" };
+                    return Phrase::new(PhraseKind::End, 4, self.bpm, Section::Outro)
+                        .say(format!("lesson.summary.{how}"));
+                }
+                self.at = LessonAt::Choose;
+                let mut p = self.choose(log);
+                p.say.insert(0, "lesson.next".into());
+                p
+            }
+            LessonAt::End => Phrase::new(PhraseKind::End, 4, self.bpm, Section::Outro),
+        }
+    }
+
+    fn skip(&mut self) {
+        self.at = match self.at {
+            // Skipping a lesson goes to the next one, or ends a single one.
+            LessonAt::Warm | LessonAt::Climb(_) | LessonAt::Boss => {
+                if self.only.is_some() {
+                    LessonAt::End
+                } else {
+                    // Not again in this run.
+                    self.know.recent.push(self.lesson);
+                    LessonAt::Choose
+                }
+            }
+            other => other,
+        };
+    }
+
+    fn progress(&self) -> f32 {
+        let part = match self.at {
+            LessonAt::Choose => 0.0,
+            LessonAt::Warm => 0.05,
+            LessonAt::Climb(n) => 0.1 + 0.75 * n as f32 / CLIMB as f32,
+            LessonAt::Boss => 0.9,
+            LessonAt::Wrap | LessonAt::End => return self.whole(),
+        };
+        let n = if self.only.is_some() { 1 } else { ROUND };
+        (self.finished.len() as f32 + part) / n as f32
+    }
+}
+
+impl Auto {
+    fn whole(&self) -> f32 {
+        let n = if self.only.is_some() { 1 } else { ROUND };
+        (self.finished.len() as f32 / n as f32).min(1.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::belief::lost_at;
+    use super::*;
+
+    /// Plays a plan with someone whose limit in each lesson is
+    /// `limit x share`, seeing only `part` of the phrase when asked.
+    fn play(plan: &mut dyn Plan, limit: f64, timing_ms: f32, seed: u64) -> (Log, Vec<Phrase>) {
+        let mut rng = Rng::new(seed);
+        let mut log = Log::default();
+        let mut phrases: Vec<Phrase> = Vec::new();
+        let mut half: Option<Outcome> = None;
+        for _ in 0..200 {
+            let p = plan.next(&log);
+            // The rest of the phrase before it is judged by now.
+            if let Some(full) = half.take() {
+                *log.phrases.last_mut().unwrap() = full;
+            }
+            let mut o = p.outcome();
+            let mut mid = o.clone();
+            let n = if matches!(p.kind, PhraseKind::Song { .. }) {
+                (p.beats() / 60.0 * p.bpm / 2.0) as usize
+            } else {
+                p.steps.steps.len()
+            };
+            let share = p.lesson.map_or(1.0, |l| l.usual_share());
+            for i in 0..n {
+                let quick = p.steps.steps.get(i).is_none_or(|s| s.quick);
+                let lost = rng.chance(lost_at(p.speed, limit * share));
+                o.due += 1;
+                o.presses += 1;
+                o.quick += u32::from(quick);
+                if lost {
+                    o.lost += 1;
+                    o.quick_lost += u32::from(quick);
+                } else {
+                    let off = (rng.unit() + rng.unit() - 1.0) as f32 * timing_ms;
+                    o.offsets.push(off);
+                    o.perfect += u32::from(off.abs() < 45.0);
+                }
+                if i == n / 2 {
+                    mid = o.clone();
+                }
+            }
+            half = Some(o);
+            log.phrases.push(mid);
+            let end = p.kind == PhraseKind::End;
+            phrases.push(p);
+            if end {
+                return (log, phrases);
+            }
+        }
+        panic!("never ends: {:?}", phrases.last());
+    }
+
+    fn seconds(p: &[Phrase]) -> f64 {
+        p.iter().map(|p| p.beats() * 60.0 / p.bpm).sum()
+    }
+
+    #[test]
+    fn intro_takes_a_few_minutes_and_ends_in_a_song() {
+        for (limit, seed) in [(0.8, 1), (1.6, 2), (2.5, 3), (5.0, 4), (9.0, 5)] {
+            let mut plan = Intro::new(false, seed);
+            let (_, p) = play(&mut plan, limit, 60.0, seed);
+            let t = seconds(&p);
+            assert!((150.0..480.0).contains(&t), "{limit}: {t}");
+            assert!(p.iter().any(|p| matches!(p.kind, PhraseKind::Song { .. })));
+            assert_eq!(plan.progress(), 1.0);
+        }
+    }
+
+    #[test]
+    fn intro_goes_faster_for_someone_who_can_already_play() {
+        let of = |limit| {
+            (0..12)
+                .map(|s| seconds(&play(&mut Intro::new(false, s), limit, 40.0, s).1))
+                .sum::<f64>()
+        };
+        assert!(of(8.0) < of(1.5) * 0.9, "{} {}", of(8.0), of(1.5));
+    }
+
+    #[test]
+    fn assessment_finds_the_level_within_a_few_minutes() {
+        for keys in [false, true] {
+            for limit in [1.8, 3.0, 5.0, 7.5, 10.0] {
+                let (mut off, mut time) = (0.0, 0.0);
+                for seed in 1..9 {
+                    let know = Know {
+                        keys,
+                        ..Default::default()
+                    };
+                    let mut plan = Assess::new(know, seed);
+                    let (log, p) = play(&mut plan, limit, 50.0, seed);
+                    let k = plan.know(&log);
+                    off += (k.streams() / limit).log2() / 8.0;
+                    time += seconds(&p) / 8.0;
+                }
+                assert!(off.abs() < 0.2, "{limit}: off by {off}");
+                assert!((40.0..260.0).contains(&time), "{limit}: {time}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_weakness_is_what_lessons_start_with() {
+        let mut k = Know::default();
+        for l in Lesson::ALL {
+            k.limits.insert(l, (7.0 * l.usual_share(), 0.1));
+        }
+        k.spread_ms = Some(25.0);
+        k.limits.insert(Lesson::Crossovers, (3.0, 0.1));
+        assert_eq!(k.suggest(&[])[0], Lesson::Crossovers);
+        assert!(k.enough());
+        k.recent.push(Lesson::Crossovers);
+        k.limits.insert(Lesson::Jumps, (1.6, 0.1));
+        assert_eq!(k.suggest(&[])[0], Lesson::Jumps);
+        // A beginner isn't sent into bursts.
+        let new = Know::default();
+        assert!(!new.suggest(&[]).contains(&Lesson::Bursts));
+    }
+
+    #[test]
+    fn lessons_climb_to_the_limit_and_stay_mostly_hit() {
+        for limit in [2.5, 5.0, 8.0] {
+            for only in [None, Some(Lesson::Streams), Some(Lesson::Timing)] {
+                let mut know = Know::default();
+                know.limits.insert(Lesson::Streams, (limit * 0.9, 0.2));
+                let mut plan = Auto::new(know, only, 7);
+                let (log, p) = play(&mut plan, limit, 40.0, 11);
+                let due: u32 = log.phrases.iter().map(|o| o.due).sum();
+                let lost: u32 = log.phrases.iter().map(|o| o.lost).sum();
+                let hit = 1.0 - f64::from(lost) / f64::from(due);
+                assert!(hit > 0.75, "{limit} {only:?}: {hit}");
+                assert_eq!(plan.finished.len(), if only.is_some() { 1 } else { ROUND });
+                assert!(p.iter().any(|p| p.kind == PhraseKind::Boss));
+                for w in p.windows(2) {
+                    assert!((TEMPO.0..=TEMPO.1).contains(&w[1].bpm), "{}", w[1].bpm);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn everything_can_be_skipped() {
+        let k = Know::default;
+        let plans: [Box<dyn Plan>; 3] = [
+            Box::new(Intro::new(false, 1)),
+            Box::new(Assess::new(k(), 1)),
+            Box::new(Auto::new(k(), Some(Lesson::Jumps), 1)),
+        ];
+        for mut plan in plans {
+            let mut log = Log::default();
+            for i in 0.. {
+                assert!(i < 40, "skipping never ends");
+                let p = plan.next(&log);
+                log.phrases.push(p.outcome());
+                if p.kind == PhraseKind::End {
+                    break;
+                }
+                plan.skip();
+            }
+        }
+    }
+}
