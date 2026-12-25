@@ -1342,7 +1342,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
             ctx.vis_tag = Some((
                 format!(
                     "Updated to STEPcraft {} (was {from})",
-                    crate::update::CURRENT
+                    stepcraft_config::version_label()
                 ),
                 false,
                 10.0,

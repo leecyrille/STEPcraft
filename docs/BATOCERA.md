@@ -63,7 +63,7 @@ way only the game is replaced; songs, settings and scores stay.
    `STEPcraft (Unlocked).sh`, two `.keys` files and a `.data\STEPcraft` folder
    (Windows hides folders starting with a dot; it is there).
 4. Optional: make a folder `roms\stepcraft` on the share and unzip
-   `STEPcraft-Starter-Songs.zip` from the release into it.
+   [`STEPcraft-Starter-Songs.zip`](https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip) into it.
 5. On the TV: **Start > Game settings > Update gamelists**, then open **Ports**.
 
 ## First run

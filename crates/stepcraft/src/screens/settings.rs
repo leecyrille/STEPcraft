@@ -1098,7 +1098,7 @@ impl SettingsScreen {
                     ),
                     row(
                         RowId::UpdateNow,
-                        &format!("STEPcraft {}", crate::update::CURRENT),
+                        &format!("STEPcraft {}", stepcraft_config::version_label()),
                         Kind::Button {
                             label: crate::update::button_label(&status),
                         },

@@ -77,7 +77,23 @@ fn rc_script(ico: &Path) -> String {
         version_part("CARGO_PKG_VERSION_MINOR"),
         version_part("CARGO_PKG_VERSION_PATCH"),
     );
-    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
+    // A dated release, `20270105.907.0`: each field holds 16 bits, so the date
+    // is split (2027,105,907,0) and the text is the label, `20270105_0907`.
+    let date: u32 = std::env::var("CARGO_PKG_VERSION_MAJOR")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let (numbers, version) = if date >= 20000101 {
+        (
+            format!("{},{},{minor},{patch}", date / 10_000, date % 10_000),
+            format!("{date}_{minor:04}"),
+        )
+    } else {
+        (
+            format!("{major},{minor},{patch},0"),
+            format!("{major}.{minor}.{patch}"),
+        )
+    };
     // Forward slashes work for both windres and rc.exe.
     let ico = ico.to_string_lossy().replace('\\', "/");
     let strings = [
@@ -96,8 +112,8 @@ fn rc_script(ico: &Path) -> String {
     let mut s = format!(
         "1 ICON {}\n\n\
          1 VERSIONINFO\n\
-         FILEVERSION {major},{minor},{patch},0\n\
-         PRODUCTVERSION {major},{minor},{patch},0\n\
+         FILEVERSION {numbers}\n\
+         PRODUCTVERSION {numbers}\n\
          FILEFLAGSMASK 0x3f\n\
          FILEFLAGS 0x0\n\
          FILEOS 0x40004\n\

@@ -1,14 +1,16 @@
 # Builds the release zips for every platform the in-game updater serves and
 # publishes them with SHA256SUMS.txt (docs/SPEC.md "Updates").
 #
-# To release: bump `version` in the root Cargo.toml, merge, then push a tag
-# `v<that version>` (e.g. `git tag v0.2.0 && git push origin v0.2.0`). The
-# tag must match the crate version: the updater compares the two.
+# Releases are labelled YYYYMMDD_HHMM. To release: `scripts/version.sh set`,
+# add docs/releases/<label>.md, merge, then push the tag that
+# `scripts/version.sh tag` prints (YYYYMMDD.HHMM: the updater in 0.3.0 can't
+# read an underscore). The tag must match the crate version: the updater
+# compares the two.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["20*.*"]
   workflow_dispatch:
     inputs:
       tag:
@@ -31,9 +33,9 @@ jobs:
         with:
           ref: ${{ env.TAG }}
       - run: |
-          crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
-          if [[ "$TAG" != "v$crate" ]]; then
-            echo "::error::tag $TAG doesn't match the crate version $crate (bump Cargo.toml first)"
+          want=$(scripts/version.sh tag)
+          if [[ "$TAG" != "$want" ]]; then
+            echo "::error::tag $TAG doesn't match Cargo.toml, which wants $want (scripts/version.sh set)"
             exit 1
           fi
 
@@ -133,14 +135,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          label=$(scripts/version.sh label)
           notes=()
-          if [[ -f "docs/releases/$TAG.md" ]]; then
-            notes=(--notes-file "docs/releases/$TAG.md")
+          if [[ -f "docs/releases/$label.md" ]]; then
+            notes=(--notes-file "docs/releases/$label.md")
           else
             notes=(--generate-notes)
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "STEPcraft ${TAG#v}" "${notes[@]}"
+            gh release create "$TAG" dist/* --title "$label" --latest "${notes[@]}"
           fi

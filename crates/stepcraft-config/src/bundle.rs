@@ -363,7 +363,7 @@ impl ConfigStore {
 
         let manifest = BundleManifest {
             format_version: FORMAT_VERSION,
-            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            app_version: crate::version_label().to_string(),
             created: crate::rfc3339(crate::now_unix()),
             platform: self.platform().to_string(),
             files,

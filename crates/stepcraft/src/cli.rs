@@ -8,7 +8,7 @@ use stepcraft_config::{ConfigStore, ExportOptions, ImportOptions};
 
 /// STEPcraft: a 4-panel dance game.
 #[derive(Debug, Parser)]
-#[command(name = "stepcraft", version, about)]
+#[command(name = "stepcraft", version = stepcraft_config::version_label(), about)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -394,7 +394,7 @@ pub fn run() -> Result<()> {
             let store = open_store(cli.play.config_dir.as_ref())?;
             eprintln!(
                 "stepcraft mcp {}: config in {} (game-control tools need the running game)",
-                env!("CARGO_PKG_VERSION"),
+                stepcraft_config::version_label(),
                 store.dir().display()
             );
             stepcraft_mcp::McpServer::new(store)

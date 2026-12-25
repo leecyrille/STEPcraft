@@ -395,7 +395,7 @@ fn capabilities() -> Value {
 }
 
 fn server_info() -> Value {
-    json!({ "name": "stepcraft-mcp", "title": "STEPcraft", "version": env!("CARGO_PKG_VERSION") })
+    json!({ "name": "stepcraft-mcp", "title": "STEPcraft", "version": stepcraft_config::version_label() })
 }
 
 fn discover() -> Value {

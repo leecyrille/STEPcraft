@@ -33,7 +33,7 @@ fn main() -> anyhow::Result<()> {
                 return Ok(());
             }
             Some("-V" | "--version") => {
-                println!("stepcraft-mcp {}", env!("CARGO_PKG_VERSION"));
+                println!("stepcraft-mcp {}", stepcraft_config::version_label());
                 return Ok(());
             }
             _ => bail!("unexpected argument {a:?}\n\n{USAGE}"),
@@ -47,7 +47,7 @@ fn main() -> anyhow::Result<()> {
     };
     eprintln!(
         "stepcraft-mcp {}: config in {}",
-        env!("CARGO_PKG_VERSION"),
+        stepcraft_config::version_label(),
         store.dir().display()
     );
     McpServer::new(store).serve_stdio().context("stdio")?;
