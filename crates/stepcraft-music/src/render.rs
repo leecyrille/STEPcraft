@@ -201,7 +201,7 @@ pub(crate) fn stinger(s: &Score, sr: f32) -> Stem {
         wet: 0.2,
     };
     reverb(&mut b, hall, sr);
-    b.gain(db(-3.5));
+    b.gain(db(-1.5));
     let fade = (0.25 * sr) as usize;
     b.each(|b| {
         for (i, x) in b.iter_mut().rev().take(fade).enumerate() {
