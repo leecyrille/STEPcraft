@@ -30,7 +30,7 @@ const FIELD_X: f32 = 480.0;
 const RECEPTOR_Y: f32 = 190.0;
 /// The middle of everything right of the field.
 const SIDE_X: f32 = 1380.0;
-const PAD: Rect = Rect::new(900.0, 250.0, 960.0, 760.0);
+const PAD: Rect = Rect::new(900.0, 312.0, 960.0, 760.0);
 
 /// The summary's towers grow from here to there (s after it opens), and
 /// from [`GROWN_AFTER`] on it can be left.
@@ -121,7 +121,7 @@ impl TrainingScreen {
         let mut s = self.stage(ctx);
         s.beat = beat as f32;
         s.sun = 0.72;
-        s.grown = 0.6;
+        s.grown = 0.0;
         s.layers = [0.35 * beat_pulse(beat), 0.0, 0.3, 0.2];
         s.night = 0.12;
         frame.set_scene(&s);
@@ -161,15 +161,15 @@ impl TrainingScreen {
                 let (body, time) = match way {
                     Way::Intro if self.keys => (
                         "New to this? Learn to play from zero, one step at a time. It goes as fast as you do.",
-                        "About 6 minutes",
+                        "About 5 minutes",
                     ),
                     Way::Intro => (
                         "New to this? Learn to use the pad from zero, one step at a time. It goes as fast as you do.",
-                        "About 6 minutes",
+                        "About 5 minutes",
                     ),
                     _ => (
                         "Played before? It starts easy and gets harder until it knows what you can do.",
-                        "About 5 minutes",
+                        "About 3 minutes",
                     ),
                 };
                 let mut y = 742.0;
@@ -191,7 +191,7 @@ impl TrainingScreen {
             items.insert(1, (Cap::UpDown, "Lesson"));
         }
         footer(frame, f, &items);
-        self.caption(ctx, frame, 588.0);
+        self.caption(ctx, frame, 186.0);
     }
 
     fn hue(&self, k: usize) -> Color {
@@ -336,9 +336,9 @@ impl TrainingScreen {
         self.pace(ctx, frame, p, live);
         progress_line(frame, p.progress, self.colors[2]);
         self.popups(ctx, frame, p);
-        self.caption(ctx, frame, 1022.0);
-        if let Some(at) = p.paused {
-            self.pause_menu(ctx, frame, at, p.idle);
+        match p.paused {
+            Some(at) => self.pause_menu(ctx, frame, at, p.idle),
+            None => self.caption(ctx, frame, 1022.0),
         }
         let hold = self.flow.back_exit_progress(self.flow_screen(), ctx.now);
         if hold > 0.12 {
@@ -623,13 +623,13 @@ impl TrainingScreen {
                 zoom: pop,
                 ..word_neon(60.0, 4.0, c, 1.0)
             };
-            style.draw(frame, f.heavy, word, [FIELD_X, 800.0]);
+            style.draw(frame, f.heavy, word, [SIDE_X, 236.0]);
             if (1.0..=3.0).contains(&left) {
                 word_neon(52.0, 0.0, PINK, 1.0).draw(
                     frame,
                     f.heavy,
                     &format!("{left:.0}"),
-                    [FIELD_X, 880.0],
+                    [SIDE_X, 316.0],
                 );
             }
         }
@@ -770,7 +770,7 @@ impl TrainingScreen {
                 zoom: 1.0 + 0.8 * (1.0 - smooth(age / 0.18)),
                 ..word_neon(84.0, 6.0, c, a)
             };
-            style.draw(frame, f.heavy, s, [SIDE_X, 300.0]);
+            style.draw(frame, f.heavy, s, [SIDE_X, 330.0]);
         };
         word(frame, p.shake, "CHANGE OF SCENE", CYAN);
         word(frame, p.through, "BREAKTHROUGH", GOLD);
@@ -827,7 +827,7 @@ impl TrainingScreen {
         let mut scene = self.stage(ctx);
         scene.beat = beat as f32;
         scene.sun = 1.0;
-        scene.grown = 1.0;
+        scene.grown = 0.0;
         scene.intensity = 0.8;
         scene.layers = [0.7 * beat_pulse(beat), 0.0, 0.5, 0.4];
         scene.hit = (1.0 - (age - GROW.1).abs() as f32).clamp(0.0, 1.0);
@@ -941,7 +941,7 @@ impl TrainingScreen {
                 (Cap::Text("BACK"), "Training"),
             ],
         );
-        self.caption(ctx, frame, 588.0);
+        self.caption(ctx, frame, 186.0);
     }
 
     fn summary_lines(&self, s: &Summary) -> Vec<String> {
@@ -1026,7 +1026,7 @@ fn thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);

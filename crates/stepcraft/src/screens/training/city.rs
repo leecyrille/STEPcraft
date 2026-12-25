@@ -161,10 +161,10 @@ impl City {
                 if on {
                     ui::glow(frame, body, 2.0, [0.0, 0.0], 46.0 * l.size, hue, 0.55 * a);
                 }
-                frame.rect(body, NIGHT.lerp(hue, 0.07).with_alpha(0.94 * a));
+                frame.rect(body, NIGHT.lerp(hue, 0.07).with_alpha(0.94 * l.alpha));
                 // A setback near the top of the tall ones.
                 let cap = Rect::new(x - w * 0.31, roof - 12.0 * l.size, w * 0.62, 12.0 * l.size);
-                frame.rect(cap, NIGHT.lerp(hue, 0.12).with_alpha(0.94 * a));
+                frame.rect(cap, NIGHT.lerp(hue, 0.12).with_alpha(0.94 * l.alpha));
                 self.windows(frame, i, body, &l, hue, a, kick);
                 let line = (2.0 * l.size).max(1.2);
                 let e = edge.with_alpha((0.7 + 0.3 * kick) * a);
@@ -187,7 +187,7 @@ impl City {
             }
             if l.names {
                 let ink = Color::WHITE.with_alpha(if quiet { 0.5 } else { 0.95 } * l.alpha);
-                let level = t.level.map_or("?".to_string(), |v| format!("{v:.1}"));
+                let level = t.level.map_or(String::new(), |v| format!("{v:.1}"));
                 let up = if t.medal > 0 { 50.0 } else { 34.0 } * l.size;
                 let px = if on { 34.0 } else { 26.0 };
                 ui::Neon::new(px, ink, hue).draw(frame, f.heavy, &level, [x, roof - up]);

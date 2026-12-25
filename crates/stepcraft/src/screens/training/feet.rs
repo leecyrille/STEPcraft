@@ -144,14 +144,6 @@ impl Feet {
         }
     }
 
-    /// Forgets the steps from `time` on.
-    pub fn cut(&mut self, time: f64) {
-        for p in &mut self.plants {
-            p.retain(|p| p.at < time);
-        }
-        self.wrong.retain(|w| w.0 < time);
-    }
-
     pub fn pose(&self, foot: usize, t: f64) -> Pose {
         let plants = &self.plants[foot];
         let i = plants.partition_point(|p| p.at <= t).max(1);

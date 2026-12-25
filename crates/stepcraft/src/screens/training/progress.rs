@@ -35,6 +35,7 @@ pub fn know(store: &ConfigStore, l: &Launcher, keys: bool, now: u64) -> Know {
         .filter_map(|(_, p)| p.moments.as_deref())
         .collect();
     let readings = abilities::read(up_close.iter().copied());
+    let last_song = plays.iter().map(|p| p.at).max().unwrap_or(0);
     let mut know = Know {
         keys,
         spread_ms: trained_so_far.spread_ms,
@@ -70,11 +71,15 @@ pub fn know(store: &ConfigStore, l: &Launcher, keys: bool, now: u64) -> Know {
                 (r.limit, sd)
             })
         });
-        let trained = trained_so_far.limits.get(lesson.id()).map(|l| {
+        let limit = trained_so_far.limits.get(lesson.id());
+        let trained_at = limit.map_or(0, |l| l.at);
+        let trained = limit.map(|l| {
             let days = now.saturating_sub(l.at) as f64 / 86_400.0;
             (l.speed, l.unsure.max(0.05).hypot(0.01 * days))
         });
         let v = match (song, trained) {
+            // What was known from the songs is in it already.
+            (Some(_), Some(b)) if trained_at >= last_song => b,
             (Some(a), Some(b)) => both(a, b),
             (Some(a), None) | (None, Some(a)) => a,
             (None, None) => continue,

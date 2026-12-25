@@ -5,7 +5,7 @@
 //! plays what comes back straight after it. Phrases and [`Log::phrases`]
 //! go one to one, talk and all.
 
-use std::collections::BTreeMap;
+use std::collections::{btree_map::Entry, BTreeMap};
 
 use super::pattern::{tempo_for, GRIDS, TEMPO};
 use super::{Belief, Foot, Lesson, Log, Outcome, Pattern, Rng, Step};
@@ -698,7 +698,7 @@ impl Know {
         }
         // After the Intro alone, the fastest that went well says roughly
         // where the player is.
-        if !self.limits.contains_key(&Lesson::Streams) {
+        if let Entry::Vacant(streams) = self.limits.entry(Lesson::Streams) {
             let best = log
                 .phrases
                 .iter()
@@ -706,7 +706,7 @@ impl Know {
                 .map(|o| o.speed)
                 .fold(0.0, f64::max);
             if best > 0.0 {
-                self.limits.insert(Lesson::Streams, (best * 1.2, 0.5));
+                streams.insert((best * 1.2, 0.5));
             }
         }
         let mut spreads: Vec<f64> = log.phrases.iter().filter_map(Outcome::spread).collect();
@@ -1480,9 +1480,10 @@ mod tests {
         // In the Intro too; nobody is told the same thing over and over.
         let (_, p) = play(&mut Intro::new(false, 2), 0.7, 60.0, 4);
         assert!(p.iter().any(|p| p.shake));
-        for w in p.windows(7) {
+        for w in p.windows(5) {
             assert!(
-                w.iter().any(|x| x.title != w[0].title || x.shake),
+                w.iter()
+                    .any(|x| x.title != w[0].title || x.speed != w[0].speed || x.shake),
                 "{}",
                 w[0].title
             );

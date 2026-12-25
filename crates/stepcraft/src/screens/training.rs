@@ -711,6 +711,11 @@ impl TrainingScreen {
         let At::Run(p) = std::mem::replace(&mut self.at, At::Hub) else {
             return;
         };
+        // Skipped to the end without a step: nothing to show for it.
+        if p.robot.is_none() && p.run.log.steps() == 0 {
+            self.at = At::Run(p);
+            return self.leave_run(ctx);
+        }
         let know = self.keep(ctx, &p);
         let from = std::mem::take(&mut self.city);
         self.learn_about(ctx);

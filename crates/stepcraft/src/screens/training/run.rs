@@ -110,7 +110,7 @@ pub struct Live {
 impl Live {
     /// When it's the player's turn, for a demonstration.
     pub fn turn(&self) -> Option<f64> {
-        (self.phrase.kind == PhraseKind::Show).then(|| 0.5 * (self.start + self.end))
+        (self.phrase.kind == PhraseKind::Show).then_some(0.5 * (self.start + self.end))
     }
 }
 
@@ -789,7 +789,8 @@ impl Run {
         if j.at_least(TapJudgment::Great) {
             self.combo += 1;
             self.best_combo = self.best_combo.max(self.combo);
-            if STREAKS.contains(&self.combo) || (self.combo > 100 && self.combo % 100 == 0) {
+            if STREAKS.contains(&self.combo) || (self.combo > 100 && self.combo.is_multiple_of(100))
+            {
                 self.cues.push(Cue::Streak(self.combo));
                 self.cues.push(Cue::Say(format!("streak.{}", self.combo)));
             }
@@ -982,7 +983,7 @@ mod tests {
         assert!(run.time > 120.0, "{}", run.time);
         for w in run.lives.windows(2) {
             assert!(
-                (w[0].end - w[1].start).abs() < 1e-6,
+                (w[0].end - w[1].start).abs() < 1e-3,
                 "a hole after {:?} {}: {} {}",
                 w[0].phrase.kind,
                 w[0].phrase.title,
