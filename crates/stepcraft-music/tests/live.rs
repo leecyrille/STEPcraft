@@ -5,7 +5,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use stepcraft_audio::{AudioEngine, StreamSource};
-use stepcraft_music::{Layer, SectionKind, Session, Stream, Track};
+use stepcraft_music::{Drum, Layer, SectionKind, Session, Stream, Track};
 
 struct Counting;
 
@@ -146,6 +146,49 @@ fn intensity_fills_the_music_out_on_the_beat() {
 }
 
 #[test]
+fn a_breakthrough_opens_everything_for_eight_beats() {
+    let (mut s, mut stream) = Session::new(track("power-on"), SR);
+    s.set_intensity(0.2);
+    s.queue(SectionKind::Verse, 120.0, 4);
+    s.wait_ready();
+    play(&mut stream, 0.0, 1.2);
+    let lead = || s.layer_gains()[Layer::Lead as usize];
+    assert!(lead() < 0.01);
+    // Asked for at 1.2 s: from the beat at 1.5 s to the one at 5.5 s.
+    s.breakthrough();
+    let hit = play(&mut stream, 1.2, 1.0);
+    assert!(lead() > 0.9);
+    assert!(hit.iter().all(|x| x.is_finite() && x.abs() < 1.0));
+    play(&mut stream, 2.2, 3.2);
+    assert!(lead() > 0.9, "still open");
+    play(&mut stream, 5.4, 1.4);
+    assert!(lead() < 0.02, "back to where the player is");
+}
+
+#[test]
+fn the_key_lifts_and_a_new_track_makes_an_entrance() {
+    let (mut s, _stream) = Session::new(track("red-line"), SR);
+    let low = Session::new(track("red-line"), SR)
+        .0
+        .queue(SectionKind::Verse, 120.0, 4);
+    s.set_key(2);
+    let up = s.queue(SectionKind::Verse, 120.0, 4);
+    assert_eq!(low.score.notes.len(), up.score.notes.len());
+    for ((_, a), (_, b)) in low.score.notes.iter().zip(&up.score.notes) {
+        assert_eq!((a.beat, a.note + 2), (b.beat, b.note));
+    }
+    let impacts = |seg: &stepcraft_music::Segment| {
+        let on = |h: &stepcraft_music::Hit| h.beat == 0.0 && h.drum == Drum::Impact;
+        seg.score.hits.iter().filter(|(_, h)| on(h)).count()
+    };
+    assert_eq!(impacts(&up), 0);
+    s.set_track(track("overclock"));
+    let new = s.queue(SectionKind::Verse, 160.0, 4);
+    assert_eq!((new.track, impacts(&new)), ("overclock", 1));
+    assert_eq!(impacts(&s.queue(SectionKind::Verse, 160.0, 4)), 0);
+}
+
+#[test]
 fn the_callback_never_allocates() {
     let (mut s, mut stream) = Session::new(track("overclock"), SR);
     let a = s.queue(SectionKind::Build, 180.0, 1);
@@ -157,6 +200,7 @@ fn the_callback_never_allocates() {
         if i % 40 == 0 {
             s.hit();
             s.fill();
+            s.breakthrough();
             s.duck_for_voice(i % 80 == 0);
             s.set_muffle((i % 3).abs() as f32 / 2.0);
             s.set_intensity((i % 7).abs() as f32 / 6.0);

@@ -19,6 +19,8 @@ use crate::tracks::Track;
 /// The audio of a section, filled in layer by layer as it is rendered.
 struct Section {
     stems: [OnceLock<Stem>; LAYERS],
+    /// The fanfare of a breakthrough, in this section's key and tempo.
+    stinger: OnceLock<Stem>,
     duck: Vec<f32>,
     /// Frames in the section itself, without tails.
     frames: usize,
@@ -34,6 +36,9 @@ struct Key {
     bars: u32,
     from_bar: u32,
     variation: u32,
+    semitones: i8,
+    /// Opens with an impact: the first section after a change of track.
+    entrance: bool,
 }
 
 /// A section on the timeline.
@@ -80,6 +85,7 @@ struct Controls {
     /// Counts of hits and fills asked for.
     hits: AtomicU32,
     fills: AtomicU32,
+    breakthroughs: AtomicU32,
     /// Heard gain of every layer.
     gains: [AtomicU32; LAYERS],
 }
@@ -158,6 +164,8 @@ pub struct Session {
     /// Times each kind has come round.
     rounds: [u32; 6],
     last_bpm: f64,
+    semitones: i8,
+    entrance: bool,
     controls: Arc<Controls>,
     tx: Sender<Placed>,
     /// Sections on the timeline. Kept until well after they end, so the audio
@@ -183,6 +191,7 @@ impl Session {
             voice: AtomicBool::new(false),
             hits: AtomicU32::new(0),
             fills: AtomicU32::new(0),
+            breakthroughs: AtomicU32::new(0),
             gains: Default::default(),
         });
         let pool = Arc::new(Pool::default());
@@ -218,6 +227,8 @@ impl Session {
             last: None,
             rounds: [0; 6],
             last_bpm: track.bpm.0,
+            semitones: 0,
+            entrance: false,
             controls,
             tx,
             placed: VecDeque::new(),
@@ -232,13 +243,22 @@ impl Session {
         self.track
     }
 
-    /// Change track from the next queued section on.
+    /// Change track from the next queued section on, which then opens with an
+    /// impact.
     pub fn set_track(&mut self, track: &'static Track) {
         if track.id != self.track.id {
             self.track = track;
+            // Nothing to stand out from before the first section.
+            self.entrance = !self.placed.is_empty();
             self.last = None;
             self.rounds = [0; 6];
         }
+    }
+
+    /// Play everything this many semitones higher or lower (-5 to 6) from the
+    /// next queued section on: a lift of 2 says "level up".
+    pub fn set_key(&mut self, semitones: i8) {
+        self.semitones = semitones.clamp(-5, 6);
     }
 
     /// The key a section would get if queued now.
@@ -247,7 +267,7 @@ impl Session {
         // the two halves of one melody. Otherwise the phrase starts over with
         // the next variation.
         let (from_bar, variation) = match self.last {
-            Some((k, bar, v)) if k == kind && bar % 8 != 0 => (bar % 8, v),
+            Some((k, bar, v)) if k == kind && !bar.is_multiple_of(8) => (bar % 8, v),
             _ => (0, self.rounds[kind as usize]),
         };
         Key {
@@ -257,6 +277,8 @@ impl Session {
             bars,
             from_bar,
             variation: variation % 4,
+            semitones: self.semitones,
+            entrance: self.entrance,
         }
     }
 
@@ -267,17 +289,23 @@ impl Session {
             self.cache.push_back(hit);
             return out;
         }
-        let score = Arc::new(Score::new(
+        let mut score = Score::new(
             self.track,
             key.kind,
             key.bpm,
             key.bars,
             key.from_bar,
             key.variation,
-        ));
+        );
+        score.transpose(key.semitones);
+        if key.entrance {
+            score.entrance();
+        }
+        let score = Arc::new(score);
         let sr = self.sr as f32;
         let section = Arc::new(Section {
             stems: Default::default(),
+            stinger: OnceLock::new(),
             duck: render::duck_curve(&score, sr),
             frames: render::frame_of(score.beats(), key.bpm, sr),
             beat_frames: 60.0 / key.bpm * self.sr as f64,
@@ -292,6 +320,12 @@ impl Session {
                 }
             }));
         }
+        let (sc, weak) = (score.clone(), Arc::downgrade(&section));
+        self.pool.push(Box::new(move || {
+            if let Some(section) = weak.upgrade() {
+                let _ = section.stinger.set(render::stinger(&sc, sr));
+            }
+        }));
         self.cache.push_back((key, score.clone(), section.clone()));
         while self.cache.len() > 3 {
             self.cache.pop_front();
@@ -318,6 +352,7 @@ impl Session {
         }
         self.last = Some((kind, key.from_bar + bars, key.variation));
         self.last_bpm = bpm;
+        self.entrance = false;
         let start = self.next_frame;
         let segment = Segment {
             kind,
@@ -392,6 +427,12 @@ impl Session {
         self.controls.fills.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// The payoff: an impact and a rising fanfare on the next beat, with
+    /// every layer open for eight beats whatever the intensity.
+    pub fn breakthrough(&self) {
+        self.controls.breakthroughs.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// How loud each layer is right now (0..1), in [`Layer::ALL`] order.
     pub fn layer_gains(&self) -> [f32; LAYERS] {
         std::array::from_fn(|i| load(&self.controls.gains[i]))
@@ -401,7 +442,7 @@ impl Session {
     pub fn ready(&self) -> bool {
         self.placed
             .iter()
-            .all(|(_, s)| s.stems.iter().all(|s| s.get().is_some()))
+            .all(|(_, s)| s.stinger.get().is_some() && s.stems.iter().all(|s| s.get().is_some()))
     }
 
     /// Block until [`ready`](Self::ready) (offline rendering and tests).
@@ -444,6 +485,8 @@ enum ShotKind {
     Crash,
     Snare,
     Tom(u8),
+    /// The stinger of the section that starts at this frame.
+    Stinger(i64),
 }
 
 #[derive(Clone, Copy)]
@@ -464,7 +507,9 @@ pub struct Stream {
     gain: [f32; LAYERS],
     target: [f32; LAYERS],
     beat: (i64, i64),
-    seen: (u32, u32),
+    seen: (u32, u32, u32),
+    /// Every layer is open until this frame.
+    open_until: i64,
     voice: f32,
     muffle: f32,
     lp: [[f32; 2]; 2],
@@ -491,7 +536,8 @@ impl Stream {
             gain: [0.0; LAYERS],
             target: [0.0; LAYERS],
             beat: (i64::MIN, 0),
-            seen: (0, 0),
+            seen: (0, 0, 0),
+            open_until: i64::MIN,
             voice: 0.0,
             muffle: 0.0,
             lp: [[0.0; 2]; 2],
@@ -525,7 +571,21 @@ impl Stream {
         let first = self.beat.0 == i64::MIN;
         self.beat = (start, beat);
         let at = |b: f64| start + (b * beat_frames).round() as i64;
-        let x = load(&self.controls.intensity);
+        let big = self.controls.breakthroughs.load(Ordering::Relaxed);
+        if big != self.seen.2 {
+            self.seen.2 = big;
+            self.open_until = at(beat as f64 + 8.0);
+            self.shoot(ShotKind::Impact, at(beat as f64), 0.3);
+            self.shoot(ShotKind::Crash, at(beat as f64), 0.2);
+            self.shoot(ShotKind::Stinger(start), at(beat as f64), 1.0);
+        }
+        // Half a beat of slack for the rounding of a new tempo.
+        let open = at(beat as f64 + 0.5) < self.open_until;
+        let x = if open {
+            1.0
+        } else {
+            load(&self.controls.intensity)
+        };
         for (i, l) in Layer::ALL.into_iter().enumerate() {
             self.target[i] = l.gain(x);
         }
@@ -627,11 +687,30 @@ impl Stream {
         }
         if let Some(shots) = self.shots.get() {
             for s in &self.active {
+                if let ShotKind::Stinger(start) = s.kind {
+                    let stem = self
+                        .playing
+                        .iter()
+                        .find(|p| p.start == start)
+                        .and_then(|p| p.section.stinger.get());
+                    if let Some(stem) = stem {
+                        for (k, m) in mix[..n].iter_mut().enumerate() {
+                            let i = pos + k as i64 - s.at;
+                            if i >= 0 && (i as usize) < stem.frames() {
+                                let i = i as usize * 2;
+                                m[0] += stem.data[i] as f32 * STEM_SCALE * s.gain;
+                                m[1] += stem.data[i + 1] as f32 * STEM_SCALE * s.gain;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let b = match s.kind {
                     ShotKind::Impact => &shots.impact,
                     ShotKind::Crash => &shots.crash,
                     ShotKind::Snare => &shots.snare,
                     ShotKind::Tom(i) => &shots.toms[i as usize % 3],
+                    ShotKind::Stinger(_) => continue,
                 };
                 for (k, m) in mix[..n].iter_mut().enumerate() {
                     let i = pos + k as i64 - s.at;

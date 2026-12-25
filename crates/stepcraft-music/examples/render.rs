@@ -5,7 +5,8 @@
 //! ```
 //!
 //! Each section is `kind:bpm:bars:intensity`, where the intensity may be a
-//! range to move through. More `TRACK "plan"` pairs carry on in another track.
+//! range to move through, and may end in `+2` to lift the key by two semitones
+//! or `!` for a breakthrough on its first beat (`drop:128:8:0.5+2!`). More `TRACK "plan"` pairs carry on in another track.
 
 use std::io::Write;
 use stepcraft_audio::StreamSource;
@@ -47,10 +48,17 @@ fn main() -> std::io::Result<()> {
                 .iter()
                 .find(|k| k.name() == f[0])
                 .expect("unknown section");
+            let key = f[3].trim_end_matches('!').split_once('+');
+            session.set_key(key.map_or(0, |(_, k)| k.parse().unwrap()));
             let seg = session.queue(kind, f[1].parse().unwrap(), f[2].parse().unwrap());
-            let (a, b) = f[3].split_once('-').unwrap_or((f[3], f[3]));
+            let big = f[3].ends_with('!');
+            let (level, _) = f[3]
+                .trim_end_matches('!')
+                .split_once('+')
+                .unwrap_or((f[3].trim_end_matches('!'), ""));
+            let (a, b) = level.split_once('-').unwrap_or((level, level));
             let (a, b): (f32, f32) = (a.parse().unwrap(), b.parse().unwrap());
-            steps.push((seg, a, b));
+            steps.push((seg, a, b, big));
             session.wait_ready();
         }
     }
@@ -62,9 +70,13 @@ fn main() -> std::io::Result<()> {
     let began = std::time::Instant::now();
     for (i, block) in pcm.chunks_mut(512).enumerate() {
         let t = (i * 256) as f64 / SR as f64;
-        if let Some((s, a, b)) = steps.iter().rev().find(|(s, ..)| t + 0.05 >= s.start_time) {
+        if let Some((s, a, b, _)) = steps.iter().rev().find(|(s, ..)| t + 0.05 >= s.start_time) {
             let x = ((t - s.start_time) / (s.end_time() - s.start_time)).clamp(0.0, 1.0);
             session.set_intensity(a + (b - a) * x as f32);
+        }
+        let near = |s: f64| t + 0.05 >= s && t + 0.05 - 256.0 / (SR as f64) < s;
+        if steps.iter().any(|(s, .., big)| *big && near(s.start_time)) {
+            session.breakthrough();
         }
         stream.render((i * 256) as i64, block);
     }

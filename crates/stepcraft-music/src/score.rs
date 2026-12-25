@@ -192,7 +192,10 @@ pub struct Score {
     pub(crate) bass: BassTone,
     pub(crate) heavy: BassTone,
     pub(crate) lead: LeadTone,
+    /// Where the riser starts from.
     pub(crate) root: u8,
+    /// The track's keynote.
+    pub(crate) tonic: u8,
 }
 
 struct Chord {
@@ -200,7 +203,7 @@ struct Chord {
     tones: Vec<u8>,
 }
 
-fn pitch_class(s: &str) -> (u8, &str) {
+pub(crate) fn pitch_class(s: &str) -> (u8, &str) {
     let b = s.as_bytes();
     let base = match b[0] {
         b'C' => 0,
@@ -307,6 +310,7 @@ impl Score {
             heavy: track.heavy,
             lead: track.lead,
             root: at_least(chords[0].root, 40),
+            tonic: at_least(track.tonic(), 57),
         };
         let build = kind == SectionKind::Build;
         for bar in 0..bars {
@@ -346,7 +350,7 @@ impl Score {
                 n.beat < end - 1.0
             });
         }
-        if from_bar % 8 == 0 || kind == SectionKind::Drop {
+        if from_bar.is_multiple_of(8) || kind == SectionKind::Drop {
             match kind {
                 SectionKind::Drop => {
                     s.fx(0.0, Drum::Crash, 1.0);
@@ -363,6 +367,29 @@ impl Score {
         s.hits.sort_by(|a, b| a.1.beat.total_cmp(&b.1.beat));
         s.notes.sort_by(|a, b| a.1.beat.total_cmp(&b.1.beat));
         s
+    }
+
+    /// Move every note by this many semitones.
+    pub(crate) fn transpose(&mut self, semitones: i8) {
+        for (_, n) in &mut self.notes {
+            n.note = n.note.saturating_add_signed(semitones);
+        }
+        self.root = self.root.saturating_add_signed(semitones);
+        self.tonic = self.tonic.saturating_add_signed(semitones);
+    }
+
+    /// Open with an impact, if it doesn't already.
+    pub(crate) fn entrance(&mut self) {
+        for drum in [Drum::Impact, Drum::Crash] {
+            if !self
+                .hits
+                .iter()
+                .any(|(_, h)| h.beat == 0.0 && h.drum == drum)
+            {
+                self.fx(0.0, drum, 1.0);
+            }
+        }
+        self.hits.sort_by(|a, b| a.1.beat.total_cmp(&b.1.beat));
     }
 
     /// Beats in the section.

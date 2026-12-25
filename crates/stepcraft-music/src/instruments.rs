@@ -374,7 +374,7 @@ pub fn guitar(voices: &[Voice], n: usize, sr: f32) -> Stereo {
             for i in 0..len.min(n.saturating_sub(at)) {
                 let t = i as f32 / sr;
                 let e = env.at(t, gate);
-                if i % PITCH_STEP == 0 {
+                if i.is_multiple_of(PITCH_STEP) {
                     root = hz(v.note + tune + 0.25 * (-t * 45.0).exp());
                 }
                 let mut x = 0.0;
@@ -509,7 +509,7 @@ pub fn arp(voices: &[Voice], n: usize, sr: f32, bright: f32) -> Stereo {
         let len = (env.total(gate) * sr) as usize;
         let mut o = [Osc::new(0.0), Osc::new(0.4), Osc::new(0.8)];
         let mut lp = Lp4::default();
-        let pan = if j % 2 == 0 { -0.3 } else { 0.3 };
+        let pan = if j.is_multiple_of(2) { -0.3 } else { 0.3 };
         let f = hz(v.note);
         for i in 0..len.min(n.saturating_sub(v.at)) {
             let t = i as f32 / sr;

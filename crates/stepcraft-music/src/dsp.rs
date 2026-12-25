@@ -378,7 +378,7 @@ pub fn reverb(buf: &mut Stereo, v: Verb, sr: f32) {
         }
         let mut o = [0.0f32; 8];
         // The modulation is far slower than this.
-        if i % 32 == 0 {
+        if i.is_multiple_of(32) {
             for (j, d) in delay.iter_mut().enumerate() {
                 let ph = TAU * (0.31 + 0.07 * j as f32) * i as f32 / sr + j as f32;
                 *d = lens[j] as f32 + 9.0 + 8.0 * ph.sin();
@@ -397,7 +397,7 @@ pub fn reverb(buf: &mut Stereo, v: Verb, sr: f32) {
         let sum: f32 = o.iter().sum::<f32>() * 0.25;
         for (j, line) in lines.iter_mut().enumerate() {
             let x = damp[j].tick((o[j] - sum) * gains[j], v.tone, 0.6, sr).low;
-            line[at[j]] = x + if j % 2 == 0 { il } else { ir };
+            line[at[j]] = x + if j.is_multiple_of(2) { il } else { ir };
             at[j] = if at[j] + 1 == line.len() {
                 0
             } else {
@@ -418,7 +418,7 @@ pub fn chorus(buf: &mut Stereo, depth_ms: f32, rate: f32, wet: f32, sr: f32) {
         let mut delay = [0.0f32; 2];
         for (i, s) in b.iter_mut().enumerate() {
             line[at] = *s;
-            if i % 8 == 0 {
+            if i.is_multiple_of(8) {
                 for (v, d) in delay.iter_mut().enumerate() {
                     let ph = TAU * (rate * i as f32 / sr + 0.25 * c as f32 + 0.5 * v as f32);
                     *d = (12.0 + 5.0 * v as f32 + depth_ms * ph.sin()) * 0.001 * sr;
