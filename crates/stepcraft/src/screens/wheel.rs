@@ -2708,9 +2708,15 @@ impl WheelScreen {
             .min(charts.len().saturating_sub(max_rows));
         let n = picks.len();
         let slot_w = ((300.0 - 8.0 * (n as f32 - 1.0)) / n as f32).floor();
+        // Six rows in 1P sit closer, so the stats box stays off the footer.
+        let (row_h, gap) = if n == 1 && charts.len() >= max_rows {
+            (39.0, 5.0)
+        } else {
+            (44.0, 6.0)
+        };
         let mut ry = y;
         for c in charts.iter().skip(skip).take(max_rows) {
-            let rr = Rect::new(x, ry, w, 44.0);
+            let rr = Rect::new(x, ry, w, row_h);
             let any = picks.contains(&Some(c.index));
             let hot = hit(ctx.pointer.pos, rr);
             let fill = if any {
@@ -2728,7 +2734,7 @@ impl WheelScreen {
             }
             let on = r.shows(c) || self.wheel.show_all();
             let text = if on { pal().text } else { pal().muted };
-            let cy = ry + 22.0;
+            let cy = ry + row_h * 0.5;
             ui::spaced(
                 frame,
                 f.semi,
@@ -2804,7 +2810,7 @@ impl WheelScreen {
                 );
             }
             hits.charts.push((rr, c.index));
-            ry += 50.0;
+            ry += row_h + gap;
         }
         if charts.len() > max_rows {
             let more = format!("{} of {} charts", max_rows, charts.len());
@@ -2823,8 +2829,8 @@ impl WheelScreen {
         ry
     }
 
-    /// Per player: step counts, their BEST on the chart (grade + percent)
-    /// and the machine RECORD with the preset that set it.
+    /// Per player: step counts, their BEST on the chart (grade, percent and
+    /// score) and the machine RECORD with the preset that set it.
     fn draw_stats(
         &self,
         ctx: &Ctx,
@@ -2847,7 +2853,7 @@ impl WheelScreen {
         // value); 2-4P, with less room, only their own tier's on one line.
         let tiers_row = n == 1;
         let best_h = if tiers_row {
-            ls * 0.8 * 1.3 + vs * 1.15 + 6.0
+            ls * 0.8 * 1.3 + vs * 1.15 + ls * 1.2 + 6.0
         } else {
             vs * 1.25
         };
@@ -2965,21 +2971,41 @@ impl WheelScreen {
                 match best {
                     Some(b) => {
                         let grade = if b.failed { "F" } else { b.grade.as_str() };
+                        let v = pct(b.percent);
+                        let score = points(b.percent);
+                        let gw = if grade.is_empty() {
+                            0.0
+                        } else {
+                            ui::spaced_width(frame, f.heavy, grade, gpx, 0.0) + 8.0
+                        };
+                        // The score goes under the percent in 1P, else at the
+                        // right end of the line. A line too long for its
+                        // space is drawn smaller, never cut.
+                        let mut need = gw + frame.measure_text(f.bold, &v, gpx)[0];
+                        if !tiers_row {
+                            need += 10.0 + frame.measure_text(f.bold, &score, ls)[0];
+                        }
+                        let k = ((right - x) / need.max(1.0)).min(1.0);
                         if !grade.is_empty() {
-                            x += ui::gradient_label(
+                            ui::gradient_label(
                                 frame,
                                 f.heavy,
                                 grade,
                                 x,
                                 vy,
-                                gpx,
+                                gpx * k,
                                 0.0,
                                 &ui::ring_hot(),
-                            ) + 8.0;
+                            );
+                            x += gw * k;
                         }
-                        let v = pct(b.percent);
-                        let v = theme::fit_text(frame, f.bold, &v, gpx, right - x);
-                        ui::label(frame, f.bold, &v, x, vy, gpx, pal().text, Align::Left);
+                        ui::label(frame, f.bold, &v, x, vy, gpx * k, pal().text, Align::Left);
+                        let (sx, sy, spx, al) = if tiers_row {
+                            (bx, vy + vs * 0.5 + ls * 0.55, ls, Align::Left)
+                        } else {
+                            (right, vy, ls * k, Align::Right)
+                        };
+                        ui::label(frame, f.bold, &score, sx, sy, spx, pal().text, al);
                     }
                     None => {
                         ui::label(
@@ -3019,14 +3045,23 @@ impl WheelScreen {
                 .and_then(|k| profile.record(&k).map(|(w, s)| (w.to_string(), s.clone())));
             match record {
                 Some((who, r)) => {
-                    let v = pct(r.percent);
-                    ui::label(frame, f.bold, &v, rx, ry, ls, pal().text, Align::Left);
-                    rx += frame.measure_text(f.bold, &v, ls)[0] + 10.0;
                     let who = if who == preset.as_str() {
                         "(you)".to_string()
                     } else {
                         who
                     };
+                    // Percent and score; the score only where the name
+                    // still fits after it.
+                    let mut v = pct(r.percent);
+                    let both = format!("{v}  {}", points(r.percent));
+                    let need = frame.measure_text(f.bold, &both, ls)[0]
+                        + 10.0
+                        + frame.measure_text(f.body, &who, ls)[0];
+                    if need <= cr.x + cr.w - 18.0 - rx {
+                        v = both;
+                    }
+                    ui::label(frame, f.bold, &v, rx, ry, ls, pal().text, Align::Left);
+                    rx += frame.measure_text(f.bold, &v, ls)[0] + 10.0;
                     let who = theme::fit_text(frame, f.body, &who, ls, cr.x + cr.w - 18.0 - rx);
                     ui::label(frame, f.body, &who, rx, ry, ls, pal().text, Align::Left);
                     rx += frame.measure_text(f.body, &who, ls)[0] + 16.0;
@@ -3055,6 +3090,7 @@ impl WheelScreen {
                 let room = cr.x + cr.w - 18.0 - rx;
                 let v = pct(rb.percent);
                 let options = [
+                    format!("BEST AT {rate} SPEED {v}  {}", points(rb.percent)),
                     format!("BEST AT {rate} SPEED {v}"),
                     format!("AT {rate} SPEED {v}"),
                     format!("AT {rate} {v}"),
@@ -4061,6 +4097,11 @@ pub fn pct(p: f64) -> String {
     format!("{p:.2}%")
 }
 
+/// A saved percent (0-100) as the score shown while playing: "835,200".
+fn points(percent: f64) -> String {
+    super::gameplay::money(percent / 100.0)
+}
+
 /// Profile style key for a chart style.
 pub fn style_name(s: ChartStyle) -> &'static str {
     match s {
@@ -4073,4 +4114,16 @@ pub fn style_name(s: ChartStyle) -> &'static str {
 pub(super) fn rating_text(c: &stepcraft_gameplay::ChartSummary) -> Option<String> {
     c.rating_x10
         .map(|r10| format!("{:.1}", f64::from(r10) / 10.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_percent_as_the_in_game_score() {
+        assert_eq!(points(83.52), "835,200");
+        assert_eq!(points(100.0), "1,000,000");
+        assert_eq!(points(0.0), "0");
+    }
 }

@@ -834,8 +834,12 @@ Every player's score is saved after a song (not in autoplay) under their preset'
 name, which acts as their profile: a best per preset per chart (song, style,
 difficulty), kept in `profile.toml` (`[[scores]]` with `profile = "Lee"`). The
 machine record for a chart is the best of all presets' bests (earlier wins a tie).
-The wheel's stats box shows BEST (this preset's grade and percent) and RECORD (the
-machine record and the preset that set it, "(you)" if it is yours). MCP `scores_get`
+The wheel's stats box shows BEST (this preset's grade, percent and score, Lee, Dec 25) and
+RECORD (the machine record's percent and score, and the preset that set it, "(you)" if it
+is yours). The score is the in-game one, percent × 1,000,000 in steps of 10 ("835,200"),
+worked out from the saved percent, so older bests have it too. In 1P it sits under the
+percent; with more players it ends the BEST line, and RECORD shows it only where the name
+still fits. A BEST too long for its space is drawn smaller, never cut. MCP `scores_get`
 filters by song / style / difficulty / profile and returns `scores` and `records`.
 
 ## Results

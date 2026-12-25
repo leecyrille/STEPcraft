@@ -3580,7 +3580,7 @@ fn judgment_tier(j: TapJudgment) -> u8 {
 
 /// The in-game score: the percent score out of 1,000,000, in steps of 10,
 /// with thousands separators ("612,340").
-fn money(percent: f64) -> String {
+pub(crate) fn money(percent: f64) -> String {
     let v = ((percent.clamp(0.0, 1.0) * 100_000.0).round() as u64) * 10;
     let digits = v.to_string();
     let mut out = String::new();
