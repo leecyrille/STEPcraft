@@ -746,9 +746,10 @@ impl GameplayScreen {
             .enumerate()
             .map(|(k, v)| (k as f64 * LIFE_SAMPLE, *v))
             .collect();
-        if self.song_time > 0.0 {
-            life.retain(|p| p.0 < self.song_time);
-            life.push((self.song_time, pl.session.life.life() as f32));
+        let now = self.reached();
+        if now > 0.0 {
+            life.retain(|p| p.0 < now);
+            life.push((now, pl.session.life.life() as f32));
         }
         let graphs = Graphs {
             events: &pl.events,

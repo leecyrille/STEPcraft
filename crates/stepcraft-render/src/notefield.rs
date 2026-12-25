@@ -63,6 +63,8 @@ pub struct NoteView {
     /// A bent hold body: these points of [`NotefieldView::hold_path`], head
     /// first. Empty = a straight body down the lane.
     pub path: PathRange,
+    /// Drawn without its colours (a step shown again after a pause).
+    pub grey: bool,
 }
 
 /// A run of [`NotefieldView::hold_path`] points.
@@ -103,6 +105,7 @@ impl NoteView {
             spin: 0.0,
             glow: 0.0,
             path: PathRange::default(),
+            grey: false,
         }
     }
 
@@ -358,6 +361,7 @@ pub fn build_notefield(
         if !points.is_empty() {
             let body = BodyArt {
                 uv: uv(body),
+                grey: note.grey,
                 width: body_w,
                 // Rolls tile (stripes must not stretch); holds stretch.
                 tile: if roll { tile_h } else { 0.0 },
@@ -443,7 +447,8 @@ pub fn build_notefield(
         if a > 0.0 {
             out.push(
                 tex,
-                Instance::new(c, [z, z], rot, uv(shape), tint.with_alpha(a), Blend::Alpha),
+                Instance::new(c, [z, z], rot, uv(shape), tint.with_alpha(a), Blend::Alpha)
+                    .greyed(note.grey),
             );
         }
         push_glow(out, tex, c, [z, z], rot, uv(shape), note.glow * fa);
@@ -508,6 +513,8 @@ fn path_of<'a>(view: &NotefieldView<'a>, note: &NoteView) -> &'a [PathPoint] {
 /// Hold body art for [`draw_bent_body`].
 struct BodyArt {
     uv: UvRect,
+    /// Without its colours.
+    grey: bool,
     width: f32,
     /// Tile height (0 = stretch over the whole body).
     tile: f32,
@@ -589,7 +596,8 @@ fn draw_bent_body(
                         uv,
                         tint.with_alpha(alpha),
                         Blend::Alpha,
-                    ),
+                    )
+                    .greyed(art.grey),
                 );
             }
             s0 = s1;
@@ -613,7 +621,8 @@ fn draw_bent_body(
                     art.cap_uv,
                     tint.with_alpha(alpha),
                     Blend::Alpha,
-                ),
+                )
+                .greyed(art.grey),
             );
         }
     }
@@ -702,6 +711,7 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
         if !points.is_empty() {
             let art = BodyArt {
                 uv: body.uv,
+                grey: note.grey,
                 width: size * body.size[0],
                 tile: (size * body.size[1]).max(1.0),
                 cap_uv: cap.uv,
@@ -736,7 +746,8 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
             };
             out.push(
                 parts,
-                Instance::new([x, cy], [body_w, seg], 0.0, uv, tint, Blend::Alpha),
+                Instance::new([x, cy], [body_w, seg], 0.0, uv, tint, Blend::Alpha)
+                    .greyed(note.grey),
             );
             done += seg;
         }
@@ -759,7 +770,8 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
                 cuv,
                 tint,
                 Blend::Alpha,
-            ),
+            )
+            .greyed(note.grey),
         );
     }
 
@@ -795,7 +807,7 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
         if a > 0.0 {
             out.push(
                 texture,
-                Instance::new(c, sq, r, uv, tint.with_alpha(a), Blend::Alpha),
+                Instance::new(c, sq, r, uv, tint.with_alpha(a), Blend::Alpha).greyed(note.grey),
             );
         }
         push_glow(out, texture, c, sq, r, uv, note.glow * fa);

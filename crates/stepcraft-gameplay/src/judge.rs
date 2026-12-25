@@ -403,6 +403,51 @@ impl Judge {
         self.held.get(usize::from(column)).copied().unwrap_or(false)
     }
 
+    /// The panel is down or up, without that being a step: the player moved
+    /// while the song was paused.
+    pub fn set_held(&mut self, column: u8, held: bool) {
+        if let Some(h) = self.held.get_mut(usize::from(column)) {
+            *h = held;
+        }
+    }
+
+    /// The song goes back to `time` and plays up to here again (the rewind
+    /// after a pause). What has been judged stays judged, notes still open
+    /// can be stepped on as before, and a hold under way neither drains nor
+    /// ends until the song is back at this point. Returns the mines that
+    /// went by untouched a moment ago: they can't be hit any more.
+    pub fn rewind(&mut self, time: f64) -> Vec<JudgeEvent> {
+        let mut events = Vec::new();
+        let now = self.now;
+        if time >= now {
+            return events;
+        }
+        for i in self.cursor..self.notes.len() {
+            let n = &self.notes[i];
+            if n.time > now {
+                break;
+            }
+            if !n.resolved && n.note.kind == NoteKind::Mine {
+                self.resolve_mine(i, now, false, &mut events);
+            }
+        }
+        for &i in &self.bodies {
+            if let BodyState::Active { since, .. } = &mut self.notes[i].body {
+                *since = since.max(now);
+            }
+        }
+        self.now = time;
+        events
+    }
+
+    /// Whether the note at `row`/`column` still has something to judge: the
+    /// step itself, or a hold being held. `None` when it isn't judged at all
+    /// (or was skipped by a change of chart).
+    pub fn is_open(&self, row: i32, column: u8) -> Option<bool> {
+        let n = &self.notes[self.find(row, column)?];
+        Some(!n.resolved || matches!(n.body, BodyState::Active { .. }))
+    }
+
     /// Latest time seen.
     pub fn now(&self) -> f64 {
         self.now
@@ -754,6 +799,63 @@ mod tests {
         assert!(j.press(3, 2.5).is_empty());
         assert_eq!(taps(&j.press(3, 3.17)), vec![TapJudgment::Boo]);
         assert!(j.is_finished());
+    }
+
+    #[test]
+    fn a_rewind_judges_nothing_twice() {
+        let mut j = setup("1000\n0100\n0010\n0001");
+        j.press(0, 0.0);
+        j.release(0, 0.1);
+        // The step at 1 s is missed; the one at 2 s is still open at 2.1 s.
+        assert_eq!(taps(&j.update(2.1)), vec![TapJudgment::Miss]);
+        assert!(j.rewind(-0.9).is_empty());
+        assert_eq!(j.is_open(0, 0), Some(false));
+        assert!(taps(&j.press(0, 0.0)).is_empty());
+        assert!(taps(&j.press(1, 1.0)).is_empty());
+        assert_eq!(taps(&j.press(2, 2.0)), vec![TapJudgment::Marvelous]);
+        assert_eq!(taps(&j.press(3, 3.0)), vec![TapJudgment::Marvelous]);
+        assert!(j.is_finished());
+    }
+
+    #[test]
+    fn a_hold_waits_out_a_rewind() {
+        // A hold from 0 s to 3 s, let go while the song is paused at 1 s.
+        let hold = |back_at: Option<f64>| {
+            let mut j = setup("2000\n0000\n0000\n3000");
+            j.press(0, 0.0);
+            j.update(1.0);
+            j.set_held(0, false);
+            j.rewind(-2.0);
+            // Off the panel for the whole rewind: nothing drains.
+            assert!(j.update(0.99).is_empty());
+            assert_eq!(j.hold_life(0, 0), Some(1.0));
+            assert_eq!(j.is_open(0, 0), Some(true));
+            if let Some(t) = back_at {
+                assert!(taps(&j.press(0, t)).is_empty());
+            }
+            let e = j.update(3.5);
+            assert_eq!(e.len(), 1);
+            match e[0] {
+                JudgeEvent::Hold { result, .. } => result,
+                _ => panic!("{e:?}"),
+            }
+        };
+        assert_eq!(hold(Some(-0.5)), HoldResult::Held);
+        assert_eq!(hold(Some(1.1)), HoldResult::Held);
+        assert_eq!(hold(None), HoldResult::LetGo);
+    }
+
+    #[test]
+    fn a_mine_passed_before_a_rewind_cannot_go_off() {
+        let mut j = setup("M000\n0000\nM000\n0000");
+        j.update(0.05);
+        let e = j.rewind(-2.95);
+        assert!(matches!(e[..], [JudgeEvent::Mine { hit: false, .. }]));
+        j.press(0, -1.0);
+        assert!(j.update(1.0).is_empty());
+        // The next one still does.
+        let e = j.update(2.0);
+        assert!(matches!(e[..], [JudgeEvent::Mine { hit: true, .. }]));
     }
 
     #[test]

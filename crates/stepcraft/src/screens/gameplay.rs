@@ -27,6 +27,7 @@ use stepcraft_render::{
 mod panel;
 pub(super) use panel::{ComboRun, Graphs, Plot};
 mod pause;
+mod rewind;
 mod tempo;
 mod versus;
 
@@ -362,6 +363,9 @@ pub struct GameplayScreen {
     pressed_on: crate::pressed::PressedOn,
     /// The pause is one the game made because nobody was stepping.
     idle_pause: bool,
+    /// Resumed after a pause: the song went back a little and is on its way
+    /// to this song time, where it was paused.
+    rewind: Option<f64>,
     /// Changes of the song's speed, on their way and done.
     tempo: tempo::Tempo,
     /// Song background image (tone-mapped), when the setting allows images.
@@ -960,6 +964,7 @@ impl GameplayScreen {
             pressed_on: Default::default(),
             tempo: tempo::Tempo::new(music_rate),
             idle_pause: false,
+            rewind: None,
             request,
             mode,
             columns,
@@ -1195,10 +1200,9 @@ impl GameplayScreen {
     /// Levels picked on the pause card take effect as the song resumes
     /// (docs/SPEC.md "Pause card"). Before the first step it is as if the
     /// new chart had been picked on the wheel; after that the score carries
-    /// on but isn't saved.
+    /// on but isn't saved. The rewind gives time to read the new arrows.
     fn change_levels(&mut self, ctx: &Ctx) {
         let (t, rate) = (self.song_time, self.music_rate);
-        let at = t + DROP_GRACE * rate;
         for p in 0..self.players.len() {
             let target = self.picked_level(p);
             let seed = shuffle_seed(&self.meta, p);
@@ -1209,7 +1213,7 @@ impl GameplayScreen {
                 continue;
             };
             let (from, to) = (pl.chart.meter, c.chart.meter);
-            let fresh = pl.untouched() && c.notes.first().is_none_or(|n| n.time >= at);
+            let fresh = pl.untouched() && c.notes.first().is_none_or(|n| n.time >= t);
             log::info!(
                 "{}: changed level {from} to {to} at {t:.1} s{}",
                 pl.preset.name,
@@ -1250,7 +1254,7 @@ impl GameplayScreen {
                 }
             }
             let index = c.index;
-            pl.play_chart(c, at, self.columns, rate);
+            pl.play_chart(c, t, self.columns, rate);
             // A later fail drops from the new level.
             if !pl.fail_handled && pl.preset.fail == FailSetting::DropLevel {
                 pl.drop = ReadyChart::easier(&self.simfile, index, self.columns, &pl.mods, seed);
@@ -1939,7 +1943,8 @@ impl GameplayScreen {
                     .iter()
                     .take_while(|n| n.time <= now + window)
                 {
-                    if matches!(n.kind, NoteKind::Mine | NoteKind::Fake) {
+                    if matches!(n.kind, NoteKind::Mine | NoteKind::Fake) || self.is_replayed(pl, n)
+                    {
                         continue;
                     }
                     if let Some(i) = ahead.iter().position(|&c| c == n.column) {
@@ -2056,6 +2061,7 @@ impl GameplayScreen {
         let loading = matches!(self.state, State::Loading(_));
         if !loading {
             self.song_time = ctx.audio.song_time();
+            self.update_rewind();
             self.update_tempo(ctx);
         }
         self.update_video(r);
@@ -2081,6 +2087,15 @@ impl GameplayScreen {
                     }
                 }
                 continue;
+            }
+            // Feet move while paused: a hold goes on (or doesn't) by where
+            // they are when the song is back at the pause.
+            if matches!(self.state, State::Paused) && !self.autoplay {
+                let pl = usize::from(i.player).wrapping_sub(1);
+                if let (Some(pl), Some(col)) = (self.players.get_mut(pl), column(i.action, i.side))
+                {
+                    pl.session.judge.set_held(col, i.pressed);
+                }
             }
             // Paused for want of steps: any button continues.
             if i.pressed && self.flow_screen() == FlowScreen::Idle {
@@ -2168,7 +2183,10 @@ impl GameplayScreen {
                 .play(&ctx.audio, crate::uisound::UiSound::Mine, 100, ctx.now);
         }
 
-        if matches!(self.state, State::Playing) {
+        // Changes after a fail wait until the song is back at the pause: they
+        // go by the song time.
+        let going_on = self.rewind.is_none();
+        if matches!(self.state, State::Playing) && going_on {
             self.handle_slow_downs();
         }
 
@@ -2182,10 +2200,12 @@ impl GameplayScreen {
                 if pl.fail_sample.is_none() && pl.session.life.is_failed() {
                     pl.fail_sample = Some(pl.life_trace.len().saturating_sub(1));
                     pl.fail_pace = Some(pl.session.score.pace());
-                    pl.failed_at = Some(self.song_time);
+                    pl.failed_at = Some(self.rewind.unwrap_or(self.song_time));
                 }
             }
-            self.handle_drops();
+            if going_on {
+                self.handle_drops();
+            }
         }
 
         // Low-life warning: follows the lowest player still in danger (not
@@ -2363,7 +2383,7 @@ impl GameplayScreen {
                 .iter()
                 .take_while(|n| n.time <= now + ahead)
                 .filter(|n| !matches!(n.kind, NoteKind::Mine | NoteKind::Fake));
-            for n in held.chain(coming) {
+            for n in held.chain(coming).filter(|n| !self.is_replayed(pl, n)) {
                 let Some(pad) = crate::lights::pad_of(self.mode, fi as u8 + 1, n.column / 4) else {
                     continue;
                 };
@@ -2418,7 +2438,7 @@ impl GameplayScreen {
                 let look = self.bg_look(ctx.now);
                 theme::backdrop(frame);
                 let mut tone = visualizer::projectm_tone(self.bg_brightness * look.gain);
-                tone.saturation *= look.saturation;
+                tone.saturation *= look.saturation * (1.0 - 0.9 * self.rewind_grey());
                 tone.red = look.red;
                 frame.begin_tone_layer(tone);
                 visualizer::draw_frame(frame, tex, size, 1.0);
@@ -2428,6 +2448,7 @@ impl GameplayScreen {
             }
             (None, None) => stand_in(frame, p1_beat, self.bg_brightness, &self.bg_look(ctx.now)),
         }
+        self.draw_rewind_veil(frame);
         let mut views = self.views.borrow_mut();
         let accuracy = settings.video.accuracy_position;
         // Milestones light up everything but the lanes: all the light goes
@@ -2468,6 +2489,13 @@ impl GameplayScreen {
                     Color::rgba(0.0, 0.0, 0.0, dim),
                 );
             }
+            let grey = self.rewind_grey();
+            if grey > 0.0 {
+                frame.rect(
+                    Rect::new(x0 - 12.0, 0.0, hud.field_w() + 24.0, H),
+                    rewind::GREY.with_alpha(0.35 * grey),
+                );
+            }
             // A lost combo dims the lanes a moment more.
             if let Some((_, at)) = pl.broke.filter(|_| !pl.mods.hide.contains(&Hide::Blind)) {
                 let k = ((ctx.now - at) / 0.35) as f32;
@@ -2502,6 +2530,7 @@ impl GameplayScreen {
                     &fx,
                     &cam,
                     &lanes,
+                    self.rewind,
                     &mut views,
                     &mut paths,
                 );
@@ -2518,12 +2547,16 @@ impl GameplayScreen {
                     &pl.timing,
                     draw_time,
                     &scroll,
+                    self.rewind,
                     &mut views,
                 );
             }
             // Hold explosions where a hold or roll is being held.
+            // On the way back to a pause only with a foot on it.
             for v in views.iter() {
-                if v.hold_state == HoldState::Held {
+                if v.hold_state == HoldState::Held
+                    && (self.rewind.is_none() || pl.session.judge.is_held(v.column))
+                {
                     if let Some(l) = lanes.get_mut(usize::from(v.column)) {
                         l.holding = true;
                     }
@@ -3067,7 +3100,8 @@ impl GameplayScreen {
         let t = self.song_time;
         let (jpx, cpx) = word_sizes(big);
         let top = 440.0;
-        let blind = pl.mods.hide.contains(&Hide::Blind);
+        // On the way back to a pause the countdown is in their place.
+        let blind = pl.mods.hide.contains(&Hide::Blind) || self.draw_rewind_message(ctx, frame, fi);
         if let Some((j, at, late)) = pl.judgment.filter(|_| !blind) {
             let age = t - at;
             if (0.0..JUDGMENT_SECONDS).contains(&age) {

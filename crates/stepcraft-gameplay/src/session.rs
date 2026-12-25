@@ -84,6 +84,12 @@ impl PlayerSession {
         self.score.continue_with(self.judge.totals());
     }
 
+    /// The song goes back to `time` after a pause (see [`Judge::rewind`]).
+    pub fn rewind(&mut self, time: f64) -> Vec<JudgeEvent> {
+        let e = self.judge.rewind(time);
+        self.apply(e)
+    }
+
     /// Failed with Fail On: the song should end for this player.
     pub fn is_stopped(&self) -> bool {
         self.life.should_stop()

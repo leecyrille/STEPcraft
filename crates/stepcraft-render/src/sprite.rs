@@ -72,7 +72,7 @@ pub struct Instance {
     pub color: [f32; 4],
     /// `cos, sin` of the rotation.
     pub rot: [f32; 2],
-    /// `[kind, a, b, c]`: 0 samples the texture; the others are drawn from
+    /// `[kind, a, b, c]`: 0 samples the texture (in grey where `a` is 1); the others are drawn from
     /// their geometry with smooth edges at any resolution, `uv` and `a..c`
     /// holding their dimensions in canvas pixels (see `sprite.wgsl`).
     pub shape: [f32; 4],
@@ -116,6 +116,13 @@ impl Instance {
             rot: [co, s],
             shape: [0.0; 4],
         }
+    }
+
+    /// A textured quad drawn without its colours (or, `false`, as it is).
+    #[inline]
+    pub fn greyed(mut self, grey: bool) -> Self {
+        self.shape[1] = f32::from(grey);
+        self
     }
 
     /// The part inside `quad` of a filled box `rect` with corners of
