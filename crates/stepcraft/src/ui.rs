@@ -7,7 +7,7 @@
 use stepcraft_config::PlayMode;
 use stepcraft_render::{Align, Blend, Color, FontId, Frame, Rect, Shape, Sprite, TextStyle};
 
-use crate::theme::{self, pal, Fonts};
+use crate::theme::{self, pal, player_color, Fonts};
 
 /// True if `p` (the pointer, canvas pixels) is inside `r`.
 pub fn hit(p: Option<[f32; 2]>, r: Rect) -> bool {
@@ -262,6 +262,35 @@ pub enum Cap<'a> {
     Text(&'a str),
     UpDown,
     LeftRight,
+}
+
+/// Small "P1", "P2" chips in the players' colours, `h` high, from `x`
+/// rightwards: who is on a row that everyone shares. Returns where they end.
+pub fn player_chips(
+    frame: &mut Frame<'_>,
+    f: &Fonts,
+    players: &[usize],
+    mut x: f32,
+    cy: f32,
+    h: f32,
+) -> f32 {
+    let w = h * 1.5;
+    for p in players {
+        let pc = player_color(p + 1);
+        frame.round_rect(Rect::new(x, cy - h * 0.5, w, h), 6.0, pc);
+        label(
+            frame,
+            f.heavy,
+            &format!("P{}", p + 1),
+            x + w * 0.5,
+            cy,
+            h * 0.62,
+            text_on(pc, 0.5),
+            Align::Center,
+        );
+        x += w + 6.0;
+    }
+    x
 }
 
 /// A key cap 88 wide (or wider for long text) centred vertically on `cy`;
