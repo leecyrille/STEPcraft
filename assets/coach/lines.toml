@@ -2587,6 +2587,74 @@ text = "This is where you get better."
 secs = 0.0
 
 [[moment]]
+id = "shake"
+kind = "drill"
+priority = 65
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "shake.01"
+moment = "shake"
+text = "Let's try this another way."
+secs = 0.0
+
+[[line]]
+id = "shake.02"
+moment = "shake"
+text = "Different exercise. Same idea."
+secs = 0.0
+
+[[line]]
+id = "shake.03"
+moment = "shake"
+text = "Switching it up."
+secs = 0.0
+
+[[line]]
+id = "shake.04"
+moment = "shake"
+text = "We'll come back to that one."
+secs = 0.0
+
+[[line]]
+id = "shake.05"
+moment = "shake"
+text = "New angle on the same thing."
+secs = 0.0
+
+[[moment]]
+id = "record"
+kind = "react"
+priority = 50
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "record.01"
+moment = "record"
+text = "That's your fastest yet."
+secs = 0.0
+
+[[line]]
+id = "record.02"
+moment = "record"
+text = "New personal best."
+secs = 0.0
+
+[[line]]
+id = "record.03"
+moment = "record"
+text = "You've never gone that fast before."
+secs = 0.0
+
+[[line]]
+id = "record.04"
+moment = "record"
+text = "Faster than you've ever done it."
+secs = 0.0
+
+[[moment]]
 id = "drill.boss"
 kind = "teach"
 priority = 90
@@ -2740,6 +2808,12 @@ secs = 0.0
 id = "lesson.summary.up.03"
 moment = "lesson.summary.up"
 text = "Real progress today."
+secs = 0.0
+
+[[line]]
+id = "lesson.summary.up.04"
+moment = "lesson.summary.up"
+text = "Look at the city. That tower grew."
 secs = 0.0
 
 [[moment]]
