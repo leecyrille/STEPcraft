@@ -181,6 +181,14 @@ fn read(line: &str, windows: &TimingWindows) -> Option<(String, Logged)> {
     let changes = list("rate_changes").iter();
     rates.extend(changes.filter_map(|c| Some((f(&c["t"])?, f(&c["rate"])?))));
     let steps = steps(&events, &rates, windows);
+    // As the game rates it: at the average speed over the steps.
+    let rate = match events.len() {
+        0 => rate,
+        n if rates.len() > 1 => {
+            crate::speed::tidy(events.iter().map(|e| rate_at(&rates, e.t)).sum::<f64>() / n as f64)
+        }
+        _ => rate,
+    };
     let time = v["time"].as_u64()?;
     let mods: Modifiers = serde_json::from_value(setup["mods"].clone()).unwrap_or_default();
     let changed = (rates.len() > 1 || !list("level_changes").is_empty())
@@ -428,6 +436,12 @@ mod tests {
         let slowed = r#","rate_changes":[{"t":13.0,"rate":0.5}]"#;
         let (changed, mixed) = level(r#""music_rate":1.0"#, slowed);
         assert!(changed);
+        // Rated as a song at the average speed.
+        let of = |result: &str| {
+            let l = read(&line(100, "", result, 0.125), &w).unwrap().1;
+            l.play.overall
+        };
+        assert!(of(slowed) < of("") - 1.0);
         let (first, last) = (mixed[0], *mixed.last().unwrap());
         assert!((first - full[0]).abs() < 0.3, "{first} {full:?}");
         assert!(

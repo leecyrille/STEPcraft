@@ -1322,8 +1322,9 @@ played on a keyboard).
     them are measured from the play log when the game starts; the file can be deleted at any
     time. A play whose log line is gone counts by its score.
   - Songs left early count from 5 moments on, and songs whose level or speed was changed on
-    the way count too, each moment at the speed it was played (not while tired in
-    Nonstop). They save no score.
+    the way count too, each moment at the speed it was played. A song left early or with a
+    change of level saves no score, and doesn't count while tired in Nonstop; one with only a
+    change of speed counts like any song (see "Song speed").
 - Abilities (Lee, Dec 25: "profile a player in lots of metrics"): every step is put under
   the one thing it asks for: streams (8+ even steps), crossovers in them, bursts (4-7),
   triples, doubles, repeats of an arrow, jumps. An ability's speed limit is the steps a
@@ -1385,7 +1386,7 @@ session; other players get their own closest chart.
   the expected accuracy on Solid or harder songs (the first song of a run doesn't
   count). Roughly 28% after one 4-minute song at your level, 60% after four. Below 15%
   is FRESH. Over 60% the next song is an extra Comfy +REST song, never two in a row.
-- Songs with a change of level or speed on the way, or left early, teach the skill only if the player
+- Songs with a change of level on the way, or left early, teach the skill only if the player
   wasn't tired (15%) when they started.
 - Skill: songs count normally while fresh. Once tired (fatigue from minutes and
   intensity alone, not from scores, at 15%+), a song only counts if it clearly beats
