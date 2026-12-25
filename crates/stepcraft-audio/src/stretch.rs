@@ -61,8 +61,8 @@ fn attacks(mono: &[f32], sample_rate: f64) -> Vec<usize> {
     let gap = (ATTACK_GAP_SECONDS / ATTACK_BLOCK_SECONDS) as usize;
     let mut out: Vec<usize> = Vec::new();
     let mut last: Option<usize> = None;
-    for i in 1..energy.len() {
-        if energy[i] > mean * 0.5 && rise(i) > ATTACK_RISE && last.is_none_or(|l| i >= l + gap) {
+    for (i, &e) in energy.iter().enumerate().skip(1) {
+        if e > mean * 0.5 && rise(i) > ATTACK_RISE && last.is_none_or(|l| i >= l + gap) {
             out.push(i * block);
             last = Some(i);
         }
