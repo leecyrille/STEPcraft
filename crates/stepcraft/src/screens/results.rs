@@ -438,7 +438,7 @@ impl ResultsScreen {
             .map(|p| {
                 let base = ctx.store.launchers().get(&p.name).unwrap_or(p);
                 let skill = crate::skill::skill_of(ctx.store.profile(), base);
-                upnext::Aim::new(Some(&skill).filter(|_| !traditional), preset_range(p), 0)
+                upnext::Aim::new((!traditional).then_some(&skill), preset_range(p), 0)
             })
             .collect();
         let n = data.players.len();
