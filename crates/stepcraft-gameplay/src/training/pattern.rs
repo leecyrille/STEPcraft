@@ -325,8 +325,7 @@ impl Pattern {
                     if i > 0 && i % often == often - 1 && other != c && i + 1 < slots {
                         p.bombs.push((at(i) + gap * 0.5, other));
                         // It lands somewhere else next.
-                        let safe: Vec<u8> =
-                            w.choices(w.next).filter(|k| *k != other).collect();
+                        let safe: Vec<u8> = w.choices(w.next).filter(|k| *k != other).collect();
                         w.at[w.next.index()] = safe[rng.below(safe.len())];
                     }
                 }
@@ -548,7 +547,10 @@ mod tests {
         for k in 0..60 {
             let speed = 1.5 * 1.04f64.powi(k);
             let (bpm, g) = tempo_for(speed, 130.0, false);
-            assert!((bpm * g / 60.0 / speed - 1.0).abs() < 0.02 || speed > 11.7, "{speed}");
+            assert!(
+                (bpm * g / 60.0 / speed - 1.0).abs() < 0.02 || speed > 11.7,
+                "{speed}"
+            );
             assert!((TEMPO.0..=TEMPO.1).contains(&bpm));
         }
     }

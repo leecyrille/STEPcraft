@@ -31,6 +31,7 @@ mod logo_tint;
 mod math;
 mod notefield;
 mod renderer;
+mod scene;
 mod shapes;
 pub mod skin;
 pub mod smskin;
@@ -51,6 +52,7 @@ pub use notefield::{
     HOLD_COLOR, ROLL_COLOR,
 };
 pub use renderer::{mip_count, mip_size, BackendChoice, Frame, FrameStats, RenderConfig, Renderer};
+pub use scene::{Scene, ScenePart};
 pub use shapes::{
     rasterize, rasterize_skin, rounded_polygon, Image, NoteSkin, Shape, ShapeTable, SkinId,
     ARROW_POLYGON, BODY_TILE, BODY_WIDTH, NOTE_TEX,

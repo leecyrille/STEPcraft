@@ -358,9 +358,14 @@ impl Plan for Intro {
                 } else {
                     "Stand in the middle, a foot on either side"
                 };
-                Phrase::new(PhraseKind::Try(vec![0, 3, 2, 1]), 4, self.bpm, Section::Calm)
-                    .say("intro.stand")
-                    .words("MEET THE ARROWS", text)
+                Phrase::new(
+                    PhraseKind::Try(vec![0, 3, 2, 1]),
+                    4,
+                    self.bpm,
+                    Section::Calm,
+                )
+                .say("intro.stand")
+                .words("MEET THE ARROWS", text)
             }
             IntroAt::Read => {
                 let mut p = self.enter(0, log);
@@ -415,7 +420,10 @@ impl Plan for Intro {
                 };
                 Phrase::new(PhraseKind::Talk, 4, self.bpm, Section::Outro)
                     .say(format!("intro.done.{how}"))
-                    .words("THAT'S A SONG", format!("{:.0}% of the steps hit", hit * 100.0))
+                    .words(
+                        "THAT'S A SONG",
+                        format!("{:.0}% of the steps hit", hit * 100.0),
+                    )
             }
             IntroAt::Done | IntroAt::End => {
                 self.at = IntroAt::End;
@@ -496,7 +504,9 @@ impl Know {
 
     /// Enough to suggest lessons without an assessment.
     pub fn enough(&self) -> bool {
-        self.limits.get(&Lesson::Streams).is_some_and(|l| l.1 < 0.35)
+        self.limits
+            .get(&Lesson::Streams)
+            .is_some_and(|l| l.1 < 0.35)
             && self.limits.values().filter(|l| l.1 < 0.45).count() >= 3
     }
 
@@ -742,7 +752,11 @@ impl Assess {
             &mut self.rng,
         );
         self.bpm = p.bpm;
-        p.section = if first { Section::Groove } else { Section::Build };
+        p.section = if first {
+            Section::Groove
+        } else {
+            Section::Build
+        };
         if first {
             p = p.say(format!("assess.next.{}", lesson.id()));
         } else if last.is_some_and(|l| p.speed > l) {
@@ -760,7 +774,10 @@ impl Plan for Assess {
             self.at = 1;
             return Phrase::new(PhraseKind::Talk, 4, self.bpm, Section::Calm)
                 .say("assess.welcome")
-                .words("ASSESSMENT", "It gets harder until it's too much. That's the point.");
+                .words(
+                    "ASSESSMENT",
+                    "It gets harder until it's too much. That's the point.",
+                );
         }
         while self.at <= ASKED.len() {
             let lesson = ASKED[self.at - 1];

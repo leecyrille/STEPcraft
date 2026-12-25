@@ -140,6 +140,15 @@ struct LayerTarget {
     size: [u32; 2],
 }
 
+/// What drawing a [`crate::Scene`] takes.
+struct SceneGpu {
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    buf: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+}
+
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const ATLAS_PADDING: u32 = 2;
 
@@ -169,6 +178,7 @@ pub struct Renderer {
     shader: wgpu::ShaderModule,
     globals_buf: wgpu::Buffer,
     globals_bg: wgpu::BindGroup,
+    globals_layout: wgpu::BindGroupLayout,
     tex_layout: wgpu::BindGroupLayout,
     /// Tone layer composite: pipelines per target format, their layout,
     /// the tone-map uniform and the layer canvas.
@@ -178,6 +188,9 @@ pub struct Renderer {
     tone_bg: wgpu::BindGroup,
     tone: ToneMap,
     layer: Option<LayerTarget>,
+    /// Training's pictures ([`crate::Scene`]), made on first use.
+    scene_gpu: Option<SceneGpu>,
+    scene: crate::Scene,
     sampler: wgpu::Sampler,
     /// Trilinear sampler for textures with mip levels.
     sampler_mip: wgpu::Sampler,
@@ -405,6 +418,7 @@ impl Renderer {
             shader,
             globals_buf,
             globals_bg,
+            globals_layout,
             tex_layout,
             tone_pipelines: Vec::new(),
             tone_pipeline_layout,
@@ -412,6 +426,8 @@ impl Renderer {
             tone_bg,
             tone: ToneMap::IDENTITY,
             layer: None,
+            scene_gpu: None,
+            scene: crate::Scene::default(),
             sampler,
             sampler_mip,
             textures: Vec::new(),
@@ -914,7 +930,12 @@ impl Renderer {
         if let Some(i) = self.pipelines.iter().position(|(f, _)| *f == format) {
             return i;
         }
-        let pipeline = self.build_pipeline(format, &self.pipeline_layout, "fs_main");
+        let pipeline = self.build_pipeline(
+            format,
+            &self.pipeline_layout,
+            &self.shader,
+            ["vs_main", "fs_main"],
+        );
         self.pipelines.push((format, pipeline));
         self.pipelines.len() - 1
     }
@@ -924,16 +945,86 @@ impl Renderer {
         if let Some(i) = self.tone_pipelines.iter().position(|(f, _)| *f == format) {
             return i;
         }
-        let pipeline = self.build_pipeline(format, &self.tone_pipeline_layout, "fs_tone");
+        let pipeline = self.build_pipeline(
+            format,
+            &self.tone_pipeline_layout,
+            &self.shader,
+            ["vs_main", "fs_tone"],
+        );
         self.tone_pipelines.push((format, pipeline));
         self.tone_pipelines.len() - 1
+    }
+
+    /// Gets everything for the scene ready when this frame draws one.
+    fn ensure_scene(&mut self, format: wgpu::TextureFormat) {
+        let used = |b: &crate::sprite::Batch| b.kind == BatchKind::Scene;
+        if !self.draw.batches.iter().any(used) {
+            return;
+        }
+        let device = &self.device;
+        let g = self.scene_gpu.get_or_insert_with(|| {
+            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("scene"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()),
+            });
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("scene"),
+                size: std::mem::size_of::<crate::Scene>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("scene"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("scene"),
+                layout: &scene_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buf.as_entire_binding(),
+                }],
+            });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("scene"),
+                bind_group_layouts: &[Some(&self.globals_layout), Some(&scene_layout)],
+                immediate_size: 0,
+            });
+            SceneGpu {
+                shader,
+                layout,
+                buf,
+                bind_group,
+                pipelines: Vec::new(),
+            }
+        });
+        self.queue
+            .write_buffer(&g.buf, 0, bytemuck::bytes_of(&self.scene));
+        if g.pipelines.iter().any(|(f, _)| *f == format) {
+            return;
+        }
+        let g = self.scene_gpu.as_ref().expect("scene");
+        let p = self.build_pipeline(format, &g.layout, &g.shader, ["vs_scene", "fs_scene"]);
+        if let Some(g) = &mut self.scene_gpu {
+            g.pipelines.push((format, p));
+        }
     }
 
     fn build_pipeline(
         &self,
         format: wgpu::TextureFormat,
         layout: &wgpu::PipelineLayout,
-        fragment: &str,
+        shader: &wgpu::ShaderModule,
+        [vertex, fragment]: [&str; 2],
     ) -> wgpu::RenderPipeline {
         let attributes = wgpu::vertex_attr_array![
             0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4, 4 => Float32x2,
@@ -944,8 +1035,8 @@ impl Renderer {
                 label: Some(fragment),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
-                    module: &self.shader,
-                    entry_point: Some("vs_main"),
+                    module: shader,
+                    entry_point: Some(vertex),
                     compilation_options: Default::default(),
                     buffers: &[Some(wgpu::VertexBufferLayout {
                         array_stride: std::mem::size_of::<Instance>() as u64,
@@ -960,7 +1051,7 @@ impl Renderer {
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
-                    module: &self.shader,
+                    module: shader,
                     entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
@@ -1181,6 +1272,21 @@ impl Renderer {
                 calls += 1;
                 continue;
             }
+            if b.kind == BatchKind::Scene && pass_kind == BatchKind::Main {
+                let Some(g) = self.scene_gpu.as_ref() else {
+                    continue;
+                };
+                let format = self.pipelines[pipeline].0;
+                let Some((_, p)) = g.pipelines.iter().find(|(f, _)| *f == format) else {
+                    continue;
+                };
+                pass.set_pipeline(p);
+                pass.set_bind_group(1, &g.bind_group, &[]);
+                pass.draw(0..4, b.start..b.end);
+                pass.set_pipeline(&self.pipelines[pipeline].1);
+                calls += 1;
+                continue;
+            }
             if b.kind != pass_kind {
                 continue;
             }
@@ -1285,6 +1391,7 @@ impl Renderer {
                 .map(|s| s.config.format)
                 .unwrap_or(OFFSCREEN_FORMAT);
             let p = self.pipeline(format);
+            self.ensure_scene(format);
             let tp = has_layer.then(|| self.tone_pipeline(format));
             let view = t
                 .texture
@@ -1307,6 +1414,7 @@ impl Renderer {
             };
             self.ensure_offscreen(size);
             let p = self.pipeline(OFFSCREEN_FORMAT);
+            self.ensure_scene(OFFSCREEN_FORMAT);
             let tp = has_layer.then(|| self.tone_pipeline(OFFSCREEN_FORMAT));
             let off = self.offscreen.as_ref().expect("offscreen");
             let calls = self.encode_pass(
@@ -1667,6 +1775,23 @@ impl Frame<'_> {
             Blend::Alpha,
         );
         self.r.draw.push(texture, inst);
+    }
+
+    /// What [`Frame::scene`] shows this frame (one for the whole frame).
+    pub fn set_scene(&mut self, scene: &crate::Scene) {
+        self.r.scene = *scene;
+    }
+
+    /// Draw `part` of the scene in `rect`. Not inside a tone layer.
+    pub fn scene(&mut self, part: crate::ScenePart, rect: Rect, alpha: f32) {
+        let color = Color::WHITE.with_alpha(alpha);
+        let size = [rect.w, rect.h];
+        let mut quad = Instance::new(rect.center(), size, 0.0, UvRect::FULL, color, Blend::Alpha);
+        quad.shape[0] = match part {
+            crate::ScenePart::Stage => 0.0,
+            crate::ScenePart::Pad => 1.0,
+        };
+        self.r.draw.scene(quad);
     }
 
     /// Start the tone layer: what is drawn until
