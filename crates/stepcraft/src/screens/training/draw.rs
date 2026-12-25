@@ -6,13 +6,13 @@ use stepcraft_gameplay::training::{Foot, Know, Lesson, PhraseKind, Section};
 use stepcraft_gameplay::TapJudgment;
 use stepcraft_music::Layer;
 use stepcraft_render::{
-    dance_rotation, Align, Color, Frame, HoldState, LaneView, NoteView, NotefieldView, Rect,
-    Scene, ScenePart,
+    dance_rotation, Align, Color, Frame, HoldState, LaneView, NoteView, NotefieldView, Rect, Scene,
+    ScenePart,
 };
 
 use super::city::{City, Look};
-use super::{At, Live, Pause, Playing, Summary, TrainingScreen, Way, AFTER, PAUSES, WAYS};
 use super::{After, Course};
+use super::{At, Live, Pause, Playing, Summary, TrainingScreen, Way, AFTER, PAUSES, WAYS};
 use crate::app::Ctx;
 use crate::screens::gameplay::{word_neon, JUDGMENT_SECONDS};
 use crate::screens::menu::look::{self, Slab};
@@ -195,11 +195,7 @@ impl TrainingScreen {
     }
 
     fn hue(&self, k: usize) -> Color {
-        let [r, g, b] = [
-            [0.10, 0.75, 1.0],
-            [1.0, 0.18, 0.55],
-            [0.62, 0.32, 1.0],
-        ][k];
+        let [r, g, b] = [[0.10, 0.75, 1.0], [1.0, 0.18, 0.55], [0.62, 0.32, 1.0]][k];
         Color::rgb(r, g, b)
     }
 
@@ -270,8 +266,7 @@ impl TrainingScreen {
         }
         let mut x = W - 64.0;
         for (v, what) in stats.iter().rev() {
-            let w = frame
-                .measure_text(f.heavy, v, 44.0)[0]
+            let w = frame.measure_text(f.heavy, v, 44.0)[0]
                 .max(ui::spaced_width(frame, f.xbold, what, 14.0, 1.2));
             ui::label(frame, f.heavy, v, x, 56.0, 44.0, WHITE, Align::Right);
             let soft = WHITE.with_alpha(0.7);
@@ -368,7 +363,11 @@ impl TrainingScreen {
         let back = beat.max(0.0) as i64 % 2 == 1;
         s.layers = [
             pulse * gain(Layer::Kick),
-            if back { pulse * gain(Layer::Snare) } else { 0.0 },
+            if back {
+                pulse * gain(Layer::Snare)
+            } else {
+                0.0
+            },
             gain(Layer::Bass),
             gain(Layer::Lead),
         ];
@@ -380,7 +379,9 @@ impl TrainingScreen {
             0.0
         };
         let burst = |at: Option<f64>, len: f64| {
-            at.map_or(0.0, |at| (1.0 - (ctx.now - at) / len).clamp(0.0, 1.0) as f32)
+            at.map_or(0.0, |at| {
+                (1.0 - (ctx.now - at) / len).clamp(0.0, 1.0) as f32
+            })
         };
         s.hit = ((run.form - 0.75) * 3.0)
             .clamp(0.0, 0.7)
@@ -629,7 +630,13 @@ impl TrainingScreen {
         let a = smooth((t - live.start) / 0.3 + 0.4);
         let slide = 40.0 * (1.0 - a);
         if !live.phrase.title.is_empty() {
-            let (px, s) = look::fit(frame, f, &live.phrase.title, &[60.0, 50.0, 42.0, 34.0], 900.0);
+            let (px, s) = look::fit(
+                frame,
+                f,
+                &live.phrase.title,
+                &[60.0, 50.0, 42.0, 34.0],
+                900.0,
+            );
             look::text(
                 frame,
                 f,
@@ -653,7 +660,10 @@ impl TrainingScreen {
             }
             None => &live.phrase.text,
         };
-        for (i, l) in ui::wrap(frame, f.semi, text, 32.0, 880.0).iter().enumerate() {
+        for (i, l) in ui::wrap(frame, f.semi, text, 32.0, 880.0)
+            .iter()
+            .enumerate()
+        {
             ui::label(
                 frame,
                 f.semi,
@@ -851,7 +861,17 @@ impl TrainingScreen {
         ] {
             ui::label(frame, f.heavy, &v, x, 56.0, 52.0, WHITE, Align::Right);
             let soft = WHITE.with_alpha(0.7);
-            ui::spaced(frame, f.xbold, what, x, 102.0, 14.0, 1.2, soft, Align::Right);
+            ui::spaced(
+                frame,
+                f.xbold,
+                what,
+                x,
+                102.0,
+                14.0,
+                1.2,
+                soft,
+                Align::Right,
+            );
             x -= frame.measure_text(f.heavy, &v, 52.0)[0].max(120.0) + 44.0;
         }
         let a = smooth((age - GROWN_AFTER) / 0.35);
@@ -973,7 +993,10 @@ fn footer(frame: &mut Frame<'_>, f: &Fonts, items: &[(Cap<'_>, &str)]) {
 /// How far the run has come, along the top edge.
 fn progress_line(frame: &mut Frame<'_>, k: f32, c: [f32; 3]) {
     let c = Color::rgb(c[0], c[1], c[2]);
-    frame.rect(Rect::new(0.0, 0.0, W, 6.0), look::NEAR_BLACK.with_alpha(0.6));
+    frame.rect(
+        Rect::new(0.0, 0.0, W, 6.0),
+        look::NEAR_BLACK.with_alpha(0.6),
+    );
     let r = Rect::new(0.0, 0.0, W * k.clamp(0.0, 1.0), 6.0);
     ui::glow(frame, r, 1.0, [0.0, 0.0], 16.0, c, 0.7);
     frame.rect(r, c.lerp(WHITE, 0.3));

@@ -149,7 +149,11 @@ impl City {
             let quiet = l.focus.is_some() && !on;
             let a = l.alpha * if quiet { 0.55 } else { 1.0 };
             let hue = ui::gradient_at(&ui::ring_hot(), i as f32 / 11.0);
-            let edge = if on { Color::WHITE.lerp(hue, 0.35) } else { hue };
+            let edge = if on {
+                Color::WHITE.lerp(hue, 0.35)
+            } else {
+                hue
+            };
             if t.level.is_none() {
                 site(frame, x, w, l.size, edge.with_alpha(0.75 * a), l.time);
             } else {
@@ -284,10 +288,7 @@ fn site(frame: &mut Frame<'_>, x: f32, w: f32, size: f32, c: Color, time: f32) {
     let top = HORIZON_Y - 74.0 * size;
     let mast = x - w * 0.18;
     frame.rect(Rect::new(mast, top, 2.0, HORIZON_Y - top), c);
-    frame.rect(
-        Rect::new(mast - 14.0 * size, top, w * 0.72, 2.0),
-        c,
-    );
+    frame.rect(Rect::new(mast - 14.0 * size, top, w * 0.72, 2.0), c);
     // The hook goes up and down a little.
     let drop = (18.0 + 6.0 * (time * 0.8 + x).sin()) * size;
     frame.rect(Rect::new(mast + w * 0.4, top, 1.5, drop), c);

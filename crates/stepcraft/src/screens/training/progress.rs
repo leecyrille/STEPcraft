@@ -17,74 +17,74 @@ fn both(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
 
 /// What is known of the player: the songs played and training so far.
 pub fn know(store: &ConfigStore, l: &Launcher, keys: bool, now: u64) -> Know {
-        let none = Trained::default();
-        let trained_so_far = store.profile().training.of(&l.name, keys).unwrap_or(&none);
-        let profile = store.profile();
-        let e = crate::skill::estimate(profile, l, keys);
-        let plays = crate::skill::plays_for(profile, l, now);
-        let up_close: Vec<_> = plays
+    let none = Trained::default();
+    let trained_so_far = store.profile().training.of(&l.name, keys).unwrap_or(&none);
+    let profile = store.profile();
+    let e = crate::skill::estimate(profile, l, keys);
+    let plays = crate::skill::plays_for(profile, l, now);
+    let up_close: Vec<_> = plays
+        .iter()
+        .filter(|p| p.keyboard == keys)
+        .enumerate()
+        .filter(|(k, _)| {
+            matches!(
+                e.verdicts.get(*k),
+                Some(Verdict::Counted | Verdict::Confirmed)
+            )
+        })
+        .filter_map(|(_, p)| p.moments.as_deref())
+        .collect();
+    let readings = abilities::read(up_close.iter().copied());
+    let mut know = Know {
+        keys,
+        spread_ms: trained_so_far.spread_ms,
+        recent: trained_so_far
+            .recent
             .iter()
-            .filter(|p| p.keyboard == keys)
-            .enumerate()
-            .filter(|(k, _)| {
-                matches!(
-                    e.verdicts.get(*k),
-                    Some(Verdict::Counted | Verdict::Confirmed)
-                )
-            })
-            .filter_map(|(_, p)| p.moments.as_deref())
-            .collect();
-        let readings = abilities::read(up_close.iter().copied());
-        let mut know = Know {
-            keys,
-            spread_ms: trained_so_far.spread_ms,
-            recent: trained_so_far
-                .recent
-                .iter()
-                .filter_map(|r| Lesson::from_id(r))
-                .collect(),
-            best: trained_so_far
-                .best
-                .iter()
-                .filter_map(|(l, v)| Some((Lesson::from_id(l)?, *v)))
-                .collect(),
-            ..Know::default()
-        };
-        if know.spread_ms.is_none() {
-            let mut s: Vec<f64> = readings.iter().filter_map(|r| r.spread_ms).collect();
-            s.sort_by(f64::total_cmp);
-            know.spread_ms = s.get(s.len() / 2).copied();
-        }
-        for lesson in Lesson::ALL {
-            let song = lesson.ability().and_then(|a| {
-                let r = readings
-                    .iter()
-                    .find(|r| r.ability == a && r.known != Known::NotYet)?;
-                let wide = (r.range.1 / r.range.0).log2() / 2.56;
-                let mut sd = if wide.is_finite() { wide } else { 0.5 };
-                sd = sd.clamp(if r.known == Known::Well { 0.12 } else { 0.3 }, 0.7);
-                // Never pushed: it is faster than that, unclear by how much.
-                Some(if r.untested {
-                    (r.limit * 1.12, sd.max(0.35))
-                } else {
-                    (r.limit, sd)
-                })
-            });
-            let trained = trained_so_far.limits.get(lesson.id()).map(|l| {
-                let days = now.saturating_sub(l.at) as f64 / 86_400.0;
-                (l.speed, l.unsure.max(0.05).hypot(0.01 * days))
-            });
-            let v = match (song, trained) {
-                (Some(a), Some(b)) => both(a, b),
-                (Some(a), None) | (None, Some(a)) => a,
-                (None, None) => continue,
-            };
-            if v.0.is_finite() && v.0 > 0.0 {
-                know.limits.insert(lesson, v);
-            }
-        }
-        know
+            .filter_map(|r| Lesson::from_id(r))
+            .collect(),
+        best: trained_so_far
+            .best
+            .iter()
+            .filter_map(|(l, v)| Some((Lesson::from_id(l)?, *v)))
+            .collect(),
+        ..Know::default()
+    };
+    if know.spread_ms.is_none() {
+        let mut s: Vec<f64> = readings.iter().filter_map(|r| r.spread_ms).collect();
+        s.sort_by(f64::total_cmp);
+        know.spread_ms = s.get(s.len() / 2).copied();
     }
+    for lesson in Lesson::ALL {
+        let song = lesson.ability().and_then(|a| {
+            let r = readings
+                .iter()
+                .find(|r| r.ability == a && r.known != Known::NotYet)?;
+            let wide = (r.range.1 / r.range.0).log2() / 2.56;
+            let mut sd = if wide.is_finite() { wide } else { 0.5 };
+            sd = sd.clamp(if r.known == Known::Well { 0.12 } else { 0.3 }, 0.7);
+            // Never pushed: it is faster than that, unclear by how much.
+            Some(if r.untested {
+                (r.limit * 1.12, sd.max(0.35))
+            } else {
+                (r.limit, sd)
+            })
+        });
+        let trained = trained_so_far.limits.get(lesson.id()).map(|l| {
+            let days = now.saturating_sub(l.at) as f64 / 86_400.0;
+            (l.speed, l.unsure.max(0.05).hypot(0.01 * days))
+        });
+        let v = match (song, trained) {
+            (Some(a), Some(b)) => both(a, b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => continue,
+        };
+        if v.0.is_finite() && v.0 > 0.0 {
+            know.limits.insert(lesson, v);
+        }
+    }
+    know
+}
 
 /// Keeps what a run showed: `know` after it, of the lessons `measured`.
 pub fn learned(t: &mut Trained, know: &Know, measured: &[Lesson], now: u64) {

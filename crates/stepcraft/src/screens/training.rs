@@ -19,9 +19,7 @@ mod run;
 
 use stepcraft_config::bindings::{Action, DeviceKey};
 use stepcraft_config::{now_unix, Launcher};
-use stepcraft_gameplay::training::{
-    Assess, Auto, Finished, Intro, Know, Lesson, PhraseKind,
-};
+use stepcraft_gameplay::training::{Assess, Auto, Finished, Intro, Know, Lesson, PhraseKind};
 use stepcraft_gameplay::{
     FlowCommand, FlowConfig, FlowController, Screen as FlowScreen, SpeedMod, TapJudgment,
 };
@@ -158,10 +156,10 @@ fn palette(track: &str) -> [[f32; 3]; 3] {
 
 impl TrainingScreen {
     pub fn new(ctx: &mut Ctx) -> Self {
-        let preset = ctx.session.as_ref().map_or_else(
-            || ctx.store.default_launcher().clone(),
-            |s| s.p1().clone(),
-        );
+        let preset = ctx
+            .session
+            .as_ref()
+            .map_or_else(|| ctx.store.default_launcher().clone(), |s| s.p1().clone());
         // As saved: the one in play may have its range set from the skill.
         let preset = ctx
             .store
@@ -199,7 +197,11 @@ impl TrainingScreen {
     /// Reads what is known of the player.
     fn learn_about(&mut self, ctx: &Ctx) {
         self.know = progress::know(&ctx.store, &self.preset, self.keys, now_unix());
-        let trained = ctx.store.profile().training.of(&self.preset.name, self.keys);
+        let trained = ctx
+            .store
+            .profile()
+            .training
+            .of(&self.preset.name, self.keys);
         self.city = City::new(&self.know, trained);
         self.offers = self.know.suggest(&[]);
         self.offers.truncate(OFFERED);
@@ -208,7 +210,11 @@ impl TrainingScreen {
 
     /// Where someone like this should start.
     fn proposed(&self, ctx: &Ctx) -> usize {
-        let trained = ctx.store.profile().training.of(&self.preset.name, self.keys);
+        let trained = ctx
+            .store
+            .profile()
+            .training
+            .of(&self.preset.name, self.keys);
         let played = crate::skill::estimate(ctx.store.profile(), &self.preset, self.keys)
             .skill
             .songs;
@@ -280,9 +286,10 @@ impl TrainingScreen {
         if let Some(s) = run.take_stream() {
             self.play(ctx, s, LEAD_IN);
         }
-        let robot = ctx.args.autoplay.then(|| {
-            Robot::new(f64::INFINITY, 6.0, seed)
-        });
+        let robot = ctx
+            .args
+            .autoplay
+            .then(|| Robot::new(f64::INFINITY, 6.0, seed));
         self.at = At::Run(Box::new(Playing {
             run,
             way,

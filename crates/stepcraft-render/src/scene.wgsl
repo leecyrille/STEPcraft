@@ -161,7 +161,7 @@ fn stage(p0: vec2<f32>, px: f32) -> vec3<f32> {
         let hill = smoothstep(px, -px, y - h1);
         col = mix(col, vec3<f32>(0.015, 0.008, 0.035), hill);
         let edge = exp(-abs(y - h1) * 150.0) + 0.3 * exp(-abs(y - h1) * 28.0);
-        col += c * edge * (0.25 + 0.55 * s.layers.w + 0.2 * power) * step(0.02, h1);
+        col += c * edge * (0.25 + 0.55 * s.layers.w + 0.2 * power) * smoothstep(0.018, 0.07, h1);
         // The horizon burns.
         col += mix(a, vec3<f32>(1.0), 0.25) * exp(-y * 30.0) * (0.35 + 0.4 * kick * power);
     } else {
@@ -469,8 +469,8 @@ fn pad(p: vec2<f32>, px: f32) -> vec4<f32> {
         paint = face(i, local, ww);
     } else if (cell.x == 0.0 && cell.y == 0.0) {
         // The middle: where not to wait.
-        let cross_ = min(abs(local.x - local.y), abs(local.x + local.y)) * 0.7071 - 0.035;
-        let x = smoothstep(ww, -ww, max(cross_, length(local) - 0.30));
+        let cross_ = min(abs(local.x - local.y), abs(local.x + local.y)) * 0.7071 - 0.045;
+        let x = smoothstep(ww, -ww, max(cross_, length(local) - 0.47));
         paint += vec3<f32>(1.0, 0.16, 0.12) * (x * 0.9 + 0.25 * exp(-3.0 * dot(local, local))) * s.pad.w;
     }
     col = mix(col, paint, on);

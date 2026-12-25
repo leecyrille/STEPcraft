@@ -253,14 +253,7 @@ impl Intro {
         }
     }
 
-    fn pattern(
-        &mut self,
-        stage: usize,
-        rung: usize,
-        from: f64,
-        beats: f64,
-        grid: f64,
-    ) -> Pattern {
+    fn pattern(&mut self, stage: usize, rung: usize, from: f64, beats: f64, grid: f64) -> Pattern {
         let one = |arrows: &[(u8, Foot)]| {
             let mut p = Pattern::default();
             let n = (beats * grid).round() as usize;

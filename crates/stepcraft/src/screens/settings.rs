@@ -20,8 +20,8 @@ use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
 use stepcraft_config::{
-    assets, AccuracyPosition, CoachVoice, HeavyPresets, LightsDriver, MenuStyle, OptimizerVideo, Quality,
-    Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps, ThemeColors, UpdateMode,
+    assets, AccuracyPosition, CoachVoice, HeavyPresets, LightsDriver, MenuStyle, OptimizerVideo,
+    Quality, Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps, ThemeColors, UpdateMode,
     VisualizerKind, VisualizerPresets, VisualizerResolution,
 };
 use stepcraft_input::{control_name, known_device, DeviceInfo};

@@ -572,7 +572,10 @@ impl Run {
     }
 
     fn intensity(&self) -> f32 {
-        let (lo, hi) = match self.at(self.time).map(|l| (&l.phrase.kind, l.phrase.section)) {
+        let (lo, hi) = match self
+            .at(self.time)
+            .map(|l| (&l.phrase.kind, l.phrase.section))
+        {
             // The first song deserves the whole band.
             Some((PhraseKind::Song { .. }, Section::Calm)) => (0.55, 0.7),
             Some((PhraseKind::Song { .. }, _)) => (0.8, 1.0),
@@ -866,7 +869,8 @@ impl Robot {
                 .find(|b| b.time > a.end + 0.01 && b.foot.is_some() && b.foot == a.foot)
                 .map_or(a.end + 0.6, |b| (b.time - 0.12).min(a.end + 1.5));
             self.planned.push((at, a.column, true));
-            self.planned.push((next.max(a.end + 0.03).max(at + 0.04), a.column, false));
+            self.planned
+                .push((next.max(a.end + 0.03).max(at + 0.04), a.column, false));
         }
         if let Some(r) = fresh.iter().map(|a| a.row).max() {
             self.row = r;
@@ -980,10 +984,7 @@ mod tests {
             run.update(0.5);
         }
         // Past every stage, at the song.
-        assert!(matches!(
-            run.lives[0].phrase.kind,
-            PhraseKind::Song { .. }
-        ));
+        assert!(matches!(run.lives[0].phrase.kind, PhraseKind::Song { .. }));
     }
 
     #[test]

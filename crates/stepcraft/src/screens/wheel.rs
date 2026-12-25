@@ -458,7 +458,12 @@ fn draw_training_card(frame: &mut Frame<'_>, b: Rect, al: f32) {
     for (i, t) in tops.iter().enumerate() {
         let c = ui::gradient_at(&stops, i as f32 / (n - 1.0)).with_alpha(al);
         let h = b.h * 0.72 * t;
-        let r = Rect::new(left + span * (i as f32 + 0.5) / n - w * 0.5, floor - h, w, h);
+        let r = Rect::new(
+            left + span * (i as f32 + 0.5) / n - w * 0.5,
+            floor - h,
+            w,
+            h,
+        );
         frame.rect(r, c.with_alpha(0.22 * al));
         frame.rect(Rect::new(r.x, r.y, r.w, line), c);
         frame.rect(Rect::new(r.x, r.y, line, r.h), c);
