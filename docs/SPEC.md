@@ -306,7 +306,8 @@ difficulty (Lee, Dec 24: "Make pause have option to change difficulty mid song")
 speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
 - Down moves onto the rows and down them, Up back up and off them, Left/Right change the
   row. Down comes first so that stepping off a pad can't change anything. One player has the
-  rows stacked; with 2-4 each player has a line (level, fail) and shares the speed row.
+  rows stacked; with 2-4 each player has a line (level, fail) and shares the speed row, where
+  P chips show who is on it (as on the Modifiers screen).
 - Level: difficulty, STEPcraft rating (at the song speed), pack level; any level the song has
   in this style. No row when the song has one level, or for a player whose song is over
   (fail "Immediately").
@@ -321,7 +322,7 @@ speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
 - After that the score is a mix of two charts, so it is not saved: no best or record (nor
   what a Nonstop run learns, except how tiring it was). The skill still learns from the
   moments played (Lee, Dec 25; see "Profiles and the learned skill"). The card says so before
-  resuming, BEST and the + / − beside the pace go away, the field shows a "LEVEL 9 → 5 · NOT SAVED" pill and Results "NOT SAVED · LV
+  resuming (with 2-4 players naming whose score it is), BEST and the + / − beside the pace go away, the field shows a "LEVEL 9 → 5 · NOT SAVED" pill and Results "NOT SAVED · LV
   9 → 5". Steps today and the play log count as always; the log's `level_changes` has the
   song time, chart index and meter of each change.
 - "Drop level" still works afterwards, from the new level, if it hasn't been used.
@@ -365,6 +366,11 @@ accident; on the launcher a tap shows "Hold BACK to quit".
   field in 3P / 4P (and 1P).
 - 3P / 4P (and 2P doubles): a bottom bar per player: P tag in the player colour, small
   score, "preset · speed", the level block.
+- Layouts without a panel (3P, 4P, doubles) have no BPM on screen, so off normal speed the
+  progress bar says so once for everyone: "85% SPEED · 150 → 128 BPM".
+- Notes about one player (FAILED, "FAILED LV 9 · NOW 5", "NOT SAVED") stay when the song's
+  speed changes, which another player's "Slow down 20%" can cause; the "SONG SPEED 80%" pill
+  is only for players with no such note.
 - 2P: one shared table between the fields on a 62% black shade, P1's values on the left,
   P2's on the right, names in the middle (Lee, Dec 24: design "2P B, shared table"; code
   in `screens/gameplay/versus.rs`). Less than 1P on purpose, and no timing graphs.
@@ -839,7 +845,9 @@ RECORD (the machine record's percent and score, and the preset that set it, "(yo
 is yours). The score is the in-game one, percent × 1,000,000 in steps of 10 ("835,200"),
 worked out from the saved percent, so older bests have it too. In 1P it sits under the
 percent; with more players it ends the BEST line, and RECORD shows it only where the name
-still fits. A BEST too long for its space is drawn smaller, never cut. MCP `scores_get`
+still fits. With 3-4 players the banner and a full chart list are lower so both rows of
+boxes stay above the footer, and a song with more charts than the list holds always shows
+every player's pick. A BEST too long for its space is drawn smaller, never cut. MCP `scores_get`
 filters by song / style / difficulty / profile and returns `scores` and `records`.
 
 ## Results
@@ -849,7 +857,8 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
 - **Header** (as wide as the player boards): banner, `RESULTS · STAGE n` (plus
   `SONG SPEED 85%` off normal speed, `SONG SPEED 100% → 80%` when it changed mid-song), then `Artist – Title` at 46 px (smaller, then cut, when long).
 - **Boards**, P1 on the left: P tag, profile name, speed mod in the player colour, a
-  TOP SCORE pill (best of the players in multiplayer), difficulty and level; the grade
+  TOP SCORE pill (best of the players in multiplayer), difficulty and level (four boards are
+  narrow: the speed goes before the name does); the grade
   in the pink to cyan gradient, the percent score and tags (FAILED in red, NEW RECORD /
   NEW BEST +x.xx% / speed-tier and "(85% SPEED)" variants, COUNTS AS 6.4 AT 85% SPEED, NOT SAVED · MODS); each judgment
   with count and share, its row filled that far in its colour as in the game (Lee,
@@ -1535,7 +1544,8 @@ Modifiers screen, a row on the pause card, and what "Slow down 20%" turns down. 
   (`AudioEngine::switch_rate`). The arrows ease to their new spacing over 0.6 s.
 - A whole song at one other speed saves a best and record of its own, apart from the normal
   ones (Lee, Dec 20; `rate_mod = true` on the key, the rate on the score; one slot for every
-  speed): the wheel shows "BEST AT 85% SPEED 97.10%" beside BEST, results tag "NEW BEST
+  speed): the wheel shows "BEST AT 85% SPEED 97.10%" beside BEST (3-4P: "AT 85% 97.10%" after
+  RECORD, whose score makes room for it), results tag "NEW BEST
   (85% SPEED)".
 - That slot holds the score worth most, not just the highest percent: 30 points per doubling
   of the speed are counted in (`Score::beats`), so 90% at 120% beats 95% at 80%. A pass

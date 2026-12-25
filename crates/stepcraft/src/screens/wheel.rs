@@ -2441,7 +2441,13 @@ impl WheelScreen {
         let f = &ctx.fonts;
         let (x, w) = (PANEL_X, PANEL_W);
         let y = 136.0;
-        let bh = 200.0;
+        // 3-4 players have two rows of stats boxes: a lower banner makes
+        // room for them above the footer.
+        let bh = if self.session.players() > 2 {
+            166.0
+        } else {
+            200.0
+        };
         let Some(song) = self.selected_song() else {
             let nonstop = match self.wheel.selected() {
                 WheelEntry::Nonstop(m) => Some(NONSTOP[usize::from(m).min(NONSTOP.len() - 1)]),
@@ -2634,14 +2640,20 @@ impl WheelScreen {
                 ("F", fitness),
                 ("T", fit(sk.technical)),
             ];
+            // Four players: just the number, so the name still fits.
+            let parts_bare = [("", fit(sk.overall))];
             let name = self.session.presets[p].name.to_uppercase();
+            let key_w = |frame: &mut Frame<'_>, k: &str| {
+                if k.is_empty() {
+                    0.0
+                } else {
+                    ui::spaced_width(frame, f.bold, k, 12.0, 2.0) + 8.0
+                }
+            };
             let measure = |frame: &mut Frame<'_>, parts: &[(&str, String)], with_songs: bool| {
                 let mut w = 0.0;
                 for (k, v) in parts {
-                    w += ui::spaced_width(frame, f.bold, k, 12.0, 2.0)
-                        + 8.0
-                        + frame.measure_text(f.xbold, v, 18.0)[0]
-                        + 18.0;
+                    w += key_w(frame, k) + frame.measure_text(f.xbold, v, 18.0)[0] + 18.0;
                 }
                 if with_songs {
                     w += ui::spaced_width(frame, f.bold, &songs, 12.0, 2.0);
@@ -2659,12 +2671,13 @@ impl WheelScreen {
             ]
             .into_iter()
             .find(|(parts, ws)| name_room(frame, parts, *ws) >= 80.0)
-            .unwrap_or((&parts_short[..1], false));
+            .unwrap_or((&parts_bare[..], false));
             let room = name_room(frame, parts, with_songs);
             let name = theme::fit_text(frame, f.xbold, &name, 17.0, room);
             x += ui::spaced(frame, f.xbold, &name, x, cy, 14.0, 2.0, pc, Align::Left) + 18.0;
             for (k, v) in parts {
-                x += ui::spaced(frame, f.bold, k, x, cy, 12.0, 2.0, pal().label, Align::Left) + 8.0;
+                ui::spaced(frame, f.bold, k, x, cy, 12.0, 2.0, pal().label, Align::Left);
+                x += key_w(frame, k);
                 ui::label(frame, f.xbold, v, x, cy, 18.0, pal().text, Align::Left);
                 x += frame.measure_text(f.xbold, v, 18.0)[0] + 18.0;
             }
@@ -2700,24 +2713,25 @@ impl WheelScreen {
         let charts = charts_by_meter(&s.charts, self.style);
         let r = self.wheel.range();
         let max_rows = if picks.len() > 2 { 5 } else { 6 };
-        // Keep the picked charts in view when a song has many.
-        let first_pick = charts
-            .iter()
-            .position(|c| picks.contains(&Some(c.index)))
-            .unwrap_or(0);
-        let skip = first_pick
-            .saturating_sub(max_rows - 1)
-            .min(charts.len().saturating_sub(max_rows));
+        // Keep everyone's picked chart in view when a song has many.
+        let picked: Vec<usize> = (0..charts.len())
+            .filter(|i| picks.contains(&Some(charts[*i].index)))
+            .collect();
+        let shown = shown_charts(charts.len(), max_rows, &picked);
         let n = picks.len();
         let slot_w = ((300.0 - 8.0 * (n as f32 - 1.0)) / n as f32).floor();
-        // Six rows in 1P sit closer, so the stats box stays off the footer.
-        let (row_h, gap) = if n == 1 && charts.len() >= max_rows {
+        // A full list in 1P and 3-4P sits closer, so the stats boxes stay off
+        // the footer.
+        let (row_h, gap) = if n == 1 && charts.len() > max_rows {
+            // And room for "6 of 8 charts".
+            (37.0, 4.0)
+        } else if n != 2 && charts.len() >= max_rows {
             (39.0, 5.0)
         } else {
             (44.0, 6.0)
         };
         let mut ry = y;
-        for c in charts.iter().skip(skip).take(max_rows) {
+        for c in shown.iter().map(|i| charts[*i]) {
             let rr = Rect::new(x, ry, w, row_h);
             let any = picks.contains(&Some(c.index));
             let hot = hit(ctx.pointer.pos, rr);
@@ -3045,6 +3059,27 @@ impl WheelScreen {
             ) + 10.0;
             let record = at(mine, false)
                 .and_then(|k| profile.record(&k).map(|(w, s)| (w.to_string(), s.clone())));
+            // The best at another song speed, in the longest wording that fits
+            // after the record; none fits: left out.
+            let rate_px = ls * 0.85;
+            let rate_best: Vec<String> = at(mine, true)
+                .and_then(|k| profile.best_for(preset, &k))
+                .map(|b| {
+                    let rate = b
+                        .music_rate
+                        .map_or_else(|| "?".into(), |r| crate::speed::label(f64::from(r)));
+                    let v = pct(b.percent);
+                    vec![
+                        format!("BEST AT {rate} SPEED {v}  {}", points(b.percent)),
+                        format!("BEST AT {rate} SPEED {v}"),
+                        format!("AT {rate} SPEED {v}"),
+                        format!("AT {rate} {v}"),
+                    ]
+                })
+                .unwrap_or_default();
+            let rate_min = rate_best
+                .last()
+                .map_or(0.0, |t| frame.measure_text(f.body, t, rate_px)[0] + 16.0);
             match record {
                 Some((who, r)) => {
                     let who = if who == preset.as_str() {
@@ -3052,14 +3087,18 @@ impl WheelScreen {
                     } else {
                         who
                     };
-                    // Percent and score; the score only where the name
-                    // still fits after it.
+                    // Percent and score; the score only where the name (and
+                    // the best at another speed) still fits after it.
                     let mut v = pct(r.percent);
                     let both = format!("{v}  {}", points(r.percent));
                     let need = frame.measure_text(f.bold, &both, ls)[0]
                         + 10.0
                         + frame.measure_text(f.body, &who, ls)[0];
-                    if need <= cr.x + cr.w - 18.0 - rx {
+                    let space = cr.x + cr.w - 18.0 - rx;
+                    let short = need - frame.measure_text(f.bold, &both, ls)[0]
+                        + frame.measure_text(f.bold, &v, ls)[0];
+                    let makes_room = short + rate_min <= space;
+                    if need <= space && (need + rate_min <= space || !makes_room) {
                         v = both;
                     }
                     ui::label(frame, f.bold, &v, rx, ry, ls, pal().text, Align::Left);
@@ -3082,36 +3121,21 @@ impl WheelScreen {
                     rx += 30.0;
                 }
             }
-            let rate_best = at(mine, true).and_then(|k| profile.best_for(preset, &k).cloned());
-            if let Some(rb) = rate_best {
-                let rate = rb
-                    .music_rate
-                    .map_or_else(|| "?".into(), |r| crate::speed::label(f64::from(r)));
-                // Longest wording that fits; none fits: left out.
-                let px = ls * 0.85;
-                let room = cr.x + cr.w - 18.0 - rx;
-                let v = pct(rb.percent);
-                let options = [
-                    format!("BEST AT {rate} SPEED {v}  {}", points(rb.percent)),
-                    format!("BEST AT {rate} SPEED {v}"),
-                    format!("AT {rate} SPEED {v}"),
-                    format!("AT {rate} {v}"),
-                ];
-                if let Some(t) = options
-                    .iter()
-                    .find(|t| frame.measure_text(f.body, t, px)[0] <= room)
-                {
-                    ui::label(
-                        frame,
-                        f.body,
-                        t,
-                        cr.x + cr.w - 18.0,
-                        ry,
-                        px,
-                        pal().muted,
-                        Align::Right,
-                    );
-                }
+            let room = cr.x + cr.w - 18.0 - rx;
+            if let Some(t) = rate_best
+                .iter()
+                .find(|t| frame.measure_text(f.body, t, rate_px)[0] <= room)
+            {
+                ui::label(
+                    frame,
+                    f.body,
+                    t,
+                    cr.x + cr.w - 18.0,
+                    ry,
+                    rate_px,
+                    pal().muted,
+                    Align::Right,
+                );
             }
         }
         let rows = picks.len().div_ceil(cols);
@@ -4105,6 +4129,26 @@ fn points(percent: f64) -> String {
 }
 
 /// Profile style key for a chart style.
+/// Which of `n` charts (easiest first) the list shows when it has room for
+/// `max`: `picked` (sorted) always, with the charts around them, or with the
+/// easiest ones when they are too far apart for one stretch.
+fn shown_charts(n: usize, max: usize, picked: &[usize]) -> Vec<usize> {
+    let (first, last) = match (picked.first(), picked.last()) {
+        (Some(f), Some(l)) => (*f, *l),
+        _ => (0, 0),
+    };
+    if last - first < max {
+        let skip = (last + 1).saturating_sub(max);
+        return (skip..n.min(skip + max)).collect();
+    }
+    let mut out = picked.to_vec();
+    out.truncate(max);
+    let others = (0..n).filter(|i| !picked.contains(i));
+    out.extend(others.take(max - out.len()));
+    out.sort_unstable();
+    out
+}
+
 pub fn style_name(s: ChartStyle) -> &'static str {
     match s {
         ChartStyle::Single => "dance-single",
@@ -4121,6 +4165,20 @@ pub(super) fn rating_text(c: &stepcraft_gameplay::ChartSummary) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everyones_chart_is_in_the_list() {
+        use super::shown_charts;
+        assert_eq!(shown_charts(4, 5, &[3]), [0, 1, 2, 3]);
+        assert_eq!(shown_charts(8, 5, &[]), [0, 1, 2, 3, 4]);
+        assert_eq!(shown_charts(8, 5, &[1, 2]), [0, 1, 2, 3, 4]);
+        // P3 easier than the rest: all of them in one stretch.
+        assert_eq!(shown_charts(8, 5, &[3, 5]), [1, 2, 3, 4, 5]);
+        assert_eq!(shown_charts(8, 5, &[3, 7]), [3, 4, 5, 6, 7]);
+        // Too far apart for that.
+        assert_eq!(shown_charts(8, 5, &[0, 6, 7]), [0, 1, 2, 6, 7]);
+        assert_eq!(shown_charts(8, 5, &[0, 2, 5, 7]), [0, 1, 2, 5, 7]);
+    }
 
     #[test]
     fn saved_percent_as_the_in_game_score() {
