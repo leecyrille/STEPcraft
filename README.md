@@ -277,6 +277,7 @@ in the `CREDITS.md` inside that zip.
 **Also bundled or used:**
 - [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate library with its source), and the MilkDrop preset format by Ryan Geiss.
 - Menu sounds from [Kenney](https://kenney.nl)'s Interface Sounds (CC0); the mine explosion is qubodup's [Synthesized Explosion](https://opengameart.org/content/synthesized-explosion) (CC0).
+- The Training mode coach is an original voice, not a real person, made with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by the Qwen team at Alibaba Cloud (Apache 2.0). Only the finished recordings are in the game ([credits](assets/coach/CREDITS.md)).
 - The fit faces (Snooze, Comfy, Solid, Spicy, Long Shot) are [Twemoji](https://github.com/jdecked/twemoji) graphics by Twitter, Inc and other contributors (CC BY 4.0; [credits](assets/fit/CREDITS.md)).
 - Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL), [Barlow Condensed](https://fonts.google.com/specimen/Barlow+Condensed) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
 - Song speed: the pitch-keeping stretch follows ["Phase Vocoder Done Right"](https://arxiv.org/abs/2202.07382) by Zdeněk Průša and Nicki Holighaus, and runs on [RustFFT](https://github.com/ejmahler/RustFFT) by Allen Welkie and Elliott Mahler (MIT or Apache 2.0).

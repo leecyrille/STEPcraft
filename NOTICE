@@ -32,6 +32,11 @@ This product bundles third-party assets:
    (https://github.com/jdecked/twemoji). CC BY 4.0
    (https://creativecommons.org/licenses/by/4.0/). Details: assets/fit/CREDITS.md
 
+4d. Coach voice (assets/coach/voice/)
+   Recordings made for STEPcraft with Qwen3-TTS (https://github.com/QwenLM/Qwen3-TTS,
+   Apache License 2.0). The voice is synthetic and isn't based on a real person;
+   no part of the model is included. Details: assets/coach/CREDITS.md
+
 The libraries compiled into the programs, with their licences, are in
 THIRD-PARTY-LICENSES.txt.
 
