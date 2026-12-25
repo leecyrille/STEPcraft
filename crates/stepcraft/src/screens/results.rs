@@ -5,8 +5,8 @@
 //!   1.0x) and `Artist – Title`, as wide as the player boards.
 //! - One board per player, P1 on the left: P tag, profile name, speed mod,
 //!   TOP SCORE (multiplayer), difficulty and level; the grade and score with
-//!   NEW BEST / NEW RECORD tags; every judgment with its count and share;
-//!   holds and max combo; the judgment mix bar (Miss left, Marvelous right).
+//!   NEW BEST / NEW RECORD tags; every judgment with its count and share, its
+//!   row filled that far in its colour; holds and max combo.
 //! - The song's timing over its life, on one time scale, drawn as in the game
 //!   ([`super::gameplay::Graphs`]), greyed after a fail with a red line where
 //!   it happened: 1P in a panel of its own with the combos, 2P at the bottom
@@ -113,6 +113,18 @@ impl TimingStats {
         }
     }
 
+    /// AVG ERROR with the side the average falls on (Lee, Dec 25):
+    /// "21 ms late", or just "21 ms" when the average is on time.
+    pub fn error_label(&self) -> String {
+        let ms = self.median_abs_ms.round() as i32;
+        let side = match self.mean_ms.round() as i32 {
+            m if ms == 0 || m == 0 => "",
+            m if m > 0 => " late",
+            _ => " early",
+        };
+        format!("{ms} ms{side}")
+    }
+
     /// "6 ms late", "3 ms early", "on time".
     pub fn mean_label(&self) -> String {
         let ms = self.mean_ms.round() as i32;
@@ -202,6 +214,15 @@ impl SkillChange {
     pub fn vs_expected(&self, actual: f64) -> f64 {
         self.before.residual(self.level, actual)
     }
+}
+
+/// Where a result `d` levels off sits on the VS YOUR EXPECTED bar: the
+/// segment (as [`expected_band`]) and how far across it, 0..1. Each segment
+/// is one level wide; results past the ends stop at the end.
+fn expected_mark(d: f64) -> (usize, f32) {
+    let band = expected_band(d);
+    let across = d.clamp(-2.5, 2.5) + 2.5 - band as f64;
+    (band, across.clamp(0.0, 1.0) as f32)
 }
 
 /// VS YOUR EXPECTED band (0 WEAK .. 4 PEAK) for a result `d` levels off.
@@ -1008,12 +1029,12 @@ impl ResultsScreen {
                 // its room.
                 _ if n == 1 => {
                     let grade = if show_next { 146.0 } else { 160.0 };
-                    ((bottom - top - 64.0 - grade - 6.0 - 54.0) / 8.0).min(64.0)
+                    ((bottom - top - 64.0 - grade - 6.0 - 18.0) / 8.0).min(64.0)
                 }
-                (true, true) => 26.0,
-                (true, false) => 28.0,
-                (false, true) => 44.0,
-                (false, false) => 48.0,
+                (true, true) => 29.0,
+                (true, false) => 31.0,
+                (false, true) => 48.0,
+                (false, false) => 52.0,
             },
             grade_h: if n >= 3 {
                 164.0
@@ -1483,13 +1504,19 @@ impl ResultsScreen {
         let row_h = l.row_h;
         let mut row = |frame: &mut Frame<'_>,
                        name: &str,
-                       bar: Option<Color>,
+                       bar: Option<(Color, f32)>,
                        n: String,
                        pcs: String,
                        rule: bool| {
             let cy = ry + row_h * 0.5;
-            if let Some(bc) = bar {
-                frame.round_rect(Rect::new(lx, cy - 11.0, 6.0, 22.0), 3.0, bc);
+            if let Some((bc, share)) = bar {
+                // As in the game: a soft fill as wide as the judgment's
+                // share, so the text reads the same on and off it (Lee,
+                // Dec 25). The solid edge keeps the colour at 0.
+                let (top, bottom) = (ry.round(), (ry + row_h).round() - 1.0);
+                let w = ((rx - lx) * share).round();
+                frame.rect(Rect::new(lx, top, w, bottom - top), bc.with_alpha(0.42));
+                frame.rect(Rect::new(lx, top, 6.0, bottom - top), bc);
             }
             ui::spaced(
                 frame,
@@ -1544,7 +1571,7 @@ impl ResultsScreen {
             row(
                 frame,
                 name,
-                Some(judgment_color(j)),
+                Some((judgment_color(j), n as f32 / taps.max(1) as f32)),
                 n.to_string(),
                 pc_of(n, taps),
                 true,
@@ -1567,13 +1594,8 @@ impl ResultsScreen {
             false,
         );
 
-        // Judgment mix: Miss on the left ... Marvelous (white) on the right.
-        let bar = Rect::new(lx, ry + 14.0, rx - lx, 20.0);
-        frame.round_rect(bar, 6.0, pal().text.with_alpha(0.06));
-        ui::judgment_bar(frame, bar, 6.0, c);
-
         if l.graphs.is_none() {
-            let top = bar.y + bar.h + 14.0;
+            let top = ry + 14.0;
             let area = Rect::new(r.x, top, r.w, r.y + r.h - 10.0 - top);
             if l.anas.get(i).is_some_and(|a| a.is_some()) {
                 // 2P: timing over life, on the same time scale.
@@ -1729,7 +1751,7 @@ impl ResultsScreen {
             None => "\u{2014}  \u{2192}  ".to_string(),
         };
         let arrow = arrow.as_str();
-        let band = sk.map(|s| expected_band(s.vs_expected(p.percent)));
+        let mark = sk.map(|s| expected_mark(s.vs_expected(p.percent)));
         let aw = frame.measure_text(f.semi, arrow, 22.0)[0];
         let gw = frame.measure_text(f.heavy, &got, 22.0)[0];
         let gx = (lx + rx) * 0.5 - (aw + gw) * 0.5;
@@ -1747,13 +1769,15 @@ impl ResultsScreen {
         y += 30.0;
         let names = ["WEAK", "SUBPAR", "TYPICAL", "STRONG", "PEAK"];
         let colors = [0xFF6B6B, 0xFF8A3D, 0xFFFFFF, 0x5BE37A, 0x3FD4E8];
+        // The segment of the verdict lights up; the line marks the exact
+        // result within it (Lee, Dec 25).
+        let bar_h = 22.0;
         let sw = (rx - lx - 4.0 * 4.0) / 5.0;
         for (k, (name, c)) in names.iter().zip(colors).enumerate() {
             let sx = lx + k as f32 * (sw + 4.0);
-            let on = band == Some(k);
-            frame.round_rect(
-                Rect::new(sx, y, sw, 10.0),
-                5.0,
+            let on = mark.is_some_and(|(band, _)| band == k);
+            frame.rect(
+                Rect::new(sx, y, sw, bar_h),
                 Color::hex(c).with_alpha(if on { 1.0 } else { 0.3 }),
             );
             ui::spaced(
@@ -1761,14 +1785,26 @@ impl ResultsScreen {
                 f.bold,
                 name,
                 sx + sw * 0.5,
-                y + 22.0,
+                y + bar_h + 15.0,
                 10.0,
                 1.0,
                 if on { Color::hex(c) } else { dim },
                 Align::Center,
             );
         }
-        y += 40.0;
+        if let Some((band, across)) = mark {
+            // White with a black edge, so it reads on every colour.
+            let mx = lx + band as f32 * (sw + 4.0) + sw * across;
+            frame.rect(
+                Rect::new(mx - 4.0, y - 6.0, 8.0, bar_h + 12.0),
+                Color::BLACK,
+            );
+            frame.rect(
+                Rect::new(mx - 2.0, y - 5.0, 4.0, bar_h + 10.0),
+                Color::WHITE,
+            );
+        }
+        y += bar_h + 33.0;
 
         // PLAYER SKILL | THIS SONG | YOUR PROFILE, then the three rows.
         let (c2, c3) = ((lx + rx) * 0.5 + 20.0, rx);
@@ -1969,10 +2005,7 @@ impl ResultsScreen {
         let (avg, err) = if t.hits == 0 {
             ("\u{2014}".to_string(), "\u{2014}".to_string())
         } else {
-            (
-                t.mean_label(),
-                format!("{} ms", t.median_abs_ms.round() as i32),
-            )
+            (t.mean_label(), t.error_label())
         };
         ui::label(
             frame,
@@ -3315,6 +3348,26 @@ fn draw_skill_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_average_error_says_which_side() {
+        let label = |o: &[f32]| TimingStats::new(o).error_label();
+        assert_eq!(label(&[20.0, 22.0, -10.0]), "20 ms late");
+        assert_eq!(label(&[-20.0, -22.0, 10.0]), "20 ms early");
+        assert_eq!(label(&[-20.0, 20.0]), "20 ms");
+        assert_eq!(label(&[0.0, 0.0]), "0 ms");
+    }
+
+    #[test]
+    fn the_expected_line_sits_in_the_lit_segment() {
+        assert_eq!(expected_mark(0.0), (2, 0.5));
+        assert_eq!(expected_mark(-1.0), (1, 0.5));
+        assert_eq!(expected_mark(0.5), (2, 1.0));
+        assert_eq!(expected_mark(1.75), (4, 0.25));
+        // Past the ends it stops at the end.
+        assert_eq!(expected_mark(-9.0), (0, 0.0));
+        assert_eq!(expected_mark(9.0), (4, 1.0));
+    }
 
     #[test]
     fn timing_stats() {

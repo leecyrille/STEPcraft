@@ -877,62 +877,6 @@ pub fn gradient_label(
     total
 }
 
-/// The judgment bar: Miss (red) on the left, then Boo, Good, Great, Perfect
-/// and Marvelous (white) on the right, each as wide as its share of the
-/// steps, with rounded ends (`radius`). Draws nothing before the first step.
-pub fn judgment_bar(
-    frame: &mut Frame<'_>,
-    bar: Rect,
-    radius: f32,
-    c: &stepcraft_gameplay::JudgmentCounts,
-) {
-    use stepcraft_gameplay::TapJudgment;
-    let taps = c.marvelous + c.perfect + c.great + c.good + c.boo + c.miss;
-    if taps == 0 {
-        return;
-    }
-    let order = [
-        (c.miss, TapJudgment::Miss),
-        (c.boo, TapJudgment::Boo),
-        (c.good, TapJudgment::Good),
-        (c.great, TapJudgment::Great),
-        (c.perfect, TapJudgment::Perfect),
-        (c.marvelous, TapJudgment::Marvelous),
-    ];
-    let segs: Vec<(f32, Color)> = order
-        .iter()
-        .filter(|(n, _)| *n > 0)
-        .map(|(n, j)| {
-            (
-                bar.w * *n as f32 / taps as f32,
-                crate::theme::judgment_color(*j),
-            )
-        })
-        .collect();
-    // Rounded ends: the whole bar in the right-most colour, the left-most
-    // segment rounded and stretched under its neighbour, the rest square.
-    if let Some(&(_, last)) = segs.last() {
-        frame.round_rect(bar, radius, last);
-    }
-    let mut bx = bar.x;
-    for (k, &(w, col)) in segs.iter().enumerate() {
-        if k + 1 == segs.len() {
-            break;
-        }
-        if k == 0 {
-            let ext = radius.min(bar.x + bar.w - (bx + w) - radius).max(0.0);
-            frame.round_rect(
-                Rect::new(bx, bar.y, w + ext, bar.h),
-                radius.min((w + ext) / 2.0),
-                col,
-            );
-        } else {
-            frame.rect(Rect::new(bx, bar.y, w, bar.h), col);
-        }
-        bx += w;
-    }
-}
-
 /// A life graph (`life` samples 0..1, oldest first) filling `gr`: the area
 /// under the line in `color` at 22 %, then the line itself.
 pub fn life_graph(frame: &mut Frame<'_>, gr: Rect, life: &[f32], color: Color) {

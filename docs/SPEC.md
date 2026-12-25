@@ -814,23 +814,26 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
   TOP SCORE pill (best of the players in multiplayer), difficulty and level; the grade
   in the pink to cyan gradient, the percent score and tags (FAILED in red, NEW RECORD /
   NEW BEST +x.xx% / speed-tier and rate-mod variants, NOT SAVED · MODS); each judgment
-  with count and share, HOLDS OK, MAX COMBO; the judgment mix bar (Miss left,
-  Marvelous right). After a fail the graphs are grey from the fail point with a red
-  line there; a fail that ended the song still spans the whole song.
+  with count and share, its row filled that far in its colour as in the game (Lee,
+  Dec 25; this replaced the judgment mix bar), HOLDS OK, MAX COMBO. After a fail the
+  graphs are grey from the fail point with a red line there; a fail that ended the song
+  still spans the whole song.
 - **Song graphs** (Lee, Dec 24: a graph like the one in the game), drawn by the same code
   as the in-game panel's (`gameplay/panel.rs`, `Graphs`). 1P: a panel between the board
   and the profile with TIMING, LIFE and COMBO, as wide as the room left. 2P: TIMING over
   LIFE at the bottom of each board. 3P / 4P: only LIFE, in the player colour.
 - **Profile panel** beside each board with 1-2 players (1P: right of the board; 2P:
   outside each board): VS YOUR EXPECTED (the five verdicts WEAK / SUBPAR / TYPICAL /
-  STRONG / PEAK), PLAYER SKILL with OVERALL / TECHNICAL / FITNESS stacked (this song
-  and the profile), the OVERALL SKILL · LAST 15 SONGS graph, then STEPS TODAY and the
-  song's timing. Plays that don't count (autoplay, chart-changing mods) say so instead
+  STRONG / PEAK, the reached one lit; each segment is one level wide and a vertical line
+  marks the exact result, stopping at the ends, Lee, Dec 25), PLAYER SKILL with
+  OVERALL / TECHNICAL / FITNESS stacked (this song and the profile), the OVERALL SKILL ·
+  LAST 15 SONGS graph, then STEPS TODAY and the song's timing. Plays that don't count (autoplay, chart-changing mods) say so instead
   of showing skill. With 3-4 players STEPS TODAY sits beside the LIFE label.
 - **Timing · this song**: every hit step's offset in real milliseconds (chart offset /
   music rate; the player's own timing, separate from the song's sync). AVG is the
   signed mean ("6 ms late"); AVG ERROR is the median distance from perfect over all
-  hits (Lee, Dec 20); the histogram has 21 bars of 5 ms from −50 to +50 ms, early on
+  hits (Lee, Dec 20), followed by "late" or "early", the side AVG falls on (Lee, Dec 25);
+  the histogram has 21 bars of 5 ms from −50 to +50 ms, early on
   the left, with a white line at 0.
 - **STEPS TODAY**: arrows hit (each arrow of a jump counts) on the local day, which
   rolls over at 4 AM; "+n" is this song.
