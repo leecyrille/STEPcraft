@@ -67,7 +67,7 @@ fn rate_at(rates: &Rates, t: f64) -> f64 {
 }
 
 /// Real seconds from song time 0 to `t`.
-fn real_time(rates: &Rates, t: f64) -> f64 {
+pub fn real_time(rates: &Rates, t: f64) -> f64 {
     let Some(first) = rates.first() else {
         return t;
     };
@@ -150,7 +150,7 @@ pub fn accuracy(steps: &[Step]) -> f64 {
 struct Logged {
     time: u64,
     play: SkillPlay,
-    /// The level was changed on the way: the skill didn't learn from it
+    /// The level or speed was changed on the way: the skill didn't learn from it
     /// before moments.
     changed: bool,
 }
@@ -176,12 +176,14 @@ fn read(line: &str, windows: &TimingWindows) -> Option<(String, Logged)> {
     let style = chart["style"].as_str()?;
     let columns = if style == "dance-double" { 8 } else { 4 };
     let rate = f(&setup["music_rate"]).unwrap_or(1.0);
-    let steps = steps(&events, &[(0.0, rate)], windows);
+    let list = |k: &str| result[k].as_array().map_or(&[][..], Vec::as_slice);
+    let mut rates = vec![(0.0, rate)];
+    let changes = list("rate_changes").iter();
+    rates.extend(changes.filter_map(|c| Some((f(&c["t"])?, f(&c["rate"])?))));
+    let steps = steps(&events, &rates, windows);
     let time = v["time"].as_u64()?;
     let mods: Modifiers = serde_json::from_value(setup["mods"].clone()).unwrap_or_default();
-    let changed = result["level_changes"]
-        .as_array()
-        .is_some_and(|c| !c.is_empty())
+    let changed = (rates.len() > 1 || !list("level_changes").is_empty())
         && !result["abandoned"].as_bool().unwrap_or(false)
         && !mods.changes_difficulty();
     let axis = |k: &str| f(&v["rating"][k]).or(f(&chart["meter"])).unwrap_or(0.0);
@@ -223,7 +225,7 @@ fn read(line: &str, windows: &TimingWindows) -> Option<(String, Logged)> {
 /// Measures the saved skill plays that have no moments yet from the play
 /// log: all of them the first time (and after the measuring changed), then
 /// only plays an older version of the game has added since. The first time,
-/// songs whose level was changed on the way join in, too: they had no
+/// songs whose level or speed was changed on the way join in, too: they had no
 /// score to learn from, but they have moments. Returns whether anything changed.
 pub fn measure_saved(store: &mut ConfigStore) -> bool {
     let first = !store.has_moments();

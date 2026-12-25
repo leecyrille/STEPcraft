@@ -40,7 +40,7 @@ fn dim() -> Color {
 }
 
 /// `px`, or as much smaller as `s` needs to fit in `room`.
-fn shrink(
+pub(super) fn shrink(
     frame: &mut Frame<'_>,
     font: stepcraft_render::FontId,
     s: &str,
@@ -95,7 +95,7 @@ impl GameplayScreen {
         let title = theme::fit_text(frame, f.bold, &s.title, px, TABLE_W);
         let white = pal().text;
         ui::label(frame, f.bold, &title, MID, 193.0, px, white, Align::Center);
-        let bpm = format!(" \u{b7} {} BPM", self.meta.bpm_label());
+        let bpm = format!(" \u{b7} {} BPM", self.meta.bpm_label_at(self.music_rate));
         let room = TABLE_W - frame.measure_text(f.semi, &bpm, 17.0)[0];
         let artist = theme::fit_text(frame, f.semi, &s.artist, 17.0, room.max(40.0));
         let line = format!("{artist}{bpm}");

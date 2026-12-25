@@ -411,6 +411,10 @@ pub struct Ctx {
     pub broken_audio: std::collections::HashSet<String>,
     /// Menu click / select / back sounds.
     pub ui_sounds: crate::uisound::UiSounds,
+    /// How fast songs play (1.0 = normal), picked on the Modifiers screen or
+    /// the pause card, the same for everyone. Never saved: back to normal
+    /// when players are picked again or the game restarts (Lee, Dec 25).
+    pub song_speed: f64,
     /// Traditional menu: each player slot's options for this run.
     pub player_options: [PlayerOptions; 4],
     /// Song pack optimizer jobs (Settings > Optimize packs), running on a
@@ -445,6 +449,9 @@ impl Ctx {
         let scanned_roots = song_roots(&store, &args.songs);
         let scanned_options = scan_options(&store);
         let timing = crate::timing::open(store.dir());
+        let song_speed = args.mods.as_ref().map_or(crate::speed::NORMAL, |m| {
+            crate::speed::tidy(f64::from(m.music_rate))
+        });
         Ctx {
             store,
             audio,
@@ -494,6 +501,7 @@ impl Ctx {
             notice: None,
             broken_audio: Default::default(),
             ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
+            song_speed,
             player_options: Default::default(),
             optimizer: stepcraft_pack_optimizer::job::Manager::new(),
             timing,

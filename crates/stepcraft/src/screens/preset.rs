@@ -793,6 +793,9 @@ impl PresetScreen {
                     stepcraft_config::FailSetting::DropLevel => {
                         "Drop level: switch to an easier chart"
                     }
+                    stepcraft_config::FailSetting::SlowDown => {
+                        "Slow down: the song plays 20% slower"
+                    }
                     stepcraft_config::FailSetting::AtEnd => "At end of song: play on",
                     stepcraft_config::FailSetting::Immediately => "Immediately: the song stops",
                     stepcraft_config::FailSetting::Off => "Off: never fail",

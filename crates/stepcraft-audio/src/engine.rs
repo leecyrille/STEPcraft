@@ -223,6 +223,32 @@ impl AudioEngine {
         });
     }
 
+    /// Change the playing song's speed without losing the place: `song` is
+    /// the same music stretched for `music_rate`. Works while paused too.
+    /// Song time carries on from where it is.
+    pub fn switch_rate(&self, song: Arc<Sound>, music_rate: f64) {
+        if !(music_rate.is_finite() && music_rate > 0.0) {
+            return;
+        }
+        let mut st = self.state.lock().unwrap();
+        let mut rate = self.rate.lock().unwrap();
+        let ratio = *rate / music_rate;
+        *rate = music_rate;
+        let end = song.duration();
+        self.with_manual(|m| {
+            m.time *= ratio;
+            m.end = Some(end);
+        });
+        st.epoch += 1;
+        let last = st.clock.last();
+        st.clock.reset(last * ratio);
+        self.send(Command::Switch {
+            song,
+            ratio,
+            epoch: st.epoch,
+        });
+    }
+
     /// Stop the transport (the clock freezes where it is).
     pub fn stop(&self) {
         self.with_manual(|m| m.active = false);
@@ -465,6 +491,38 @@ mod tests {
         e.play(None, 0.0);
         e.advance(0.5);
         assert!((e.song_time() - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn switching_the_rate_keeps_song_time() {
+        let e = AudioEngine::null(48_000);
+        let song = |s: usize| Arc::new(Sound::from_stereo(vec![0.0; 48_000 * 2 * s], 48_000));
+        e.play(Some(song(4)), 1.0);
+        sleep(Duration::from_millis(80));
+        let a = e.song_time();
+        let t0 = Instant::now();
+        e.switch_rate(song(5), 0.8);
+        let b = e.song_time();
+        assert!((b - a).abs() < 0.03, "{a} -> {b}");
+        sleep(Duration::from_millis(200));
+        let c = e.song_time();
+        let want = a + t0.elapsed().as_secs_f64() * 0.8;
+        assert!((c - want).abs() < 0.03, "{c} vs {want}");
+        // Paused, the place doesn't move either.
+        e.pause();
+        sleep(Duration::from_millis(30));
+        let d = e.song_time();
+        e.switch_rate(song(4), 1.0);
+        sleep(Duration::from_millis(30));
+        assert!((e.song_time() - d).abs() < 0.03);
+
+        let e = AudioEngine::null(48_000);
+        e.set_manual_clock(true);
+        e.play(Some(song(4)), 2.0);
+        e.switch_rate(song(5), 0.8);
+        assert!((e.song_time() - 2.0).abs() < 1e-9);
+        e.advance(1.0);
+        assert!((e.song_time() - 2.8).abs() < 1e-9);
     }
 
     #[test]

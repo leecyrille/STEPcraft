@@ -2567,7 +2567,7 @@ impl WheelScreen {
         ty += 16.0 + 6.0 + 13.0;
         key(frame, "BPM", x, ty + 2.0);
         let mut cx = vx;
-        let bpm = m.bpm_label();
+        let bpm = m.bpm_label_at(ctx.song_speed);
         ui::label(frame, f.bold, &bpm, cx, ty, 22.0, pal().text, Align::Left);
         cx += frame.measure_text(f.bold, &bpm, 22.0)[0] + 28.0;
         cx += key(frame, "LENGTH", cx, ty + 2.0) + 14.0;
@@ -3049,16 +3049,15 @@ impl WheelScreen {
             if let Some(rb) = rate_best {
                 let rate = rb
                     .music_rate
-                    .map(|r| format!(" @{r:.1}\u{d7}"))
-                    .unwrap_or_default();
+                    .map_or_else(|| "?".into(), |r| crate::speed::label(f64::from(r)));
                 // Longest wording that fits; none fits: left out.
                 let px = ls * 0.85;
                 let room = cr.x + cr.w - 18.0 - rx;
                 let v = pct(rb.percent);
                 let options = [
-                    format!("BEST (RATE MOD) {v}{rate}"),
-                    format!("RATE MOD {v}{rate}"),
-                    format!("RATE {v}"),
+                    format!("BEST AT {rate} SPEED {v}"),
+                    format!("AT {rate} SPEED {v}"),
+                    format!("AT {rate} {v}"),
                 ];
                 if let Some(t) = options
                     .iter()
