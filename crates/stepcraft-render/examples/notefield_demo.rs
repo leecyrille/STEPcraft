@@ -231,6 +231,7 @@ impl State {
                     spin: 0.0,
                     glow: 0.0,
                     path: Default::default(),
+                    grey: false,
                 });
             }
             let pulse = (1.0 - beat_now.fract() as f32).powi(3);

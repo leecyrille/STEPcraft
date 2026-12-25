@@ -160,7 +160,9 @@ impl GameplayScreen {
             }
             return;
         }
-        if let Some(r) = self.tempo.slow_to {
+        // Not on the way back to a pause: the steps go by at the speed they
+        // were played at.
+        if let Some(r) = self.tempo.slow_to.filter(|_| self.rewind.is_none()) {
             if self.tempo.ready(r).is_some() {
                 self.tempo.slow_to = None;
                 self.change_speed(ctx, r, true);
@@ -183,9 +185,13 @@ impl GameplayScreen {
         false
     }
 
-    /// The pause card's picks take effect and the song goes on.
+    /// The pause card's picks take effect and the song goes on, from a few
+    /// seconds back. Paused again on the way, it is still that first pause
+    /// it goes back to.
     pub(super) fn resume(&mut self, ctx: &mut Ctx) {
         self.tempo.resume = false;
+        let at = self.reached();
+        self.song_time = at;
         self.change_levels(ctx);
         self.change_fails(ctx);
         if let Some((r, _)) = self.tempo.picked.take() {
@@ -197,6 +203,7 @@ impl GameplayScreen {
             }
         }
         self.pick_from_now();
+        self.rewind_to_resume(ctx, at);
         ctx.audio.resume();
         self.state = State::Playing;
         self.idle_pause = false;

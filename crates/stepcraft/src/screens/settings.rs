@@ -3187,6 +3187,7 @@ impl SettingsScreen {
                         spin: 0.0,
                         glow: 0.0,
                         path: Default::default(),
+                        grey: false,
                     });
                     continue;
                 }
@@ -3212,6 +3213,7 @@ impl SettingsScreen {
                     spin: 0.0,
                     glow: 0.0,
                     path: Default::default(),
+                    grey: false,
                 });
             }
             k += 4.0;

@@ -412,6 +412,7 @@ impl Mixer {
             }
             Command::Seek { frame, epoch } => {
                 if self.transport.is_some() {
+                    self.leaving = None;
                     self.transport = Some(frame);
                     self.shared.song_ended.store(false, Ordering::Relaxed);
                 }
