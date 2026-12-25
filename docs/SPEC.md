@@ -738,6 +738,10 @@ played natively (written for 70 to 190 BPM), and it is all MIT.
 - **Layers**: kick, snare, hats, perc, bass, heavy bass, arp, pad, guitar, lead, fx.
   `Session::set_intensity` (0..1) brings them in one by one (`Layer::gain`), on the
   next beat. `hit`, `fill`, `duck_for_voice` and `set_muffle` act live too.
+- **Progress**: `Session::set_key` lifts everything by semitones from the next section
+  (a level up), `set_track` changes track at the next section, which then opens with an
+  impact (a shake-up when someone is stuck), and `breakthrough` is the payoff: an impact
+  and a rising fanfare on the next beat, with every layer open for eight beats.
 - **Timeline**: `Session::queue(kind, bpm, bars)` puts a section after the last and
   returns a `Segment`, which never moves: its start in song seconds, tempo and notes
   are known at once. `Session::update`, called every frame, carries the music on by two

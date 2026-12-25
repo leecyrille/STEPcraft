@@ -67,6 +67,12 @@ impl Track {
         }
     }
 
+    /// Pitch class of the key: every intro opens on the home chord.
+    pub(crate) fn tonic(&self) -> u8 {
+        let first = self.intro.chords[0].split_whitespace().next();
+        crate::score::pitch_class(first.expect("a chord")).0
+    }
+
     /// Every track.
     pub fn all() -> &'static [&'static Track] {
         static ALL: [&Track; 4] = [&POWER_ON, &RED_LINE, &AFTERGLOW, &OVERCLOCK];

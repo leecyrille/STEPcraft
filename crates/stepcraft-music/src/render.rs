@@ -166,6 +166,51 @@ pub(crate) fn layer(s: &Score, layer: Layer, drive: f32, sr: f32) -> Stem {
     Stem::new(&out)
 }
 
+/// The fanfare for a breakthrough: up two octaves in sixteenths and hold.
+/// Only roots and fifths, so it fits whatever chord it lands on.
+pub(crate) fn stinger(s: &Score, sr: f32) -> Stem {
+    let step = frame_of(0.25, s.bpm, sr);
+    let n = step * 16 + (2.5 * sr) as usize;
+    let run = [0, 7, 12, 19, 24];
+    let mut v: Vec<Voice> = Vec::new();
+    for (i, up) in run.into_iter().enumerate() {
+        let last = i + 1 == run.len();
+        v.push(Voice {
+            at: i * step,
+            gate: if last { step * 6 } else { step * 9 / 10 },
+            note: (s.tonic + up) as f32,
+            vel: 1.0,
+            from: None,
+        });
+    }
+    // The last note is a chord.
+    for down in [5, 12] {
+        let top = v[4];
+        v.push(Voice {
+            note: top.note - down as f32,
+            vel: 0.7,
+            ..top
+        });
+    }
+    let mut b = ins::lead(&v, n, sr, LeadTone::Neon);
+    ping_pong(&mut b, step * 3, 0.4, 0.35, 5000.0, sr);
+    let hall = Verb {
+        time: 2.2,
+        predelay: 0.02,
+        tone: 6000.0,
+        wet: 0.2,
+    };
+    reverb(&mut b, hall, sr);
+    b.gain(db(-3.5));
+    let fade = (0.25 * sr) as usize;
+    b.each(|b| {
+        for (i, x) in b.iter_mut().rev().take(fade).enumerate() {
+            *x *= i as f32 / fade as f32;
+        }
+    });
+    Stem::new(&b)
+}
+
 fn voices(s: &Score, layer: Layer, sr: f32, glide: bool) -> Vec<Voice> {
     let notes: Vec<Note> = s
         .notes
