@@ -1,0 +1,11 @@
+[package]
+name = "stepcraft-music"
+description = "Adaptive synthwave for the training mode: note data, synths and a live layered player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+log.workspace = true
+stepcraft-audio.workspace = true
