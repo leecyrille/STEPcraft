@@ -255,8 +255,8 @@ screen; Lee, Dec 20):
 - **Slow down 20%** (Lee, Dec 25: "drop 20% when you are doing bad"): an empty life bar
   refills to 50% and the song slows by 20% of its normal speed, pitch kept, with a
   "SLOWING DOWN" band; again each time life empties (100, 80, 60, 50%). At 50% an empty bar
-  is a fail and plays on. Slowing is not a fail, but the song is for practice: see "Song
-  speed" for what isn't saved. There is one song for everyone, so with 2-4 players it slows
+  is a fail and plays on. Slowing is not a fail; the song is scored at its average speed (see
+  "Song speed"). There is one song for everyone, so with 2-4 players it slows
   for all of them.
 - **At end of song**: play on at zero life; the result is a fail.
 - **Immediately**: the song stops (the arcade rule).
@@ -847,7 +847,7 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
 - **Boards**, P1 on the left: P tag, profile name, speed mod in the player colour, a
   TOP SCORE pill (best of the players in multiplayer), difficulty and level; the grade
   in the pink to cyan gradient, the percent score and tags (FAILED in red, NEW RECORD /
-  NEW BEST +x.xx% / speed-tier and "(85% SPEED)" variants, NOT SAVED · MODS / SPEED CHANGED); each judgment
+  NEW BEST +x.xx% / speed-tier and "(85% SPEED)" variants, COUNTS AS 6.4 AT 85% SPEED, NOT SAVED · MODS); each judgment
   with count and share, its row filled that far in its colour as in the game (Lee,
   Dec 25; this replaced the judgment mix bar), HOLDS OK, MAX COMBO. After a fail the
   graphs are grey from the fail point with a red line there; a fail that ended the song
@@ -1512,10 +1512,12 @@ Modifiers screen, a row on the pause card, and what "Slow down 20%" turns down. 
   saved: it is 100% again when the game starts or players are picked again.
 - Wherever a BPM is shown (wheel, Modifiers, in song, pause card) it reads "150 → 120" when
   the speed is off 100%.
-- The song is time-stretched with its pitch kept (WSOLA,
-  `crates/stepcraft-audio/src/stretch.rs`, on the decoder thread; ~0.6-1 s for a 3-minute
-  song). Drum hits and other attacks are found first and each is copied once, at its own
-  time, so they stay sharp and on the arrows.
+- The song is time-stretched with its pitch kept
+  (`crates/stepcraft-audio/src/stretch/`, on the decoder thread; about 1-3 s for a 3-minute
+  song): a phase vocoder, in two bands with frames of 93 ms (lows) and 46 ms (highs, over
+  2 kHz). It replaced splicing (WSOLA; Lee, Dec 25: "a little rough playing slow"), which
+  can't fit every note of a chord at once. Drum hits and other attacks are found first and
+  played at normal speed, so they stay sharp and on the arrows.
 - Song time stays in the chart's seconds and runs `rate` times as fast as the wall clock
   (`AudioEngine::play_at_rate`); timing windows widen by the rate in song seconds so they
   keep their real-time width; C and M mods keep their real-time scroll speed (C450 at 1.5x
@@ -1528,10 +1530,14 @@ Modifiers screen, a row on the pause card, and what "Slow down 20%" turns down. 
   ones (Lee, Dec 20; `rate_mod = true` on the key, the rate on the score; one slot for every
   speed): the wheel shows "BEST AT 85% SPEED 97.10%" beside BEST, results tag "NEW BEST
   (85% SPEED)".
-- A song whose speed changed after steps were judged saves no best or record, for any
-  player; the skill learns from its moments, each at the speed it was played (Lee, Dec 25). The field shows "SONG SPEED 80% · NOT SAVED", Results "NOT SAVED · SPEED CHANGED".
-  Steps today and the play log count as always. A change on the pause card before the first
-  step is as if it had been picked beforehand.
+- A song whose speed changed after steps were judged is scored like a whole song at its
+  average speed over the steps (Lee, Dec 25: slowed songs count, as the easier song they
+  become): it goes to the "other speed" best and record, never the normal ones, and to the
+  skill with the chart rated at that speed (its moments each at the speed they were played
+  at). The field shows "SONG SPEED 80%"; Results show
+  the level it counts as, "COUNTS AS 6.4 AT 83% SPEED" (also for whole songs off normal
+  speed). A change on the pause card before the first step is as if it had been picked
+  beforehand.
 
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between

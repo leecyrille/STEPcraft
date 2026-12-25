@@ -35,9 +35,9 @@ struct Version {
 pub(super) struct Tempo {
     /// The speed it started at.
     pub start: f64,
-    /// Changes after steps were judged. Any at all, and the song counts for
-    /// no best or record; the skill learns from its moments, each at the
-    /// speed it was played at.
+    /// Changes after steps were judged. Any at all, and the song counts at
+    /// its average speed; the skill's moments each at the speed they were
+    /// played at.
     pub changes: Vec<RateChange>,
     /// The version to change to next, made ahead of time.
     next: Option<Version>,
@@ -67,6 +67,23 @@ impl Tempo {
     /// The speed changed after steps were judged.
     pub fn changed(&self) -> bool {
         !self.changes.is_empty()
+    }
+
+    /// The average speed over steps at these song times; the speed it
+    /// started at when there are none.
+    pub fn average(&self, steps: impl Iterator<Item = f64>) -> f64 {
+        if !self.changed() {
+            return self.start;
+        }
+        let at = |t: f64| {
+            let c = self.changes.iter().rev().find(|c| c.t <= t);
+            c.map_or(self.start, |c| c.rate)
+        };
+        let (sum, n) = steps.fold((0.0, 0u32), |(s, n), t| (s + at(t), n + 1));
+        if n == 0 {
+            return self.start;
+        }
+        speed::tidy(sum / f64::from(n))
     }
 
     /// Start was pressed; the song resumes when its new speed is ready.
@@ -224,13 +241,10 @@ impl GameplayScreen {
         let style = ChartStyle::for_mode(self.mode);
         for pl in &mut self.players {
             pl.session.judge.set_windows(windows.clone());
-            if fresh {
-                pl.best = saved_best(ctx, &pl.preset, &self.meta, style, pl.picked.0, rate);
-                pl.pace_target = pace_target(pl.best, pl.skill_before.as_ref(), pl.rating, rate);
-            } else {
-                // No result to hold a mix of two speeds against.
-                pl.best = None;
-                pl.pace_target = None;
+            let other = !fresh || !speed::is_normal(rate);
+            pl.best = saved_best(ctx, &pl.preset, &self.meta, style, pl.picked.0, other);
+            pl.pace_target = pace_target(pl.best, pl.skill_before.as_ref(), pl.rating, rate);
+            if !fresh {
                 pl.fail_note = Some((FailNote::Speed { to: rate, slowed }, t));
             }
         }
@@ -279,5 +293,21 @@ impl GameplayScreen {
         for pl in &mut self.players {
             pl.speed = speed_mod(&pl.preset).for_song_at_rate(&pl.timing, next);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_song_counts_at_its_average_speed() {
+        let mut t = Tempo::new(1.0);
+        assert_eq!(t.average([1.0, 2.0].into_iter()), 1.0);
+        t.changes.push(RateChange { t: 10.0, rate: 0.8 });
+        t.changes.push(RateChange { t: 20.0, rate: 0.6 });
+        // One step at 100%, one at 80%, two at 60%.
+        assert_eq!(t.average([5.0, 10.0, 25.0, 30.0].into_iter()), 0.75);
+        assert_eq!(t.average(std::iter::empty()), 1.0);
     }
 }

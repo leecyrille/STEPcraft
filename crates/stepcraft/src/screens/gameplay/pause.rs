@@ -196,9 +196,8 @@ impl GameplayScreen {
 
     /// Resuming means someone's score won't be saved.
     pub(super) fn picks_unsave(&self) -> bool {
-        let level = |p: usize| self.picked_level(p).is_some() && !self.players[p].untouched();
-        let touched = self.players.iter().any(|p| !p.untouched());
-        (self.speed_picked() && touched) || (0..self.players.len()).any(level)
+        (0..self.players.len())
+            .any(|p| self.picked_level(p).is_some() && !self.players[p].untouched())
     }
 
     /// Fail settings picked on the pause card take effect as the song

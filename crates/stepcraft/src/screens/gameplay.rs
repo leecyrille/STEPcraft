@@ -262,7 +262,7 @@ enum FailNote {
     KeepGoing { near_end: bool },
     /// Changed on the pause card, so the score won't be saved.
     Changed { from: i32, to: i32 },
-    /// The song's speed changed mid-song, so the score won't be saved.
+    /// The song's speed changed mid-song.
     /// `slowed`: by the "Slow down" fail option (a band says so).
     Speed { to: f64, slowed: bool },
 }
@@ -674,20 +674,21 @@ fn fail_mode(f: FailSetting) -> FailMode {
 }
 
 /// The game crate's speed mod type from the config's.
-/// The preset's saved best on a chart at this speed and rate, percent.
+/// The preset's saved best on a chart at this scroll speed, percent, with
+/// the song as it is or at any other speed.
 fn saved_best(
     ctx: &Ctx,
     preset: &Launcher,
     meta: &SongMeta,
     style: ChartStyle,
     difficulty: stepcraft_chart::Difficulty,
-    music_rate: f64,
+    other_speed: bool,
 ) -> Option<f64> {
     let key = ScoreKey {
         song: meta.summary.id.clone(),
         style: style_name(style).into(),
         difficulty: difficulty.as_str().into(),
-        rate_mod: (music_rate - 1.0).abs() > 1e-6,
+        rate_mod: other_speed,
         // Pace against the best in this speed's narrowest tier.
         speed: stepcraft_config::SpeedTier::for_speed_mod(&preset.speed_mod.to_string())[0],
     };
@@ -783,7 +784,14 @@ impl GameplayScreen {
             let drop = (preset.fail == FailSetting::DropLevel)
                 .then(|| ReadyChart::easier(&song, index, columns, &mods, seed))
                 .flatten();
-            let best = saved_best(ctx, &preset, &meta, style, chart.difficulty, music_rate);
+            let best = saved_best(
+                ctx,
+                &preset,
+                &meta,
+                style,
+                chart.difficulty,
+                !crate::speed::is_normal(music_rate),
+            );
             let pace_target = pace_target(best, skill_before.as_ref(), rating, music_rate);
             players.push(Player {
                 fx: std::cell::RefCell::new(ArrowEffects::new(&mods, usize::from(columns))),
@@ -1207,7 +1215,7 @@ impl GameplayScreen {
                     &self.meta,
                     ChartStyle::for_mode(self.mode),
                     c.chart.difficulty,
-                    rate,
+                    self.tempo.changed() || !crate::speed::is_normal(rate),
                 );
                 pl.pace_target = pace_target(pl.best, pl.skill_before.as_ref(), pl.rating, rate);
                 // The request may name one chart for everyone.
@@ -1240,6 +1248,24 @@ impl GameplayScreen {
             let end = pl.notes.iter().map(|n| n.end_time).fold(0.0, f64::max);
             self.last_time = self.last_time.max(end);
         }
+    }
+
+    /// The song speed player `p`'s score counts for: the average over their
+    /// steps when it changed on the way.
+    fn speed_played(&self, p: &Player) -> f64 {
+        self.tempo.average(
+            p.events
+                .iter()
+                .filter_map(|e| (e.k == "Miss" || e.k.starts_with('W')).then_some(f64::from(e.t))),
+        )
+    }
+
+    /// The song's level at the speed it was played, off normal speed.
+    fn counts_as(&self, p: &Player) -> Option<f64> {
+        let speed = self.speed_played(p);
+        let normal = crate::speed::is_normal(speed) && !self.tempo.changed();
+        (!normal && p.changes.is_empty() && p.rating.0 > 0.0)
+            .then(|| crate::skill::at_rate(p.rating, speed).0)
     }
 
     /// Every player's result as it stands, before anything is saved.
@@ -1288,6 +1314,8 @@ impl GameplayScreen {
                     steps_song: p.steps,
                     steps_today: 0,
                     fail_at,
+                    song_speed: self.speed_played(p),
+                    counts_as: self.counts_as(p),
                     skill: None,
                     skill_note: None,
                     taught: false,
@@ -1325,7 +1353,7 @@ impl GameplayScreen {
             failed,
             keyboard,
             &p.preset.speed_mod.to_string(),
-            self.music_rate,
+            self.speed_played(p),
             up_close,
         )
     }
@@ -1425,17 +1453,16 @@ impl GameplayScreen {
                 if abandoned[k] {
                     continue;
                 }
-                if !p.changes.is_empty() || self.tempo.changed() {
-                    // Two charts' (or speeds') worth of score says nothing
-                    // about either, but it was still exercise, and its
-                    // moments still teach the skill of a player who isn't
-                    // tired.
+                if !p.changes.is_empty() {
+                    // Two charts' worth of score says nothing about either,
+                    // but it was still exercise, and its moments still teach
+                    // the skill of a player who isn't tired.
                     may_count[k] = run.rested(k, now - seconds);
                     let (_, fi, _) = crate::skill::at_rate(p.playing_rating, self.music_rate);
                     run.tire(k, now, seconds, fi);
                     continue;
                 }
-                let (o, fi, _) = crate::skill::at_rate(p.rating, self.music_rate);
+                let (o, fi, _) = crate::skill::at_rate(p.rating, players[k].song_speed);
                 may_count[k] = run.finish(k, now, seconds, (o, fi), steady[k]);
             }
             run.songs += 1;
@@ -1464,8 +1491,9 @@ impl GameplayScreen {
             // Every player's score is saved under their preset's name (their
             // profile for now). Players go in order, so a record set by P1
             // counts as "the record" for P2.
-            // Plays at another music rate keep their own bests and records
-            // (Lee, Dec 20); a player whose mods make the chart easier or
+            // Plays at another speed keep their own bests and records
+            // (Lee, Dec 20), at their average speed if it changed on the
+            // way (Lee, Dec 25); a player whose mods make the chart easier or
             // harder (Remove, Insert, holds to rolls) saves nothing.
             // The skill rating learns from every play but chart-changing
             // mods and abandoned songs (accuracy up to the fail point on a
@@ -1477,13 +1505,8 @@ impl GameplayScreen {
                 }
                 // What was changed on the way, if anything: then only the
                 // moments say something about the player.
-                let changed = if !p.changes.is_empty() {
-                    Some("You changed the difficulty mid-song")
-                } else if self.tempo.changed() {
-                    Some("The song's speed changed on the way")
-                } else {
-                    None
-                };
+                let changed =
+                    (!p.changes.is_empty()).then_some("You changed the difficulty mid-song");
                 let (steps, moments) = std::mem::take(&mut up_close[k]);
                 if let Some(what) = changed {
                     if abandoned[k] || !may_count[k] || moments.moments.is_empty() {
@@ -1544,7 +1567,7 @@ impl GameplayScreen {
                     ));
                     continue;
                 }
-                let (o, fi, te) = crate::skill::at_rate(p.rating, self.music_rate);
+                let (o, fi, te) = crate::skill::at_rate(p.rating, r.song_speed);
                 let played = |level, on| before.song_level(level, on, steady[k]);
                 r.skill = Some(super::results::SkillChange {
                     before,
@@ -1578,16 +1601,17 @@ impl GameplayScreen {
                     }
                 );
             }
-            let rate_mod = (self.music_rate - 1.0).abs() > 1e-6;
             for (r, p) in players.iter_mut().zip(&self.players) {
-                if p.mods.changes_difficulty() || !p.changes.is_empty() || self.tempo.changed() {
+                if p.mods.changes_difficulty() || !p.changes.is_empty() {
                     log::info!(
-                        "{}: chart-changing mods or a change of level or speed, score not saved",
+                        "{}: chart-changing mods or a change of level, score not saved",
                         p.preset.name
                     );
                     r.unsaved = true;
                     continue;
                 }
+                // Never a normal-speed best, even if the changes average out.
+                let rate_mod = self.tempo.changed() || !crate::speed::is_normal(r.song_speed);
                 let c = &r.counts;
                 let score = Score {
                     percent: (r.percent * 100.0).clamp(0.0, 100.0),
@@ -1603,7 +1627,7 @@ impl GameplayScreen {
                     failed: r.failed,
                     grade: r.grade.label().to_string(),
                     speed_mod: Some(p.preset.speed_mod.to_string()),
-                    music_rate: rate_mod.then_some(self.music_rate as f32),
+                    music_rate: rate_mod.then_some(r.song_speed as f32),
                     achieved: stepcraft_config::now_unix(),
                 };
                 let key = ScoreKey {
@@ -1738,7 +1762,7 @@ impl GameplayScreen {
                     },
                     rating: Some(RatingLog::new(p.rating, p.rating_inputs.as_deref())),
                     skill: p.skill_before.map(|b| {
-                        let (o, _, _) = crate::skill::at_rate(p.rating, self.music_rate);
+                        let (o, _, _) = crate::skill::at_rate(p.rating, r.song_speed);
                         SkillLog {
                             overall: r2(b.overall),
                             fitness: r2(b.fitness),
@@ -2899,7 +2923,7 @@ impl GameplayScreen {
                 format!("LEVEL {from} \u{2192} {to} \u{b7} NOT SAVED")
             }
             FailNote::Speed { to, .. } => {
-                format!("SONG SPEED {} \u{b7} NOT SAVED", crate::speed::label(to))
+                format!("SONG SPEED {}", crate::speed::label(to))
             }
         };
         let px = if hud.big { 15.0 } else { 13.0 };
