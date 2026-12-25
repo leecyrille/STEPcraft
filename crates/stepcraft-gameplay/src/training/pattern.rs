@@ -146,6 +146,30 @@ fn tap(beat: f64, arrow: (u8, Foot), quick: bool) -> Step {
 const JUMPS: [(u8, u8); 5] = [(0, 3), (0, 2), (0, 1), (1, 3), (2, 3)];
 
 impl Pattern {
+    /// Gives every step a new arrow, one foot after the other (after steps
+    /// were taken out). For patterns of single steps.
+    pub fn walk_again(&mut self, rng: &mut Rng) {
+        let mut w = Walk::new(rng);
+        for s in &mut self.steps {
+            s.arrows = vec![w.step(rng, true)];
+        }
+        let mut last = f64::NEG_INFINITY;
+        for s in &mut self.steps {
+            s.quick = s.beat - last < 0.75;
+            last = s.beat;
+        }
+    }
+
+    /// No steps in the last beat (the music holds its breath there before
+    /// the drop).
+    pub fn breathe(&mut self, beats: f64) {
+        self.steps.retain(|s| s.beat < beats - 1.01);
+        self.bombs.retain(|b| b.0 < beats - 1.01);
+        for s in &mut self.steps {
+            s.hold = s.hold.min(beats - 1.0 - s.beat).max(0.0);
+        }
+    }
+
     /// `beats` beats for `lesson` with `grid` steps a beat, from beat
     /// `from`. `busy` (0-1) mixes in more of what makes it hard.
     pub fn drill(

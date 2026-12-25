@@ -33,6 +33,11 @@ pub struct Outcome {
     pub jump_gaps: Vec<f32>,
     /// Arrows pressed.
     pub presses: u32,
+    /// Slow steps, and how many of them came with no foot left on an arrow
+    /// just before: the player had gone back to the middle (or steps very
+    /// lightly, so it is only ever a hint).
+    pub waits: u32,
+    pub empty: u32,
 }
 
 impl Outcome {
@@ -62,6 +67,11 @@ impl Outcome {
     /// Enough judged to act on.
     pub fn enough(&self) -> bool {
         self.due >= 4 || (self.total > 0 && self.due * 2 >= self.total)
+    }
+
+    /// Between slow steps no arrow stays pressed.
+    pub fn returns(&self) -> bool {
+        self.waits >= 4 && self.empty * 3 >= self.waits * 2
     }
 
     /// Nobody there: steps went by and nothing was pressed.
@@ -137,6 +147,11 @@ impl Outcome {
             }
         }
         match self.mean() {
+            // All off by the same: more likely the screen or the speakers
+            // than the player.
+            Some(m) if m.abs() > 40.0 && self.spread().is_some_and(|s| s < 18.0) => {
+                Some(Finding::Lag)
+            }
             Some(m) if m < -28.0 => Some(Finding::Early),
             Some(m) if m > 28.0 => Some(Finding::Late),
             _ => None,
@@ -149,6 +164,8 @@ impl Outcome {
 pub enum Finding {
     Early,
     Late,
+    /// Off by the same every time, as when the screen or sound lags.
+    Lag,
     /// Earlier and earlier.
     Rushing,
     /// Later and later.
@@ -166,6 +183,7 @@ impl Finding {
         match self {
             Finding::Early => "diag.early",
             Finding::Late => "diag.late",
+            Finding::Lag => "diag.lag",
             Finding::Rushing => "diag.rushing",
             Finding::Dragging => "diag.dragging",
             Finding::Arrow(0) => "diag.arrow.left",
@@ -210,8 +228,15 @@ mod tests {
     #[test]
     fn says_only_what_is_clear() {
         assert_eq!(hits(vec![5.0; 16]).finding(), None);
-        assert_eq!(hits(vec![-40.0; 16]).finding(), Some(Finding::Early));
-        assert_eq!(hits(vec![40.0; 16]).finding(), Some(Finding::Late));
+        // Off, but all over the place as people are.
+        let around = |m: f32| {
+            (0..16)
+                .map(|i| m + [-30.0, 25.0, 0.0, 10.0][i % 4])
+                .collect()
+        };
+        assert_eq!(hits(around(-40.0)).finding(), Some(Finding::Early));
+        assert_eq!(hits(around(40.0)).finding(), Some(Finding::Late));
+        assert_eq!(hits(vec![55.0; 16]).finding(), Some(Finding::Lag));
         assert_eq!(hits(vec![-40.0; 5]).finding(), None);
         let rushing = (0..16).map(|i| 10.0 - 5.0 * i as f32).collect();
         assert_eq!(hits(rushing).finding(), Some(Finding::Rushing));

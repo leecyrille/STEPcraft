@@ -164,7 +164,7 @@ const STAGES: [Stage; 8] = [
     Stage {
         id: "alternate",
         title: "ONE FOOT, THEN THE OTHER",
-        text: "Small steps, light on the balls of your feet",
+        text: "Small steps: toes for the front arrow, heel for the back",
         keys: "Small presses, loose fingers",
         ladder: &[1.0],
     },
@@ -187,7 +187,9 @@ const STAGES: [Stage; 8] = [
         title: "TWICE AS FAST",
         text: "Two steps in the time of one",
         keys: "Two presses in the time of one",
-        ladder: &[2.0],
+        // The step up to half beats is where many get stuck: one quick
+        // pair a bar, then two, then a run.
+        ladder: &[2.0, 2.0, 2.0],
     },
 ];
 
@@ -235,7 +237,14 @@ impl Intro {
         }
     }
 
-    fn pattern(&mut self, stage: usize, from: f64, beats: f64, grid: f64) -> Pattern {
+    fn pattern(
+        &mut self,
+        stage: usize,
+        rung: usize,
+        from: f64,
+        beats: f64,
+        grid: f64,
+    ) -> Pattern {
         let one = |arrows: &[(u8, Foot)]| {
             let mut p = Pattern::default();
             let n = (beats * grid).round() as usize;
@@ -254,10 +263,34 @@ impl Intro {
         match STAGES[stage].id {
             "beat" => one(&[(0, l)]),
             "sides" => one(&[(0, l), (3, r)]),
-            "four" => one(&[(0, l), (2, r), (1, l), (3, r)]),
+            // Front and back with either foot.
+            "four" => one(&[
+                (0, l),
+                (2, r),
+                (1, l),
+                (3, r),
+                (2, l),
+                (1, r),
+                (0, l),
+                (3, r),
+            ]),
             "jump" => Pattern::drill(Lesson::Jumps, from, beats, grid, 0.0, rng),
             "hold" => Pattern::drill(Lesson::Holds, from, beats, grid.max(1.0), 0.0, rng),
-            "double_time" => Pattern::drill(Lesson::Doubles, from, beats, grid, 0.0, rng),
+            "double_time" => {
+                let mut p = Pattern::drill(Lesson::Streams, from, beats, grid, 0.0, rng);
+                p.steps.retain(|s| {
+                    let half = ((s.beat - from) * 2.0).round() as i64 % 8;
+                    match rung {
+                        // One and-two, three.
+                        0 => [0, 1, 4].contains(&half),
+                        1 => [0, 1, 4, 5].contains(&half),
+                        _ => half <= 4,
+                    }
+                });
+                // One foot after the other still.
+                p.walk_again(rng);
+                p
+            }
             _ => Pattern::drill(Lesson::Streams, from, beats, grid, 0.0, rng),
         }
     }
@@ -268,7 +301,7 @@ impl Intro {
         let bpm = self.bpm;
         let mut p = Phrase::new(PhraseKind::Show, 4, bpm, Section::Groove);
         // Seen and done are the same steps.
-        let a = self.pattern(k, 0.0, 8.0, grid);
+        let a = self.pattern(k, 0, 0.0, 8.0, grid);
         p.steps = a.moved(8.0);
         p.shown = a;
         p.speed = grid * bpm / 60.0;
@@ -284,7 +317,7 @@ impl Intro {
         let s = &STAGES[k];
         let grid = s.ladder[rung.min(s.ladder.len() - 1)];
         let mut p = Phrase::new(PhraseKind::Drill, 4, self.bpm, Section::Groove);
-        p.steps = self.pattern(k, 0.0, 16.0, grid);
+        p.steps = self.pattern(k, rung, 0.0, 16.0, grid);
         p.speed = grid * self.bpm / 60.0;
         let text = if self.keys { s.keys } else { s.text };
         p.words(s.title, text)
@@ -347,7 +380,8 @@ impl Plan for Intro {
         match self.at {
             IntroAt::Welcome => {
                 self.at = IntroAt::Try;
-                Phrase::new(PhraseKind::Talk, 4, self.bpm, Section::Calm)
+                // Short: people want to step, not to wait.
+                Phrase::new(PhraseKind::Talk, 2, self.bpm, Section::Calm)
                     .say("intro.welcome")
                     .words("WELCOME", "Four arrows, one beat")
             }
@@ -379,6 +413,18 @@ impl Plan for Intro {
             IntroAt::Drill(k, rung) => {
                 let (clean, sharp) = self.going(log).unwrap_or((0.8, 0.0));
                 let tried = log.phrases.len().saturating_sub(self.from);
+                // Going back to the middle between steps: shown once more
+                // how it's done, whatever was hit.
+                let returns = STAGES[k].id == "stay"
+                    && !self.keys
+                    && log.phrases[self.from.min(log.phrases.len())..]
+                        .iter()
+                        .any(Outcome::returns);
+                if returns && !self.helped {
+                    self.helped = true;
+                    self.at = IntroAt::Show(k);
+                    return self.show(k, true);
+                }
                 if clean < 0.6 && !self.helped && tried < 5 {
                     self.helped = true;
                     self.easy = 0;
