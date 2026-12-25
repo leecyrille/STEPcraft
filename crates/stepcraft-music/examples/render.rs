@@ -5,7 +5,7 @@
 //! ```
 //!
 //! Each section is `kind:bpm:bars:intensity`, where the intensity may be a
-//! range to move through. `--stems` writes one file per layer as well.
+//! range to move through. More `TRACK "plan"` pairs carry on in another track.
 
 use std::io::Write;
 use stepcraft_audio::StreamSource;

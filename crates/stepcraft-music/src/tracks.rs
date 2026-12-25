@@ -2,7 +2,7 @@
 //!
 //! Patterns are sixteen steps a bar, one string for even and one for odd bars.
 //!
-//! * drums: `x` hit, `g` ghost, `c` clap, `o` open hat, `k` kick, `s` soft
+//! * drums: `x` hit, `g` ghost, `q` quiet (kick), `c` clap, `o` open hat, `k` kick, `s` soft
 //!   snare, `1` to `3` toms
 //! * bass: `0` root, `8` octave, `5` fifth, `7` seventh, `3` third, `<` a
 //!   semitone under the next chord's root, `-` hold
@@ -163,7 +163,7 @@ pub static POWER_ON: Track = Track {
     },
     breakdown: Part {
         chords: ["Am Am F F Dm Dm E E", "F F Am Am Dm Dm E E"],
-        kick: ["x.......x......."; 2],
+        kick: ["x...q...x...q..."; 2],
         snare: [NONE, "............c..."],
         hats: ["x...x...x...x..."; 2],
         perc: [NONE; 2],
@@ -270,7 +270,7 @@ pub static RED_LINE: Track = Track {
     },
     breakdown: Part {
         chords: ["Em Em C C Am Am B B", "C C Em Em Am Am B B"],
-        kick: ["x.......x......."; 2],
+        kick: ["x...q...x...q..."; 2],
         snare: ["........x......."; 2],
         hats: ["x...x...x...x..."; 2],
         perc: [NONE, "............1.23"],
@@ -377,7 +377,7 @@ pub static AFTERGLOW: Track = Track {
     },
     breakdown: Part {
         chords: ["D D A A Bm Bm C# C#", "F#m F#m D D Bm Bm C# C#"],
-        kick: ["x.......x......."; 2],
+        kick: ["x...q...x...q..."; 2],
         snare: [NONE, "............c..."],
         hats: ["x...x...x...x..."; 2],
         perc: [NONE; 2],
@@ -485,7 +485,7 @@ pub static OVERCLOCK: Track = Track {
     },
     breakdown: Part {
         chords: ["Dm Dm Bb Bb Gm Gm A A", "Bb Bb Dm Dm Gm Gm A A"],
-        kick: ["x.......x......."; 2],
+        kick: ["x...q...x...q..."; 2],
         snare: ["........x......."; 2],
         hats: ["x...x...x...x..."; 2],
         perc: [NONE, "............1.23"],

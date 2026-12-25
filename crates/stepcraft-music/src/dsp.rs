@@ -76,7 +76,11 @@ impl Osc {
     }
     pub fn pulse(&mut self, inc: f32, width: f32) -> f32 {
         let p = self.step(inc);
-        let q = (p + 1.0 - width).rem_euclid(1.0);
+        let q = if p < width {
+            p + 1.0 - width
+        } else {
+            p - width
+        };
         (if p < width { 1.0 } else { -1.0 }) + blep(p, inc) - blep(q, inc)
     }
     pub fn sine(&mut self, inc: f32) -> f32 {
@@ -89,6 +93,9 @@ impl Osc {
 pub struct Svf {
     a: f32,
     b: f32,
+    /// The cutoff `g` was worked out for.
+    cutoff: f32,
+    g: f32,
 }
 
 /// The three outputs of [`Svf::tick`].
@@ -100,7 +107,16 @@ pub struct Bands {
 
 impl Svf {
     pub fn tick(&mut self, x: f32, cutoff: f32, q: f32, sr: f32) -> Bands {
-        let g = (PI * (cutoff / sr).clamp(0.0001, 0.47)).tan();
+        // A tangent per sample is most of a filter's cost; steps of a
+        // thousandth in the cutoff can't be heard.
+        if (cutoff - self.cutoff).abs() > 0.001 * cutoff {
+            self.cutoff = cutoff;
+            self.g = (PI * (cutoff / sr).clamp(0.0001, 0.47)).tan();
+        }
+        let g = self.g;
+        // Keeps a filter fading into silence out of denormal numbers, which
+        // are many times slower to work with.
+        let x = x + 1e-18;
         let k = 1.0 / q;
         let a1 = 1.0 / (1.0 + g * (g + k));
         let a2 = g * a1;
@@ -330,6 +346,9 @@ pub fn reverb(buf: &mut Stereo, v: Verb, sr: f32) {
         .map(|m| 10f32.powf(-3.0 * m * 0.001 / v.time))
         .collect();
     let mut damp = [Svf::default(); 8];
+    // Where each line is written, and how far behind it is read.
+    let mut at = [0usize; 8];
+    let mut delay = [0.0f32; 8];
     let pre = (v.predelay * sr) as usize;
     let (mut hl, mut hr) = (Svf::default(), Svf::default());
     // Input diffusion.
@@ -358,20 +377,32 @@ pub fn reverb(buf: &mut Stereo, v: Verb, sr: f32) {
             }
         }
         let mut o = [0.0f32; 8];
+        // The modulation is far slower than this.
+        if i % 32 == 0 {
+            for (j, d) in delay.iter_mut().enumerate() {
+                let ph = TAU * (0.31 + 0.07 * j as f32) * i as f32 / sr + j as f32;
+                *d = lens[j] as f32 + 9.0 + 8.0 * ph.sin();
+            }
+        }
         for (j, line) in lines.iter().enumerate() {
             let size = line.len();
-            let m = 8.0 * (TAU * (0.31 + 0.07 * j as f32) * i as f32 / sr + j as f32).sin() + 9.0;
-            let pos = (i + size * 2) as f32 - lens[j] as f32 - m;
+            let pos = (at[j] + size) as f32 - delay[j];
             let k = pos as usize;
             let fr = pos - k as f32;
-            o[j] = line[k % size] * (1.0 - fr) + line[(k + 1) % size] * fr;
+            let k = if k >= size { k - size } else { k };
+            let next = if k + 1 == size { 0 } else { k + 1 };
+            o[j] = line[k] * (1.0 - fr) + line[next] * fr;
         }
         // Householder feedback keeps the energy and mixes every line.
         let sum: f32 = o.iter().sum::<f32>() * 0.25;
         for (j, line) in lines.iter_mut().enumerate() {
-            let size = line.len();
             let x = damp[j].tick((o[j] - sum) * gains[j], v.tone, 0.6, sr).low;
-            line[i % size] = x + if j % 2 == 0 { il } else { ir };
+            line[at[j]] = x + if j % 2 == 0 { il } else { ir };
+            at[j] = if at[j] + 1 == line.len() {
+                0
+            } else {
+                at[j] + 1
+            };
         }
         buf.l[i] += v.wet * 0.4 * (o[0] - o[2] + o[4] + o[6]);
         buf.r[i] += v.wet * 0.4 * (o[1] + o[3] - o[5] + o[7]);
@@ -383,17 +414,24 @@ pub fn chorus(buf: &mut Stereo, depth_ms: f32, rate: f32, wet: f32, sr: f32) {
     let size = (0.06 * sr) as usize;
     for (c, b) in [&mut buf.l, &mut buf.r].into_iter().enumerate() {
         let mut line = vec![0.0f32; size];
+        let mut at = 0;
+        let mut delay = [0.0f32; 2];
         for (i, s) in b.iter_mut().enumerate() {
-            line[i % size] = *s;
+            line[at] = *s;
+            if i % 8 == 0 {
+                for (v, d) in delay.iter_mut().enumerate() {
+                    let ph = TAU * (rate * i as f32 / sr + 0.25 * c as f32 + 0.5 * v as f32);
+                    *d = (12.0 + 5.0 * v as f32 + depth_ms * ph.sin()) * 0.001 * sr;
+                }
+            }
             let mut y = 0.0;
-            for v in 0..2 {
-                let ph = TAU * (rate * i as f32 / sr + 0.25 * c as f32 + 0.5 * v as f32);
-                let d = (12.0 + 5.0 * v as f32 + depth_ms * ph.sin()) * 0.001 * sr;
-                let pos = (i + size * 2) as f32 - d;
+            for d in delay {
+                let pos = (at + size) as f32 - d;
                 let k = pos as usize;
                 let fr = pos - k as f32;
                 y += line[k % size] * (1.0 - fr) + line[(k + 1) % size] * fr;
             }
+            at = if at + 1 == size { 0 } else { at + 1 };
             *s = *s * (1.0 - wet * 0.3) + y * wet * 0.5;
         }
     }

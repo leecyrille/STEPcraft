@@ -47,6 +47,7 @@ backgrounds and effects), Low (720p, still backgrounds; never plays video).
 | stepcraft-config | TOML config model + single config API (get/set by path, schema), launchers/presets, bindings data, `.stepcraft` export/import |
 | stepcraft-input | device registry, binding resolution, debounce, menu/game actions, hold detection; SDL3 + raw HID backends |
 | stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
+| stepcraft-music | the training mode's music: note data, synths, and a live player that mixes it in layers |
 | stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
 | stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
 | stepcraft-sync | song timing check: finds steps that are early or late against the audio, corrections, results file |
@@ -719,6 +720,41 @@ Opus is the recommended format for exported bundles and optimized packs.
 - Known gap: symphonia ignores the MP4 edit list, so AAC in M4A starts with ~1024
   frames (about 23 ms) of encoder priming. The optimizer's Opus conversion removes it;
   otherwise fix with #OFFSET.
+
+## Training music
+The training mode's soundtrack is original music written as note data
+(`crates/stepcraft-music`) and played by synths written for it. There are no audio
+files, samples or models, so it adds next to nothing to the download, any tempo is
+played natively (written for 70 to 190 BPM), and it is all MIT.
+
+- **Tracks** (`Track::by_id`): `power-on` (welcoming, the Intro), `red-line` (driving,
+  distorted), `afterglow` (melodic), `overclock` (fast drills). Lee approved the sound
+  of all four on 2026-12-25; Red Line is the reference. Change the sound only on request.
+- **Sections**: Intro, Verse, Build, Drop, Breakdown, Outro, of 1 to 16 bars in 4/4.
+  A phrase is eight bars: two 4-bar sections of one kind in a row are its two halves,
+  and the next time round it takes another melody and other fills. A Build stops dead
+  on its last beat. Otherwise the kick marks every beat, at any intensity (quietly on
+  2 and 4 in a Breakdown), except while an Outro's last chord rings.
+- **Layers**: kick, snare, hats, perc, bass, heavy bass, arp, pad, guitar, lead, fx.
+  `Session::set_intensity` (0..1) brings them in one by one (`Layer::gain`), on the
+  next beat. `hit`, `fill`, `duck_for_voice` and `set_muffle` act live too.
+- **Timeline**: `Session::queue(kind, bpm, bars)` puts a section after the last and
+  returns a `Segment`, which never moves: its start in song seconds, tempo and notes
+  are known at once. `Session::update`, called every frame, carries the music on by two
+  bars when under 1.5 s is left (not after an Outro).
+- **Step hints** (`Segment::hints`) are the notes being played, merged per moment with a
+  strength (filter for density), role, pitch and length, so steps made from them match
+  the music.
+- **Rendering**: worker threads (one fewer than the cores, at most four) render each layer of a
+  section on its own, the pulse first, at the device rate. A layer that isn't ready when
+  its section starts fades in when it is. `Session::prepare` renders a likely next
+  section early. The audio callback only mixes (kick ducking, glue compression, soft
+  clip): it never allocates or locks (tested).
+- **Engine**: `AudioEngine::play_stream` plays any `StreamSource` on the transport in
+  place of a song; clock, pause, seek, stop and the song volume work as for a song.
+- **Listening without a device**: `cargo run --release -p stepcraft-music --example render`
+  writes a WAV from a plan of sections. The ignored `balance` test prints every layer's
+  level and render time.
 
 ## Song timing check
 Lee, Dec 24: "find and fix song timing in batch as part of the program". Settings >
