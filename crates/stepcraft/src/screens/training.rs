@@ -551,10 +551,6 @@ impl TrainingScreen {
             if p.paused.is_none() {
                 p.paused = Some(Pause::Continue);
                 p.idle = idle;
-                for c in 0..4 {
-                    p.lanes[usize::from(c)].held = false;
-                    p.run.release(c, self.song_time);
-                }
                 ctx.audio.pause();
             }
         }
@@ -580,7 +576,16 @@ impl TrainingScreen {
                     self.play(ctx, s, LEAD_IN);
                 }
             }
-            _ => ctx.audio.resume(),
+            _ => {
+                if let Some(from) = p.run.rewind() {
+                    // The clock adds the global offset.
+                    ctx.audio.seek(from - ctx.audio.global_offset());
+                    self.song_time = ctx.audio.song_time();
+                    p.judgment = None;
+                    p.hold = None;
+                }
+                ctx.audio.resume();
+            }
         }
     }
 
@@ -629,6 +634,12 @@ impl TrainingScreen {
                 break;
             };
             if let Some(at) = p.paused {
+                // Feet move while paused: a hold goes on by where they are
+                // once the music is back at the pause.
+                if let Some(c) = column(i.action, i.side).map(|c| c % 4) {
+                    p.lanes[usize::from(c)].held = i.pressed;
+                    p.run.judge.set_held(c, i.pressed);
+                }
                 if i.pressed {
                     let k = PAUSES.iter().position(|x| *x == at).unwrap_or(0);
                     p.paused = Some(match i.action {

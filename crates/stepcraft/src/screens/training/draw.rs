@@ -495,7 +495,14 @@ impl TrainingScreen {
                 n.y = head.max(RECEPTOR_Y);
                 n.hold_length = (y(a.end) - n.y).max(0.0);
             };
-            if a.shown {
+            if run.is_replayed(a) {
+                if t >= a.end {
+                    continue;
+                }
+                n.grey = true;
+                n.alpha = 0.65;
+                n.hold_state = HoldState::Dropped;
+            } else if a.shown {
                 // The feet hit everything, a little see-through: not yours.
                 n.alpha = 0.6;
                 if a.kind != NoteKind::Mine && t >= a.time {
@@ -517,6 +524,7 @@ impl TrainingScreen {
                         }
                     }
                     (_, None) => {}
+                    (NoteKind::Hold, Some(_)) if run.back_to.is_some() && t < a.time => {}
                     (NoteKind::Hold, Some(TapJudgment::Miss)) => {
                         n.hold_state = HoldState::Dropped;
                     }
@@ -550,6 +558,17 @@ impl TrainingScreen {
             accent: player_color(1),
             hold_path: &[],
         });
+        if let Some(at) = run.back_to {
+            let left = (at - run.time).ceil().clamp(1.0, 3.0);
+            for (s, y, px) in [
+                ("GET IN POSITION", 430.0, 44.0),
+                (&format!("{left:.0}") as &str, 540.0, 150.0),
+                ("GREY STEPS DON'T COUNT", 640.0, 24.0),
+            ] {
+                word_neon(px, 1.5, WHITE, 1.0).draw(frame, f.heavy, s, [FIELD_X, y]);
+            }
+            return;
+        }
         if let Some((j, at)) = p.judgment {
             let age = ctx.now - at;
             if (0.0..JUDGMENT_SECONDS).contains(&age) {

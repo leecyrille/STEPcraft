@@ -154,7 +154,12 @@ pub struct Run {
     last_miss: Option<f64>,
     last_press: f64,
     pub time: f64,
+    /// Played up to here before a pause; it is on its way back there.
+    pub back_to: Option<f64>,
 }
+
+/// How far a run goes back after a pause (s), as a song does.
+pub const REWIND: f64 = 3.0;
 
 impl Run {
     pub fn new(course: Course, keys: bool, windows: TimingWindows, rate: u32, seed: u64) -> Self {
@@ -187,6 +192,7 @@ impl Run {
             last_miss: None,
             last_press: 0.0,
             time: -LEAD_IN,
+            back_to: None,
         };
         run.go_on();
         run
@@ -408,6 +414,7 @@ impl Run {
         self.combo = 0;
         self.trouble = 0.0;
         self.time = -LEAD_IN;
+        self.back_to = None;
         self.last_press = 0.0;
         self.go_on();
     }
@@ -446,6 +453,31 @@ impl Run {
         self.idle >= IDLE_STEPS
     }
 
+    /// After a pause: goes back a little if the player was stepping, to
+    /// give time to get in position. Returns where the music plays from.
+    pub fn rewind(&mut self) -> Option<f64> {
+        let at = self.back_to.unwrap_or(self.time);
+        let stepping = self
+            .arrows
+            .iter()
+            .any(|a| !a.shown && a.time < at + 1.5 && a.end > at - 1.5);
+        if !stepping {
+            return None;
+        }
+        let from = (at - REWIND).max(-LEAD_IN);
+        let ev = self.judge.rewind(from);
+        self.take(ev);
+        self.cues.clear();
+        self.back_to = Some(at);
+        self.time = from;
+        Some(from)
+    }
+
+    /// A step that is only shown again, on the way back to a pause.
+    pub fn is_replayed(&self, a: &Arrow) -> bool {
+        self.back_to.is_some() && !a.shown && self.judge.is_open(a.row, a.column) != Some(true)
+    }
+
     pub fn wake(&mut self) {
         self.idle = 0.0;
         self.last_miss = None;
@@ -455,6 +487,9 @@ impl Run {
     /// Every frame, at song time `t`.
     pub fn update(&mut self, t: f64) {
         self.time = t;
+        if self.back_to.is_some_and(|at| t >= at) {
+            self.back_to = None;
+        }
         while let Some(&(when, k)) = self.waits.front().filter(|w| w.0 <= t) {
             self.waits.pop_front();
             let held = (0..4).any(|c| self.judge.is_held(c));
@@ -602,6 +637,11 @@ impl Run {
         self.idle = 0.0;
         self.last_miss = None;
         self.last_press = t;
+        if self.back_to.is_some() {
+            // Getting in position: only steps still open count.
+            let ev = self.judge.press(column, t);
+            return self.take(ev);
+        }
         let i = self.lives.partition_point(|l| l.start <= t);
         if let Some(k) = i.checked_sub(1) {
             // The offsets count for the phrase the press falls in.
