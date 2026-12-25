@@ -1,7 +1,7 @@
 //! Results, built from the designer's final "Results" board (Lee approved
 //! it on Dec 20).
 //!
-//! - Header: the banner, `RESULTS · STAGE n` (plus `@1.5× RATE MOD` off
+//! - Header: the banner, `RESULTS · STAGE n` (plus `SONG SPEED 85%` off
 //!   1.0x) and `Artist – Title`, as wide as the player boards.
 //! - One board per player, P1 on the left: P tag, profile name, speed mod,
 //!   TOP SCORE (multiplayer), difficulty and level; the grade and score with
@@ -254,6 +254,8 @@ pub struct ResultsData {
     /// Music rate the song was played at (off 1.0, bests and records are
     /// the rate-mod ones).
     pub music_rate: f64,
+    /// The speed it ended at, when that changed mid-song.
+    pub ended_at_rate: Option<f64>,
 }
 
 /// The projectM visualizer behind the results (before the preset's
@@ -1194,12 +1196,16 @@ impl ResultsScreen {
         }
         ui::gradient_border(frame, br, 10.0, 1.5, &ui::ring_quiet());
         let x = br.x + br.w + 20.0;
-        let rate = if (d.music_rate - 1.0).abs() > 1e-6 {
-            format!(" \u{b7} @{:.2}\u{d7} RATE MOD", d.music_rate)
-                .replace(".00\u{d7}", "\u{d7}")
-                .replace("0\u{d7}", "\u{d7}")
-        } else {
-            String::new()
+        let speed = crate::speed::label(d.music_rate);
+        let rate = match d.ended_at_rate {
+            Some(e) => format!(
+                " \u{b7} SONG SPEED {speed} \u{2192} {}",
+                crate::speed::label(e)
+            ),
+            None if !crate::speed::is_normal(d.music_rate) => {
+                format!(" \u{b7} SONG SPEED {speed}")
+            }
+            None => String::new(),
         };
         ui::spaced(
             frame,
@@ -1400,6 +1406,7 @@ impl ResultsScreen {
             let why = match p.changed_to {
                 Some(to) if to != p.meter => format!("LV {} \u{2192} {to}", p.meter),
                 Some(_) => "LEVEL CHANGED".into(),
+                None if self.data.ended_at_rate.is_some() => "SPEED CHANGED".into(),
                 None => "MODS".into(),
             };
             tags.push((format!("NOT SAVED \u{b7} {why}"), pal().highlight_end));
@@ -2996,14 +3003,17 @@ fn group(n: u32) -> String {
     out
 }
 
-/// "NEW 1X RECORD", "NEW BEST +1.24%", with " (RATE MOD)" off 1.0x.
+/// "NEW 1X RECORD", "NEW BEST +1.24%", with " (85% SPEED)" off normal speed.
 fn new_tag(p: &PlayerResult, music_rate: f64) -> Option<String> {
     if p.failed {
         return None;
     }
     let o = p.outcome.as_ref()?;
-    let rated = (music_rate - 1.0).abs() > 1e-6;
-    let tail = if rated { " (RATE MOD)" } else { "" };
+    let tail = if crate::speed::is_normal(music_rate) {
+        String::new()
+    } else {
+        format!(" ({} SPEED)", crate::speed::label(music_rate))
+    };
     let t = if p.tier.is_any() {
         String::new()
     } else {

@@ -187,12 +187,27 @@ impl SongMeta {
 
     /// "150" or "120-150".
     pub fn bpm_label(&self) -> String {
-        let (a, b) = self.bpm;
-        if (a - b).abs() < 0.5 {
-            format!("{a:.0}")
-        } else {
-            format!("{a:.0}-{b:.0}")
+        bpm_text(self.bpm)
+    }
+
+    /// The BPM as heard at song speed `speed`, after the song's own:
+    /// "150 → 120" (just "150" at normal speed).
+    pub fn bpm_label_at(&self, speed: f64) -> String {
+        let own = self.bpm_label();
+        if crate::speed::is_normal(speed) {
+            return own;
         }
+        let heard = bpm_text((self.bpm.0 * speed, self.bpm.1 * speed));
+        format!("{own} \u{2192} {heard}")
+    }
+}
+
+/// "150" or "120-150".
+fn bpm_text((a, b): (f64, f64)) -> String {
+    if (a - b).abs() < 0.5 {
+        format!("{a:.0}")
+    } else {
+        format!("{a:.0}-{b:.0}")
     }
 }
 
@@ -916,6 +931,8 @@ mod tests {
         assert!(m.length > 15.0, "{}", m.length);
         assert!(m.chart_stats(0).taps > 10);
         assert_eq!(m.bpm_label(), "120-150");
+        assert_eq!(m.bpm_label_at(1.0), "120-150");
+        assert_eq!(m.bpm_label_at(0.8), "120-150 \u{2192} 96-120");
 
         let b = SongLibrary::scan(&roots, Some(&cache));
         assert_eq!(

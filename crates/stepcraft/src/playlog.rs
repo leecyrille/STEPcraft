@@ -30,7 +30,9 @@ use stepcraft_gameplay::{HoldResult, TapJudgment};
 /// `song_fix_ms`, `audio_device` and `audio_latency_ms`.
 /// v6 (Lee, Dec 24: change difficulty from the pause card): results may add
 /// `level_changes`.
-pub const VERSION: u32 = 6;
+/// v7 (Lee, Dec 25: song speed for training): results may add
+/// `rate_changes`; `setup.music_rate` is the speed the song started at.
+pub const VERSION: u32 = 7;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -208,7 +210,7 @@ pub struct SetupLog {
     /// The player's modifiers (as in launchers.toml).
     pub mods: serde_json::Value,
     pub music_rate: f64,
-    /// When you fail: "drop_level", "at_end", "immediately" or "off".
+    /// When you fail: "drop_level", "slow_down", "at_end", "immediately" or "off".
     pub fail: String,
     pub global_offset_ms: f64,
     pub visual_offset_ms: f64,
@@ -235,6 +237,15 @@ pub struct LevelChange {
     pub meter: i32,
 }
 
+/// The song played at another speed (music rate) from `t` (song time) on:
+/// the "Slow down" fail option, or the pause card. Offsets stay real
+/// milliseconds.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RateChange {
+    pub t: f64,
+    pub rate: f64,
+}
+
 /// The outcome.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ResultLog {
@@ -256,6 +267,10 @@ pub struct ResultLog {
     /// and says nothing about the chart in `chart`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub level_changes: Vec<LevelChange>,
+    /// Changes of the song's speed after steps were judged (the result is
+    /// then `unsaved`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rate_changes: Vec<RateChange>,
     /// Marvelous, Perfect, Great, Good, Boo, Miss (rows, as scored).
     pub judgments: [u32; 6],
     pub holds_ok: u32,
@@ -377,6 +392,7 @@ mod tests {
                 abandoned: false,
                 dropped_to: None,
                 level_changes: Vec::new(),
+                rate_changes: Vec::new(),
                 judgments: [1, 2, 3, 4, 5, 6],
                 holds_ok: 1,
                 holds_ng: 0,

@@ -27,6 +27,7 @@ use stepcraft_render::{
 mod panel;
 pub(super) use panel::{ComboRun, Graphs, Plot};
 mod pause;
+mod tempo;
 mod versus;
 
 use super::results::{PlayerResult, ResultsData};
@@ -165,8 +166,8 @@ struct Player {
     away: AwayWatch,
     /// "Drop level": the next easier chart, ready to switch to.
     drop: Option<Box<ReadyChart>>,
-    /// The difficulty row on the pause card.
-    pick: pause::LevelPick,
+    /// The rows on the pause card.
+    pick: pause::Picks,
     /// Levels changed to from the pause card after steps were judged. Any
     /// at all, and the song counts for no best, record or skill.
     changes: Vec<crate::playlog::LevelChange>,
@@ -260,6 +261,9 @@ enum FailNote {
     KeepGoing { near_end: bool },
     /// Changed on the pause card, so the score won't be saved.
     Changed { from: i32, to: i32 },
+    /// The song's speed changed mid-song, so the score won't be saved.
+    /// `slowed`: by the "Slow down" fail option (a band says so).
+    Speed { to: f64, slowed: bool },
 }
 
 /// No drop in the last part of a song (Lee, Dec 20): a fail there just
@@ -346,6 +350,8 @@ pub struct GameplayScreen {
     pressed_on: crate::pressed::PressedOn,
     /// The pause is one the game made because nobody was stepping.
     idle_pause: bool,
+    /// Changes of the song's speed, on their way and done.
+    tempo: tempo::Tempo,
     /// Song background image (tone-mapped), when the setting allows images.
     /// None: the visualizer.
     bg: Option<TextureId>,
@@ -653,6 +659,16 @@ fn saved_preset(ctx: &Ctx, played: &Launcher) -> Launcher {
         .unwrap_or_else(|| played.clone())
 }
 
+/// How the life bar treats a fail setting ("Drop level" and "Slow down" act
+/// on an empty bar themselves).
+fn fail_mode(f: FailSetting) -> FailMode {
+    match f {
+        FailSetting::Immediately => FailMode::On,
+        FailSetting::DropLevel | FailSetting::SlowDown | FailSetting::AtEnd => FailMode::Off,
+        FailSetting::Off => FailMode::Never,
+    }
+}
+
 /// The game crate's speed mod type from the config's.
 /// The preset's saved best on a chart at this speed and rate, percent.
 fn saved_best(
@@ -728,17 +744,9 @@ impl GameplayScreen {
         let style = ChartStyle::for_mode(mode);
         let profile = ctx.store.profile();
         let autoplay = ctx.args.autoplay;
-        // Music rate: one for everyone (the Modifiers screen sets it on all
-        // players), so P1's. The song is time-stretched with its pitch kept;
+        // Song speed: one for everyone. The song is time-stretched with its pitch kept;
         // song time runs this many times as fast as the wall clock.
-        let music_rate = f64::from(
-            ctx.args
-                .mods
-                .as_ref()
-                .unwrap_or(&session.presets[0].mods)
-                .music_rate,
-        )
-        .clamp(0.5, 2.0);
+        let music_rate = ctx.song_speed;
         let mut players = Vec::with_capacity(fields);
         for f in 0..fields {
             let preset = session.presets[f].clone();
@@ -765,11 +773,7 @@ impl GameplayScreen {
                 .then(|| crate::skill::skill_of(profile, &saved_preset(ctx, &preset)));
             let config = GameplayConfig {
                 windows: windows_from(&s.gameplay.judge_windows).scaled(music_rate),
-                fail: match preset.fail {
-                    FailSetting::Immediately => FailMode::On,
-                    FailSetting::DropLevel | FailSetting::AtEnd => FailMode::Off,
-                    FailSetting::Off => FailMode::Never,
-                },
+                fail: fail_mode(preset.fail),
                 ..GameplayConfig::default()
             };
             let drop = (preset.fail == FailSetting::DropLevel)
@@ -806,7 +810,7 @@ impl GameplayScreen {
                 failed_at: None,
                 away: AwayWatch::default(),
                 drop,
-                pick: pause::LevelPick::default(),
+                pick: pause::Picks::default(),
                 changes: Vec::new(),
                 fail_handled: false,
                 dropped_to: None,
@@ -931,6 +935,7 @@ impl GameplayScreen {
             idle: IdleWatch::default(),
             song_fix_ms,
             pressed_on: Default::default(),
+            tempo: tempo::Tempo::new(music_rate),
             idle_pause: false,
             request,
             mode,
@@ -1175,7 +1180,6 @@ impl GameplayScreen {
             let target = self.picked_level(p);
             let seed = shuffle_seed(&self.meta, p);
             let pl = &mut self.players[p];
-            pl.pick = pause::LevelPick::default();
             let Some(c) = target
                 .and_then(|i| ReadyChart::new(&self.simfile, i, self.columns, &pl.mods, seed))
             else {
@@ -1313,8 +1317,8 @@ impl GameplayScreen {
                 if abandoned[k] {
                     continue;
                 }
-                if !p.changes.is_empty() {
-                    // Two charts' worth of score says nothing about either,
+                if !p.changes.is_empty() || self.tempo.changed() {
+                    // Two charts' (or speeds') worth of score says nothing about either,
                     // but it was still exercise.
                     let (_, fi, _) = crate::skill::at_rate(p.playing_rating, self.music_rate);
                     run.tire(k, now, seconds, fi);
@@ -1363,6 +1367,13 @@ impl GameplayScreen {
                 if !p.changes.is_empty() {
                     r.skill_note = Some(
                         "You changed the difficulty mid-song, so this song didn't count toward your bests or your skill."
+                            .into(),
+                    );
+                    continue;
+                }
+                if self.tempo.changed() {
+                    r.skill_note = Some(
+                        "The song's speed changed mid-song, so this song didn't count toward your bests or your skill."
                             .into(),
                     );
                     continue;
@@ -1450,9 +1461,9 @@ impl GameplayScreen {
             }
             let rate_mod = (self.music_rate - 1.0).abs() > 1e-6;
             for (r, p) in players.iter_mut().zip(&self.players) {
-                if p.mods.changes_difficulty() || !p.changes.is_empty() {
+                if p.mods.changes_difficulty() || !p.changes.is_empty() || self.tempo.changed() {
                     log::info!(
-                        "{}: chart-changing mods or a change of level, score not saved",
+                        "{}: chart-changing mods or a change of level or speed, score not saved",
                         p.preset.name
                     );
                     r.unsaved = true;
@@ -1516,7 +1527,8 @@ impl GameplayScreen {
             request: self.request.clone(),
             song: self.song.clone(),
             bg_brightness: self.bg_brightness,
-            music_rate: self.music_rate,
+            music_rate: self.tempo.start,
+            ended_at_rate: self.tempo.changed().then_some(self.music_rate),
         }))
     }
 
@@ -1563,7 +1575,7 @@ impl GameplayScreen {
                         players: n as u8,
                         speed_mod: p.preset.speed_mod.to_string(),
                         mods: serde_json::to_value(&p.mods).unwrap_or_default(),
-                        music_rate: self.music_rate,
+                        music_rate: self.tempo.start,
                         fail: p.preset.fail.key().into(),
                         global_offset_ms: audio.global_offset_ms,
                         visual_offset_ms: audio.visual_offset_ms,
@@ -1586,6 +1598,7 @@ impl GameplayScreen {
                         abandoned: p.abandoned(),
                         dropped_to: p.dropped_to,
                         level_changes: p.changes.clone(),
+                        rate_changes: self.tempo.changes.clone(),
                         judgments: [c.marvelous, c.perfect, c.great, c.good, c.boo, c.miss],
                         holds_ok: c.held,
                         holds_ng: c.let_go + c.missed_hold,
@@ -1654,16 +1667,16 @@ impl GameplayScreen {
         }
     }
 
-    /// The song's BPM for signals: the display BPM (its top), else P1's
-    /// chart timing.
+    /// The song's BPM as heard, for signals: the display BPM (its top), else
+    /// P1's chart timing.
     fn song_bpm(&self) -> Option<f32> {
         let top = self.meta.bpm.1;
         if top > 0.0 {
-            return Some(top as f32);
+            return Some((top * self.music_rate) as f32);
         }
         self.players
             .first()
-            .map(|p| p.timing.bpm_range().1 as f32)
+            .map(|p| (p.timing.bpm_range().1 * self.music_rate) as f32)
             .filter(|b| *b > 0.0)
     }
 
@@ -1737,7 +1750,7 @@ impl GameplayScreen {
             let beat = p1.timing.beat_at_time(now);
             if beat.is_finite() {
                 s.music.beat = Some(beat.rem_euclid(1.0) as f32);
-                s.music.bpm = Some(p1.timing.bpm_at_beat(beat) as f32);
+                s.music.bpm = Some((p1.timing.bpm_at_beat(beat) * self.music_rate) as f32);
             }
             s.song = Some(pgs::SongSignals {
                 progress: (now / self.last_time.max(0.001)).clamp(0.0, 1.0) as f32,
@@ -1881,6 +1894,7 @@ impl GameplayScreen {
         let loading = matches!(self.state, State::Loading(_));
         if !loading {
             self.song_time = ctx.audio.song_time();
+            self.update_tempo(ctx);
         }
         self.update_video(r);
         if matches!(self.state, State::Playing) {
@@ -1912,7 +1926,7 @@ impl GameplayScreen {
                 continue;
             }
             if i.pressed && matches!(self.state, State::Paused) {
-                self.pause_arrow(usize::from(i.player).wrapping_sub(1), i.action);
+                self.pause_arrow(usize::from(i.player).wrapping_sub(1), i.action, ctx.now);
                 continue;
             }
             if loading || !matches!(self.state, State::Playing) || self.autoplay {
@@ -1990,6 +2004,10 @@ impl GameplayScreen {
         if std::mem::take(&mut self.mine_sound) {
             ctx.ui_sounds
                 .play(&ctx.audio, crate::uisound::UiSound::Mine, 100, ctx.now);
+        }
+
+        if matches!(self.state, State::Playing) {
+            self.handle_slow_downs();
         }
 
         // Life graph samples (from the first beat on).
@@ -2111,6 +2129,7 @@ impl GameplayScreen {
             FlowCommand::Pause => {
                 if matches!(self.state, State::Playing) {
                     ctx.audio.pause();
+                    self.pick_from_now();
                     self.state = State::Paused;
                 }
                 Next::Stay
@@ -2118,12 +2137,8 @@ impl GameplayScreen {
             FlowCommand::Unpause => {
                 // A pad still works out of focus: stay paused until the
                 // window is back.
-                if matches!(self.state, State::Paused) && !ctx.unfocused {
-                    self.change_levels(ctx);
-                    ctx.audio.resume();
-                    self.state = State::Playing;
-                    self.idle_pause = false;
-                    self.idle.reset();
+                if matches!(self.state, State::Paused) && !ctx.unfocused && self.speed_ready(ctx) {
+                    self.resume(ctx);
                 }
                 Next::Stay
             }
@@ -2461,17 +2476,18 @@ impl GameplayScreen {
             0.0
         };
         let logo_room = if logo_h > 0.0 { logo_h + 20.0 } else { 0.0 };
-        // A choice of difficulty, except on the card for nobody stepping
+        // The rows (difficulty, speed, fail), except on the card for nobody stepping
         // (any arrow continues there).
         let rows = if screen == FlowScreen::Paused {
-            self.level_rows_height()
+            self.pause_rows_height()
         } else {
             0.0
         };
-        let change: Vec<usize> = (0..self.players.len())
-            .filter(|p| rows > 0.0 && self.picked_level(*p).is_some())
-            .collect();
-        let (pw, ph) = (640.0, logo_room + rows + if paused { 352.0 } else { 300.0 });
+        let change = rows > 0.0 && self.picks_change_anything();
+        let (pw, ph) = (
+            self.pause_width(),
+            logo_room + rows + if paused { 352.0 } else { 300.0 },
+        );
         let r = Rect::new((W - pw) * 0.5, (H - ph) * 0.5, pw, ph);
         ui::glow(frame, r, 18.0, [-6.0, 6.0], 18.0, pal().accent, 0.45);
         ui::glow(frame, r, 18.0, [6.0, -6.0], 18.0, pal().highlight_end, 0.35);
@@ -2504,7 +2520,7 @@ impl GameplayScreen {
         );
         y += 77.0 + 18.0;
         if rows > 0.0 {
-            self.draw_level_rows(ctx, frame, r.x + 48.0, y, pw - 96.0);
+            self.draw_pause_rows(ctx, frame, r.x + 48.0, y, pw - 96.0);
             y += rows;
         }
         let line = |frame: &mut Frame<'_>, y: f32, pre: &str, post: &str| {
@@ -2531,7 +2547,7 @@ impl GameplayScreen {
             ui::label(frame, f.semi, post, x, cy, px, pal().text, Align::Left);
         };
         if paused && !idle {
-            let post = if change.is_empty() {
+            let post = if !change {
                 "to resume"
             } else {
                 "to change and resume"
@@ -2577,7 +2593,9 @@ impl GameplayScreen {
             held.as_str()
         } else if idle {
             "Nobody stepped for 10 seconds"
-        } else if change.iter().any(|p| !self.players[*p].untouched()) {
+        } else if self.tempo.waiting() {
+            "Changing the song's speed\u{2026}"
+        } else if rows > 0.0 && self.picks_unsave() {
             "Changing mid-song: this song's score won't be saved"
         } else if paused {
             "Back also exits"
@@ -2689,10 +2707,21 @@ impl GameplayScreen {
         let fw = hud.lane * f32::from(hud.columns) + 24.0;
         let age = self.song_time - at;
         let red = match note {
-            FailNote::Changed { .. } => pal().accent,
+            FailNote::Changed { .. } | FailNote::Speed { .. } => pal().accent,
             _ => pal().judgment_miss,
         };
-        if let FailNote::Dropped { from, to } = note {
+        let band = match note {
+            FailNote::Dropped { from, to } => Some((
+                "FAILED",
+                format!("LEVEL {from} \u{2192} {to} \u{b7} KEEP GOING"),
+            )),
+            FailNote::Speed { to, slowed: true } => Some((
+                "SLOWING DOWN",
+                format!("SONG SPEED {} \u{b7} KEEP GOING", crate::speed::label(to)),
+            )),
+            _ => None,
+        };
+        if let Some((head, line)) = band {
             if (0.0..DROP_BAND).contains(&age) {
                 let a = ((DROP_BAND - age) / 0.3).clamp(0.0, 1.0) as f32;
                 let band = Rect::new(cx - fw * 0.5, 300.0, fw, 150.0);
@@ -2703,10 +2732,11 @@ impl GameplayScreen {
                     red.with_alpha(a),
                 );
                 let px = if hud.big { 72.0 } else { 54.0 };
+                let px = versus::shrink(frame, f.heavy, head, px, fw - 24.0);
                 ui::outlined(
                     frame,
                     f.heavy,
-                    "FAILED",
+                    head,
                     cx,
                     band.y + 58.0,
                     px,
@@ -2719,7 +2749,7 @@ impl GameplayScreen {
                 ui::spaced(
                     frame,
                     f.xbold,
-                    &format!("LEVEL {from} \u{2192} {to} \u{b7} KEEP GOING"),
+                    &line,
                     cx,
                     band.y + 116.0,
                     if hud.big { 22.0 } else { 17.0 },
@@ -2738,6 +2768,9 @@ impl GameplayScreen {
             FailNote::KeepGoing { near_end: false } => "FAILED \u{b7} KEEP GOING".into(),
             FailNote::Changed { from, to } => {
                 format!("LEVEL {from} \u{2192} {to} \u{b7} NOT SAVED")
+            }
+            FailNote::Speed { to, .. } => {
+                format!("SONG SPEED {} \u{b7} NOT SAVED", crate::speed::label(to))
             }
         };
         let px = if hud.big { 15.0 } else { 13.0 };

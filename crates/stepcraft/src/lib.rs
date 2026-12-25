@@ -53,6 +53,7 @@ pub mod shortcuts;
 pub mod skill;
 pub mod skins;
 pub mod songart;
+pub mod speed;
 pub mod standalone;
 pub mod testsong;
 pub mod theme;

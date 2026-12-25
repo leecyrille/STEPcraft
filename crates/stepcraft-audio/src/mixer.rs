@@ -99,6 +99,13 @@ pub(crate) enum Command {
         start_frame: i64,
         epoch: u64,
     },
+    /// Carry the playing song on in `song`, the same music at another speed:
+    /// the transport moves to `frame * ratio`, with a short crossfade.
+    Switch {
+        song: Arc<Sound>,
+        ratio: f64,
+        epoch: u64,
+    },
     /// Stop the transport.
     Stop {
         epoch: u64,
@@ -208,6 +215,10 @@ struct PreviewVoice {
 /// Frames a preview hands over from its quick clip to the whole song: a
 /// 10 ms crossfade at 48 kHz hides any sub-sample seek mismatch.
 const HANDOVER_FRAMES: u32 = 480;
+
+/// Crossfade when the song changes speed (30 ms at 48 kHz): its two versions
+/// aren't in phase, so it is longer than a preview's.
+const SWITCH_FRAMES: u32 = 1440;
 
 struct Handover {
     sound: Arc<Sound>,
@@ -331,6 +342,8 @@ pub(crate) struct Mixer {
     transport: Option<i64>,
     running: bool,
     song: Option<Arc<Sound>>,
+    /// The version of the song it just left (a change of speed), fading out.
+    leaving: Option<Handover>,
     metronome: Option<Metronome>,
     sfx: Vec<SfxVoice>,
     preview: Option<PreviewVoice>,
@@ -352,6 +365,7 @@ impl Mixer {
             transport: None,
             running: false,
             song: None,
+            leaving: None,
             metronome: None,
             sfx: Vec::with_capacity(MAX_SFX_VOICES),
             preview: None,
@@ -370,13 +384,28 @@ impl Mixer {
                 epoch,
             } => {
                 self.song = song;
+                self.leaving = None;
                 self.transport = Some(start_frame);
                 self.running = true;
                 self.epoch = epoch;
                 self.shared.song_ended.store(false, Ordering::Relaxed);
             }
+            Command::Switch { song, ratio, epoch } => {
+                if let Some(pos) = self.transport {
+                    let old = self.song.replace(song);
+                    self.leaving = old.filter(|_| pos >= 0).map(|sound| Handover {
+                        sound,
+                        pos: pos as usize,
+                        rem: SWITCH_FRAMES,
+                    });
+                    self.transport = Some((pos as f64 * ratio).round() as i64);
+                    self.shared.song_ended.store(false, Ordering::Relaxed);
+                }
+                self.epoch = epoch;
+            }
             Command::Stop { epoch } => {
                 self.song = None;
+                self.leaving = None;
                 self.transport = None;
                 self.running = false;
                 self.epoch = epoch;
@@ -453,7 +482,18 @@ impl Mixer {
             if let Some(song) = &self.song {
                 let g = v.song;
                 for (i, f) in out.chunks_exact_mut(2).enumerate() {
-                    let (l, r) = song.frame(pos + i as i64);
+                    let (mut l, mut r) = song.frame(pos + i as i64);
+                    if let Some(h) = self.leaving.as_mut() {
+                        let w = h.rem as f32 / SWITCH_FRAMES as f32;
+                        let (ol, or) = h.sound.frame(h.pos as i64);
+                        l = l * (1.0 - w) + ol * w;
+                        r = r * (1.0 - w) + or * w;
+                        h.pos += 1;
+                        h.rem -= 1;
+                        if h.rem == 0 {
+                            self.leaving = None;
+                        }
+                    }
                     f[0] += l * g;
                     f[1] += r * g;
                 }
@@ -572,6 +612,34 @@ mod tests {
         assert_eq!((r.epoch, r.frame, r.running), (1, -10, true));
         mixer.render(&mut buf, timing());
         assert_eq!(shared.report.lock().unwrap().frame, 10);
+    }
+
+    #[test]
+    fn switching_speed_keeps_the_place_and_crossfades() {
+        let (tx, mut mixer, shared) = setup();
+        tx.send(Command::Play {
+            song: Some(dc(0.5, 10_000)),
+            start_frame: 800,
+            epoch: 1,
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 400];
+        mixer.render(&mut buf, timing());
+        // From 100% to 80%: frame 1000 is frame 1250 of the slower version.
+        tx.send(Command::Switch {
+            song: dc(0.1, 12_500),
+            ratio: 1.25,
+            epoch: 2,
+        })
+        .unwrap();
+        mixer.render(&mut buf, timing());
+        let r = *shared.report.lock().unwrap();
+        assert_eq!((r.epoch, r.frame, r.running), (2, 1250, true));
+        assert!((buf[0] - 0.5).abs() < 1e-3, "starts from the old one");
+        assert!(buf.windows(4).all(|w| w[2] <= w[0] + 1e-6), "no jump");
+        let mut rest = vec![0.0; 4000];
+        mixer.render(&mut rest, timing());
+        assert!((rest[3999] - 0.1).abs() < 1e-3);
     }
 
     #[test]

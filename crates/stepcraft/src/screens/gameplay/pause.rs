@@ -1,49 +1,78 @@
-//! Changing the difficulty from the pause card (Lee, Dec 24: "Make pause
-//! have option to change difficulty mid song"; docs/SPEC.md "Pause card").
+//! The choices on the pause card (docs/SPEC.md "Pause card"): the difficulty
+//! (Lee, Dec 24: "Make pause have option to change difficulty mid song"),
+//! the song's speed and "When you fail" (Lee, Dec 25).
 //!
-//! Each player has a row with the song's levels. Down opens it, Left/Right
-//! pick a level, Up puts the old one back; nothing changes until the song is
-//! resumed. Down first, so stepping off the pad can't change the level.
+//! Down moves onto the rows and down them, Up back up and off them,
+//! Left/Right change the row's value; nothing changes until the song is
+//! resumed. Down first, so stepping off the pad can't change anything.
 
+use serde_json::{json, Map};
 use stepcraft_config::bindings::Action;
+use stepcraft_config::FailSetting;
 use stepcraft_gameplay::wheel::charts_by_meter;
 use stepcraft_gameplay::{ChartStyle, JudgmentCounts};
-use stepcraft_render::{Align, Frame, Rect};
+use stepcraft_render::{Align, Color, Frame, Rect};
 
-use super::{GameplayScreen, Player};
+use super::{fail_mode, shuffle_seed, GameplayScreen, Player, ReadyChart};
 use crate::app::Ctx;
+use crate::speed;
 use crate::theme::{difficulty_color, pal, player_color, W};
 use crate::ui::{self, Dir};
 
-/// Height of one player's row, and of the hint under the rows.
+/// Height of one row, and of the hint under the rows.
 const ROW: f32 = 64.0;
 const HINT: f32 = 48.0;
+/// Room for "P1" beside each player's rows (two players and up).
+const TAG_W: f32 = 56.0;
 
-/// One player's difficulty row on the pause card.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct LevelPick {
-    /// The level picked (a place in the song's levels) while the row is open.
-    sel: Option<usize>,
+/// What a row changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Level,
+    /// Shared by everyone.
+    Speed,
+    Fail,
 }
 
-impl LevelPick {
-    /// An arrow pressed on a row of `n` levels, now playing number `current`.
-    pub fn press(&mut self, a: Action, n: usize, current: usize) {
-        if n < 2 {
-            return;
-        }
-        self.sel = match (a, self.sel) {
-            (Action::Down, None) => Some(current),
-            (Action::Left, Some(s)) => Some(s.saturating_sub(1)),
-            (Action::Right, Some(s)) => Some((s + 1).min(n - 1)),
-            (Action::Up, _) => None,
-            (_, s) => s,
+/// One player's place and picks on the pause card.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Picks {
+    /// The row the player is on (a place in their rows); `None`: not on the
+    /// rows yet.
+    cursor: Option<usize>,
+    /// The level picked (a place in the song's levels).
+    level: Option<usize>,
+    fail: Option<FailSetting>,
+}
+
+impl Picks {
+    /// Up or Down among `n` rows.
+    fn walk(&mut self, a: Action, n: usize) {
+        self.cursor = match (a, self.cursor) {
+            _ if n == 0 => None,
+            (Action::Down, None) => Some(0),
+            (Action::Down, Some(c)) => Some((c + 1).min(n - 1)),
+            (Action::Up, Some(c)) => c.checked_sub(1),
+            (_, c) => c,
         };
     }
 
+    /// Left (-1) or Right (1) among `n` levels, now playing number `current`.
+    fn step_level(&mut self, dir: i32, n: usize, current: usize) {
+        let s = self.level.unwrap_or(current) as i32 + dir;
+        self.level = Some(s.clamp(0, n as i32 - 1) as usize);
+    }
+
+    fn step_fail(&mut self, dir: i32, current: FailSetting) {
+        let all = FailSetting::ALL;
+        let cur = self.fail.unwrap_or(current);
+        let i = all.iter().position(|f| *f == cur).unwrap_or(0) as i32 + dir;
+        self.fail = Some(all[i.rem_euclid(all.len() as i32) as usize]);
+    }
+
     /// The level to change to, if it isn't the one being played.
-    pub fn change(self, current: usize) -> Option<usize> {
-        self.sel.filter(|s| *s != current)
+    fn change(self, current: usize) -> Option<usize> {
+        self.level.filter(|s| *s != current)
     }
 }
 
@@ -52,6 +81,11 @@ impl Player {
     /// the other chart on the wheel.
     pub(super) fn untouched(&self) -> bool {
         self.events.is_empty() && *self.session.score.counts() == JudgmentCounts::default()
+    }
+
+    /// The fail setting picked on the pause card, if it is another one.
+    fn picked_fail(&self) -> Option<FailSetting> {
+        self.pick.fail.filter(|f| *f != self.preset.fail)
     }
 }
 
@@ -74,11 +108,71 @@ impl GameplayScreen {
         levels.iter().position(|i| *i == pl.chart_index)
     }
 
+    /// Player `p`'s rows, top to bottom (none once their song is over).
+    /// Alone they are stacked; with more players each has a line of their
+    /// own and the shared speed comes last.
+    fn rows_of(&self, p: usize, levels: &[usize]) -> Vec<Row> {
+        if self.players[p].session.is_stopped() {
+            return Vec::new();
+        }
+        let mut rows = if self.players.len() == 1 {
+            vec![Row::Level, Row::Speed, Row::Fail]
+        } else {
+            vec![Row::Level, Row::Fail, Row::Speed]
+        };
+        if self.level_of(p, levels).is_none() {
+            rows.remove(0);
+        }
+        rows
+    }
+
+    fn row_at(&self, p: usize, levels: &[usize]) -> Option<Row> {
+        let c = self.players[p].pick.cursor?;
+        self.rows_of(p, levels).get(c).copied()
+    }
+
+    /// The song's speed as picked, or as it is.
+    fn speed_pick(&self) -> f64 {
+        self.tempo.picked.map_or(self.music_rate, |(r, _)| r)
+    }
+
+    /// The card opens (or closes): nobody is on a row, nothing is picked.
+    pub(super) fn pick_from_now(&mut self) {
+        self.tempo.picked = None;
+        for pl in &mut self.players {
+            pl.pick = Picks::default();
+        }
+    }
+
     /// An arrow pressed by player `p` (0-based) on the pause card.
-    pub(super) fn pause_arrow(&mut self, p: usize, a: Action) {
+    pub(super) fn pause_arrow(&mut self, p: usize, a: Action, now: f64) {
+        if p >= self.players.len() {
+            return;
+        }
         let levels = self.levels();
-        if let Some(current) = self.players.get(p).and_then(|_| self.level_of(p, &levels)) {
-            self.players[p].pick.press(a, levels.len(), current);
+        let dir = match a {
+            Action::Left => -1,
+            Action::Right => 1,
+            _ => {
+                let n = self.rows_of(p, &levels).len();
+                self.players[p].pick.walk(a, n);
+                return;
+            }
+        };
+        match self.row_at(p, &levels) {
+            Some(Row::Level) => {
+                if let Some(current) = self.level_of(p, &levels) {
+                    self.players[p].pick.step_level(dir, levels.len(), current);
+                }
+            }
+            Some(Row::Speed) => {
+                self.tempo.picked = Some((speed::step(self.speed_pick(), dir), now));
+            }
+            Some(Row::Fail) => {
+                let current = self.players[p].preset.fail;
+                self.players[p].pick.step_fail(dir, current);
+            }
+            None => {}
         }
     }
 
@@ -89,131 +183,285 @@ impl GameplayScreen {
         self.players[p].pick.change(current).map(|s| levels[s])
     }
 
-    /// Height the difficulty rows need on the pause card (0: no rows).
-    pub(super) fn level_rows_height(&self) -> f32 {
-        let levels = self.levels();
-        let n = (0..self.players.len())
-            .filter(|p| self.level_of(*p, &levels).is_some())
-            .count();
-        if n == 0 {
-            0.0
-        } else {
-            n as f32 * ROW + HINT
+    fn speed_picked(&self) -> bool {
+        self.speed_pick() != self.music_rate
+    }
+
+    /// Resuming changes something.
+    pub(super) fn picks_change_anything(&self) -> bool {
+        self.speed_picked()
+            || (0..self.players.len())
+                .any(|p| self.picked_level(p).is_some() || self.players[p].picked_fail().is_some())
+    }
+
+    /// Resuming means someone's score won't be saved.
+    pub(super) fn picks_unsave(&self) -> bool {
+        let level = |p: usize| self.picked_level(p).is_some() && !self.players[p].untouched();
+        let touched = self.players.iter().any(|p| !p.untouched());
+        (self.speed_picked() && touched) || (0..self.players.len()).any(level)
+    }
+
+    /// Fail settings picked on the pause card take effect as the song
+    /// resumes, and are kept as on the Modifiers screen.
+    pub(super) fn change_fails(&mut self, ctx: &mut Ctx) {
+        for p in 0..self.players.len() {
+            let seed = shuffle_seed(&self.meta, p);
+            let pl = &mut self.players[p];
+            let Some(fail) = pl.picked_fail() else {
+                continue;
+            };
+            log::info!("{}: when you fail: {}", pl.preset.name, fail.label());
+            pl.preset.fail = fail;
+            pl.session.life.set_mode(fail_mode(fail));
+            pl.drop = (fail == FailSetting::DropLevel && !pl.fail_handled)
+                .then(|| {
+                    let index = pl.chart_index;
+                    ReadyChart::easier(&self.simfile, index, self.columns, &pl.mods, seed)
+                })
+                .flatten();
+            let Some(session) = ctx.session.as_mut() else {
+                continue;
+            };
+            if session.traditional {
+                ctx.player_options[p.min(3)].fail = Some(fail);
+            }
+            let Some(preset) = session.presets.get_mut(p) else {
+                continue;
+            };
+            preset.fail = fail;
+            if !session.traditional {
+                let patch = Map::from_iter([("fail".to_string(), json!(fail.key()))]);
+                let name = &pl.preset.name;
+                match ctx.store.launcher_update(name, &patch) {
+                    Ok(_) => ctx.launchers_changed = true,
+                    Err(e) => log::warn!("couldn't save preset {name:?}: {e}"),
+                }
+            }
         }
     }
 
-    /// The difficulty rows, from `y` down between `x` and `x + w`.
-    pub(super) fn draw_level_rows(
-        &self,
-        ctx: &Ctx,
-        frame: &mut Frame<'_>,
-        x: f32,
-        mut y: f32,
-        w: f32,
-    ) {
+    // ---- drawing ---------------------------------------------------------
+
+    pub(super) fn pause_width(&self) -> f32 {
+        if self.players.len() == 1 {
+            640.0
+        } else {
+            980.0
+        }
+    }
+
+    /// Every row's place from `y` down between `x` and `x + w`: whose it is
+    /// (`None`: everyone's), what it is and where; then the bottom.
+    fn pause_layout(&self, x: f32, y: f32, w: f32) -> (Vec<(Option<usize>, Row, Rect)>, f32) {
+        let levels = self.levels();
+        let h = ROW - 10.0;
+        let mut out = Vec::new();
+        let mut y = y;
+        if self.players.len() == 1 {
+            for row in self.rows_of(0, &levels) {
+                out.push((Some(0), row, Rect::new(x, y, w, h)));
+                y += ROW;
+            }
+            return (out, y);
+        }
+        let mut any = false;
+        for p in 0..self.players.len() {
+            let rows = self.rows_of(p, &levels);
+            let own: Vec<Row> = rows.into_iter().filter(|r| *r != Row::Speed).collect();
+            if own.is_empty() {
+                continue;
+            }
+            any = true;
+            let (cx, cw) = (x + TAG_W, w - TAG_W);
+            let each = (cw - 12.0 * (own.len() - 1) as f32) / own.len() as f32;
+            for (i, row) in own.into_iter().enumerate() {
+                let r = Rect::new(cx + i as f32 * (each + 12.0), y, each, h);
+                out.push((Some(p), row, r));
+            }
+            y += ROW;
+        }
+        if any {
+            out.push((None, Row::Speed, Rect::new(x, y, w, h)));
+            y += ROW;
+        }
+        (out, y)
+    }
+
+    /// Height the rows need on the pause card (0: no rows).
+    pub(super) fn pause_rows_height(&self) -> f32 {
+        match self.pause_layout(0.0, 0.0, 100.0) {
+            (rows, _) if rows.is_empty() => 0.0,
+            (_, bottom) => bottom + HINT,
+        }
+    }
+
+    /// The rows, from `y` down between `x` and `x + w`.
+    pub(super) fn draw_pause_rows(&self, ctx: &Ctx, frame: &mut Frame<'_>, x: f32, y: f32, w: f32) {
         let f = &ctx.fonts;
         let levels = self.levels();
-        let mut open = false;
-        for (p, pl) in self.players.iter().enumerate() {
-            let Some(current) = self.level_of(p, &levels) else {
-                continue;
+        let alone = self.players.len() == 1;
+        let (rows, bottom) = self.pause_layout(x, y, w);
+        let mut tagged = None;
+        for (owner, row, r) in rows {
+            // Who is on this row (the first, on the shared one).
+            let on = match owner {
+                Some(p) => (self.row_at(p, &levels) == Some(row)).then_some(p),
+                None => (0..self.players.len()).find(|p| self.row_at(*p, &levels) == Some(row)),
             };
-            let sel = pl.pick.sel.unwrap_or(current);
-            let Some(c) = self
-                .meta
-                .summary
-                .charts
-                .iter()
-                .find(|c| c.index == levels[sel])
-            else {
-                continue;
-            };
-            let is_open = pl.pick.sel.is_some();
-            open |= is_open;
-            let r = Rect::new(x, y, w, ROW - 10.0);
             let cy = r.y + r.h * 0.5;
+            if let Some(p) = owner.filter(|p| !alone && tagged != Some(*p)) {
+                tagged = Some(p);
+                let (tag, pc) = (format!("P{}", p + 1), player_color(p + 1));
+                ui::label(frame, f.heavy, &tag, x, cy, 26.0, pc, Align::Left);
+            }
             frame.round_rect(r, 12.0, pal().text.with_alpha(0.07));
-            if is_open {
-                frame.round_border(r, 12.0, 2.5, pal().accent);
+            if let Some(p) = on {
+                let color = if alone {
+                    pal().accent
+                } else {
+                    player_color(p + 1)
+                };
+                frame.round_border(r, 12.0, 2.5, color);
             }
-            let mut tx = r.x + 52.0;
-            if self.players.len() > 1 {
-                let tag = format!("P{}", p + 1);
-                let pc = player_color(p + 1);
-                ui::label(frame, f.heavy, &tag, tx, cy, 24.0, pc, Align::Left);
-                tx += 52.0;
-            }
-            let name = c.difficulty.as_str().to_uppercase();
-            ui::spaced(
-                frame,
-                f.bold,
-                &name,
-                tx,
-                cy,
-                22.0,
-                2.0,
-                difficulty_color(c.difficulty),
-                Align::Left,
-            );
-            // STEPcraft's rating first and bright, the pack's number dimmer.
-            let mut rx = r.x + r.w - 52.0;
-            let meter = c.meter.to_string();
-            if let Some(x10) = c.rating_x10 {
-                ui::label(
-                    frame,
-                    f.semi,
-                    &meter,
-                    rx,
-                    cy,
-                    22.0,
-                    pal().text_dim,
-                    Align::Right,
-                );
-                rx -= frame.measure_text(f.semi, &meter, 22.0)[0] + 16.0;
-                let level = f64::from(x10) / 10.0;
-                let (o, _, _) = crate::skill::at_rate((level, level, level), self.music_rate);
-                let text = format!("{o:.1}");
-                ui::label(
-                    frame,
-                    f.heavy,
-                    &text,
-                    rx,
-                    cy,
-                    30.0,
-                    pal().text,
-                    Align::Right,
-                );
-            } else {
-                ui::label(
-                    frame,
-                    f.heavy,
-                    &meter,
-                    rx,
-                    cy,
-                    30.0,
-                    pal().text,
-                    Align::Right,
-                );
-            }
-            if is_open {
+            let more = match row {
+                Row::Level => self.draw_level(ctx, frame, owner.unwrap_or(0), &levels, r),
+                Row::Speed => self.draw_speed(ctx, frame, r),
+                Row::Fail => self.draw_fail(ctx, frame, owner.unwrap_or(0), r),
+            };
+            if on.is_some() {
                 for (dir, cx, more) in [
-                    (Dir::Left, r.x + 26.0, sel > 0),
-                    (Dir::Right, r.x + r.w - 26.0, sel + 1 < levels.len()),
+                    (Dir::Left, r.x + 26.0, more[0]),
+                    (Dir::Right, r.x + r.w - 26.0, more[1]),
                 ] {
                     let color = if more { pal().text } else { pal().faint };
                     ui::tri(frame, [cx, cy], 20.0, dir, color);
                 }
             }
-            y += ROW;
         }
-        // The arrows that work now.
+        let open = self.players.iter().any(|p| p.pick.cursor.is_some());
+        self.draw_pause_hint(ctx, frame, bottom + 14.0, open);
+    }
+
+    /// A row's name on the left.
+    fn row_name(ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, name: &str, color: Color) {
+        let (x, cy) = (r.x + 52.0, r.y + r.h * 0.5);
+        ui::spaced(
+            frame,
+            ctx.fonts.bold,
+            name,
+            x,
+            cy,
+            22.0,
+            2.0,
+            color,
+            Align::Left,
+        );
+    }
+
+    /// Player `p`'s difficulty. These return whether Left and Right have
+    /// anywhere to go.
+    fn draw_level(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        p: usize,
+        levels: &[usize],
+        r: Rect,
+    ) -> [bool; 2] {
+        let f = &ctx.fonts;
+        let sel = self.players[p].pick.level;
+        let sel = sel.or_else(|| self.level_of(p, levels)).unwrap_or(0);
+        let charts = &self.meta.summary.charts;
+        let Some(c) = charts.iter().find(|c| c.index == levels[sel]) else {
+            return [false; 2];
+        };
+        let name = c.difficulty.as_str().to_uppercase();
+        Self::row_name(ctx, frame, r, &name, difficulty_color(c.difficulty));
+        // STEPcraft's rating first and bright, the pack's number dimmer.
+        let (mut rx, cy) = (r.x + r.w - 52.0, r.y + r.h * 0.5);
+        let mut big = c.meter.to_string();
+        if let Some(x10) = c.rating_x10 {
+            let dim = pal().text_dim;
+            ui::label(frame, f.semi, &big, rx, cy, 22.0, dim, Align::Right);
+            rx -= frame.measure_text(f.semi, &big, 22.0)[0] + 16.0;
+            let level = f64::from(x10) / 10.0;
+            let (o, _, _) = crate::skill::at_rate((level, level, level), self.speed_pick());
+            big = format!("{o:.1}");
+        }
+        ui::label(frame, f.heavy, &big, rx, cy, 30.0, pal().text, Align::Right);
+        [sel > 0, sel + 1 < levels.len()]
+    }
+
+    /// The song's speed and BPM.
+    fn draw_speed(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect) -> [bool; 2] {
+        let f = &ctx.fonts;
+        Self::row_name(ctx, frame, r, "SONG SPEED", pal().text);
+        let s = self.speed_pick();
+        let (rx, cy) = (r.x + r.w - 52.0, r.y + r.h * 0.5);
+        let text = speed::label(s);
+        ui::label(
+            frame,
+            f.heavy,
+            &text,
+            rx,
+            cy,
+            30.0,
+            pal().text,
+            Align::Right,
+        );
+        let bpm = format!("{} BPM", self.meta.bpm_label_at(s));
+        let bx = rx - frame.measure_text(f.heavy, &text, 30.0)[0] - 16.0;
+        let room = bx - (r.x + 52.0) - ui::spaced_width(frame, f.bold, "SONG SPEED", 22.0, 2.0);
+        let px = super::versus::shrink(frame, f.semi, &bpm, 20.0, room - 16.0);
+        ui::label(
+            frame,
+            f.semi,
+            &bpm,
+            bx,
+            cy,
+            px,
+            pal().text_dim,
+            Align::Right,
+        );
+        [speed::step(s, -1) < s, speed::step(s, 1) > s]
+    }
+
+    /// Player `p`'s "When you fail".
+    fn draw_fail(&self, ctx: &Ctx, frame: &mut Frame<'_>, p: usize, r: Rect) -> [bool; 2] {
+        let pl = &self.players[p];
+        let name = if self.players.len() == 1 {
+            "WHEN YOU FAIL"
+        } else {
+            "FAIL"
+        };
+        Self::row_name(ctx, frame, r, name, pal().text);
+        let (rx, cy) = (r.x + r.w - 52.0, r.y + r.h * 0.5);
+        let text = pl.pick.fail.unwrap_or(pl.preset.fail).label();
+        ui::label(
+            frame,
+            ctx.fonts.heavy,
+            text,
+            rx,
+            cy,
+            24.0,
+            pal().text,
+            Align::Right,
+        );
+        [true; 2]
+    }
+
+    /// The arrows that work now.
+    fn draw_pause_hint(&self, ctx: &Ctx, frame: &mut Frame<'_>, cy: f32, open: bool) {
+        let f = &ctx.fonts;
         let parts: &[(&[Dir], &str)] = if open {
             &[
-                (&[Dir::Left, Dir::Right], "difficulty"),
-                (&[Dir::Up], "keep the old one"),
+                (&[Dir::Left, Dir::Right], "change"),
+                (&[Dir::Up, Dir::Down], "move"),
             ]
+        } else if self.levels().len() > 1 {
+            &[(&[Dir::Down], "change difficulty, speed or fail")]
         } else {
-            &[(&[Dir::Down], "change difficulty")]
+            &[(&[Dir::Down], "change speed or fail")]
         };
         let (px, gap) = (20.0, 28.0);
         let cap_w = |dirs: &[Dir]| 18.0 + 26.0 * dirs.len() as f32;
@@ -223,7 +471,6 @@ impl GameplayScreen {
             .sum::<f32>()
             + gap * (parts.len() - 1) as f32;
         let mut hx = W * 0.5 - total * 0.5;
-        let cy = y + 14.0;
         for (dirs, text) in parts {
             let kw = cap_w(dirs);
             let cap = Rect::new(hx, cy - 17.0, kw, 34.0);
@@ -244,44 +491,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn down_opens_the_row_before_left_and_right_do_anything() {
-        let mut p = LevelPick::default();
-        // Stepping off the pad: no change.
-        p.press(Action::Left, 5, 2);
-        p.press(Action::Right, 5, 2);
-        assert_eq!(p.change(2), None);
-        p.press(Action::Down, 5, 2);
-        assert_eq!(p.change(2), None);
-        p.press(Action::Left, 5, 2);
+    fn down_first_then_up_and_down_walk_the_rows() {
+        let mut p = Picks::default();
+        // Stepping off the pad: still not on a row.
+        p.walk(Action::Up, 3);
+        assert_eq!(p.cursor, None);
+        for want in [0, 1, 2, 2] {
+            p.walk(Action::Down, 3);
+            assert_eq!(p.cursor, Some(want));
+        }
+        p.step_level(-1, 5, 2);
+        for want in [Some(1), Some(0), None] {
+            p.walk(Action::Up, 3);
+            assert_eq!(p.cursor, want);
+        }
+        // Off the rows, the pick stays.
         assert_eq!(p.change(2), Some(1));
-        // Down again keeps the pick; the ends hold.
-        p.press(Action::Down, 5, 2);
+        p.walk(Action::Down, 0);
+        assert_eq!(p.cursor, None);
+    }
+
+    #[test]
+    fn levels_stop_at_the_ends_and_coming_back_is_no_change() {
+        let mut p = Picks::default();
         for _ in 0..9 {
-            p.press(Action::Left, 5, 2);
+            p.step_level(-1, 5, 2);
         }
         assert_eq!(p.change(2), Some(0));
         for _ in 0..9 {
-            p.press(Action::Right, 5, 2);
+            p.step_level(1, 5, 2);
         }
         assert_eq!(p.change(2), Some(4));
-        // Up puts the old level back.
-        p.press(Action::Up, 5, 2);
-        assert_eq!(p, LevelPick::default());
+        p.step_level(-1, 5, 2);
+        p.step_level(-1, 5, 2);
+        assert_eq!(p.change(2), None);
     }
 
     #[test]
-    fn going_back_to_the_same_level_is_no_change() {
-        let mut p = LevelPick::default();
-        for a in [Action::Down, Action::Right, Action::Left] {
-            p.press(a, 3, 1);
-        }
-        assert_eq!(p.change(1), None);
-    }
-
-    #[test]
-    fn one_level_leaves_nothing_to_pick() {
-        let mut p = LevelPick::default();
-        p.press(Action::Down, 1, 0);
-        assert_eq!(p, LevelPick::default());
+    fn fail_settings_go_round() {
+        let mut p = Picks::default();
+        p.step_fail(-1, FailSetting::ALL[0]);
+        assert_eq!(p.fail, FailSetting::ALL.last().copied());
+        p.step_fail(1, FailSetting::ALL[0]);
+        assert_eq!(p.fail, Some(FailSetting::ALL[0]));
     }
 }

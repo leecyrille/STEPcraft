@@ -85,6 +85,7 @@ impl StyleScreen {
                     ctx.played.clear();
                 }
                 ctx.session = Some(session);
+                ctx.song_speed = crate::speed::NORMAL;
                 Next::Wheel
             }
         }

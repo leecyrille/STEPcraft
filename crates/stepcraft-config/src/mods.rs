@@ -250,8 +250,8 @@ pub struct Modifiers {
     /// Darkens the song background behind the notefield, in percent (0-95;
     /// [`DEFAULT_LANE_DIM`] unless changed).
     pub lane_dim: u8,
-    /// Music rate, 0.5-2.0 (pitch kept). For one song only: the menu resets
-    /// it, it is never saved on a preset.
+    /// Music rate, 0.5-2.0 (pitch kept), from the `--mods` list. The song
+    /// speed picked in the menus is the game's, never a preset's.
     #[serde(skip)]
     pub music_rate: f32,
 }
@@ -402,7 +402,7 @@ impl Modifiers {
     }
 
     /// The modifiers as menu names, one per entry (see [`summary`](Self::summary)).
-    /// Music rate is per song and left out.
+    /// Music rate belongs to the session and is left out.
     pub fn to_list(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         if self.accel != Accel::Normal {

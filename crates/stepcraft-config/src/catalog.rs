@@ -667,7 +667,7 @@ pub(crate) const LAUNCHER: &[Desc] = &[
                 .map(|f| Value::String(f.key().into()))
                 .collect(),
         },
-        "When you fail: drop_level (switch to the next easier chart mid-song, still a fail; default), at_end (play on, result shows a fail), immediately (the song stops), off (never fail).",
+        "When you fail: drop_level (switch to the next easier chart mid-song, still a fail; default), slow_down (the song slows by 20% each time life runs out, not a fail, not saved), at_end (play on, result shows a fail), immediately (the song stops), off (never fail).",
     ),
     d(
         "background_brightness",

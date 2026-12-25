@@ -603,7 +603,7 @@ impl GameplayScreen {
         let px = (36.0 * room / wide.max(1.0)).clamp(24.0, 36.0);
         let title = theme::fit_text(frame, f.bold, &s.title, px, room);
         ui::label(frame, f.bold, &title, tx, 83.0, px, pal().text, Align::Left);
-        let bpm = format!(" \u{b7} {} BPM", self.meta.bpm_label());
+        let bpm = format!(" \u{b7} {} BPM", self.meta.bpm_label_at(self.music_rate));
         let bpm_w = frame.measure_text(f.semi, &bpm, 20.0)[0];
         let artist = theme::fit_text(frame, f.semi, &s.artist, 20.0, (room - bpm_w).max(40.0));
         ui::label(

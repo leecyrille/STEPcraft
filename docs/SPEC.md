@@ -252,6 +252,12 @@ screen; Lee, Dec 20):
   easier chart, just a "FAILED · NEAR THE END · KEEP GOING" pill. It still counts as a
   fail on the chart picked: results tag "FAILED LV 9 · FINISHED ON 3", the score and play
   log go to the original chart (play log v2 adds `dropped_to`).
+- **Slow down 20%** (Lee, Dec 25: "drop 20% when you are doing bad"): an empty life bar
+  refills to 50% and the song slows by 20% of its normal speed, pitch kept, with a
+  "SLOWING DOWN" band; again each time life empties (100, 80, 60, 50%). At 50% an empty bar
+  is a fail and plays on. Slowing is not a fail, but the song is for practice: see "Song
+  speed" for what isn't saved. There is one song for everyone, so with 2-4 players it slows
+  for all of them.
 - **At end of song**: play on at zero life; the result is a fail.
 - **Immediately**: the song stops (the arcade rule).
 - **Off**: never fail; life can empty but the result is a pass.
@@ -295,13 +301,19 @@ the lanes dim for 0.35 s.
 | Back + Start | Quit game | Quit game | Quit game |
 
 #### Pause card
-"Tap START to resume" and "Hold START to exit song" with a fill bar, and one choice: the
-difficulty (Lee, Dec 24: "Make pause have option to change difficulty mid song"). Code:
-`screens/gameplay/pause.rs`.
-- Each player has a row: difficulty, STEPcraft rating (at the music rate), pack level. Down
-  opens it, Left/Right pick any level the song has in this style, Up puts the old one back.
-  Down comes first so that stepping off a pad can't change the level. No row when the song
-  has one level, or for a player whose song is over (fail "Immediately").
+"Tap START to resume" and "Hold START to exit song" with a fill bar, and three choices: the
+difficulty (Lee, Dec 24: "Make pause have option to change difficulty mid song"), the song
+speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
+- Down moves onto the rows and down them, Up back up and off them, Left/Right change the
+  row. Down comes first so that stepping off a pad can't change anything. One player has the
+  rows stacked; with 2-4 each player has a line (level, fail) and shares the speed row.
+- Level: difficulty, STEPcraft rating (at the song speed), pack level; any level the song has
+  in this style. No row when the song has one level, or for a player whose song is over
+  (fail "Immediately").
+- Song speed: 5% steps, with the original and new BPM. It stays for the next songs, like the
+  Modifiers row (see "Song speed"). The new version is made once a speed stays put for
+  0.35 s; if Start comes before it is ready, the song resumes by itself when it is.
+- When you fail: saved to the player's preset, as from the Modifiers screen.
 - Nothing changes until Start resumes the song. Then the new chart's arrows (same mods) come
   from 0.75 s on, as after a "Drop level"; score, combo and life carry on.
 - Before a player's first step it is as if the new chart had been picked on the wheel:
@@ -355,7 +367,8 @@ accident; on the launcher a tap shows "Hold BACK to quit".
 - 2P: one shared table between the fields on a 62% black shade, P1's values on the left,
   P2's on the right, names in the middle (Lee, Dec 24: design "2P B, shared table"; code
   in `screens/gameplay/versus.rs`). Less than 1P on purpose, and no timing graphs.
-  - Top: the song's logo, title (shrinks, then is cut), artist and BPM; each player's P
+  - Top: the song's logo, title (shrinks, then is cut), artist and BPM ("150 → 120" off
+    normal speed); each player's P
     tag, preset name and speed.
   - STEPS: the count of each judgment, filled softly in from that player's edge as far as
     its share of their steps.
@@ -367,7 +380,7 @@ accident; on the launcher a tap shows "Hold BACK to quit".
 - 1P: arrows on the left, with a thicker life bar (32 px); everything right of them is a
   panel on a 62% black shade (Lee, Dec 24: design "7B, one connected panel"; code in
   `screens/gameplay/panel.rs`). Calm on purpose: no glow but the timing verdict's.
-  - Top: the song's logo, title (shrinks, then is cut), artist and BPM; difficulty name,
+  - Top: the song's logo, title (shrinks, then is cut), artist and BPM (as in 2P); difficulty name,
     CALCULATED and (dimmer) OFFICIAL. Below: preset name and speed, the timing verdict
     (average of all hits so far: `6 MS LATE`, `14 MS EARLY`, `ON TIME`; nothing before the
     first hit), and the player's SKILL (learned Overall) and EXPECTED (the % expected of it
@@ -809,11 +822,11 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
 `screens/upnext.rs`.
 
 - **Header** (as wide as the player boards): banner, `RESULTS · STAGE n` (plus
-  `@1.5× RATE MOD` off 1.0x), then `Artist – Title` at 46 px (smaller, then cut, when long).
+  `SONG SPEED 85%` off normal speed, `SONG SPEED 100% → 80%` when it changed mid-song), then `Artist – Title` at 46 px (smaller, then cut, when long).
 - **Boards**, P1 on the left: P tag, profile name, speed mod in the player colour, a
   TOP SCORE pill (best of the players in multiplayer), difficulty and level; the grade
   in the pink to cyan gradient, the percent score and tags (FAILED in red, NEW RECORD /
-  NEW BEST +x.xx% / speed-tier and rate-mod variants, NOT SAVED · MODS); each judgment
+  NEW BEST +x.xx% / speed-tier and "(85% SPEED)" variants, NOT SAVED · MODS / SPEED CHANGED); each judgment
   with count and share, its row filled that far in its colour as in the game (Lee,
   Dec 25; this replaced the judgment mix bar), HOLDS OK, MAX COMBO. After a fail the
   graphs are grey from the fail point with a red line there; a fail that ended the song
@@ -897,7 +910,7 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
 
 Every play by every player (not autoplay) is also appended, in full, to
 `<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
-6), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+7), as raw material for tuning the chart rating, skill, fatigue and outlier checks
 later (Lee, Dec 20): time, local day, profile and session number; the chart (song
 id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
 index, step counts); the setup (mode, player, players, speed mod, modifiers, music
@@ -915,7 +928,9 @@ was held), `nonstop` (mode, song number, group, fatigue and its load-only part) 
 no arrow pressed) and `abandoned`. Since v5 the setup has `input` (what the arrows were
 really pressed on: `keyboard`, `pad`, `encoder`, `gamepad` or `mixed`), `song_fix_ms` (the
 song timing correction in use), `audio_device` and `audio_latency_ms`. Since v6 the result
-has `level_changes` when the level was changed on the pause card. Lines are only ever appended.
+has `level_changes` when the level was changed on the pause card. Since v7 it has
+`rate_changes` (`{t, rate}`, song time) when the song's speed changed after steps were
+judged; `setup.music_rate` is the speed it started at. Lines are only ever appended.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve. Showcase recordings in a
@@ -1400,14 +1415,15 @@ StepMania 5 (`NoteDataUtil.cpp`, `ArrowEffects.cpp`, the notefield camera in
   along the arrows' path.
 - Hide: Dark (no receptors), Blind (no judgment, combo or OK/NG), Cover (black
   behind the field). Lane dim 0-95 % (70 % unless set; up from 55 %, Lee, Dec 24:
-  "the background is a little distracting"). Music rate is per song.
+  "the background is a little distracting"). Song speed is not a preset
+  mod: see "Song speed".
 - Plain play draws exactly as before (the effects path only runs when a modifier
   moves arrows).
 
 ### Modifiers screen
 START twice on a song (within `settings.gameplay.double_tap_ms`, 300 ms) opens it;
-one START plays the song once that time is up. One player gets COMMON (Speed, When
-you fail, Music rate, Remove), an Advanced modifiers row that opens the other 12
+one START plays the song once that time is up. One player gets COMMON (Song speed,
+Speed, When you fail, Remove), an Advanced modifiers row that opens the other 12
 (Accel, Effect, Mini, Appearance, Hide, Turn, Insert, Holds, Scroll, Perspective,
 Noteskin, Lane dim), then OK. Pick-one rows are buttons, stackable rows checkboxes
 tagged STACKS, numbers ◀ value ▶ steppers. The focused row shows a card for every
@@ -1420,19 +1436,8 @@ along a stackable row, START toggles a stackable option, opens Advanced, readies
 on OK and otherwise jumps to OK; the song starts when everyone is ready; BACK
 un-readies, else returns to the wheel. Mouse: hover explains, click picks.
 Choices are saved to each player's preset on leaving (a preset two players share
-keeps P1's); the traditional menu keeps them per player until restart. Music rate
-is shared and for this song only (0.5-2.0x in 0.1 steps). The song is
-time-stretched with its pitch kept (WSOLA, `crates/stepcraft-audio/src/stretch.rs`,
-once on the decoder thread; ~0.6-1 s for a 3-minute song). Song time stays in the
-chart's seconds and runs `rate` times as fast as the wall clock
-(`AudioEngine::play_at_rate`); timing windows widen by the rate in song seconds so
-they keep their real-time width; C and M mods keep their real-time scroll speed (C450
-at 1.5x is C300 in song seconds), X mods follow the faster music (as in StepMania).
-The HUD clock shows real time left. Scores (Lee, Dec 20): each chart keeps a 1.0x
-best and record and, apart from them, a rate-mod best and record (`rate_mod = true`
-on the key, the rate on the score). One slot for every rate: the wheel shows
-"BEST (RATE MOD) 97.10% @1.5×" beside BEST, results say "@1.5× RATE MOD" and tag
-"NEW BEST (RATE MOD)".
+keeps P1's); the traditional menu keeps them per player until restart. Song speed
+is shared and never saved (see "Song speed").
 Speed tiers (Lee, Dec 20: "a 3X best is sometimes much harder than a C best"): every
 chart also keeps three bests and records by scroll speed, **1X** (exactly 1X), **X**
 (any plain multiplier) and **ANY** (C and M too). A play counts in every tier it
@@ -1444,8 +1449,37 @@ before tiers get their 1X / X scores copied into those tiers on load. Speed
 (X/C/M), Mirror / Left / Right turns and visual mods don't matter. Mods that make
 the chart easier or harder (Remove, Insert, holds to rolls, and Shuffle / Soft
 Shuffle / Super Shuffle, which rewrite the patterns; Lee, Dec 20:
-`Modifiers::changes_difficulty`) save nothing for that player; results tag "NOT SAVED · MODS". When you fail offers Drop level, At end of song,
-Immediately and Off (see Gameplay).
+`Modifiers::changes_difficulty`) save nothing for that player; results tag "NOT SAVED · MODS". When you fail offers Drop level, Slow down
+20%, At end of song, Immediately and Off (see Gameplay).
+
+### Song speed
+Plays the song itself slower or faster, to train (Lee, Dec 25). The first row of the
+Modifiers screen, a row on the pause card, and what "Slow down 20%" turns down. Code:
+`speed.rs`, `screens/gameplay/tempo.rs`.
+- 50-200% in 5% steps, one speed for all players. It stays from song to song, but is never
+  saved: it is 100% again when the game starts or players are picked again.
+- Wherever a BPM is shown (wheel, Modifiers, in song, pause card) it reads "150 → 120" when
+  the speed is off 100%.
+- The song is time-stretched with its pitch kept (WSOLA,
+  `crates/stepcraft-audio/src/stretch.rs`, on the decoder thread; ~0.6-1 s for a 3-minute
+  song). Drum hits and other attacks are found first and each is copied once, at its own
+  time, so they stay sharp and on the arrows.
+- Song time stays in the chart's seconds and runs `rate` times as fast as the wall clock
+  (`AudioEngine::play_at_rate`); timing windows widen by the rate in song seconds so they
+  keep their real-time width; C and M mods keep their real-time scroll speed (C450 at 1.5x
+  is C300 in song seconds), X mods follow the music (as in StepMania). The HUD clock shows
+  real time left.
+- Mid-song changes: the next slower version is made ahead of time while someone plays with
+  "Slow down 20%", then the audio crosses over to it in 30 ms at the same place in the song
+  (`AudioEngine::switch_rate`). The arrows ease to their new spacing over 0.6 s.
+- A whole song at one other speed saves a best and record of its own, apart from the normal
+  ones (Lee, Dec 20; `rate_mod = true` on the key, the rate on the score; one slot for every
+  speed): the wheel shows "BEST AT 85% SPEED 97.10%" beside BEST, results tag "NEW BEST
+  (85% SPEED)".
+- A song whose speed changed after steps were judged saves no best, record or skill, for any
+  player. The field shows "SONG SPEED 80% · NOT SAVED", Results "NOT SAVED · SPEED CHANGED".
+  Steps today and the play log count as always. A change on the pause card before the first
+  step is as if it had been picked beforehand.
 
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
