@@ -163,6 +163,31 @@ drawn by the game itself: the Speed cards play a pattern whose tempo doubles and
 see how **X** (multiplies the song's tempo), **C** (constant, the easiest to read) and **M** (a cap on
 the fastest part) really differ. Choices are saved to your profile.
 
+## Slow a song down to learn it, and it still sounds right
+
+Song speed plays any song from 50% to 200%, in 5% steps, without changing its pitch. Set it at
+the top of the Modifiers screen or on the pause card, or let "Slow down 20%" ease the song off
+when you would have failed.
+
+<p align="center">
+  <img src="docs/screenshots/home/song-speed.png" alt="Waveforms of the same moment of a song at 120%, 100% and 80% speed. Each drum hit keeps its length; the sound between hits is 0.75 times as long at 120% and 1.37 times as long at 80%. Below, one drum hit at 80% speed: it starts clean and on the beat in STEPcraft, and starts early and blurred when everything is stretched the same." width="100%">
+</p>
+
+STEPcraft finds the drum hits and other sharp attacks first, and plays the 35 ms on either side of
+each one at the original speed (less where hits are very close together). The sound in between
+makes up the time, so every hit stays sharp and lands on its arrow. The stretching itself is a
+[phase vocoder](https://arxiv.org/abs/2202.07382), which carries each note on smoothly at its own
+pitch. Low and high sounds are done separately: long slices keep bass notes clear, and short ones
+keep cymbals crisp.
+
+How others do it:
+
+- **StepMania 5** keeps the pitch too. It [cuts the song into 30 ms slices](https://github.com/stepmania/stepmania/blob/master/src/RageSoundReader_SpeedChange.cpp), looks for the spot where the next slice fits best and crossfades. Drums and notes get the same treatment. STEPcraft's first version also spliced slices, but sustained chords came out a little rough.
+- **SoundTouch**, a widely used audio library, [splices in a similar way](https://allstar.jhuapl.edu/repo/p4/i386/soundstretch/doc/README.html).
+- **Rubber Band**, another audio library, is the closest to STEPcraft: [a phase vocoder that starts fresh at each drum hit](https://breakfastquay.com/rubberband/technical.html) and varies the stretch in between.
+
+<sub>The top half of the picture is a real second of "Into My Dream" by Lagoona / Andreas Viklund ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), from the Starter songs, run through STEPcraft's own code. The close-up is a generated drum hit over a chord. The code is in [`crates/stepcraft-audio/src/stretch/`](crates/stepcraft-audio/src/stretch/).</sub>
+
 ## Why STEPcraft
 
 - **Opens instantly, even with a huge song library.** The wheel opens with the songs from the last run straight away while the song folders are checked in the background. New songs pop in as they're found, a small "Scanning songs" tag shows in the corner until it's done, and the scan pauses while you play so it can't cause a stutter. Measured with 1,000 songs on our test PC (Windows, RTX 2080 Ti): the song list is ready 20 ms after launch and the game is on screen in about 1.3 seconds; reading 1,000 new songs the first time takes 1.5 seconds, and it now happens in the background instead of holding up the start.
