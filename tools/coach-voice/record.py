@@ -10,7 +10,7 @@ voice made from a written description, not a recording of anyone. Each take is
 transcribed by Whisper and measured, and spoken again until the words, the
 pace and the pitch are right. Finished lines go to assets/coach/voice/ and
 their lengths to `secs` in lines.toml. A line whose text hasn't changed isn't
-recorded again. Takes about 30 minutes for the whole script on a 4-core CPU.
+recorded again. Takes about an hour for the whole script on a 4-core CPU.
 """
 import argparse, difflib, hashlib, json, re, subprocess, sys, tempfile, time, tomllib
 from pathlib import Path
