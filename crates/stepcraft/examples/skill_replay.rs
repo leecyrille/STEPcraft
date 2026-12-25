@@ -65,7 +65,12 @@ fn main() -> anyhow::Result<()> {
         off[0] / n[0],
         off[1] / n[1]
     );
-    for a in abilities::read(plays.iter().filter_map(|p| p.moments.as_deref())) {
+    for a in abilities::read(
+        plays
+            .iter()
+            .filter(|p| p.verdict >= 0)
+            .filter_map(|p| p.moments.as_deref()),
+    ) {
         println!(
             "{:10} {:?}{} {:.1}/s ({:.1}-{:.1}), {:.0} ms, {} rows in {} plays",
             a.ability.label(),

@@ -339,3 +339,139 @@ pub fn of_events(
     let moments = measure(&steps, columns_of(style));
     (steps, moments)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-6, "{a} is not {b}");
+    }
+
+    fn windows() -> TimingWindows {
+        let dir = tempfile::tempdir().unwrap();
+        windows_of(&ConfigStore::open_with_platform(dir.path(), "windows").unwrap())
+    }
+
+    #[test]
+    fn real_time_follows_the_speed() {
+        close(real_time(&[(0.0, 1.0)], 12.0), 12.0);
+        close(real_time(&[(0.0, 0.5)], 12.0), 24.0);
+        close(real_time(&[(0.0, 0.5)], -1.0), -2.0);
+        let slowed = [(0.0, 1.0), (10.0, 0.8), (18.0, 0.5)];
+        close(real_time(&slowed, 5.0), 5.0);
+        close(real_time(&slowed, 14.0), 15.0);
+        close(real_time(&slowed, 19.0), 22.0);
+        close(rate_at(&slowed, 10.0), 0.8);
+        close(rate_at(&slowed, 9.9), 1.0);
+    }
+
+    #[test]
+    fn steps_come_from_judged_events() {
+        let w = windows();
+        let miss = w.boo + w.add;
+        let ev = |t, row, col, k: &str, o| Judged::new(t, Some(row), col, k, o);
+        assert!(ev(1.0, 0, 0, "Held", None).is_none());
+        let events = [
+            ev(1.0 + 0.005, 48, 0, "W1", Some(5.0)),
+            // A jump, judged by its later step.
+            ev(2.0, 96, 1, "W1", Some(0.0)),
+            ev(2.0 + 0.160, 96, 2, "W5", Some(160.0)),
+            // Missed: judged late, due at 3.
+            ev(3.0 + miss, 144, 3, "Miss", None),
+            // Hit before the miss was noticed.
+            ev(3.1, 149, 0, "W1", Some(0.0)),
+        ]
+        .map(Option::unwrap);
+        let s = steps(&events, &[(0.0, 1.0)], &w);
+        assert_eq!(s.len(), 4);
+        for (s, t) in s.iter().zip([1.0, 2.0, 3.0, 3.1]) {
+            close(s.time, t);
+        }
+        assert_eq!(s[1].cols, 0b110);
+        assert!(s[1].lost && s[1].points == 0.0);
+        assert!(s[2].lost && s[2].offset.is_none());
+        close(s[0].points, 1.0);
+        close(accuracy(&s), 0.5);
+        // The oldest log lines have no row numbers.
+        let old = events.map(|e| Judged { row: None, ..e });
+        assert_eq!(steps(&old, &[(0.0, 1.0)], &w), s);
+    }
+
+    /// A log line of a steady stream, `gap` song seconds apart.
+    fn line(time: u64, setup: &str, result: &str, gap: f64) -> String {
+        let events: Vec<String> = (0..200)
+            .map(|i| {
+                let t = 1.0 + f64::from(i) * gap;
+                format!(r#"{{"t":{t:.3},"r":{i},"c":{},"k":"W2","o":0.0}}"#, i % 4)
+            })
+            .collect();
+        format!(
+            r#"{{"v":7,"time":{time},"profile":"Ann","chart":{{"song":"P/S{time}","style":"dance-single","difficulty":"Hard","meter":9}},"rating":{{"overall":8.0,"fitness":7.0,"technical":6.0}},"setup":{{{setup}}},"result":{{"failed":false{result}}},"events":[{}]}}"#,
+            events.join(",")
+        )
+    }
+
+    #[test]
+    fn a_speed_change_counts_from_its_time() {
+        let w = windows();
+        let level = |setup: &str, result: &str| {
+            let (name, l) = read(&line(100, setup, result, 0.125), &w).unwrap();
+            assert_eq!(name, "Ann");
+            let m = l.play.moments.unwrap();
+            let levels: Vec<f32> = m.moments.iter().map(|m| m.0).collect();
+            (l.changed, levels)
+        };
+        let (changed, full) = level(r#""music_rate":1.0"#, "");
+        assert!(!changed);
+        let (_, half) = level(r#""music_rate":0.5"#, "");
+        let slowed = r#","rate_changes":[{"t":13.0,"rate":0.5}]"#;
+        let (changed, mixed) = level(r#""music_rate":1.0"#, slowed);
+        assert!(changed);
+        let (first, last) = (mixed[0], *mixed.last().unwrap());
+        assert!((first - full[0]).abs() < 0.3, "{first} {full:?}");
+        assert!(
+            (last - *half.last().unwrap()).abs() < 0.3,
+            "{last} {half:?}"
+        );
+        assert!(first > last + 2.0);
+    }
+
+    #[test]
+    fn saved_plays_are_measured_from_the_log_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ConfigStore::open_with_platform(dir.path(), "windows").unwrap();
+        for at in [100, 300, 500] {
+            let play = SkillPlay {
+                at,
+                overall: 8.0,
+                accuracy: 0.7,
+                ..SkillPlay::default()
+            };
+            store.record_skill_play("Ann", play).unwrap();
+        }
+        // As an older version of the game leaves it.
+        std::fs::remove_file(dir.path().join("skill-moments.json")).unwrap();
+        let changed = r#","level_changes":[{"t":9.0,"chart":1,"meter":7}]"#;
+        let log = [
+            line(101, "", "", 0.2),
+            line(200, "", changed, 0.2),
+            line(300, "", "", 0.2),
+            "not a line".to_string(),
+        ];
+        std::fs::create_dir_all(dir.path().join("plays")).unwrap();
+        std::fs::write(dir.path().join("plays/2026-12.jsonl"), log.join("\n")).unwrap();
+
+        let mut store = ConfigStore::open_with_platform(dir.path(), "windows").unwrap();
+        assert!(measure_saved(&mut store));
+        let store = ConfigStore::open_with_platform(dir.path(), "windows").unwrap();
+        let plays = &store.profile().players["Ann"].skill;
+        let at: Vec<u64> = plays.iter().map(|s| s.at).collect();
+        assert_eq!(at, [100, 200, 300, 500]);
+        let known: Vec<bool> = plays.iter().map(|s| s.moments.is_some()).collect();
+        assert_eq!(known, [true, true, true, false]);
+        // The score it was saved with stays.
+        assert_eq!(plays[0].accuracy, 0.7);
+        assert_eq!(plays[1].chart, "P/S200|dance-single|Hard");
+    }
+}

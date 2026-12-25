@@ -193,7 +193,7 @@ back + start, that is it)"): holding Start 0.5 s on a song list or the group lis
 menu; Up/Down choose, Start does it and closes, Back closes. Rows: Add to / Remove from
 favorites, Modifiers (both only on a song), Show all songs / only songs in my range,
 Difficulty range (Left/Right shift it by one, the list follows), Search, Random song (not
-on the group list). Filter and range are left out while searching and in the traditional
+on the group list), Player profiles (see "Player profile screen"). Filter and range are left out while searching and in the traditional
 menu. Each row names its keyboard and XInput shortcut from the live bindings. A "KEEP
 HOLDING FOR THE MENU" bar shows after 0.2 s; a shorter press still plays (Start acts on
 release). Player 1 only in multiplayer. Mouse: click the HOLD START hint, then a row.
@@ -216,7 +216,7 @@ Song cache built once and saved to disk so the wheel opens instantly.
 ### Suggested songs
 Lee (Dec 20): above RANDOM at the top of every song list sit four suggested songs,
 picked like Results' Up Next (`screens/upnext.rs`): Comfy, Solid, Solid and Spicy for
-the most advanced player, each player on their own closest chart, never a song played
+the most advanced player (by learned skill), each player on their own closest chart, never a song played
 this session, shuffled per wheel visit. The wheel still opens on the first song, so the
 suggestions show just above it; Left (up the list) reaches them. Each row carries a
 "SUGGESTED · SOLID" tag in the fit's colour, and Start plays it with every player's
@@ -318,8 +318,9 @@ speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
   from 0.75 s on, as after a "Drop level"; score, combo and life carry on.
 - Before a player's first step it is as if the new chart had been picked on the wheel:
   scores, skill, BEST and Try Again all go to it.
-- After that the score is a mix of two charts, so it is not saved: no best, record or skill
-  (nor what a Nonstop run learns, except how tiring it was). The card says so before
+- After that the score is a mix of two charts, so it is not saved: no best or record (nor
+  what a Nonstop run learns, except how tiring it was). The skill still learns from the
+  moments played (Lee, Dec 25; see "Profiles and the learned skill"). The card says so before
   resuming, BEST and the + / − beside the pace go away, the field shows a "LEVEL 9 → 5 · NOT SAVED" pill and Results "NOT SAVED · LV
   9 → 5". Steps today and the play log count as always; the log's `level_changes` has the
   song time, chart index and meter of each change.
@@ -487,7 +488,8 @@ left out.
 on the left, that Left/Right turn (wrapping; LB / RB jump to the easiest / hardest). The
 chosen one is open in the middle, in P1's colour: name, tag, speed, levels with the usual
 one in yellow, and FITNESS and TECHNICAL as bars of 20 going up. The others show their
-name, speed and levels. Start plays. A mouse click on a slab turns the row to it.
+name, speed and levels. Start plays. Down (or a click on the bars) opens the chosen
+profile in detail. A mouse click on a slab turns the row to it.
 
 **Who's playing?, 2-4 players**: everybody picks at the same time on their own controls:
 Up/Down change your profile (harder is up, wrapping), Start locks it in (READY!, the slab
@@ -509,6 +511,25 @@ opens; Player 1 picks the song.
 Back (or a right click) with nobody ready goes back to the play mode, and there only shows
 "Hold BACK to quit". Back from the song wheel, "Switch player" on Results, the profile
 editor and Settings return to the same step.
+
+### Player profile screen
+Lee, Dec 25: "make a way to view a player's detailed profile too". Any profile, on one
+screen: Down on "Who's playing?" with one player, or "Player profiles" in the wheel's
+hold-Start menu. Left/Right go through the profiles, Up/Down switch between the keyboard
+and the dance pad when a player has played on both, Back returns to where it was opened.
+Code: `screens/profile.rs`.
+- SKILL: Overall large, Technical, Fitness and the top score. HOW SONGS FIT: the ratings
+  each fit face covers for this player and the usual score there. PLAYED: songs, sessions,
+  steps, steps today.
+- SCORE BY DIFFICULTY: a dot for every 6 seconds played (difficulty across, score up), the
+  player's strong moments curve in yellow and the Solid range between green lines. SKILL
+  OVER TIME: Overall after each of the last songs.
+- SPEED LIMITS: for each ability (see "Profiles and the learned skill") the speed limit as
+  a mark on a line with its likely range, the number, and how far the hits spread. Yellow
+  when known well, white when rough; "Needs more songs" until then. LAST SONGS: face,
+  rating and score or Failed.
+- Calm on purpose, like the in-song stats: square corners, thin lines, nothing moves but
+  the dimmed visualizer behind.
 
 Music (`settings.audio.launcher_music_volume`, percent, default 40, 0 = off; Settings >
 Audio > Player select music): the last song played, from its preview part to its end, then
@@ -871,8 +892,9 @@ fit strip (face + COMFY / SOLID / SPICY in cyan / green / orange), title over ar
 the banner (the whole logo, never cut off, on black), and one level chip per player
 (STEPcraft's rating, then the pack's meter, dimmer, where it fits; Try again's too).
 
-- Picks aim at the most advanced player (highest nominal). Until profiles have a
-  skill rating, a player's rating `m` is their preset's nominal. A chart's level is
+- Picks aim at the most advanced player. A player's rating `m` is their learned Overall,
+  for Fixed profiles too (Lee, Dec 25: Fixed at 11, Solid songs were ones they fail), and
+  their preset's nominal for the first 5 songs; the wheel's range shift moves it along. A chart's level is
   STEPcraft's rating, else the pack's meter, as in the wheel's range. Bands: Comfy
   `[m−3.5, m−1.5)`, Solid `[m−1.5, m+0.5)`, Spicy `[m+0.5, m+2.5)`. Other players get
   their chart in range closest to their nominal, else the closest no harder than
@@ -910,7 +932,7 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
 
 Every play by every player (not autoplay) is also appended, in full, to
 `<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
-7), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+8), as raw material for tuning the chart rating, skill, fatigue and outlier checks
 later (Lee, Dec 20): time, local day, profile and session number; the chart (song
 id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
 index, step counts); the setup (mode, player, players, speed mod, modifiers, music
@@ -930,7 +952,8 @@ really pressed on: `keyboard`, `pad`, `encoder`, `gamepad` or `mixed`), `song_fi
 song timing correction in use), `audio_device` and `audio_latency_ms`. Since v6 the result
 has `level_changes` when the level was changed on the pause card. Since v7 it has
 `rate_changes` (`{t, rate}`, song time) when the song's speed changed after steps were
-judged; `setup.music_rate` is the speed it started at. Lines are only ever appended.
+judged; `setup.music_rate` is the speed it started at. Since v8 songs left before their end are
+logged too, once 5 moments (about 30 s) were played: `left_early` is the song time. Lines are only ever appended.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve. Showcase recordings in a
@@ -1257,7 +1280,7 @@ name, a tag (FIXED; ADAPTIVE; ADAPTIVE · LEARNING n/5 for its first 5 songs; AD
 SINGLE SESSION for Guest - Beginner), the speed and the LEARNED SKILL: FITNESS (white on the launcher, pink elsewhere)
 and TECHNICAL (yellow on the launcher, cyan elsewhere) on the ITG 1-20 scale ("—" for Fitness when the last song was
 played on a keyboard).
-- Every finished song that isn't autoplay and doesn't use chart-changing mods (Remove,
+- Every song that isn't autoplay and doesn't use chart-changing mods (Remove,
   Insert, holds to rolls, shuffles) stores a skill play in `profile.toml`
   (`[[players.<name>.skill]]`, last 150): time, chart key, the chart's Overall /
   Fitness / Technical rating (`stepcraft_chart::rating` of the unmodified chart, the
@@ -1282,19 +1305,46 @@ played on a keyboard).
   a player whose life ran out before (or within 1 s after) they stopped made a real attempt, which counts up to
   the fail. Scores, STEPS TODAY and the play log work as for any play. Code:
   `stepcraft-gameplay/src/away.rs`; the thresholds are estimates from the first 30 plays.
+- Learned from strong moments (Lee's idea, Dec 25: "look at their performance in chunks, and
+  do average of their good performance from a wide sample of strong moments"). Every play is
+  cut into 6 s moments, each with the rating of a chart that is like it throughout (from its
+  steps a second) and its accuracy (`stepcraft-gameplay/src/moments.rs`). The curve below is
+  laid so that a quarter of the moments *of each difficulty* are above it: easy stretches no
+  longer hide a song's hard ones, and a slip or a pattern read wrong hardly matters. What
+  is expected of a whole song is the curve over a usual song's moments less what the player
+  usually loses to weaker ones.
+  - Why: whole-song scores put Lee at 10.8, so Solid went up to 11.3, but 7 of 10 charts from
+    10 up were failed. Strong moments give 8.7 (Solid 7.2 to 9.2). Replaying the songs in
+    order, no chart it called Solid was failed after the first two songs (0 of 11). It
+    does not predict whole-song scores better: off by about 5 points, and 7 from level 9 up.
+  - Moments are measured when a song ends and kept in `skill-moments.json` beside
+    `profile.toml` (whose format is unchanged, so older versions still read it). Plays without
+    them are measured from the play log when the game starts; the file can be deleted at any
+    time. A play whose log line is gone counts by its score.
+  - Songs left early count from 5 moments on, and songs whose level or speed was changed on
+    the way count too, each moment at the speed it was played (not while tired in
+    Nonstop). They save no score.
+- Abilities (Lee, Dec 25: "profile a player in lots of metrics"): every step is put under
+  the one thing it asks for: streams (8+ even steps), crossovers in them, bursts (4-7),
+  triples, doubles, repeats of an arrow, jumps. An ability's speed limit is the steps a
+  second at which 6% of them are lost (Boo or missed), about where the life bar stops
+  filling, with a likely range (`stepcraft-gameplay/src/abilities.rs`). Shown on the player
+  profile screen only: they don't decide the skill, the labels or the picks.
 - The model (`stepcraft-gameplay/src/skill.rs`, designed in the Dec 20 rating review):
   expected accuracy is the player's *top accuracy* times a logistic of (skill - level)
   (88% at your level, 95.5% two below, 72% two above). The top accuracy is what they score
   on charts far below their level, limited by timing and not by the chart (75-100%,
-  taken as 100% until their scores say otherwise). Both are fitted to the recent plays by
-  recency-weighted least squares (Fitness ~40 songs, Technical ~30), so an easy song at the
+  taken as 100% until their scores say otherwise). Both are fitted to the moments of the
+  recent plays by recency-weighted quantile regression (Fitness ~40 songs, Technical ~30), a
+  song counting as 2 minutes at most, so an easy song at the
   usual top accuracy says little and doesn't lower the skill (Lee, Dec 24; before, everyone
   was expected to reach 95%+ on easy charts, which pulled Lee from 8.5 to 5.6). Songs far off
   the rest pull less. No single song holds the skill more than
   1 level from where the other songs put it, or moves it further at once (3 levels for a
   profile's first song, 1.5 after 5, 1 from 10 on): one 94% on a 13.6 took a 9.0 test
-  profile to 17.4 before. It starts from the preset's
-  nominal as a prior worth 1 song that fades over 10 songs (it was 2, and fails counted 0.6: Lee's profile stayed ~2 levels high through two fails, Dec 20). Repeat
+  profile to 17.4 before. Nor is it learned more than 2.5 levels above the hardest moments
+  played. It starts from the preset's
+  nominal as a prior that fades over 10 songs (it was 2, and fails counted 0.6: Lee's profile stayed ~2 levels high through two fails, Dec 20). Repeat
   plays of a chart count less, near-perfect plays (98%+) at half weight, fails in full
   (accuracy up to the fail point), plays at a music rate or away
   from the usual speed at half weight (rates also re-rate the chart by +6·log2(rate)).
@@ -1335,6 +1385,8 @@ session; other players get their own closest chart.
   the expected accuracy on Solid or harder songs (the first song of a run doesn't
   count). Roughly 28% after one 4-minute song at your level, 60% after four. Below 15%
   is FRESH. Over 60% the next song is an extra Comfy +REST song, never two in a row.
+- Songs with a change of level or speed on the way, or left early, teach the skill only if the player
+  wasn't tired (15%) when they started.
 - Skill: songs count normally while fresh. Once tired (fatigue from minutes and
   intensity alone, not from scores, at 15%+), a song only counts if it clearly beats
   the profile's expectation (played 0.75+ levels above its Overall) or falls short by more than fatigue explains (1.5 levels x that fatigue,
@@ -1476,8 +1528,8 @@ Modifiers screen, a row on the pause card, and what "Slow down 20%" turns down. 
   ones (Lee, Dec 20; `rate_mod = true` on the key, the rate on the score; one slot for every
   speed): the wheel shows "BEST AT 85% SPEED 97.10%" beside BEST, results tag "NEW BEST
   (85% SPEED)".
-- A song whose speed changed after steps were judged saves no best, record or skill, for any
-  player. The field shows "SONG SPEED 80% · NOT SAVED", Results "NOT SAVED · SPEED CHANGED".
+- A song whose speed changed after steps were judged saves no best or record, for any
+  player; the skill learns from its moments, each at the speed it was played (Lee, Dec 25). The field shows "SONG SPEED 80% · NOT SAVED", Results "NOT SAVED · SPEED CHANGED".
   Steps today and the play log count as always. A change on the pause card before the first
   step is as if it had been picked beforehand.
 

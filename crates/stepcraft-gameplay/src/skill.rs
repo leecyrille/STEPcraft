@@ -39,8 +39,8 @@
 //!   song, 1.5 after 5, 1 from 10 on), up or down, however far off it is, nor
 //!   holds it further than that from what the others say, and
 //!   a long song counts for no more than a 2-minute one.
-//! - Songs left early or whose level was changed on the way count by the
-//!   moments that were played.
+//! - Songs left early, or whose level or speed was changed on the way, count
+//!   by the moments that were played.
 //! - Fitness evidence is capped at about 3 songs a day.
 //! - After 2+ weeks away Fitness drifts down (up to 2 levels).
 //! - Near-100% scores are weak evidence; a fail uses the accuracy up to the
@@ -79,15 +79,17 @@
 //! - Claude Opus 5.6, Dec 24, 2026: the limit on one song, after a single 94%
 //!   on a 13.6 took a 9.0 test profile of 14 songs to 17.4. No other number
 //!   changed.
-//!
 //! - Claude Opus 5.6, Dec 25, 2026 (Lee's idea and choice): strong moments
 //!   instead of whole-song scores. Lee kept failing charts labelled Solid: at a
 //!   skill of 10.8 (Solid to 11.3) 7 of 10 charts rated 10+ were failed and none of
-//!   26 below. Replaying the 36 plays in order, each predicted from the ones
-//!   before, no Solid chart was failed (0 of 14; Spicy 2 of 9, Long Shot 3 of
-//!   3), and the error on charts rated 9+ fell from about 6 points to 3-5. A plain average of
-//!   the best quarter of all moments reads far too low when only easy songs
-//!   are played, hence the comparison at equal difficulty. One player's data.
+//!   26 below. Replaying Lee's plays in order, each judged from the ones
+//!   before, once past the first two songs no Solid chart was failed (0 of 11;
+//!   Spicy 2 of 9, Long Shot 2 of 2; before: Solid 1 of 14). This is about the
+//!   labels: it does not predict whole-song scores better (off by 5 points on
+//!   charts under 9 and 7 from 9 up, mostly too low; before 4 and 5). A plain
+//!   average of the best quarter of all moments reads far too low when only
+//!   easy songs are played, hence the comparison at equal difficulty. One
+//!   player's data.
 //!
 //! These numbers are estimates, not exact rules. A significantly newer or more
 //! capable model, or anyone with a much larger set of play data, should offer

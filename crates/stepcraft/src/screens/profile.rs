@@ -407,15 +407,13 @@ impl ProfileScreen {
                 Align::Left,
             );
             let (lo, hi) = fit.band();
-            let at = |d: f64| (s.overall + d).max(0.0);
-            let (range, middle) = match fit {
-                Fit::Snooze => (format!("under {:.1}", at(hi)), None),
-                Fit::LongShot => (format!("over {:.1}", at(lo)), None),
-                _ => (
-                    format!("{:.1} to {:.1}", at(lo), at(hi)),
-                    Some(0.5 * (at(lo) + at(hi))),
-                ),
+            // The last one goes on for ever.
+            let hi = if fit == Fit::LongShot {
+                f64::INFINITY
+            } else {
+                hi
             };
+            let (range, middle) = fit_range(s.overall + lo, s.overall + hi);
             text(
                 frame,
                 f.semi,
@@ -787,12 +785,26 @@ fn empty(ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, why: &str) {
     }
 }
 
+/// The ratings from `lo` to `hi` in words, and the middle of a range with two
+/// ends. Nothing is rated below 1.
+fn fit_range(lo: f64, hi: f64) -> (String, Option<f64>) {
+    if hi <= 1.0 {
+        ("none".to_string(), None)
+    } else if lo <= 1.0 {
+        (format!("under {hi:.1}"), None)
+    } else if hi.is_infinite() {
+        (format!("over {lo:.1}"), None)
+    } else {
+        (format!("{lo:.1} to {hi:.1}"), Some(0.5 * (lo + hi)))
+    }
+}
+
 /// 12345 as "12,345".
 fn thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -810,6 +822,17 @@ mod tests {
         assert_eq!(thousands(999), "999");
         assert_eq!(thousands(12_345), "12,345");
         assert_eq!(thousands(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn fits_are_told_from_1_up() {
+        let inf = f64::INFINITY;
+        assert_eq!(fit_range(-inf, 5.2).0, "under 5.2");
+        assert_eq!(fit_range(5.2, 7.2), ("5.2 to 7.2".into(), Some(6.2)));
+        assert_eq!(fit_range(11.2, inf).0, "over 11.2");
+        // A beginner at 2.0.
+        assert_eq!(fit_range(-inf, -1.5).0, "none");
+        assert_eq!(fit_range(0.5, 2.5).0, "under 2.5");
     }
 
     #[test]
