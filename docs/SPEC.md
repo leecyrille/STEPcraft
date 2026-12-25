@@ -350,9 +350,20 @@ accident; on the launcher a tap shows "Hold BACK to quit".
   colour), no plate, mid-field. The letters are blurred once, while the song loads.
 - Life bars are vertical: on the outside edge of each field in 2P, on the left of each
   field in 3P / 4P (and 1P).
-- 2P-4P: a bottom bar per player: P tag in the player colour, small score, "preset ·
-  speed", the level block. 2P: song title and artist above the song's logo in the
-  centre column.
+- 3P / 4P (and 2P doubles): a bottom bar per player: P tag in the player colour, small
+  score, "preset · speed", the level block.
+- 2P: one shared table between the fields on a 62% black shade, P1's values on the left,
+  P2's on the right, names in the middle (Lee, Dec 24: design "2P B, shared table"; code
+  in `screens/gameplay/versus.rs`). Less than 1P on purpose, and no timing graphs.
+  - Top: the song's logo, title (shrinks, then is cut), artist and BPM; each player's P
+    tag, preset name and speed.
+  - STEPS: the count of each judgment, filled softly in from that player's edge as far as
+    its share of their steps.
+  - STATS: SKILL and EXPECTED (as in 1P; both rows go when neither player has a learned
+    skill, as in traditional mode), BEST, MAX COMBO.
+  - Under each player's arrows, one bar: P tag, name and speed, difficulty, CALCULATED,
+    OFFICIAL, SCORE.
+  - The life bars are 32 px wide, as in 1P.
 - 1P: arrows on the left, with a thicker life bar (32 px); everything right of them is a
   panel on a 62% black shade (Lee, Dec 24: design "7B, one connected panel"; code in
   `screens/gameplay/panel.rs`). Calm on purpose: no glow but the timing verdict's.

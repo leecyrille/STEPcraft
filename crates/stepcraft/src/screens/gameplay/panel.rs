@@ -29,12 +29,12 @@ const COMBO_H: f32 = BLOCK_H - 3.0 * STRIP - TIMING_H - LIFE_H;
 const FOOT_Y: f32 = 924.0;
 const FOOT_H: f32 = 112.0;
 /// How dark the panel is: the numbers sit straight on it.
-const SHADE: f32 = 0.62;
+pub(super) const SHADE: f32 = 0.62;
 /// Letter size of "6 MS LATE".
 const VERDICT_PX: f32 = 66.0;
 
 /// The six judgments, best first.
-const JUDGMENTS: [TapJudgment; 6] = [
+pub(super) const JUDGMENTS: [TapJudgment; 6] = [
     TapJudgment::Marvelous,
     TapJudgment::Perfect,
     TapJudgment::Great,
@@ -235,12 +235,12 @@ pub(super) fn warm(frame: &mut Frame<'_>, font: stepcraft_render::FontId) {
 }
 
 /// White at `a`: the rows' and strips' backgrounds.
-fn tint(a: f32) -> Color {
+pub(super) fn tint(a: f32) -> Color {
     pal().text.with_alpha(a)
 }
 
 /// Rows and cells take turns, so they read as one table.
-fn stripe(k: usize) -> Color {
+pub(super) fn stripe(k: usize) -> Color {
     tint(if k.is_multiple_of(2) { 0.10 } else { 0.06 })
 }
 

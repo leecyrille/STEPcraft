@@ -26,6 +26,7 @@ use stepcraft_render::{
 
 mod panel;
 mod pause;
+mod versus;
 
 use super::results::{PlayerResult, ResultsData};
 use super::wheel::style_name;
@@ -2365,8 +2366,8 @@ impl GameplayScreen {
             if let Some(pl) = self.players.first() {
                 self.draw_solo_panel(ctx, frame, pl);
             }
-        } else if self.players.len() == 2 && self.columns == 4 {
-            self.draw_song_box(ctx, frame);
+        } else if hud.versus {
+            self.draw_versus(ctx, frame);
         }
         self.draw_progress(ctx, frame);
         if self.autoplay && !autoplay::counts_as_player() {
@@ -2889,7 +2890,9 @@ impl GameplayScreen {
             }
         }
 
-        if multi {
+        if hud.versus {
+            self.draw_versus_bar(ctx, frame, fi, pl);
+        } else if multi {
             self.draw_bottom_bar(ctx, frame, fi, pl);
         }
     }
@@ -3022,41 +3025,6 @@ impl GameplayScreen {
         ui::gradient_border(frame, r, 12.0, 1.5, &ui::ring_quiet());
     }
 
-    /// 2P: song title and artist over the banner, in the centre column.
-    fn draw_song_box(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
-        let f = &ctx.fonts;
-        let hud = &self.hud;
-        let gap = 960.0 - (hud.centers[0] + hud.field_w() * 0.5) - 48.0;
-        let w = gap * 2.0;
-        let x = 960.0 - gap;
-        let bh = (w / 3.2).round();
-        let br = Rect::new(x, H - 24.0 - bh, w, bh);
-        self.draw_banner(ctx, frame, br);
-        let s = &self.meta.summary;
-        let artist = theme::fit_text(frame, f.semi, &s.artist, 17.0, w);
-        ui::label(
-            frame,
-            f.semi,
-            &artist,
-            960.0,
-            br.y - 10.0 - 10.0,
-            17.0,
-            pal().text,
-            Align::Center,
-        );
-        let title = theme::fit_text(frame, f.semi, &s.title, 24.0, w + 40.0);
-        ui::label(
-            frame,
-            f.semi,
-            &title,
-            960.0,
-            br.y - 10.0 - 20.0 - 10.0 - 15.0,
-            24.0,
-            pal().text,
-            Align::Center,
-        );
-    }
-
     fn draw_banner(&self, ctx: &Ctx, frame: &mut Frame<'_>, br: Rect) {
         let f = &ctx.fonts;
         frame.round_rect(
@@ -3087,7 +3055,7 @@ impl GameplayScreen {
 }
 
 /// Where everything goes for a player count and chart width (the in-game
-/// mockups: 1P with the stats panel, 2P with the song box between the
+/// mockups: 1P with the stats panel, 2P with the shared table between the
 /// fields, 3P and 4P side by side).
 #[derive(Debug, Clone, PartialEq)]
 struct Hud {
@@ -3104,6 +3072,8 @@ struct Hud {
     big: bool,
     /// 1P single: the stats panel on the right.
     solo_panel: bool,
+    /// 2P single: the shared table between the fields.
+    versus: bool,
     /// Life bar right of the field (2P's second player), else left.
     life_right: Vec<bool>,
     /// Gap between a field and its life bar.
@@ -3144,13 +3114,15 @@ impl Hud {
             bar_h,
             big,
             solo_panel: n == 1 && columns == 4,
+            versus: n == 2 && columns == 4,
             life_right: (0..n).map(|i| n == 2 && i == 1).collect(),
             life_gap: match (n, columns) {
                 (1, 4) => 39.0,
+                (2, 4) => 40.0,
                 _ if big => 48.0,
                 _ => 24.0,
             },
-            life_w: if n == 1 && columns == 4 { 32.0 } else { 14.0 },
+            life_w: if n <= 2 && columns == 4 { 32.0 } else { 14.0 },
         }
     }
 
@@ -3748,7 +3720,8 @@ mod tests {
         let h = Hud::new(2, 4);
         // P1's life bar on the outside left, P2's on the outside right.
         assert!(h.life_x(0) < h.x0(0));
-        assert_eq!(h.life_x(1), h.x0(1) + 512.0 + 48.0);
+        assert_eq!(h.life_x(1), h.x0(1) + 512.0 + 40.0);
+        assert_eq!((h.life_x(0), h.life_w), (152.0, 32.0));
         let h = Hud::new(3, 4);
         assert_eq!(h.lane, 112.0);
         assert_eq!(h.rec_top(), 110.0);
