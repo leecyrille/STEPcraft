@@ -318,12 +318,12 @@ mod tests {
     }
 
     #[test]
-    fn guest_beginner_learns_this_session_only() {
+    fn session_only_presets_learn_this_session_only() {
         let mut prof = Profile::default();
-        let guest = stepcraft_config::Launchers::builtins()
-            .into_iter()
-            .find(|l| l.session_only())
-            .unwrap();
+        let guest = Launcher {
+            session_only: true,
+            ..Launcher::new("Visitors", SpeedMod::C(150), 1, 2, 3)
+        };
         let d = prof.players.entry(guest.name.clone()).or_default();
         d.skill = vec![p(1_000), p(2_000), p(20_000), p(20_500)];
         assert_eq!(plays_for(&prof, &guest, 21_000).len(), 2);
