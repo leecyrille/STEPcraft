@@ -21,10 +21,11 @@ STEPcraft writes is under `/userdata`, so Batocera upgrades keep it.
 - Batocera 39 or newer (any recent release; the build needs glibc 2.35).
 - **x86_64** PC: supported. Needs a GPU with Vulkan or OpenGL 3.3 (anything from
   the last ten years; Nvidia users stay on the standard x86_64 image).
+  Tested on Batocera 43.1 in a virtual machine: see [What has been tested](../README.md#what-has-been-tested-on-linux).
 - **aarch64** boards (Raspberry Pi 4/5, Rockchip, etc.): experimental. A build is
   provided but hasn't been tried on real hardware yet; it needs working Vulkan or
-  OpenGL ES 3. On boards without desktop OpenGL the projectM visualizer doesn't
-  load and the built-in one is used.
+  OpenGL ES 3. Without Vulkan, or without desktop OpenGL, the projectM visualizer
+  doesn't load and the built-in one is used.
 - A dance pad, a controller or a keyboard.
 
 ## Install (one command, recommended)
@@ -92,8 +93,8 @@ what the `.keys` files set up). On a keyboard it is **Esc + Enter**.
 
 The release includes projectM (`libprojectM-4.so`, LGPL, loaded at run time).
 It needs MilkDrop presets in `/userdata/system/configs/stepcraft/Visualizer`;
-the installer puts Cream of the Crop there. Without presets, or on boards without
-desktop OpenGL, STEPcraft uses its built-in visualizer.
+the installer puts Cream of the Crop there. It also needs both Vulkan and desktop
+OpenGL. Without those, or without presets, STEPcraft uses its built-in visualizer.
 
 ## Troubleshooting
 

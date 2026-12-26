@@ -15,8 +15,9 @@
 //! - Settings > Updates shows the state, checks now, and restarts into a
 //!   staged update ([`request_restart`]).
 //!
-//! Downloads use the system's `curl` (built into Windows 10 1803+ and 11,
-//! macOS and nearly every Linux), so no TLS stack is linked into the game.
+//! Downloads use the system's `curl` (built into Windows 10 1803+ and 11 and
+//! macOS), or `wget` where there is no curl (a fresh Ubuntu desktop has only
+//! wget), so no TLS stack is linked into the game.
 
 use std::fs;
 use std::io::Read;
@@ -581,7 +582,7 @@ fn check(config: &Path, force: bool, download: bool, status: &Mutex<Status>) -> 
     } else {
         *status.lock().unwrap() = Status::Checking;
         let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-        let body = curl_text(&url).context("asking GitHub for the latest release")?;
+        let body = fetch_text(&url).context("asking GitHub for the latest release")?;
         let release = parse_release(&body, &asset)?;
         state.last_check = now;
         state.latest = release.as_ref().map(|r| r.version.to_string());
@@ -624,10 +625,10 @@ fn stage(config: &Path, release: &Release, asset: &str) -> Result<()> {
     let dl = updates_dir(config).join("download");
     let _ = fs::remove_dir_all(&dl);
     fs::create_dir_all(&dl).with_context(|| format!("creating {}", dl.display()))?;
-    let sums = curl_text(&release.sums_url).context("downloading the checksums")?;
+    let sums = fetch_text(&release.sums_url).context("downloading the checksums")?;
     let want = sum_for(&sums, asset).ok_or_else(|| anyhow!("{SUMS_ASSET} has no {asset}"))?;
     let zip_path = dl.join(asset);
-    curl_file(&release.asset_url, &zip_path).with_context(|| format!("downloading {asset}"))?;
+    fetch_file(&release.asset_url, &zip_path).with_context(|| format!("downloading {asset}"))?;
     let got = sha256_hex(&zip_path)?;
     if got != want {
         let _ = fs::remove_dir_all(&dl);
@@ -643,60 +644,88 @@ fn stage(config: &Path, release: &Release, asset: &str) -> Result<()> {
     Ok(())
 }
 
-fn curl() -> Command {
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "--fail",
-        "--silent",
-        "--show-error",
-        "--location",
-        "--proto",
-        "=https",
-        "--connect-timeout",
-        "20",
-        "--max-time",
-        "900",
-        "--user-agent",
-        concat!("STEPcraft/", env!("CARGO_PKG_VERSION")),
-        "--header",
-        "Accept: application/vnd.github+json",
-    ]);
-    cmd.stdin(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // No console window flashing up from the GUI game.
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd
+/// The programs that can download, in the order they are tried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Downloader {
+    Curl,
+    Wget,
 }
 
-fn run_curl(mut cmd: Command) -> Result<Vec<u8>> {
-    let out = cmd.output().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            anyhow!("curl isn't installed")
-        } else {
-            anyhow!("running curl: {e}")
+impl Downloader {
+    fn name(self) -> &'static str {
+        match self {
+            Downloader::Curl => "curl",
+            Downloader::Wget => "wget",
         }
-    })?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        bail!("{}", err.trim().trim_start_matches("curl: "));
     }
-    Ok(out.stdout)
+
+    /// The command that writes `url` to `out`, or to stdout.
+    fn command(self, url: &str, out: Option<&Path>) -> Command {
+        const AGENT: &str = concat!("STEPcraft/", env!("CARGO_PKG_VERSION"));
+        const ACCEPT: &str = "Accept: application/vnd.github+json";
+        let mut cmd = Command::new(self.name());
+        match self {
+            Downloader::Curl => {
+                cmd.args(["--fail", "--silent", "--show-error", "--location"])
+                    .args(["--proto", "=https"])
+                    .args(["--connect-timeout", "20", "--max-time", "900"])
+                    .args(["--user-agent", AGENT, "--header", ACCEPT]);
+                if let Some(path) = out {
+                    cmd.arg("--output").arg(path);
+                }
+            }
+            Downloader::Wget => {
+                // Short options: BusyBox's wget knows these too.
+                cmd.args(["-q", "-T", "20", "-U", AGENT, "--header", ACCEPT, "-O"]);
+                match out {
+                    Some(path) => cmd.arg(path),
+                    None => cmd.arg("-"),
+                };
+            }
+        }
+        cmd.arg(url).stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // No console window flashing up from the GUI game.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd
+    }
 }
 
-fn curl_text(url: &str) -> Result<String> {
-    let mut cmd = curl();
-    cmd.arg(url);
-    Ok(String::from_utf8_lossy(&run_curl(cmd)?).into_owned())
+/// Downloads `url` (HTTPS only) to `out`, or returns it.
+fn fetch(url: &str, out: Option<&Path>) -> Result<Vec<u8>> {
+    if !url.starts_with("https://") {
+        bail!("{url} isn't an https address");
+    }
+    for tool in [Downloader::Curl, Downloader::Wget] {
+        let done = match tool.command(url, out).output() {
+            Ok(done) => done,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => bail!("running {}: {e}", tool.name()),
+        };
+        if done.status.success() {
+            return Ok(done.stdout);
+        }
+        let err = String::from_utf8_lossy(&done.stderr);
+        let err = err.trim().trim_start_matches("curl: ");
+        if err.is_empty() {
+            // `wget -q` says nothing; its exit code tells what went wrong.
+            bail!("{} failed ({})", tool.name(), done.status);
+        }
+        bail!("{err}");
+    }
+    bail!("neither curl nor wget is installed")
 }
 
-fn curl_file(url: &str, path: &Path) -> Result<()> {
-    let mut cmd = curl();
-    cmd.arg("--output").arg(path).arg(url);
-    run_curl(cmd).map(|_| ())
+fn fetch_text(url: &str) -> Result<String> {
+    Ok(String::from_utf8_lossy(&fetch(url, None)?).into_owned())
+}
+
+fn fetch_file(url: &str, path: &Path) -> Result<()> {
+    fetch(url, Some(path)).map(|_| ())
 }
 
 /// Settings > Updates: the button's label for `status`.
@@ -744,6 +773,29 @@ mod tests {
         );
         assert_eq!(asset_for("android", "aarch64"), None);
         assert_eq!(asset_for("linux", "riscv64"), None);
+    }
+
+    #[test]
+    fn downloads_are_https_only() {
+        let err = fetch("http://example.com/x", None).unwrap_err();
+        assert!(err.to_string().contains("https"), "{err}");
+    }
+
+    #[test]
+    fn wget_writes_to_a_file_or_stdout() {
+        let args = |out: Option<&Path>| -> Vec<String> {
+            Downloader::Wget
+                .command("https://example.com/x", out)
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert!(args(None).ends_with(&["-O".into(), "-".into(), "https://example.com/x".into()]));
+        assert!(args(Some(Path::new("y.zip"))).ends_with(&[
+            "-O".into(),
+            "y.zip".into(),
+            "https://example.com/x".into()
+        ]));
     }
 
     fn release_json(tag: &str, assets: &[&str], prerelease: bool) -> String {

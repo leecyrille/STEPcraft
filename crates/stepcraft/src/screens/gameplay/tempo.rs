@@ -190,6 +190,7 @@ impl GameplayScreen {
     /// it goes back to.
     pub(super) fn resume(&mut self, ctx: &mut Ctx) {
         self.tempo.resume = false;
+        self.busiest.hide(ctx);
         let at = self.reached();
         self.song_time = at;
         self.change_levels(ctx);
