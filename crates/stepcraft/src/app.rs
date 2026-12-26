@@ -147,6 +147,8 @@ pub struct PlayerOptions {
     pub noteskin: Option<String>,
     /// When you fail (`None` = the default, drop a level).
     pub fail: Option<stepcraft_config::FailSetting>,
+    /// FAST / SLOW on each step (`None` = as in Settings).
+    pub fast_slow: Option<bool>,
     /// Background brightness 0-1 (`None` = the preset default, 50%).
     pub brightness: Option<f32>,
     /// The meter the player last picked with Up/Down: later songs start on
@@ -759,6 +761,7 @@ impl Ctx {
             .clamp(1, 99);
         let mut l = Launcher::new(&format!("Player {}", p + 1), speed, 1, nominal, 99);
         l.fail = o.fail.unwrap_or_default();
+        l.fast_slow = o.fast_slow;
         l.mods = o.mods.clone();
         if let Some(b) = o.brightness {
             l.background_brightness = b.clamp(0.0, 1.0);

@@ -1,6 +1,7 @@
 //! The choices on the pause card (docs/SPEC.md "Pause card"): the difficulty
 //! (Lee, Dec 24: "Make pause have option to change difficulty mid song"),
-//! the song's speed and "When you fail" (Lee, Dec 25).
+//! the song's speed, "When you fail" (Lee, Dec 25) and FAST / SLOW (Lee,
+//! Dec 26).
 //!
 //! Down moves onto the rows and down them, Up back up and off them,
 //! Left/Right change the row's value; nothing changes until the song is
@@ -32,6 +33,10 @@ const ROW: f32 = 64.0;
 const HINT: f32 = 48.0;
 /// Room for "P1" beside each player's rows (two players and up).
 const TAG_W: f32 = 56.0;
+/// Room for "FAST / SLOW" left of the players' places on that line.
+const NAME_W: f32 = 190.0;
+
+const FAST_SLOW: &str = "FAST / SLOW";
 
 /// What a row changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +45,7 @@ pub(super) enum Row {
     /// Shared by everyone.
     Speed,
     Fail,
+    FastSlow,
     /// Leaves the song to practice this part of it (Start).
     Practice,
     /// Practicing: where the section is, its length, and claps.
@@ -62,6 +68,8 @@ pub(super) struct Picks {
     /// The level picked (a place in the song's levels).
     level: Option<usize>,
     fail: Option<FailSetting>,
+    /// FAST / SLOW the other way round from now.
+    flip_fast_slow: bool,
 }
 
 impl Picks {
@@ -138,9 +146,9 @@ impl GameplayScreen {
             return Vec::new();
         }
         let mut rows = if self.players.len() == 1 {
-            vec![Row::Level, Row::Speed, Row::Fail]
+            vec![Row::Level, Row::Speed, Row::Fail, Row::FastSlow]
         } else {
-            vec![Row::Level, Row::Fail, Row::Speed]
+            vec![Row::Level, Row::Fail, Row::FastSlow, Row::Speed]
         };
         if self.level_of(p, levels).is_none() {
             rows.remove(0);
@@ -222,6 +230,10 @@ impl GameplayScreen {
                 let current = self.players[p].preset.fail;
                 self.players[p].pick.step_fail(dir, current);
             }
+            Some(Row::FastSlow) => {
+                let flip = &mut self.players[p].pick.flip_fast_slow;
+                *flip = !*flip;
+            }
             Some(row) => {
                 if let Some(practice) = &mut self.practice {
                     match row {
@@ -250,8 +262,12 @@ impl GameplayScreen {
     /// Resuming changes something.
     pub(super) fn picks_change_anything(&self) -> bool {
         self.speed_picked()
-            || (0..self.players.len())
-                .any(|p| self.picked_level(p).is_some() || self.players[p].picked_fail().is_some())
+            || (0..self.players.len()).any(|p| {
+                let pl = &self.players[p];
+                self.picked_level(p).is_some()
+                    || pl.picked_fail().is_some()
+                    || pl.pick.flip_fast_slow
+            })
     }
 
     /// Resuming means someone's score won't be saved.
@@ -306,6 +322,39 @@ impl GameplayScreen {
             let traditional = session.traditional;
             if !traditional && !ctx.keep_guest(p) {
                 let patch = Map::from_iter([("fail".to_string(), json!(fail.key()))]);
+                let name = &pl.preset.name;
+                match ctx.store.launcher_update(name, &patch) {
+                    Ok(_) => ctx.launchers_changed = true,
+                    Err(e) => log::warn!("couldn't save preset {name:?}: {e}"),
+                }
+            }
+        }
+    }
+
+    /// The same for FAST / SLOW.
+    pub(super) fn change_fast_slow(&mut self, ctx: &mut Ctx) {
+        let usual = ctx.store.settings().video.fast_slow;
+        for p in 0..self.players.len() {
+            let pl = &mut self.players[p];
+            if !std::mem::take(&mut pl.pick.flip_fast_slow) {
+                continue;
+            }
+            let on = !pl.preset.fast_slow.unwrap_or(usual);
+            // The same as in Settings isn't a choice of its own.
+            let own = (on != usual).then_some(on);
+            pl.preset.fast_slow = own;
+            let Some(session) = ctx.session.as_mut() else {
+                continue;
+            };
+            if session.traditional {
+                ctx.player_options[p.min(3)].fast_slow = own;
+            }
+            let Some(preset) = session.presets.get_mut(p) else {
+                continue;
+            };
+            preset.fast_slow = own;
+            if !session.traditional {
+                let patch = Map::from_iter([("fast_slow".to_string(), json!(own))]);
                 let name = &pl.preset.name;
                 match ctx.store.launcher_update(name, &patch) {
                     Ok(_) => ctx.launchers_changed = true,
@@ -415,7 +464,7 @@ impl GameplayScreen {
             let rows = self.rows_of(p, &levels);
             let own: Vec<Row> = rows
                 .into_iter()
-                .filter(|r| !matches!(r, Row::Speed | Row::Practice))
+                .filter(|r| !matches!(r, Row::Speed | Row::FastSlow | Row::Practice))
                 .collect();
             if own.is_empty() {
                 continue;
@@ -430,6 +479,14 @@ impl GameplayScreen {
             y += ROW;
         }
         if any {
+            // FAST / SLOW: one line, a place for each player.
+            let n = self.players.len();
+            let each = (w - NAME_W - 12.0 * (n - 1) as f32) / n as f32;
+            for p in (0..n).filter(|p| !self.rows_of(*p, &levels).is_empty()) {
+                let rx = x + NAME_W + p as f32 * (each + 12.0);
+                out.push((Some(p), Row::FastSlow, Rect::new(rx, y, each, h)));
+            }
+            y += ROW;
             out.push((None, Row::Speed, Rect::new(x, y, w, h)));
             y += ROW;
             if self.can_practice {
@@ -455,6 +512,21 @@ impl GameplayScreen {
         let alone = self.players.len() == 1;
         let (rows, bottom) = self.pause_layout(x, y, w);
         let mut tagged = None;
+        if let Some((_, _, r)) = rows.iter().find(|r| !alone && r.1 == Row::FastSlow) {
+            let cy = r.y + r.h * 0.5;
+            let name = FAST_SLOW;
+            ui::spaced(
+                frame,
+                f.bold,
+                name,
+                x,
+                cy,
+                22.0,
+                2.0,
+                pal().text,
+                Align::Left,
+            );
+        }
         for (owner, row, r) in rows {
             // Who is on this row (the first, on the shared one).
             let on = match owner {
@@ -462,7 +534,8 @@ impl GameplayScreen {
                 None => (0..self.players.len()).find(|p| self.row_at(*p, &levels) == Some(row)),
             };
             let cy = r.y + r.h * 0.5;
-            if let Some(p) = owner.filter(|p| !alone && tagged != Some(*p)) {
+            if let Some(p) = owner.filter(|p| !alone && row != Row::FastSlow && tagged != Some(*p))
+            {
                 tagged = Some(p);
                 let (tag, pc) = (format!("P{}", p + 1), player_color(p + 1));
                 ui::label(frame, f.heavy, &tag, x, cy, 26.0, pc, Align::Left);
@@ -485,6 +558,7 @@ impl GameplayScreen {
                     self.draw_speed(ctx, frame, r, &on)
                 }
                 Row::Fail => self.draw_fail(ctx, frame, owner.unwrap_or(0), r),
+                Row::FastSlow => self.draw_fast_slow(ctx, frame, owner.unwrap_or(0), r),
                 _ => Self::draw_practice_row(ctx, frame, r),
             };
             // Start is what works on the practice row.
@@ -623,6 +697,28 @@ impl GameplayScreen {
         [true; 2]
     }
 
+    /// Player `p`'s FAST / SLOW; with more players, whose it is.
+    fn draw_fast_slow(&self, ctx: &Ctx, frame: &mut Frame<'_>, p: usize, r: Rect) -> [bool; 2] {
+        let f = &ctx.fonts;
+        let pl = &self.players[p];
+        let cy = r.y + r.h * 0.5;
+        // The players' places are narrow, so closer to the arrows there.
+        let (inset, px) = if self.players.len() == 1 {
+            Self::row_name(ctx, frame, r, FAST_SLOW, pal().text);
+            (52.0, 24.0)
+        } else {
+            let (tag, pc) = (format!("P{}", p + 1), player_color(p + 1));
+            ui::label(frame, f.heavy, &tag, r.x + 42.0, cy, 20.0, pc, Align::Left);
+            (42.0, 21.0)
+        };
+        let usual = ctx.store.settings().video.fast_slow;
+        let on = pl.preset.fast_slow.unwrap_or(usual) != pl.pick.flip_fast_slow;
+        let text = if on { "On" } else { "Off" };
+        let rx = r.x + r.w - inset;
+        ui::label(frame, f.heavy, text, rx, cy, px, pal().text, Align::Right);
+        [true; 2]
+    }
+
     /// The arrows that work now.
     fn draw_pause_hint(&self, ctx: &Ctx, frame: &mut Frame<'_>, cy: f32, open: bool, start: bool) {
         let f = &ctx.fonts;
@@ -636,14 +732,14 @@ impl GameplayScreen {
         } else if self.levels().len() > 1 && self.can_practice {
             &[(
                 &[Dir::Down],
-                "change difficulty, speed or fail, or practice",
+                "change difficulty, speed and more, or practice",
             )]
         } else if self.levels().len() > 1 {
-            &[(&[Dir::Down], "change difficulty, speed or fail")]
+            &[(&[Dir::Down], "change difficulty, speed and more")]
         } else if self.can_practice {
-            &[(&[Dir::Down], "change speed or fail, or practice")]
+            &[(&[Dir::Down], "change speed and more, or practice")]
         } else {
-            &[(&[Dir::Down], "change speed or fail")]
+            &[(&[Dir::Down], "change speed and more")]
         };
         let (px, gap) = (20.0, 28.0);
         let cap_w = |dirs: &[Dir]| 18.0 + 26.0 * dirs.len() as f32;

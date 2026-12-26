@@ -552,6 +552,10 @@ numbers = "Bebas-Regular.ttf"       # speeds and big numbers (Titan One by defau
 [video]
 song_background = "videos_or_visualizer"  # or "videos_or_images", "visualizer_only"
 accuracy_position = "above"               # or "below", "hidden"
+fast_slow = false                         # FAST / SLOW on each step (a profile can have its own)
+fast_slow_size = 100                      # percent
+fast_slow_height = 50                     # 0 = at the receptors, 100 = at the judgment
+fast_slow_spread = 100                    # left / right of the middle, percent of a lane
 
 [theme.players]
 p1 = "#EC008C"            # pink

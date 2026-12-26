@@ -157,6 +157,12 @@ enum RowId {
     /// Run the visualizer benchmark.
     VisBench,
     AccuracyPosition,
+    /// `video.fast_slow`.
+    FastSlow,
+    /// `video.fast_slow_size`, `_height` and `_spread`.
+    FastSlowSize,
+    FastSlowHeight,
+    FastSlowSpread,
     /// CoinOps export (logos and attract videos for every preset).
     CoinOps,
     /// `launcher.menu_style`.
@@ -626,6 +632,34 @@ impl SettingsScreen {
                         AccuracyPosition::Above => "Above arrows".into(),
                         AccuracyPosition::Below => "Below arrows".into(),
                         AccuracyPosition::Hidden => "Hidden".into(),
+                    }),
+                ),
+                row(
+                    RowId::FastSlow,
+                    "FAST / SLOW on steps",
+                    v(on_off(s.video.fast_slow)),
+                ),
+                row(
+                    RowId::FastSlowSize,
+                    "FAST / SLOW size",
+                    v(format!("{}%", s.video.fast_slow_size)),
+                ),
+                row(
+                    RowId::FastSlowHeight,
+                    "FAST / SLOW height",
+                    v(match s.video.fast_slow_height {
+                        0 => "At the receptors".into(),
+                        50 => "Halfway to the judgment".into(),
+                        100 => "At the judgment".into(),
+                        n => format!("{n}% of the way to the judgment"),
+                    }),
+                ),
+                row(
+                    RowId::FastSlowSpread,
+                    "FAST / SLOW apart",
+                    v(match s.video.fast_slow_spread {
+                        0 => "Both in the middle".into(),
+                        n => format!("{n}%"),
                     }),
                 ),
                 row(
@@ -1970,6 +2004,21 @@ impl SettingsScreen {
                 };
                 let next = ALL[(i + dir).rem_euclid(3) as usize];
                 self.set(ctx, "settings.video.accuracy_position", json!(next));
+            }
+            RowId::FastSlow => {
+                self.set(ctx, "settings.video.fast_slow", json!(!s.video.fast_slow));
+            }
+            RowId::FastSlowSize => {
+                let n = (s.video.fast_slow_size as i32 + 10 * dir).clamp(40, 250);
+                self.set(ctx, "settings.video.fast_slow_size", json!(n));
+            }
+            RowId::FastSlowHeight => {
+                let n = (s.video.fast_slow_height as i32 + 5 * dir).clamp(0, 200);
+                self.set(ctx, "settings.video.fast_slow_height", json!(n));
+            }
+            RowId::FastSlowSpread => {
+                let n = (s.video.fast_slow_spread as i32 + 10 * dir).clamp(0, 200);
+                self.set(ctx, "settings.video.fast_slow_spread", json!(n));
             }
             RowId::CtlSlot => {
                 self.slot = ((i32::from(self.slot) - 1 + dir).rem_euclid(4) + 1) as u8;

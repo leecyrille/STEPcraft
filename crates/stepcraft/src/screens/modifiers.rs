@@ -91,6 +91,7 @@ struct Explainer {
 enum Row {
     Speed,
     Fail,
+    FastSlow,
     Rate,
     Remove,
     Advanced,
@@ -138,7 +139,7 @@ const ADVANCED: [Row; 12] = [
 ];
 
 /// Every row, in the 2-4 player order.
-const ALL_ROWS: [Row; 17] = [
+const ALL_ROWS: [Row; 18] = [
     Row::Rate,
     Row::Speed,
     Row::Accel,
@@ -155,6 +156,7 @@ const ALL_ROWS: [Row; 17] = [
     Row::NoteSkin,
     Row::LaneDim,
     Row::Fail,
+    Row::FastSlow,
     Row::Ok,
 ];
 
@@ -173,6 +175,7 @@ impl Row {
         match self {
             Row::Speed => "Speed",
             Row::Fail => "When you fail",
+            Row::FastSlow => "FAST / SLOW",
             Row::Rate => "Song speed",
             Row::Remove => "Remove",
             Row::Advanced => "Advanced",
@@ -197,6 +200,7 @@ impl Row {
         match self {
             Row::Speed => "C keeps arrow speed constant through tempo changes. X multiplies the song BPM. M sets the fastest the arrows will go.",
             Row::Fail => "What happens when your life runs out.",
+            Row::FastSlow => "Says whether each step was early or late, and by how much.",
             Row::Rate => "Slows the song down to practice it, or speeds it up. The pitch stays the same, and so does your arrow speed (except X). Everyone plays at the same speed. It goes back to 100% next session.",
             Row::Remove => "Takes notes out of the chart.",
             Row::Advanced => "More ways to change the arrows and the screen. Open it with Start.",
@@ -231,6 +235,8 @@ impl Row {
 /// One option's explainer text.
 fn option_about(row: Row, label: &str) -> &'static str {
     match (row, label) {
+        (Row::FastSlow, "Off") => "Only the judgment.",
+        (Row::FastSlow, "On") => "FAST on the right when you step early, SLOW on the left when late. The further out, the further off the beat.",
         (Row::Fail, "Drop level") => {
             "Switch to the next easier chart and keep going (once a song, not near the end). Still counts as a fail."
         }
@@ -342,6 +348,7 @@ const SPEED_TYPES: [(&str, &str, &str, &str); 3] = [
 struct Pick {
     speed: SpeedMod,
     fail: FailSetting,
+    fast_slow: bool,
     mods: Modifiers,
     noteskin: Option<String>,
 }
@@ -457,6 +464,7 @@ impl ModifiersScreen {
         let session = ctx.session.clone();
         let players = session.as_ref().map_or(1, |s| s.presets.len()).clamp(1, 4);
         let traditional = session.as_ref().is_some_and(|s| s.traditional);
+        let fast_slow = ctx.store.settings().video.fast_slow;
         let picks: Vec<Pick> = (0..players)
             .map(|p| {
                 let preset = session
@@ -467,6 +475,7 @@ impl ModifiersScreen {
                 Pick {
                     speed: preset.speed_mod,
                     fail: preset.fail,
+                    fast_slow: preset.fast_slow.unwrap_or(fast_slow),
                     noteskin: session
                         .as_ref()
                         .and_then(|s| s.noteskin(p))
@@ -566,7 +575,14 @@ impl ModifiersScreen {
         if !self.solo() {
             return ALL_ROWS.to_vec();
         }
-        let mut v = vec![Row::Rate, Row::Speed, Row::Fail, Row::Remove, Row::Advanced];
+        let mut v = vec![
+            Row::Rate,
+            Row::Speed,
+            Row::Fail,
+            Row::FastSlow,
+            Row::Remove,
+            Row::Advanced,
+        ];
         if self.advanced {
             v.extend(ADVANCED);
         }
@@ -598,6 +614,7 @@ impl ModifiersScreen {
         }
         match row {
             Row::Fail => FailSetting::ALL.iter().map(|f| f.label().into()).collect(),
+            Row::FastSlow => vec!["Off".into(), "On".into()],
             Row::Remove => labels(&self.removes, Remove::label),
             Row::Accel => labels(Accel::ALL, Accel::label),
             Row::Effect => labels(Effect::ALL, Effect::label),
@@ -619,6 +636,7 @@ impl ModifiersScreen {
         let at = |pos: Option<usize>| pos.unwrap_or(0);
         match row {
             Row::Fail => at(FailSetting::ALL.iter().position(|v| *v == pk.fail)),
+            Row::FastSlow => usize::from(pk.fast_slow),
             Row::Accel => at(Accel::ALL.iter().position(|v| *v == pk.mods.accel)),
             Row::Turn => at(Turn::ALL.iter().position(|v| *v == pk.mods.turn)),
             Row::Holds => usize::from(pk.mods.holds_to_rolls),
@@ -654,6 +672,7 @@ impl ModifiersScreen {
         let pk = &mut self.picks[p];
         match row {
             Row::Fail => pk.fail = FailSetting::ALL[i.min(FailSetting::ALL.len() - 1)],
+            Row::FastSlow => pk.fast_slow = i == 1,
             Row::Accel => pk.mods.accel = Accel::ALL[i.min(Accel::ALL.len() - 1)],
             Row::Turn => pk.mods.turn = Turn::ALL[i.min(Turn::ALL.len() - 1)],
             Row::Holds => pk.mods.holds_to_rolls = i == 1,
@@ -804,11 +823,15 @@ impl ModifiersScreen {
     /// Pushes the picks into the session (gameplay reads it).
     fn apply(&self, ctx: &mut Ctx) {
         ctx.song_speed = self.song_speed;
+        // The same as in Settings isn't a choice of its own.
+        let usual = ctx.store.settings().video.fast_slow;
+        let own = |on: bool| (on != usual).then_some(on);
         if self.traditional {
             for (p, pk) in self.picks.iter().enumerate() {
                 let o = &mut ctx.player_options[p.min(3)];
                 o.speed = Some(pk.speed);
                 o.fail = Some(pk.fail);
+                o.fast_slow = own(pk.fast_slow);
                 o.noteskin = pk.noteskin.clone();
                 o.mods = pk.mods.clone();
             }
@@ -822,6 +845,7 @@ impl ModifiersScreen {
                 if let Some(l) = s.presets.get_mut(p) {
                     l.speed_mod = pk.speed;
                     l.fail = pk.fail;
+                    l.fast_slow = own(pk.fast_slow);
                     l.mods = pk.mods.clone();
                     l.noteskin = pk.noteskin.clone();
                 }
@@ -857,6 +881,9 @@ impl ModifiersScreen {
             let mut patch = Map::new();
             patch.insert("speed_mod".into(), json!(pk.speed.to_string()));
             patch.insert("fail".into(), json!(pk.fail.key()));
+            let usual = ctx.store.settings().video.fast_slow;
+            let own = (pk.fast_slow != usual).then_some(pk.fast_slow);
+            patch.insert("fast_slow".into(), json!(own));
             patch.insert("mods".into(), json!(pk.mods.to_list()));
             patch.insert(
                 "noteskin".into(),
@@ -1233,9 +1260,9 @@ impl ModifiersScreen {
 
     fn row_h(&self) -> f32 {
         match (self.solo(), self.advanced) {
-            (true, true) => 36.0,
+            (true, true) => 33.0,
             (true, false) => 54.0,
-            _ => 40.0,
+            _ => 37.0,
         }
     }
 
