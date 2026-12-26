@@ -343,6 +343,59 @@ struct Backdrop {
     prev: Option<ImgKey>,
 }
 
+/// A cleared chart's grade on the song rows.
+#[derive(Debug, Clone, PartialEq)]
+struct Badge {
+    grade: String,
+    /// The best was a full combo.
+    full_combo: bool,
+}
+
+impl Badge {
+    /// `None` for a best that failed, or one saved without a grade.
+    fn of(best: &stepcraft_config::Score) -> Option<Badge> {
+        if best.failed || best.grade.is_empty() {
+            return None;
+        }
+        let counts = stepcraft_gameplay::JudgmentCounts {
+            marvelous: best.marvelous,
+            perfect: best.perfect,
+            great: best.great,
+            good: best.good,
+            boo: best.boo,
+            miss: best.miss,
+            let_go: best.ng,
+            ..Default::default()
+        };
+        Some(Badge {
+            grade: best.grade.clone(),
+            full_combo: counts.full_combo().is_some(),
+        })
+    }
+}
+
+/// One player's badges: by song id, then by difficulty. Looked up once per
+/// visit, so scrolling never searches the scores.
+type Badges = HashMap<String, Vec<(String, Badge)>>;
+
+/// `player`'s badges in `style`, from their bests at any scroll speed and
+/// the normal song speed.
+fn badges_of(profile: &stepcraft_config::Profile, player: &str, style: &str) -> Badges {
+    let mut all = Badges::new();
+    for e in &profile.scores {
+        let k = &e.key;
+        if e.profile != player || k.style != style || k.rate_mod || !k.speed.is_any() {
+            continue;
+        }
+        if let Some(b) = Badge::of(&e.score) {
+            all.entry(k.song.clone())
+                .or_default()
+                .push((k.difficulty.clone(), b));
+        }
+    }
+    all
+}
+
 pub struct WheelScreen {
     wheel: Wheel,
     session: Session,
@@ -352,6 +405,8 @@ pub struct WheelScreen {
     /// Each player's learned skill for the profile strip (`None` in
     /// traditional mode, which has no profiles).
     skills: Vec<Option<(Skill, bool)>>,
+    /// Each player's cleared charts, for the grades on the rows.
+    badges: Vec<Badges>,
     style: ChartStyle,
     /// Player charts changed with Left/Right for the selected song (simfile
     /// chart index per player; `None` = default pick).
@@ -526,6 +581,11 @@ impl WheelScreen {
             .map(|(p, s)| s.map_or(f64::from(p.nominal), |(s, _)| s.overall))
             .collect();
         let style = ChartStyle::for_mode(session.mode);
+        let badges = session
+            .presets
+            .iter()
+            .map(|p| badges_of(ctx.store.profile(), &p.name, style_name(style)))
+            .collect();
         let range = ctx
             .wheel_memory
             .range
@@ -573,6 +633,7 @@ impl WheelScreen {
             session,
             skill_levels,
             skills,
+            badges,
             style,
             overrides: vec![None; players],
             overrides_song: None,
@@ -3507,6 +3568,23 @@ impl WheelScreen {
                     Align::Center,
                 );
             }
+            // The grade of their best, once they have cleared the chart.
+            let badge = self.badges.get(p).and_then(|b| {
+                let song = b.get(&sum.id)?;
+                let d = chart.difficulty.as_str();
+                song.iter().find(|(k, _)| k == d).map(|(_, b)| b)
+            });
+            if let Some(b) = badge {
+                let x = cr.x + face_w;
+                draw_badge(
+                    ctx,
+                    frame,
+                    b,
+                    Rect::new(x, cr.y, cr.w - face_w, cr.h),
+                    s,
+                    al,
+                );
+            }
         }
         // Title (27 / 32 px) over artist (20 / 22 px), centred as a block.
         let tx = r.x + 22.0;
@@ -4169,6 +4247,35 @@ struct Hits {
     keys: Vec<(Rect, menu::Key)>,
 }
 
+/// A cleared chart's grade along the foot of its level chip `r`: small white
+/// letters on the dark of the face strip, and a gold FC after a full combo.
+/// The level stays where it is, so rows with and without one line up.
+fn draw_badge(ctx: &Ctx, frame: &mut Frame<'_>, b: &Badge, r: Rect, s: f32, al: f32) {
+    let font = ctx.fonts.heavy;
+    let h = 20.0 + 6.0 * s;
+    let mut px = 16.0 + 4.0 * s;
+    let foot = Rect::new(r.x, r.y + r.h - h, r.w, h);
+    frame.rect(foot, Color::BLACK.with_alpha(0.55 * al));
+    let widths = |px: f32| {
+        let grade = frame.measure_text(font, &b.grade, px)[0];
+        let fc = frame.measure_text(font, "FC", px)[0];
+        let gap = px * 0.4;
+        (grade, gap, if b.full_combo { gap + fc } else { 0.0 })
+    };
+    // "AAAA FC" is a little wide for a 3-4 player chip.
+    let (gw, _, fw) = widths(px);
+    px *= ((foot.w - 6.0) / (gw + fw)).min(1.0);
+    let (gw, gap, fw) = widths(px);
+    let x = foot.x + (foot.w - gw - fw) * 0.5;
+    let cy = foot.y + h * 0.5;
+    let white = pal().text.with_alpha(al);
+    ui::label(frame, font, &b.grade, x, cy, px, white, Align::Left);
+    if b.full_combo {
+        let gold = ui::STAR.with_alpha(al);
+        ui::label(frame, font, "FC", x + gw + gap, cy, px, gold, Align::Left);
+    }
+}
+
 /// A percent score as shown on the wheel and results ("97.84%").
 pub fn pct(p: f64) -> String {
     format!("{p:.2}%")
@@ -4229,6 +4336,55 @@ mod tests {
         // Too far apart for that.
         assert_eq!(shown_charts(8, 5, &[0, 6, 7]), [0, 1, 2, 6, 7]);
         assert_eq!(shown_charts(8, 5, &[0, 2, 5, 7]), [0, 1, 2, 5, 7]);
+    }
+
+    #[test]
+    fn rows_grade_cleared_charts_only() {
+        use stepcraft_config::{Profile, Score};
+        let key = |song: &str, difficulty: &str| ScoreKey {
+            song: song.into(),
+            style: "dance-single".into(),
+            difficulty: difficulty.into(),
+            rate_mod: false,
+            speed: SpeedTier::Any,
+        };
+        let score = Score {
+            percent: 91.0,
+            perfect: 90,
+            great: 10,
+            grade: "AA".into(),
+            speed_mod: Some("C450".into()),
+            ..Score::default()
+        };
+        let mut p = Profile::default();
+        p.record_score("Lee", key("a", "Hard"), score.clone());
+        let missed = Score {
+            miss: 1,
+            ..score.clone()
+        };
+        p.record_score("Lee", key("a", "Medium"), missed);
+        let failed = Score {
+            failed: true,
+            ..score.clone()
+        };
+        p.record_score("Lee", key("b", "Hard"), failed);
+        let slowed = ScoreKey {
+            rate_mod: true,
+            ..key("c", "Hard")
+        };
+        p.record_score("Lee", slowed, score.clone());
+        p.record_score("Kids", key("d", "Hard"), score);
+        let b = badges_of(&p, "Lee", "dance-single");
+        assert_eq!(b.len(), 1, "no fails, other speeds or other players");
+        let of = |d: &str| {
+            b["a"]
+                .iter()
+                .find(|(k, _)| k == d)
+                .map(|(_, b)| b.full_combo)
+        };
+        assert_eq!(of("Hard"), Some(true));
+        assert_eq!(of("Medium"), Some(false));
+        assert!(badges_of(&p, "Lee", "dance-double").is_empty());
     }
 
     #[test]

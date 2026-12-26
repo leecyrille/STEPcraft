@@ -203,7 +203,8 @@ the top of the Modifiers screen or on the pause card, or let "Slow down 20%" eas
 when you would have failed.
 
 Practice a section loops the few measures you keep missing, at any speed, with a clap on every
-arrow if you want one. Hold Start on a song, or pick "Practice this part" when paused.
+arrow if you want one. Hold Start on a song, or pick "Practice this part" when paused. Pick the
+section on a time bar as wide as the screen, from the pad or by dragging it with a mouse.
 
 <p align="center">
   <img src="docs/screenshots/home/song-speed.png" alt="Waveforms of the same moment of a song at 120%, 100% and 80% speed. Each drum hit keeps its length; the sound between hits is 0.75 times as long at 120% and 1.37 times as long at 80%. Below, one drum hit at 80% speed: it starts clean and on the beat in STEPcraft, and starts early and blurred when everything is stretched the same." width="100%">

@@ -6,9 +6,8 @@
 //! Left/Right change the row's value; nothing changes until the song is
 //! resumed. Down first, so stepping off the pad can't change anything.
 //!
-//! A last row leaves the song to practice the part it was paused in. The
-//! same card, with other rows, is where a practice is set up
-//! ([`super::practice`]).
+//! A last row leaves the song to practice the part it was paused in
+//! ([`super::practice`], whose setup has rows that work the same way).
 
 use serde_json::{json, Map};
 use stepcraft_config::bindings::Action;
@@ -18,7 +17,6 @@ use stepcraft_gameplay::wheel::charts_by_meter;
 use stepcraft_gameplay::{ChartStyle, JudgmentCounts};
 use stepcraft_render::{Align, Color, Frame, Rect};
 
-use super::practice::MAP_H;
 use super::{
     fail_mode, shuffle_seed, speed_mod, GameplayScreen, PlayRequest, Player, PracticeRequest,
     ReadyChart, State,
@@ -37,7 +35,7 @@ const TAG_W: f32 = 56.0;
 
 /// What a row changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Row {
+pub(super) enum Row {
     Level,
     /// Shared by everyone.
     Speed,
@@ -50,12 +48,17 @@ enum Row {
     Clap,
 }
 
+impl Row {
+    /// The practice setup's rows, top to bottom.
+    pub(super) const PRACTICE: [Row; 4] = [Row::Section, Row::Length, Row::Speed, Row::Clap];
+}
+
 /// One player's place and picks on the pause card.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Picks {
     /// The row the player is on (a place in their rows); `None`: not on the
     /// rows yet.
-    cursor: Option<usize>,
+    pub(super) cursor: Option<usize>,
     /// The level picked (a place in the song's levels).
     level: Option<usize>,
     fail: Option<FailSetting>,
@@ -107,7 +110,7 @@ impl Player {
 
 impl GameplayScreen {
     /// Simfile chart indices of the levels to choose from, easiest first.
-    fn levels(&self) -> Vec<usize> {
+    pub(super) fn levels(&self) -> Vec<usize> {
         charts_by_meter(&self.meta.summary.charts, ChartStyle::for_mode(self.mode))
             .iter()
             .map(|c| c.index)
@@ -129,7 +132,7 @@ impl GameplayScreen {
     /// own and the shared speed comes last.
     fn rows_of(&self, p: usize, levels: &[usize]) -> Vec<Row> {
         if self.practice.is_some() {
-            return vec![Row::Section, Row::Length, Row::Speed, Row::Clap];
+            return Row::PRACTICE.to_vec();
         }
         if self.players[p].session.is_stopped() {
             return Vec::new();
@@ -148,7 +151,7 @@ impl GameplayScreen {
         rows
     }
 
-    fn row_at(&self, p: usize, levels: &[usize]) -> Option<Row> {
+    pub(super) fn row_at(&self, p: usize, levels: &[usize]) -> Option<Row> {
         let c = self.players[p].pick.cursor?;
         self.rows_of(p, levels).get(c).copied()
     }
@@ -399,15 +402,6 @@ impl GameplayScreen {
         let h = ROW - 10.0;
         let mut out = Vec::new();
         let mut y = y;
-        if self.practice.is_some() {
-            y += MAP_H + 14.0;
-            for row in self.rows_of(0, &levels) {
-                let owner = (self.players.len() == 1).then_some(0);
-                out.push((owner, row, Rect::new(x, y, w, h)));
-                y += ROW;
-            }
-            return (out, y);
-        }
         if self.players.len() == 1 {
             for row in self.rows_of(0, &levels) {
                 out.push((Some(0), row, Rect::new(x, y, w, h)));
@@ -459,7 +453,6 @@ impl GameplayScreen {
         let levels = self.levels();
         let alone = self.players.len() == 1;
         let (rows, bottom) = self.pause_layout(x, y, w);
-        self.draw_practice_map(frame, Rect::new(x, y, w, MAP_H));
         let mut tagged = None;
         for (owner, row, r) in rows {
             // Who is on this row (the first, on the shared one).
@@ -491,9 +484,7 @@ impl GameplayScreen {
                     self.draw_speed(ctx, frame, r, &on)
                 }
                 Row::Fail => self.draw_fail(ctx, frame, owner.unwrap_or(0), r),
-                Row::Practice | Row::Section | Row::Length | Row::Clap => {
-                    self.draw_practice_row(ctx, frame, row, r)
-                }
+                _ => Self::draw_practice_row(ctx, frame, r),
             };
             // Start is what works on the practice row.
             if on.is_some() && row != Row::Practice {
@@ -597,47 +588,14 @@ impl GameplayScreen {
         [speed::step(s, -1) < s, speed::step(s, 1) > s]
     }
 
-    /// The rows about practicing.
-    fn draw_practice_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, row: Row, r: Rect) -> [bool; 2] {
-        let f = &ctx.fonts;
-        let (name, value, note, more) = match (&self.practice, row) {
-            (Some(p), Row::Section) => {
-                let (text, more) = p.section_label();
-                ("SECTION", text, String::new(), more)
-            }
-            (Some(p), Row::Length) => {
-                let (text, secs, more) = p.length_label(self.speed_pick());
-                ("LENGTH", text, secs, more)
-            }
-            (Some(p), _) => {
-                let text = if p.claps() { "ON" } else { "OFF" };
-                ("CLAP ON ARROWS", text.into(), String::new(), [true; 2])
-            }
-            (None, _) => (
-                "PRACTICE THIS PART",
-                String::new(),
-                "on a loop".into(),
-                [false; 2],
-            ),
-        };
-        Self::row_name(ctx, frame, r, name, pal().text);
-        let (mut rx, cy) = (r.x + r.w - 52.0, r.y + r.h * 0.5);
-        ui::label(
-            frame,
-            f.heavy,
-            &value,
-            rx,
-            cy,
-            26.0,
-            pal().text,
-            Align::Right,
-        );
-        if !value.is_empty() {
-            rx -= frame.measure_text(f.heavy, &value, 26.0)[0] + 16.0;
-        }
+    /// The way to practice this part.
+    fn draw_practice_row(ctx: &Ctx, frame: &mut Frame<'_>, r: Rect) -> [bool; 2] {
+        Self::row_name(ctx, frame, r, "PRACTICE THIS PART", pal().text);
+        let (rx, cy) = (r.x + r.w - 52.0, r.y + r.h * 0.5);
         let dim = pal().text_dim;
-        ui::label(frame, f.semi, &note, rx, cy, 20.0, dim, Align::Right);
-        more
+        let note = "on a loop";
+        ui::label(frame, ctx.fonts.semi, note, rx, cy, 20.0, dim, Align::Right);
+        [false; 2]
     }
 
     /// Player `p`'s "When you fail".

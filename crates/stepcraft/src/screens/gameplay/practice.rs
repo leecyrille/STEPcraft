@@ -2,9 +2,11 @@
 //! any speed, with an optional clap on every arrow (docs/SPEC.md "Practice a
 //! section"). Opened from the wheel's Start menu or the pause card.
 //!
-//! It is a song like any other whose chart is cut down to the section. The
-//! pause card, with rows of its own, is where the section is picked; Start
-//! plays it round and round. Nothing about it is saved.
+//! It is a song like any other whose chart is cut down to the section. While
+//! it is paused the section is picked on a screen of its own ([`setup`]);
+//! Start plays it round and round. Nothing about it is saved.
+
+mod setup;
 
 use std::sync::Arc;
 
@@ -13,7 +15,7 @@ use stepcraft_chart::{Note, TimingData};
 use stepcraft_config::bindings::Action;
 use stepcraft_config::FailSetting;
 use stepcraft_gameplay::{FailMode, GameplayConfig, PlayerSession, Screen as FlowScreen};
-use stepcraft_render::{Align, Frame, Rect};
+use stepcraft_render::{Align, Frame};
 
 use super::{versus, windows_from, GameplayScreen, PlayRequest, Player, State};
 use crate::app::Ctx;
@@ -37,11 +39,15 @@ const MEASURE: f64 = 4.0;
 const LENGTHS: [i32; 12] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
 /// Loudness of the clap.
 const CLAP_VOLUME: f32 = 0.7;
-/// An arrow held on the card repeats after the first and then every second.
-const REPEAT: (f64, f64) = (0.4, 0.09);
-/// Height of the map of the song on the card, and its bars.
-pub(super) const MAP_H: f32 = 104.0;
-const BARS: usize = 96;
+/// An arrow held in the setup repeats after the first and then every second,
+/// ever quicker down to the third.
+const REPEAT: (f64, f64, f64) = (0.4, 0.12, 0.03);
+const QUICKER: f64 = 0.92;
+/// Bars of the map of how busy the song is.
+const BARS: usize = 224;
+/// A bar counts the steps up to this far around it (seconds), the nearest
+/// the most.
+const AROUND: f64 = 1.0;
 
 /// What to practice.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,8 +78,13 @@ impl Section {
     /// section would run past the song's end.
     fn resize(&mut self, dir: i32) {
         let lengths = Self::lengths(self.total);
-        let i = lengths.partition_point(|l| *l < self.len) as i32 + dir;
-        self.len = lengths[i.clamp(0, lengths.len() as i32 - 1) as usize];
+        // The mouse makes any length, so it may be between two of them.
+        let next = if dir > 0 {
+            lengths.iter().find(|l| **l > self.len)
+        } else {
+            lengths.iter().rev().find(|l| **l < self.len)
+        };
+        self.len = next.copied().unwrap_or(self.len);
         self.shift(0);
     }
 
@@ -123,8 +134,11 @@ pub(super) struct Practice {
     /// Song time a pass begins (its lead-in) and ends at.
     lead: f64,
     end: f64,
-    /// An arrow held on the card, and when it next counts as pressed.
-    held: Option<(usize, Action, f64)>,
+    /// An arrow held in the setup, when it next counts as pressed and how
+    /// long after that again.
+    held: Option<(usize, Action, f64, f64)>,
+    /// What the mouse holds on the time bar.
+    grab: Option<setup::Grab>,
 }
 
 impl Practice {
@@ -179,6 +193,7 @@ impl Practice {
             lead,
             end,
             held: None,
+            grab: None,
         })
     }
 
@@ -275,16 +290,19 @@ fn usual_length(total: i32, seconds: impl Fn(i32) -> f64) -> i32 {
         .unwrap_or(total)
 }
 
-/// Steps at `times` counted into [`BARS`] bars from `from` to `to`, the
-/// busiest one 1.
+/// How busy it is around each of [`BARS`] moments from `from` to `to`, with
+/// steps at `times`; the busiest is 1.
 fn map(times: &[f64], from: f64, to: f64) -> Vec<f32> {
-    let mut bars = vec![0.0f32; BARS];
-    for t in times {
-        let k = (t - from) / (to - from).max(0.001) * BARS as f64;
-        bars[(k.max(0.0) as usize).min(BARS - 1)] += 1.0;
+    let each = (to - from).max(0.001) / BARS as f64;
+    let around = AROUND.max(each);
+    let mut bars = vec![0.0f64; BARS];
+    for (k, bar) in bars.iter_mut().enumerate() {
+        let mid = from + (k as f64 + 0.5) * each;
+        let near = |t: &f64| (1.0 - (t - mid).abs() / around).max(0.0);
+        *bar = times.iter().map(near).sum();
     }
-    let top = bars.iter().copied().fold(1.0, f32::max);
-    bars.iter().map(|b| b / top).collect()
+    let top = bars.iter().copied().fold(0.001, f64::max);
+    bars.iter().map(|b| (b / top) as f32).collect()
 }
 
 impl GameplayScreen {
@@ -356,6 +374,7 @@ impl GameplayScreen {
             pl.last_combo = 0;
             pl.milestone = None;
             pl.broke = None;
+            pl.full_combo_fx = None;
             pl.speed_note = None;
             last = pl.notes.iter().map(|n| n.end_time).fold(last, f64::max);
         }
@@ -379,6 +398,7 @@ impl GameplayScreen {
             return;
         };
         practice.held = None;
+        practice.grab = None;
         ctx.practice_clap = practice.clap;
         let now = Some((practice.section, rate));
         if practice.played != now {
@@ -456,8 +476,8 @@ impl GameplayScreen {
             return;
         };
         match now {
-            Some(now) => practice.held = Some((p, a, now + REPEAT.0)),
-            None if practice.held.is_some_and(|(q, b, _)| (q, b) == (p, a)) => {
+            Some(now) => practice.held = Some((p, a, now + REPEAT.0, REPEAT.1)),
+            None if practice.held.is_some_and(|(q, b, ..)| (q, b) == (p, a)) => {
                 practice.held = None;
             }
             None => {}
@@ -468,18 +488,18 @@ impl GameplayScreen {
         if self.flow_screen() != FlowScreen::Paused {
             return;
         }
-        let Some((p, a, at)) = self.practice.as_ref().and_then(|x| x.held) else {
+        let Some((p, a, at, gap)) = self.practice.as_ref().and_then(|x| x.held) else {
             return;
         };
         if now >= at {
             self.pause_arrow(p, a, now);
             if let Some(practice) = &mut self.practice {
-                practice.held = Some((p, a, now + REPEAT.1));
+                practice.held = Some((p, a, now + gap, (gap * QUICKER).max(REPEAT.2)));
             }
         }
     }
 
-    /// The section's steps and music loop beside the card.
+    /// The section's steps and music loop in the setup.
     pub(super) fn update_section_preview(&mut self, ctx: &Ctx) {
         let on = self.flow_screen() == FlowScreen::Paused && !self.tempo.waiting();
         let Some(practice) = self.practice.as_ref().filter(|_| on) else {
@@ -515,28 +535,6 @@ impl GameplayScreen {
     }
 
     // ---- drawing ---------------------------------------------------------
-
-    /// How busy the song is from start to end, with the section marked.
-    pub(super) fn draw_practice_map(&self, frame: &mut Frame<'_>, r: Rect) {
-        let Some(practice) = &self.practice else {
-            return;
-        };
-        let (start, end) = (practice.at(0), practice.at(practice.section.total));
-        let x = |t: f64| r.x + r.w * ((t - start) / (end - start).max(0.001)) as f32;
-        let (from, to) = practice.span();
-        let sel = Rect::new(x(from), r.y, (x(to) - x(from)).max(4.0), r.h);
-        frame.round_rect(r, 10.0, pal().text.with_alpha(0.07));
-        frame.round_rect(sel, 6.0, pal().accent.with_alpha(0.35));
-        let w = r.w / practice.map.len() as f32;
-        for (k, v) in practice.map.iter().enumerate() {
-            let h = (r.h - 16.0) * v;
-            let bar = Rect::new(r.x + k as f32 * w + 1.0, r.y + r.h - 8.0 - h, w - 2.0, h);
-            let mid = bar.x + bar.w * 0.5;
-            let on = mid >= sel.x && mid <= sel.x + sel.w;
-            frame.rect(bar, pal().text.with_alpha(if on { 1.0 } else { 0.4 }));
-        }
-        frame.round_border(sel, 6.0, 2.5, pal().accent);
-    }
 
     /// Between passes: how the last one went, where the judgment and combo
     /// go. False once the section's first beat is there.
@@ -718,11 +716,29 @@ mod tests {
     }
 
     #[test]
-    fn the_map_counts_steps() {
-        let m = map(&[0.0, 0.1, 0.2, 50.0, 100.0], 0.0, 100.0);
-        assert_eq!(m[0], 1.0);
-        assert!((m[BARS / 2] - 1.0 / 3.0).abs() < 1e-6);
-        assert!(m[BARS - 1] > 0.0);
-        assert_eq!(m[10], 0.0);
+    fn any_length_goes_to_the_next_one() {
+        let mut s = Section {
+            start: 0,
+            len: 5,
+            total: 20,
+        };
+        s.resize(1);
+        assert_eq!(s.len, 6);
+        s.len = 5;
+        s.resize(-1);
+        assert_eq!(s.len, 4);
+    }
+
+    #[test]
+    fn the_map_shows_the_busy_part() {
+        // A step a second, and 8 a second from 50 to 60 s.
+        let mut t: Vec<f64> = (0..100).map(f64::from).collect();
+        t.extend((0..80).map(|i| 50.0 + f64::from(i) / 8.0));
+        let m = map(&t, 0.0, 100.0);
+        assert_eq!(m.len(), BARS);
+        let at = |secs: usize| m[secs * BARS / 100];
+        assert!(at(55) > 0.95);
+        assert!((0.05..0.3).contains(&at(20)), "{}", at(20));
+        assert!(map(&[], 0.0, 100.0).iter().all(|b| *b == 0.0));
     }
 }

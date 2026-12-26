@@ -257,6 +257,13 @@ impl Busiest {
         self.fields.is_empty()
     }
 
+    /// Song time the loop is at; `None` while nothing is shown.
+    pub fn position(&self, now: f64) -> Option<f64> {
+        let rate = self.shown.as_ref().filter(|_| !self.is_empty())?.rate;
+        let into = ((now - self.since) * rate).rem_euclid(self.part.1.max(0.001));
+        Some(self.part.0 + into)
+    }
+
     /// Every frame.
     pub fn update(&mut self, ctx: &Ctx) {
         for f in &mut self.fields {
@@ -404,6 +411,15 @@ impl Busiest {
             );
         }
     }
+}
+
+/// Arrow heights past the receptors in view when a panel for `n` players
+/// is as tall as `area`.
+pub fn ahead_in(area: Rect, n: usize, columns: u8) -> f32 {
+    let n = n as f32;
+    let fw = (area.w - PAD * 2.0 - GAP * (n - 1.0)) / n;
+    let lane = fw / (f32::from(columns) + SIDE_ROOM);
+    (area.h - HEAD - FOOT) / lane - TOP_ROOM
 }
 
 /// "1:05".
