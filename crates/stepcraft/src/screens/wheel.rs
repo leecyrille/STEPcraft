@@ -2617,7 +2617,7 @@ impl WheelScreen {
             );
             let r = self.wheel.range();
             let msg = if ctx.library.songs.is_empty() {
-                "Add a folder with song packs in StepStream Unlocked, under Settings > Songs. Find more songs there lists places to download packs.".to_string()
+                "Add a folder with song packs in StepStream Unlocked, under Settings > Songs. The \"Find more songs\" button there lists places to download packs.".to_string()
             } else if empty && self.search.is_some() {
                 "No song, artist or pack matches your search.".to_string()
             } else if empty {
