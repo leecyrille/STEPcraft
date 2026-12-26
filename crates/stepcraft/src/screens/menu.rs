@@ -22,7 +22,8 @@
 //! quits.
 //!
 //! **Kiosk** (`--kiosk`): only the play mode; Start goes to the song wheel
-//! with everyone a fresh Guest, and nothing quits ([`crate::kiosk`]).
+//! with everyone a fresh Guest, and nothing quits ([`crate::kiosk`]). With one
+//! pad there is no menu at all ([`super::Screen::menu`]).
 //!
 //! Behind it all the visualizer runs, on quiet music ([`music`]): the last
 //! song played, then random ones.
@@ -374,7 +375,7 @@ impl MenuScreen {
             }
         }
         // Modes hidden or shown in the settings.
-        let visible = ctx.store.settings().launcher.visible_modes();
+        let visible = ctx.play_modes();
         let cols = columns(&visible);
         let same = cols.len() == self.columns.len()
             && cols
@@ -436,9 +437,7 @@ impl MenuScreen {
             self.open_profiles(ctx);
             return Next::Stay;
         }
-        let mode = self.mode();
-        let guests = ctx.guests[..usize::from(mode.players())].to_vec();
-        ctx.session = Some(Session::new(mode, guests));
+        crate::kiosk::seat(ctx, self.mode());
         Next::Wheel
     }
 

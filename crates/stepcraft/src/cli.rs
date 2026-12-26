@@ -42,11 +42,15 @@ pub struct PlayArgs {
     /// (controls, audio / video, offset tester, library, spinner mice).
     #[arg(long)]
     pub unlocked: bool,
-    /// Public cabinet: straight to "How many players?", everyone plays as a
-    /// fresh Guest, no profiles or Settings, and no button closes the game
-    /// (Alt+F4 does). Goes back to the start when nobody plays.
+    /// Public cabinet: everyone plays as a fresh Guest, no profiles or
+    /// Settings, and no button closes the game (Alt+F4 does). Starts over
+    /// when nobody plays. With --pads 1 it opens right on the songs.
     #[arg(long, conflicts_with_all = ["unlocked", "profile"])]
     pub kiosk: bool,
+    /// The machine's pads: 1 (Solo only, and no play mode screen), 2 (Solo,
+    /// Doubles, 2 players) or all.
+    #[arg(long, value_enum, default_value = "all", hide_possible_values = true)]
+    pub pads: crate::pads::Pads,
     /// Windows: open a console window showing the log (the log is always
     /// written to <config>/logs/stepcraft.log; started from a terminal, the
     /// game prints there anyway).
@@ -143,8 +147,8 @@ pub enum Command {
     },
     /// Run the MCP server on stdin/stdout (game-control tools are unavailable).
     Mcp,
-    /// Create "STEPcraft Locked", "STEPcraft Unlocked" and "STEPcraft Kiosk"
-    /// shortcuts (Windows:
+    /// Create "STEPcraft Locked", "STEPcraft Unlocked", the one and two
+    /// pad ones and the "STEPcraft Kiosk" ones as shortcuts (Windows:
     /// .lnk files on the desktop and in the Start menu; Linux and others:
     /// .desktop files in the applications menu and on the desktop).
     Shortcuts {
@@ -190,6 +194,15 @@ pub enum Command {
         /// Print the result as JSON (for the MCP tool).
         #[arg(long)]
         json: bool,
+    },
+    /// Print a problem report (version, system and the end of the log, with
+    /// names and folders taken out) and save it as
+    /// <config>/logs/problem-report.txt. For when the game doesn't start:
+    /// the same report is in Settings > Report a problem. Sends nothing.
+    Report {
+        /// Leave the log out.
+        #[arg(long)]
+        no_log: bool,
     },
     /// Pictures and a film of training mode, offline, with a simulated
     /// player (for the docs, and to check how it looks and sounds).
@@ -420,6 +433,19 @@ pub fn run() -> Result<()> {
                 )
                 .context("import")?;
             println!("{}", serde_json::to_string_pretty(&r)?);
+            Ok(())
+        }
+        Some(Command::Report { no_log }) => {
+            use crate::report;
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            let r = report::collect(&store, &cli.play.songs, Vec::new(), !no_log);
+            println!("{}", r.text);
+            let path = report::save(&store, &r)?;
+            println!(
+                "Saved as {}\nRead it, then paste it into a report here:\n{}",
+                path.display(),
+                report::url(report::Form::Problem, &r)
+            );
             Ok(())
         }
         Some(Command::Mcp) => {

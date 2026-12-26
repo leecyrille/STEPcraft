@@ -1,14 +1,16 @@
 //! Kiosk mode (`--kiosk`): a public cabinet where whoever walks up plays as
 //! Guest. See docs/SPEC.md "Kiosk".
 //!
-//! The game opens on "How many players?" and goes from there straight to the
-//! song wheel, everyone a fresh Guest. Nothing on a pad or controller closes
+//! The launcher says how many pads the cabinet has ([`crate::pads`]). With one the
+//! game opens on the song wheel, else on "How many players?" and goes from
+//! there straight to the wheel, everyone a fresh Guest. Nothing on a pad or controller closes
 //! it: what quits elsewhere starts over here. When nobody touches anything
 //! for a while ([`Idle`]) it goes back to the start by itself.
 
+use stepcraft_config::bindings::PlayMode;
 use stepcraft_render::{Align, Color, Frame, Rect};
 
-use crate::app::{Ctx, WheelMemory};
+use crate::app::{Ctx, Session, WheelMemory};
 use crate::theme::{pal, Fonts, H, W};
 use crate::ui;
 
@@ -35,14 +37,31 @@ pub enum Idle {
 pub struct Watch {
     last_press: f64,
     last_active: f64,
+    /// Nobody has pressed anything since the start: nothing to start over.
+    fresh: bool,
 }
 
 impl Watch {
+    /// Somebody just pressed something.
     pub fn new(now: f64) -> Self {
         Watch {
             last_press: now,
             last_active: now,
+            fresh: false,
         }
+    }
+
+    /// Back at the start: the time runs from the first press.
+    pub fn start(now: f64) -> Self {
+        Watch {
+            fresh: true,
+            ..Self::new(now)
+        }
+    }
+
+    /// Nobody has pressed anything since the start.
+    pub fn fresh(&self) -> bool {
+        self.fresh
     }
 
     /// `pressed`: any button, key or the mouse this frame. `busy`: a song is
@@ -50,11 +69,12 @@ impl Watch {
     pub fn update(&mut self, now: f64, pressed: bool, busy: bool, after: f64) -> Idle {
         if pressed {
             self.last_press = now;
+            self.fresh = false;
         }
         if pressed || busy {
             self.last_active = now;
         }
-        if after <= 0.0 {
+        if after <= 0.0 || self.fresh {
             return Idle::Here;
         }
         let left = (self.last_active + after).min(self.last_press + after.max(BUSY_LIMIT)) - now;
@@ -81,6 +101,12 @@ pub fn start_over(ctx: &mut Ctx) {
     ctx.song_speed = crate::speed::NORMAL;
     ctx.practice_clap = false;
     ctx.notice = None;
+}
+
+/// Seats fresh Guests for `mode`.
+pub fn seat(ctx: &mut Ctx, mode: PlayMode) {
+    let guests = ctx.guests[..usize::from(mode.players())].to_vec();
+    ctx.session = Some(Session::new(mode, guests));
 }
 
 /// The countdown over whatever is on screen.
@@ -120,6 +146,15 @@ mod tests {
         assert_eq!(w.update(116.0, false, false, 60.0), Idle::Gone);
         // Off.
         assert_eq!(w.update(9000.0, false, false, 0.0), Idle::Here);
+    }
+
+    #[test]
+    fn an_untouched_start_stays() {
+        // One pad starts on the song wheel: no countdown over it all day.
+        let mut w = Watch::start(0.0);
+        assert_eq!(w.update(5000.0, false, false, 60.0), Idle::Here);
+        assert_eq!(w.update(5001.0, true, false, 60.0), Idle::Here);
+        assert_eq!(w.update(5061.0, false, false, 60.0), Idle::Gone);
     }
 
     #[test]

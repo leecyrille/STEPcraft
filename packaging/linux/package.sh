@@ -51,9 +51,13 @@ mkdir -p "$bato/.data"
 cp -a "$game" "$bato/.data/STEPcraft"
 install -m 755 packaging/batocera/STEPcraft.sh "$bato/STEPcraft.sh"
 install -m 755 "packaging/batocera/STEPcraft (Unlocked).sh" "$bato/STEPcraft (Unlocked).sh"
-install -m 755 "packaging/batocera/STEPcraft (Kiosk).sh" "$bato/STEPcraft (Kiosk).sh"
+for name in "1 Pad + Profiles" "2 Pads + Profiles" "Kiosk 1 Pad" "Kiosk 2 Pad" "Kiosk All Pads"; do
+    install -m 755 "packaging/batocera/STEPcraft ($name).sh" "$bato/STEPcraft ($name).sh"
+done
 cp packaging/batocera/STEPcraft.sh.keys "$bato/STEPcraft.sh.keys"
-cp packaging/batocera/STEPcraft.sh.keys "$bato/STEPcraft (Unlocked).sh.keys"
+for name in "Unlocked" "1 Pad + Profiles" "2 Pads + Profiles"; do
+    cp packaging/batocera/STEPcraft.sh.keys "$bato/STEPcraft ($name).sh.keys"
+done
 cp packaging/batocera/install.sh "$bato/.data/STEPcraft/install-batocera.sh"
 (cd "$bato" && rm -f "$dist/STEPcraft-batocera-$arch.zip" &&
     zip -qr -X "$dist/STEPcraft-batocera-$arch.zip" .)

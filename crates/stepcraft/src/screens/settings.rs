@@ -69,6 +69,11 @@ const LIGHTS_H: f32 = 166.0;
 const TEST_SECS: f32 = 6.0;
 /// Height of the optimizer's progress / result card under its rows.
 const OPT_H: f32 = 330.0;
+/// Settings > Report a problem: the report's card, its lines and their size.
+const REPORT_H: f32 = 316.0;
+const REPORT_LINES: usize = 11;
+const REPORT_LINE_H: f32 = 23.0;
+const REPORT_CHARS: usize = 125;
 
 /// Settings tabs, top to bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,9 +94,11 @@ pub enum Tab {
     Timing,
     /// Automatic updates.
     Updates,
+    /// "Report a problem": a report to read, then GitHub's form.
+    Report,
 }
 
-const TABS: [Tab; 12] = [
+const TABS: [Tab; 13] = [
     Tab::Controls,
     Tab::Offset,
     Tab::Video,
@@ -104,6 +111,7 @@ const TABS: [Tab; 12] = [
     Tab::Lights,
     Tab::Mice,
     Tab::Updates,
+    Tab::Report,
 ];
 
 impl Tab {
@@ -121,6 +129,7 @@ impl Tab {
             Tab::Optimize => "Optimize packs",
             Tab::Timing => "Song timing",
             Tab::Updates => "Updates",
+            Tab::Report => "Report a problem",
         }
     }
 }
@@ -236,6 +245,12 @@ enum RowId {
     TimingStop,
     TimingFix,
     TimingUndo,
+    /// Report a problem: open the form, the ideas form, the log in or out,
+    /// the page of the report shown.
+    ReportSend,
+    ReportIdea,
+    ReportLog,
+    ReportPage,
     Info,
 }
 
@@ -330,6 +345,19 @@ struct TimingState {
     checked_at: f64,
 }
 
+/// Settings > Report a problem: the report as shown.
+struct ReportState {
+    report: crate::report::Report,
+    lines: Vec<String>,
+    page: usize,
+}
+
+impl ReportState {
+    fn pages(&self) -> usize {
+        self.lines.len().div_ceil(REPORT_LINES).max(1)
+    }
+}
+
 pub struct SettingsScreen {
     tab: usize,
     column: Column,
@@ -354,6 +382,10 @@ pub struct SettingsScreen {
     chip_cache: std::cell::RefCell<Vec<(RowId, Vec<Rect>)>>,
     opt: OptState,
     timing: TimingState,
+    /// Put together when its tab opens.
+    report: Option<ReportState>,
+    /// The player left the log out.
+    report_no_log: bool,
     now: f64,
     /// A CoinOps export running in the background.
     coinops: Option<crate::coinops::Background>,
@@ -395,6 +427,8 @@ impl SettingsScreen {
             chip_cache: Default::default(),
             opt: OptState::default(),
             timing: TimingState::default(),
+            report: None,
+            report_no_log: false,
             now: ctx.now,
             coinops: None,
         }
@@ -977,7 +1011,7 @@ impl SettingsScreen {
                     "Note skin",
                     v(skin_label(&s.gameplay.noteskin)),
                 )];
-                for p in 2..=4u8 {
+                for p in 2..=ctx.args.pads.players() {
                     let own = match p {
                         2 => &s.gameplay.noteskin_p2,
                         3 => &s.gameplay.noteskin_p3,
@@ -1014,7 +1048,14 @@ impl SettingsScreen {
                         v(cur.clone().unwrap_or_else(|| "Built in".into())),
                     ));
                 }
-                for (k, c) in s.theme.players.all().into_iter().enumerate() {
+                for (k, c) in s
+                    .theme
+                    .players
+                    .all()
+                    .into_iter()
+                    .enumerate()
+                    .take(ctx.args.pads.players().into())
+                {
                     rows.push(swatch(
                         RowId::PlayerColor(k as u8 + 1),
                         &format!("Player {}", k + 1),
@@ -1153,7 +1194,7 @@ impl SettingsScreen {
                     at,
                     row(RowId::KioskIdle, "Kiosk starts over after", v(idle)),
                 );
-                for p in 0..4u8 {
+                for p in 0..ctx.args.pads.players() {
                     rows.push(row(
                         RowId::DefaultSpeed(p),
                         &format!("P{} default speed", p + 1),
@@ -1195,6 +1236,7 @@ impl SettingsScreen {
                     ),
                 ]
             }
+            Tab::Report => self.report_rows(),
             Tab::Offset => vec![row(
                 RowId::OffsetTester,
                 "Tap along to a metronome",
@@ -1202,6 +1244,124 @@ impl SettingsScreen {
                     label: "Open the offset tester".into(),
                 },
             )],
+        }
+    }
+
+    // ---- report a problem -------------------------------------------------------------
+
+    fn report_rows(&self) -> Vec<Row> {
+        let row = |id, label: &str, kind| Row {
+            id,
+            label: label.into(),
+            kind,
+        };
+        let (page, pages) = self.report.as_ref().map_or((0, 1), |r| (r.page, r.pages()));
+        vec![
+            row(
+                RowId::Info,
+                "",
+                Kind::Info {
+                    value: "Something off, confusing or missing? We'd love to know. Read what goes with it below, then finish it in your browser (GitHub, free account).".into(),
+                },
+            ),
+            row(
+                RowId::ReportSend,
+                "Copy the report and open the form",
+                Kind::Button {
+                    label: "Report a problem".into(),
+                },
+            ),
+            row(
+                RowId::ReportIdea,
+                "Something you'd like to see",
+                Kind::Button {
+                    label: "Share an idea".into(),
+                },
+            ),
+            row(
+                RowId::ReportLog,
+                "Recent log",
+                Kind::Value {
+                    value: if self.report_no_log {
+                        "Left out"
+                    } else {
+                        "Included"
+                    }
+                    .into(),
+                    dec: true,
+                    inc: true,
+                },
+            ),
+            row(
+                RowId::ReportPage,
+                "Read the report",
+                Kind::Value {
+                    value: format!("Page {} of {pages}", page + 1),
+                    dec: page > 0,
+                    inc: page + 1 < pages,
+                },
+            ),
+        ]
+    }
+
+    /// Puts the report together when its tab opens, drops it after.
+    fn report_refresh(&mut self, ctx: &Ctx) {
+        if self.tab() != Tab::Report {
+            self.report = None;
+            return;
+        }
+        if self.report.is_some() {
+            return;
+        }
+        let mut more = Vec::new();
+        let res = ctx.store.machine().video.resolution;
+        more.push(("Screen".to_string(), res.to_string()));
+        if let Some(hz) = ctx.display_hz {
+            more[0].1.push_str(&format!(" at {hz:.0} Hz"));
+        }
+        let pads: Vec<String> = ctx
+            .devices
+            .iter()
+            .filter(|d| !d.suppressed && d.vid != 0)
+            .map(|d| {
+                let name = known_device(d.vid, d.pid).map_or("Controller", |k| k.name);
+                format!("{name} ({:04x}:{:04x})", d.vid, d.pid)
+            })
+            .collect();
+        if !pads.is_empty() {
+            more.push(("Controllers".into(), pads.join(", ")));
+        }
+        let report = crate::report::collect(&ctx.store, &ctx.args.songs, more, !self.report_no_log);
+        self.report = Some(ReportState {
+            lines: crate::report::wrap(&report.text, REPORT_CHARS),
+            report,
+            page: 0,
+        });
+    }
+
+    /// Opens GitHub's form in the browser; a problem's report is copied (and
+    /// saved, for machines without a browser) first.
+    fn report_open(&mut self, ctx: &mut Ctx, form: crate::report::Form) {
+        use crate::report::{self, Form};
+        let Some(r) = self.report.as_ref().map(|s| s.report.clone()) else {
+            return;
+        };
+        if form == Form::Problem {
+            if let Err(e) = report::save(&ctx.store, &r) {
+                log::warn!("problem report: {e:#}");
+            }
+            ctx.requests.push(Request::Clipboard(r.text.clone()));
+        }
+        match sdl3::url::open_url(&report::url(form, &r)) {
+            Ok(()) if form == Form::Problem => self.say("Copied: paste it into the form", false),
+            Ok(()) => self.say("Opened in your browser", false),
+            Err(e) => {
+                log::warn!("browser: {e}");
+                self.say(
+                    format!("No browser here: github.com/{}/issues", crate::update::REPO),
+                    true,
+                );
+            }
         }
     }
 
@@ -1697,6 +1857,21 @@ impl SettingsScreen {
                 }
                 return;
             }
+            RowId::ReportLog => {
+                if step == 0 {
+                    self.report_no_log = !self.report_no_log;
+                    self.report = None;
+                    self.report_refresh(ctx);
+                }
+                return;
+            }
+            RowId::ReportPage => {
+                if let Some(r) = &mut self.report {
+                    let last = r.pages() - 1;
+                    r.page = r.page.saturating_add_signed(dir as isize).min(last);
+                }
+                return;
+            }
             RowId::Judgment => {
                 if step == 0 {
                     let names: Vec<Option<String>> = std::iter::once(None)
@@ -2068,7 +2243,8 @@ impl SettingsScreen {
                 self.set(ctx, "settings.video.fast_slow_spread", json!(n));
             }
             RowId::CtlSlot => {
-                self.slot = ((i32::from(self.slot) - 1 + dir).rem_euclid(4) + 1) as u8;
+                let n = i32::from(ctx.args.pads.players());
+                self.slot = ((i32::from(self.slot) - 1 + dir).rem_euclid(n) + 1) as u8;
             }
             RowId::CtlLayer => {
                 self.layer = match self.layer {
@@ -2082,7 +2258,11 @@ impl SettingsScreen {
                 };
                 let mut list = s.input.devices.clone();
                 let now = DeviceChoice::of(s.input.device_rule(d.vid, d.pid, &d.os_name));
-                let all = DeviceChoice::ALL;
+                let players = ctx.args.pads.players();
+                let all: Vec<DeviceChoice> = DeviceChoice::ALL
+                    .into_iter()
+                    .filter(|c| !matches!(c, DeviceChoice::Player(p) if *p > players))
+                    .collect();
                 let k = all.iter().position(|c| *c == now).unwrap_or(0) as i32;
                 let next = all[(k + dir).rem_euclid(all.len() as i32) as usize];
                 list.retain(|r| !r.matches(d.vid, d.pid, &d.os_name));
@@ -2314,6 +2494,8 @@ impl SettingsScreen {
                 self.say("Rescanning song folders", false);
             }
             (RowId::CoinOps, _) => self.start_coinops(ctx),
+            (RowId::ReportSend, _) => self.report_open(ctx, crate::report::Form::Problem),
+            (RowId::ReportIdea, _) => self.report_open(ctx, crate::report::Form::Idea),
             (RowId::UpdateNow, _) => {
                 use crate::update::Status;
                 match ctx.updater.status() {
@@ -2568,6 +2750,7 @@ impl SettingsScreen {
         self.now = ctx.now;
         self.optimizer_refresh(ctx);
         self.timing_refresh(ctx);
+        self.report_refresh(ctx);
         ctx.skins.preview = (self.tab() == Tab::Theme).then(|| self.preview_skin(ctx));
         if self.message.as_ref().is_some_and(|m| ctx.now - m.1 > 4.0) {
             self.message = None;
@@ -2682,6 +2865,7 @@ impl SettingsScreen {
             Tab::Controls => BOTTOM - NOTE_H - 16.0,
             Tab::Lights => BOTTOM - LIGHTS_H - 16.0,
             Tab::Optimize if self.opt.live => BOTTOM - OPT_H - 16.0,
+            Tab::Report => BOTTOM - REPORT_H - 16.0,
             _ => BOTTOM,
         }
     }
@@ -3081,9 +3265,46 @@ impl SettingsScreen {
             Tab::Theme => self.draw_skin_preview(ctx, frame),
             Tab::Lights => draw_lights_live(ctx, frame),
             Tab::Optimize if self.opt.live => draw_optimizer_live(ctx, frame),
+            Tab::Report => self.draw_report(ctx, frame),
             _ => {}
         }
         self.draw_footer(ctx, frame);
+    }
+
+    /// The report, a page at a time, under its rows.
+    fn draw_report(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
+        let Some(s) = &self.report else {
+            return;
+        };
+        let f = &ctx.fonts;
+        let r = Rect::new(CONTENT_X, BOTTOM - REPORT_H, CONTENT_W, REPORT_H);
+        frame.round_rect(r, 12.0, pal().card);
+        ui::spaced(
+            frame,
+            f.bold,
+            "THE REPORT \u{b7} NOTHING IS POSTED UNTIL YOU SUBMIT IT IN YOUR BROWSER",
+            r.x + 24.0,
+            r.y + 26.0,
+            14.0,
+            3.0,
+            pal().text,
+            Align::Left,
+        );
+        let lines = s.lines.iter().skip(s.page * REPORT_LINES);
+        for (i, l) in lines.take(REPORT_LINES).enumerate() {
+            let y = r.y + 62.0 + i as f32 * REPORT_LINE_H;
+            let l = theme::fit_text(frame, f.body, l, 17.0, r.w - 48.0);
+            ui::label(
+                frame,
+                f.body,
+                &l,
+                r.x + 24.0,
+                y,
+                17.0,
+                pal().text,
+                Align::Left,
+            );
+        }
     }
 
     /// Key hints along the bottom; a message or the bind prompt on the right.
@@ -3845,7 +4066,7 @@ fn draw_lights_live(ctx: &Ctx, frame: &mut Frame<'_>) {
     let cell = 30.0;
     let places = [(0.0, 1.0), (1.0, 2.0), (1.0, 0.0), (2.0, 1.0), (1.0, 1.0)];
     let buttons = ["left", "down", "up", "right", "start"];
-    for p in 0..4 {
+    for p in 0..usize::from(ctx.args.pads.players()) {
         let px = r.x + 200.0 + gap * 0.5 + p as f32 * (pad_w + gap);
         let color = theme::player_color(p + 1);
         for (b, (gx, gy)) in places.iter().enumerate() {

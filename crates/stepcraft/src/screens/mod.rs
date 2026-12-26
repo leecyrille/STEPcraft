@@ -95,8 +95,13 @@ pub enum Screen {
 
 impl Screen {
     /// The main menu: the preset launcher, or the play-style screen in the
-    /// traditional menu style.
+    /// traditional menu style. A one-pad kiosk starts on the song wheel.
     pub fn menu(ctx: &mut Ctx) -> Self {
+        if ctx.kiosk_wheel_start() {
+            crate::kiosk::start_over(ctx);
+            crate::kiosk::seat(ctx, PlayMode::Solo);
+            return Self::wheel(ctx);
+        }
         if ctx.traditional_menu() {
             Screen::Style(Box::new(StyleScreen::new(ctx)))
         } else {

@@ -77,7 +77,7 @@ same projectM visualizer on its own, full screen, reacting to whatever your PC i
 
 1. Download **`STEPcraft-windows-x64.zip`** from the [latest release](https://github.com/leecyrille/STEPcraft/releases/latest) and unzip it anywhere.
 2. Optional: download [**`STEPcraft-Starter-Songs.zip`**](https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip) and unzip it into `%APPDATA%\STEPcraft\config\Songs`. You can also point STEPcraft at your existing StepMania, ITGmania or OutFox `Songs` folder in Settings > Songs.
-3. Double-click **STEPcraft Unlocked** in the folder the first time to reach Settings (controls, song folders, audio offset). **STEPcraft Locked** is for everyday play: presets only, nothing to break. **STEPcraft Kiosk** is for a public cabinet (see [Kiosk for a cabinet](#kiosk-for-a-cabinet)). Optionally run `stepcraft.exe shortcuts` to put all three in the Start menu and on the desktop. (Releases before 0.2.0 have no launchers: run `stepcraft.exe --unlocked`.)
+3. Double-click **STEPcraft Unlocked** in the folder the first time to reach Settings (controls, song folders, audio offset). **STEPcraft Locked** is for everyday play: presets only, nothing to break. **STEPcraft 1 Pad + Profiles** and **2 Pads + Profiles** are like Unlocked, without what needs more pads. The **STEPcraft Kiosk** ones are for a public cabinet (see [Kiosk for a cabinet](#kiosk-for-a-cabinet)). Optionally run `stepcraft.exe shortcuts` to put them all in the Start menu and on the desktop. (Releases before 0.2.0 have no launchers: run `stepcraft.exe --unlocked`.)
 4. Plug in a dance pad and play. Keyboard: arrows or WASD to step, Enter is Start, Esc is Back.
 
 For the music visualizer, add MilkDrop presets (`.milk` files, for example projectM's
@@ -92,13 +92,18 @@ switch this to "Tell me only" or "Off". Keep the game in a folder you own (not P
 so it can update.
 ### Kiosk for a cabinet
 
-**STEPcraft Kiosk** goes straight to "How many players?" and then the songs. Everyone plays as
-Guest, no button on the cabinet closes the game, and after a minute without a press it goes back
+Pick the one that fits the cabinet:
+
+- **STEPcraft Kiosk 1 Pad** opens right on the songs, for one player.
+- **STEPcraft Kiosk 2 Pad** asks first: Solo, Doubles or 2 players.
+- **STEPcraft Kiosk All Pads** offers every play mode, up to 4 players.
+
+Everyone plays as Guest, no button on the cabinet closes the game, and after a minute without a press it goes back
 to the start for the next players (Settings > Game menus changes the time).
 
 1. Set up the pads, songs and sound in **STEPcraft Unlocked** first.
 2. To start it with Windows: press Win + R, type `shell:startup`, and put a shortcut to
-   **STEPcraft Kiosk** in the folder that opens. On Batocera, see
+   your **STEPcraft Kiosk** launcher in the folder that opens. On Batocera, see
    [docs/BATOCERA.md](docs/BATOCERA.md#kiosk-for-a-public-cabinet).
 3. To get out: Alt + F4 on a keyboard.
 
@@ -116,7 +121,7 @@ Full steps, Raspberry Pi notes and troubleshooting: [docs/BATOCERA.md](docs/BATO
 **Other Linux (x86_64, or arm64 such as a Raspberry Pi 4/5 with a 64-bit OS):** download
 **`STEPcraft-linux-x64.zip`** (or **`STEPcraft-linux-arm64.zip`**) from the
 [latest release](https://github.com/leecyrille/STEPcraft/releases/latest), unzip it somewhere you own
-and open **STEPcraft Unlocked** (or **STEPcraft Locked** for everyday play, **STEPcraft Kiosk** for a public cabinet). Settings and songs live in
+and open **STEPcraft Unlocked** (or **STEPcraft Locked** for everyday play, a **STEPcraft Kiosk** one for a public cabinet). Settings and songs live in
 `~/.config/stepcraft`; `./stepcraft shortcuts` adds menu entries. Linux, Batocera and Windows
 builds all update themselves the same way. (The v0.1.0 release has `.tar.gz` Linux packages
 without the launchers: run `./stepcraft --unlocked` there.)
@@ -141,7 +146,19 @@ frame rates and audio timing there, and a Raspberry Pi or any other arm64 board.
 Linux or Batocera version, which pad, and the log (`~/.config/stepcraft/logs/stepcraft.log`, on
 Batocera `/userdata/system/configs/stepcraft/logs/stepcraft.log`).
 
-## Major objectives
+## What we're aiming for
+
+We want this to be the best dance game there is to come home to, and these are the parts we care
+about most. When reports compete for attention, this is the order.
+
+1. **Songs picked for you.** Recommendations that know your level, what you enjoy and how tired you are.
+2. **Stats worth chasing.** Progress, records and goals of your own, and online leaderboards.
+3. **Training that meets you where you are**, from a first step to the last few percent.
+4. **Plug in and dance, and tune everything when you want to.** The basics are a button away. Behind
+   them is every setting, and an MCP server so an AI agent can change them for you.
+5. **Smooth on modest machines**, with the visualizer or without.
+
+### Where that stands
 
 - **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the PactoTech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
 - **Song selection that knows each player.** Every player keeps their own speed and difficulty range, and the wheel only shows songs they can play. Learning profiles keep a skill rating per person that updates after every song and keeps the filter matched to how they actually play. *(Built.)*
@@ -292,13 +309,17 @@ STEPcraft stays highly compatible with everyone else's hardware too: any dance p
 gamepad or encoder, keyboards, WLED strips, E1.31 controllers and the SextetStream boards
 that StepMania supports (LitBoard, Arduino sketches).
 
-## Contributing
+## Found a bug? We'd love to hear about it
 
-Contributions are welcome: bug reports, pull requests, note skins, translations, and
-testing on hardware we don't have. Open an issue to talk about bigger changes first.
-Everything you contribute is under the MIT licence, and any bundled asset needs a licence
-that doesn't restrict that (no NC, ND or GPL assets). See [docs/SPEC.md](docs/SPEC.md) for how
-everything is meant to work, and the [Build](#build) section below to get started.
+Every bug is an opportunity to make the game better, and so is anything that felt confusing, slow
+or missing. Open Settings > **Report a problem** in the game: it gathers your version, system and
+recent log, shows you exactly what it says, and opens a short form in your browser. Or
+[start here](https://github.com/leecyrille/STEPcraft/issues/new/choose). One sentence is plenty.
+
+What happens next: the project's AI reads and sorts new reports, puts the same problem together, tries
+to make it happen, and prepares a fix. The maintainer approves every change, and the release notes
+name the reports that led to each fix. More in [CONTRIBUTING.md](CONTRIBUTING.md), which is also the
+place to start for pull requests, note skins, translations and testing on hardware we don't have.
 AI coding agents (and the people driving them): read [AGENTS.md](AGENTS.md) first.
 
 ## Credits and thanks
@@ -397,11 +418,12 @@ Wayland dev headers on Linux). To link a system SDL3 instead:
 ```
 stepcraft                          # launcher, Locked (the default): presets + play mode only
 stepcraft --unlocked               # launcher with + New preset, edit / delete and Settings
-stepcraft --kiosk                  # public cabinet: everyone plays as Guest, no button quits
+stepcraft --unlocked --pads 2      # only what two pads can play (1, 2 or all); works with every launcher
+stepcraft --kiosk --pads 1         # public cabinet: everyone plays as Guest, no button quits
 stepcraft --profile C450           # straight to the song wheel with the C450 preset
 stepcraft --profile 1X --songs D:\Songs --windowed
 stepcraft --mode 2p --profile C450 --profile 1X   # 2 players, one preset each
-stepcraft shortcuts                # "STEPcraft Locked" / "Unlocked" / "Kiosk" launchers
+stepcraft shortcuts                # all the launchers as shortcuts
 stepcraft shortcuts --dir DIR      # ... written into DIR only (--no-desktop, --no-menu)
 stepcraft gen-test-song DIR        # a few test songs (banners in several shapes)
 stepcraft --autoplay --profile C450 --screenshot-after 10 --screenshot-path shot.png --quit-after 12
@@ -436,8 +458,8 @@ written to `<config>/logs/stepcraft.log` (the run before is kept as
 `stepcraft.prev.log`); started from a terminal it prints there too, and `--console`
 opens a console window for it.
 
-`stepcraft shortcuts` makes two launchers with the STEPcraft icon that run the game
-with `--locked`, `--unlocked` or `--kiosk` (plus `--config-dir` if you gave one): `.lnk` files on
+`stepcraft shortcuts` makes the launchers with the STEPcraft icon that run the game
+with `--locked`, `--unlocked` or `--kiosk`, some with `--pads` (plus `--config-dir` if you gave one): `.lnk` files on
 the desktop and in the Start menu on Windows (via PowerShell), `.desktop` files in
 the applications menu and on the desktop elsewhere.
 

@@ -13,9 +13,13 @@ Getting started
    Songs folder in Settings > Songs.
 3. Double-click "STEPcraft Unlocked" the first time to reach Settings
    (controls, song folders, audio offset). "STEPcraft Locked" is for
-   everyday play: presets only, nothing to break. "STEPcraft Kiosk" is for a
-   public cabinet: everyone plays as Guest, no button on the cabinet closes it
-   (Alt+F4 does), and it starts over when nobody plays.
+   everyday play: presets only, nothing to break. "STEPcraft 1 Pad +
+   Profiles" and "2 Pads + Profiles" are like Unlocked, without what needs
+   more pads. The "STEPcraft Kiosk"
+   ones are for a public cabinet: everyone plays as Guest, no button on the
+   cabinet closes it (Alt+F4 does), and it starts over when nobody plays.
+   "1 Pad" opens on the songs, "2 Pad" offers Solo, Doubles and 2 players,
+   "All Pads" every play mode.
 4. Optional: run "stepcraft.exe shortcuts" (or right-click a launcher >
    Send to > Desktop) to put them in the Start menu and on the desktop.
 

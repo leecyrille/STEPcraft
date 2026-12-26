@@ -1482,8 +1482,9 @@ Packages:
   in, made by `scripts/third-party-licenses.py`). Config in `~/.config/stepcraft`. (v0.1.0 had `.tar.gz` packages
   instead.)
 - `STEPcraft-batocera-<arch>.zip` (`packaging/linux/package.sh`): the contents of `/userdata/roms/ports`:
-  `STEPcraft.sh`, `STEPcraft (Unlocked).sh` (`--unlocked`), `STEPcraft (Kiosk).sh` (`--kiosk`), a `.keys`
-  file for each (evmapy: Hotkey + Start sends SIGTERM, which SDL turns into a
+  `STEPcraft.sh`, `STEPcraft (Unlocked).sh`, `STEPcraft (1 Pad + Profiles).sh`,
+  `STEPcraft (2 Pads + Profiles).sh` and three `STEPcraft (Kiosk ...).sh`, a `.keys`
+  file for each but the kiosks (evmapy: Hotkey + Start sends SIGTERM, which SDL turns into a
   normal quit), and the game in `.data/STEPcraft` (hidden from EmulationStation).
   The launcher sets `STEPCRAFT_HOME=/userdata/system/configs/stepcraft`, adds
   `--songs /userdata/roms/stepcraft` (created if missing) and
@@ -1524,13 +1525,27 @@ applications menu and desktop entries pointing at `stepcraft --locked/--unlocked
 The in-game Unlocked screens replace the separate Tauri GUI; everything stays reachable
 from MCP too.
 
+## Launchers for one and two pads
+**STEPcraft 1 Pad + Profiles** and **STEPcraft 2 Pads + Profiles** (Lee, Dec 26: "like the
+more unlocked versions, but adding profiles", "hiding the 3 and 4 pad things"): Unlocked
+(`--unlocked --pads 1` or `2`) for a machine that never has more pads. `--pads` works with
+`--locked` and `--kiosk` too. Code: `crates/stepcraft/src/pads.rs`.
+- 1 pad: Solo only, so the game opens on the profiles. 2 pads: Solo, Doubles and 2P (2P
+  DOUBLE needs four pads). `launcher.hidden_modes` can hide more; if it leaves nothing, all
+  of these show.
+- Settings show players 1 and 2 only: note skins, player colours, default speeds, the
+  controls' mapping slot, what a controller can be set to, the lights' picture. What is saved for players 3 and 4 stays.
+
 ## Kiosk
-**STEPcraft Kiosk** (Lee, Dec 26: "an executable to jump into guest mode for kiosk setup
-cabs"): a public cabinet where whoever walks up plays. Runs `stepcraft --kiosk`, full screen
-unless `--windowed`. Code: `crates/stepcraft/src/kiosk.rs`.
-- It opens on "How many players?" (`launcher.hidden_modes` and `default_mode` count; with one
-  mode left the screen still shows, as the start screen). Start goes straight to the song
-  wheel with everyone a Guest, 1-4 players. No profile pickers, also when Guest is hidden in
+A public cabinet where whoever walks up plays as Guest (Lee, Dec 26: "an executable to jump
+into guest mode for kiosk setup cabs", then "3 executables"). Full screen unless
+`--windowed`. Code: `crates/stepcraft/src/kiosk.rs`.
+- **STEPcraft Kiosk 1 Pad** (`--kiosk --pads 1`): Solo only, opens right on the song wheel.
+- **STEPcraft Kiosk 2 Pad** (`--kiosk --pads 2`): "How many players?" with Solo, Doubles and 2P.
+- **STEPcraft Kiosk All Pads** (`--kiosk`): "How many players?" with every play mode.
+- The launcher decides the play modes; `launcher.hidden_modes` doesn't count. The cursor
+  starts on `default_mode` where it is offered. Start goes straight to the song
+  wheel with everyone a Guest. "The start" below is the wheel with 1 Pad. No profile pickers, also when Guest is hidden in
   Settings, and always the modern menu.
 - Every return to the start screen is a fresh start for the next players: Guests back at
   C150 with normal modifiers, song speed 100%, the wheel from the top, stage 1. (Outside a
@@ -1540,14 +1555,18 @@ unless `--windowed`. Code: `crates/stepcraft/src/kiosk.rs`.
   Alt+F4 on a keyboard, and opens STEPcraft Unlocked for Settings.
 - Nobody there: after `launcher.kiosk_idle_seconds` (default 60, 0 = never; Settings > Game
   menus > "Kiosk starts over after") without a press it goes back to the start. The last 10 s
-  count down ("STILL THERE?"); the press that answers does nothing else. A running song
+  count down ("STILL THERE?"); the press that answers does nothing else. With 1 Pad the time runs only
+  once somebody has pressed something, so an unused cabinet stays on the wheel (and its
+  jukebox) without countdowns. A running song
   doesn't count: it pauses by itself after 10 s of missed steps, and the time runs from
   there. Five minutes without one press ends anything.
 - The owner's things stay out of reach: no favoriting (the owner's Favorites still show) and
   no player profiles on the wheel's menu, no visualizer benchmark offer, no update notes.
-- The release folders have `STEPcraft Kiosk` (`.exe` on Windows), the same small launcher
-  under a name that contains "kiosk"; Batocera has `STEPcraft (Kiosk).sh`, without a `.keys`
-  file so Hotkey + Start isn't set up for it. `stepcraft shortcuts` adds a third shortcut.
+- The release folders have the three (`.exe` on Windows): the same small launcher under
+  names with "kiosk" and "1 pad" or "2 pad" (neither: every play mode; "profiles" or
+  "unlocked" without "kiosk": `--unlocked`). Batocera has
+  `STEPcraft (Kiosk 1 Pad).sh` and so on, without `.keys` files so Hotkey + Start isn't set
+  up for them. `stepcraft shortcuts` adds shortcuts for every launcher.
 
 ## Mouse
 The whole interface works with a mouse: click tiles, mode arrows, buttons, wheel rows;
@@ -2045,6 +2064,26 @@ publishes them, with `docs/releases/<label>.md` as the notes when it exists. Oth
 assets (starter songs, videos) are added to the release by hand.
 `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux and the Windows
 cross-build on every pull request.
+
+## Reporting a problem
+Settings > Report a problem (Unlocked; code `crates/stepcraft/src/report.rs`). Lee, Dec 26: bug
+reports are very welcome, and the wording says so with a short explanation of what happens to them.
+- The tab puts a text together when it opens: version, system, graphics, screen, controllers
+  (known names and USB IDs only) and the end of the log: its last 25 warnings and errors and its last 25
+  lines. A run before this one that crashed adds its log too. "Recent log" leaves the logs out.
+- Folders and names are taken out first (`Scrubber`): the home, settings, game and song folders, anyone's
+  account folder, the account and computer name, the names of profiles the player made, mail and IPv4
+  addresses, and owners in device names ("Sam's headphones"). Song titles can remain, so
+  the whole text is on the same screen, a page at a time, to read first.
+- **The game sends nothing.** "Report a problem" saves the text as `<config>/logs/problem-report.txt`,
+  copies it and opens GitHub's form in the browser with only the version and system filled in; the player pastes the
+  rest and submits. "Share an idea" opens the other form. Without a browser it shows the address.
+- `stepcraft report` prints and saves the same text, for a game that doesn't start (`--no-log` leaves the
+  log out).
+- A crash is written to the log (`crashed: ...`, `console::log_panics`), as release builds on Windows have no console.
+- The forms are `.github/ISSUE_TEMPLATE/problem.yml` and `idea.yml`. The links use the field ids `version`
+  and `system`: keep them. The repository's address comes from `update::REPO`.
+- What happens to a report: [TRIAGE.md](TRIAGE.md). Release notes name the reports behind each fix.
 
 ## Milestones
 1. Input core + console tool showing which player each press maps to.

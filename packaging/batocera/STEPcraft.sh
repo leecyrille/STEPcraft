@@ -21,11 +21,12 @@ if [ -z "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ]; then
 fi
 
 # Arguments from EmulationStation are not passed on (it may add its own);
-# STEPcraft (Unlocked).sh sets STEPCRAFT_UNLOCKED=1 and STEPcraft (Kiosk).sh
-# STEPCRAFT_KIOSK=1.
+# the other launchers set STEPCRAFT_UNLOCKED=1, STEPCRAFT_KIOSK=1 and
+# STEPCRAFT_PADS=1, 2 or all.
 ARGS=(--songs "$SONGS")
 [ "${STEPCRAFT_UNLOCKED:-}" = 1 ] && ARGS+=(--unlocked)
 [ "${STEPCRAFT_KIOSK:-}" = 1 ] && ARGS+=(--kiosk)
+[ -n "${STEPCRAFT_PADS:-}" ] && ARGS+=("--pads=$STEPCRAFT_PADS")
 [ -d /userdata/roms/stepmania ] && ARGS+=(--songs /userdata/roms/stepmania)
 
 cd "$GAME" || exit 1

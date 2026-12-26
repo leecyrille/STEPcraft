@@ -303,6 +303,8 @@ pub enum Request {
     VisualizerBench,
     /// Start / stop SDL text input (keyboard goes to [`Ctx::text`] only).
     TextInput(bool),
+    /// Put a text on the clipboard.
+    Clipboard(String),
 }
 
 /// Recent motion from one mouse (Settings' live meter).
@@ -744,6 +746,21 @@ impl Ctx {
         self.seed ^= self.seed >> 7;
         self.seed ^= self.seed << 17;
         self.seed
+    }
+
+    /// The play modes to choose from: what the pads can play (`--pads`),
+    /// minus those hidden in Settings (which a kiosk ignores).
+    pub fn play_modes(&self) -> Vec<PlayMode> {
+        let pads = self.args.pads;
+        if self.kiosk {
+            return pads.modes().to_vec();
+        }
+        pads.of(&self.store.settings().launcher.visible_modes())
+    }
+
+    /// A kiosk with one play mode: it starts on the song wheel.
+    pub fn kiosk_wheel_start(&self) -> bool {
+        self.kiosk && self.play_modes().len() == 1
     }
 
     /// The menu style from Settings.
@@ -1522,7 +1539,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let mut lights_cfg = crate::lights::Configured::default();
     let mut signals = crate::lights::Signals::default();
     let mut fps_since = last_frame;
-    let mut kiosk_watch = crate::kiosk::Watch::new(last_frame);
+    let mut kiosk_watch = crate::kiosk::Watch::start(last_frame);
     let mut kiosk_idle = crate::kiosk::Idle::Here;
 
     'main: loop {
@@ -1875,7 +1892,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
             let p = &ctx.pointer;
             let pressed = inputs.iter().any(|i| i.pressed)
                 || !ctx.text.is_empty()
-                || p.moved
+                // Opening the window moves the pointer too.
+                || (p.moved && !kiosk_watch.fresh())
                 || p.down
                 || p.right_click
                 || p.wheel_rows != 0
@@ -1887,6 +1905,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
             let warned = matches!(kiosk_idle, crate::kiosk::Idle::Warning(_));
             kiosk_idle = match screen {
                 Screen::Menu(_) => {
+                    // Whoever leaves it is there.
                     kiosk_watch = crate::kiosk::Watch::new(frame_start);
                     crate::kiosk::Idle::Here
                 }
@@ -1946,6 +1965,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
             Next::Stay => {}
             Next::Quit => break 'main,
             other => {
+                if matches!(other, Next::Menu) {
+                    kiosk_watch = crate::kiosk::Watch::start(frame_start);
+                }
                 screen.leave(&mut ctx, &mut renderer);
                 ctx.set_text_input(false);
                 ctx.skins.preview = None;
@@ -1987,6 +2009,11 @@ pub fn run(args: PlayArgs) -> Result<()> {
                         pipeline.resolver.mode(),
                         input.devices(),
                     );
+                }
+                Request::Clipboard(text) => {
+                    if let Err(e) = video.clipboard().set_clipboard_text(&text) {
+                        log::warn!("clipboard: {e}");
+                    }
                 }
                 Request::TextInput(on) => {
                     if on {

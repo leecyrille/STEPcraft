@@ -37,7 +37,9 @@ fi
 # Double-click launchers (docs/SPEC.md "Locked and Unlocked launchers" and "Kiosk").
 cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Locked$exe"
 cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Unlocked$exe"
-cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Kiosk$exe"
+for name in "1 Pad + Profiles" "2 Pads + Profiles" "Kiosk 1 Pad" "Kiosk 2 Pad" "Kiosk All Pads"; do
+  cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft $name$exe"
+done
 cp LICENSE NOTICE THIRD-PARTY-LICENSES.txt "$root/"
 sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$arch/" "$readme" > "$root/README.txt"
 if [[ -n "$exe" ]]; then
