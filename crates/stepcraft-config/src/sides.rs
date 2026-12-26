@@ -45,8 +45,8 @@ pub struct SideAnswers {
 }
 
 impl SideAnswers {
-    /// Whether this device has been a dance pad so often that how it is
-    /// played has to tell.
+    /// Whether this device has been a dance pad so often that it no longer
+    /// counts as a keyboard by itself.
     pub fn may_be_pad(&self, device: &str) -> bool {
         self.pads.get(device).is_some_and(|n| *n >= DENIED)
     }

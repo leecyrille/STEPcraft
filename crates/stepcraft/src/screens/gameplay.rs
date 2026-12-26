@@ -1546,8 +1546,8 @@ impl GameplayScreen {
                 .map(|n| (n.column, n.time, n.end_time))
                 .collect();
             let real = |t| crate::moments::real_time(rates, t);
-            let looks = crate::pressed::looks_like(&p.replay.presses, &holds, real);
-            p.pressed_on.side(now, looks, answers)
+            let fingers = crate::pressed::only_fingers(&p.replay.presses, &holds, real);
+            p.pressed_on.side(now, fingers, answers)
         };
         self.players.iter().map(of).collect()
     }
