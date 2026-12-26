@@ -1554,7 +1554,12 @@ these keep the old name, because installs, scores, links or older versions depen
 - `stepcraft.exe` / `stepcraft` and its companion programs: shortcuts and front ends
   start them by name. Also the crates, `STEPCRAFT_*` variables, `.stepcraft` bundles,
   `stepcraft-mcp`, the shortcut file names on Linux and the sACN source name `STEPcraft`.
-- The GitHub repository, and the STEPcraft Starter songs download.
+- The STEPcraft Starter songs download.
+
+The GitHub repository was renamed to `leecyrille/StepStream` in December 2026. Versions released
+before that still ask for `leecyrille/STEPcraft`, and GitHub redirects them. Never create a
+repository with the old name: that would end the redirect, and their updates with it.
+
 An update adds the `StepStream ...` launchers beside the game and leaves the
 STEPcraft ones in place: they still work, and shortcuts may point at them. The same goes
 for shortcuts and front-end logos made earlier.
@@ -2220,7 +2225,7 @@ are stored per platform and not overwritten on import unless asked. Song paths a
 relative to the library root. Import: GUI, `stepcraft import file.stepcraft`, or MCP.
 
 ## Updates
-The game keeps itself up to date from the GitHub releases of `leecyrille/STEPcraft`
+The game keeps itself up to date from the GitHub releases of `leecyrille/StepStream`
 on every platform a release zip is built for: Windows x64, Linux x64 and Linux arm64
 (Raspberry Pi 4/5 with a 64-bit OS). macOS and Android have no builds yet; the
 updater says "No release is built for this system" there. Code: `crates/stepcraft/src/update.rs`.
@@ -2231,7 +2236,7 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
 - Checks: 5 s after start, then every 12 hours while the game runs, and never more
   often than every 12 hours across restarts (`<config>/updates/state.json` keeps
   the last check). One unauthenticated request to
-  `api.github.com/repos/leecyrille/STEPcraft/releases/latest`; drafts,
+  `api.github.com/repos/leecyrille/StepStream/releases/latest`; drafts,
   pre-releases and tags that aren't a version are ignored. Scripted runs
   (`--autoplay`, `--inject`, `--pointer`, `--record`, `--screenshot-after`,
   `--quit-after`) and `STEPCRAFT_NO_UPDATE=1` never check or install.

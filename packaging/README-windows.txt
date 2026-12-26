@@ -2,7 +2,7 @@ StepStream @VERSION@ for Windows (x64)
 =====================================
 
 A clean, arcade-friendly 4-panel dance game. Free and MIT licensed.
-Home page, help and source: https://github.com/leecyrille/STEPcraft
+Home page, help and source: https://github.com/leecyrille/StepStream
 
 Getting started
 ---------------

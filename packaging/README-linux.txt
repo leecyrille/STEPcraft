@@ -2,7 +2,7 @@ StepStream @VERSION@ for Linux (@ARCH@)
 ======================================
 
 A clean, arcade-friendly 4-panel dance game. Free and MIT licensed.
-Home page, help and source: https://github.com/leecyrille/STEPcraft
+Home page, help and source: https://github.com/leecyrille/StepStream
 
 The arm64 build is for a Raspberry Pi 4 or 5 running a 64-bit OS (Raspberry Pi
 OS Bookworm or newer) and other 64-bit ARM boards.

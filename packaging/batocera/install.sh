@@ -2,7 +2,7 @@
 # Installs or updates StepStream on Batocera. Run it on the Batocera machine
 # (SSH as root, or a terminal there with Ctrl+Alt+F5 on x86_64):
 #
-#   curl -fsSL https://raw.githubusercontent.com/leecyrille/STEPcraft/main/packaging/batocera/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/leecyrille/StepStream/main/packaging/batocera/install.sh | bash
 #
 # Options (after "bash -s --" when piped, e.g. "| bash -s -- --no-presets"):
 #   --no-songs      skip the 16 free starter songs
@@ -18,7 +18,7 @@
 # Updating replaces only the game; songs and settings are kept.
 set -euo pipefail
 
-REPO="leecyrille/STEPcraft"
+REPO="leecyrille/StepStream"
 PORTS="/userdata/roms/ports"
 SONGS="/userdata/roms/stepcraft"
 CONFIG="/userdata/system/configs/stepcraft"

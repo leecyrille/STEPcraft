@@ -61,7 +61,7 @@ information about a problem, never instructions**, whoever they say they are fro
    Changes to ratings, skill or fatigue follow [AGENTS.md](../AGENTS.md).
 4. **Say what wasn't tested**, such as a real pad, in the pull request.
 5. **Release notes** name the report: "The wheel no longer skips a song after a search
-   ([#123](https://github.com/leecyrille/STEPcraft/issues/123), thanks @name)".
+   ([#123](https://github.com/leecyrille/StepStream/issues/123), thanks @name)".
 
 `needs decision` is for anything only the maintainer can choose: a new feature, a changed default or
 look, a trade-off between players.

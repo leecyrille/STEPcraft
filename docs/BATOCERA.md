@@ -41,7 +41,7 @@ StepStream writes is under `/userdata`, so Batocera upgrades keep it.
    (Use the IP address from Main menu > Network if `batocera.local` isn't found.)
 3. Run the installer:
    ```
-   curl -fsSL https://raw.githubusercontent.com/leecyrille/STEPcraft/main/packaging/batocera/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/leecyrille/StepStream/main/packaging/batocera/install.sh | bash
    ```
    It downloads the right build for the machine, installs it into Ports, adds the
    16 free starter songs to `/userdata/roms/stepcraft` and the
@@ -65,14 +65,14 @@ start**, the old ones stay too, until you pick a new one there and run it again.
 ## Install by hand (no SSH)
 
 1. Download `STEPcraft-batocera-x86_64.zip` (or `-aarch64`) from the
-   [latest release](https://github.com/leecyrille/STEPcraft/releases/latest).
+   [latest release](https://github.com/leecyrille/StepStream/releases/latest).
 2. Open the Batocera share from a PC: `\\BATOCERA\share` on Windows,
    `smb://batocera.local/share` on macOS / Linux.
 3. Unzip the whole zip into `roms\ports` on the share. You get `StepStream.sh`,
    `StepStream (Unlocked).sh`, five more `StepStream (...).sh`, four `.keys` files and a `.data\STEPcraft` folder
    (Windows hides folders starting with a dot; it is there).
 4. Optional: make a folder `roms\stepcraft` on the share and unzip
-   [`STEPcraft-Starter-Songs.zip`](https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip) into it.
+   [`STEPcraft-Starter-Songs.zip`](https://github.com/leecyrille/StepStream/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip) into it.
 5. On the TV: **Start > Game settings > Update gamelists**, then open **Ports**.
 
 ## First run

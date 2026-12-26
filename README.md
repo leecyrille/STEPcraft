@@ -11,16 +11,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows%20x64-ff2d95?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/leecyrille/StepStream/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows%20x64-ff2d95?style=for-the-badge&logo=windows&logoColor=white"></a>
   &nbsp;
   <a href="docs/BATOCERA.md"><img alt="Batocera and Linux" src="https://img.shields.io/badge/Batocera%20%2F%20Linux-x86__64%20%C2%B7%20arm64-ff2d95?style=for-the-badge&logo=linux&logoColor=white"></a>
   &nbsp;
-  <a href="https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip"><img alt="Free starter songs" src="https://img.shields.io/badge/Starter%20songs-16%20free%20songs-2ed18a?style=for-the-badge"></a>
+  <a href="https://github.com/leecyrille/StepStream/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip"><img alt="Free starter songs" src="https://img.shields.io/badge/Starter%20songs-16%20free%20songs-2ed18a?style=for-the-badge"></a>
 </p>
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-3aa0ff"></a>
-  <a href="https://github.com/leecyrille/STEPcraft/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/leecyrille/STEPcraft?display_name=release&color=ff2d95"></a>
+  <a href="https://github.com/leecyrille/StepStream/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/leecyrille/StepStream?display_name=release&color=ff2d95"></a>
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20Linux%20%C2%B7%20Batocera-555">
 </p>
 
@@ -55,7 +55,7 @@ https://github.com/user-attachments/assets/777e310e-2f03-48c7-8af4-66986d71416b
 ## See it in motion
 
 <p align="center">
-  <a href="https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-showcase.mp4"><img src="docs/screenshots/home/showcase.webp" alt="Ten songs from the starter pack, played by 1 to 4 players, each over a different MilkDrop preset" width="100%"></a>
+  <a href="https://github.com/leecyrille/StepStream/releases/download/v0.1.0/STEPcraft-showcase.mp4"><img src="docs/screenshots/home/showcase.webp" alt="Ten songs from the starter pack, played by 1 to 4 players, each over a different MilkDrop preset" width="100%"></a>
 </p>
 
 <sub>Ten songs, 1 to 4 players, each over a different visualizer preset (recorded on autoplay). Click for the full 100-second video (no sound).</sub>
@@ -81,8 +81,8 @@ same projectM visualizer on its own, full screen, reacting to whatever your PC i
 
 ## Download and play (Windows)
 
-1. Download **`STEPcraft-windows-x64.zip`** from the [latest release](https://github.com/leecyrille/STEPcraft/releases/latest) and unzip it anywhere.
-2. Optional: download [**`STEPcraft-Starter-Songs.zip`**](https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip) and unzip it into `%APPDATA%\STEPcraft\config\Songs`. You can also point StepStream at your existing StepMania, ITGmania or OutFox `Songs` folder in Settings > Songs.
+1. Download **`STEPcraft-windows-x64.zip`** from the [latest release](https://github.com/leecyrille/StepStream/releases/latest) and unzip it anywhere.
+2. Optional: download [**`STEPcraft-Starter-Songs.zip`**](https://github.com/leecyrille/StepStream/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip) and unzip it into `%APPDATA%\STEPcraft\config\Songs`. You can also point StepStream at your existing StepMania, ITGmania or OutFox `Songs` folder in Settings > Songs.
 3. Double-click **StepStream Unlocked** in the folder the first time to reach Settings (controls, song folders, audio offset). **StepStream Locked** is for everyday play: presets only, nothing to break. **StepStream 1 Pad + Profiles** and **2 Pads + Profiles** are like Unlocked, without what needs more pads. The **StepStream Kiosk** ones are for a public cabinet (see [Kiosk for a cabinet](#kiosk-for-a-cabinet)). Optionally run `stepcraft.exe shortcuts` to put them all in the Start menu and on the desktop. (Releases before 0.2.0 have no launchers: run `stepcraft.exe --unlocked`.)
 4. Plug in a dance pad and play. Keyboard: arrows or WASD to step, Enter is Start, Esc is Back.
 
@@ -117,7 +117,7 @@ to the start for the next players (Settings > Game menus changes the time).
 
 **Batocera:** on the Batocera machine (over SSH: `ssh root@batocera.local`, password `linux`) run
 ```
-curl -fsSL https://raw.githubusercontent.com/leecyrille/STEPcraft/main/packaging/batocera/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/leecyrille/StepStream/main/packaging/batocera/install.sh | bash
 ```
 then Start > Game settings > Update gamelists, and StepStream is in **Ports**. It installs the game,
 the starter songs and the visualizer presets; songs go in `/userdata/roms/stepcraft`. No SSH? Unzip
@@ -126,7 +126,7 @@ Full steps, Raspberry Pi notes and troubleshooting: [docs/BATOCERA.md](docs/BATO
 
 **Other Linux (x86_64, or arm64 such as a Raspberry Pi 4/5 with a 64-bit OS):** download
 **`STEPcraft-linux-x64.zip`** (or **`STEPcraft-linux-arm64.zip`**) from the
-[latest release](https://github.com/leecyrille/STEPcraft/releases/latest), unzip it somewhere you own
+[latest release](https://github.com/leecyrille/StepStream/releases/latest), unzip it somewhere you own
 and open **StepStream Unlocked** (or **StepStream Locked** for everyday play, a **StepStream Kiosk** one for a public cabinet). Settings and songs live in
 `~/.config/stepcraft`; `./stepcraft shortcuts` adds menu entries. Linux, Batocera and Windows
 builds all update themselves the same way. (The v0.1.0 release has `.tar.gz` Linux packages
@@ -152,7 +152,7 @@ Not tested yet: other real Linux and Batocera machines, real dance pads and arca
 Linux, audio timing there, and arm64 boards other than the Pi 4.
 
 **If you try it on one of these, please say how it went**, good or bad, in an
-[issue](https://github.com/leecyrille/STEPcraft/issues): which machine and graphics card, which
+[issue](https://github.com/leecyrille/StepStream/issues): which machine and graphics card, which
 Linux or Batocera version, which pad, and the log (`~/.config/stepcraft/logs/stepcraft.log`, on
 Batocera `/userdata/system/configs/stepcraft/logs/stepcraft.log`).
 
@@ -363,7 +363,7 @@ that StepMania supports (LitBoard, Arduino sketches).
 Every bug is an opportunity to make the game better, and so is anything that felt confusing, slow
 or missing. Open Settings > **Report a problem** in the game: it gathers your version, system and
 recent log, shows you exactly what it says, and opens a short form in your browser. Or
-[start here](https://github.com/leecyrille/STEPcraft/issues/new/choose). One sentence is plenty.
+[start here](https://github.com/leecyrille/StepStream/issues/new/choose). One sentence is plenty.
 
 What happens next: the project's AI reads and sorts new reports, puts the same problem together, tries
 to make it happen, and prepares a fix. The maintainer approves every change, and the release notes
