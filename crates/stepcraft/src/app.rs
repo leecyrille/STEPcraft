@@ -592,6 +592,15 @@ impl Ctx {
             .update(&want, renderer, &self.audio.pcm_tap(), self.now);
     }
 
+    /// The same in a song that asks for presets, with the one it wants now.
+    pub fn update_visualizer_cued(&mut self, renderer: &mut Renderer, cue: Option<&str>) {
+        let want = crate::visualizer::Want::from_store(&self.store)
+            .at(self.pace.detail())
+            .cue(cue);
+        self.visualizer
+            .update(&want, renderer, &self.audio.pcm_tap(), self.now);
+    }
+
     /// The same with presets picked for the screen, which says when the next
     /// one comes ([`crate::visualizer::Visualizer::next_of`]).
     pub fn update_visualizer_picked(
