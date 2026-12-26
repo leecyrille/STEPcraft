@@ -301,11 +301,13 @@ fn settings_tools() {
 fn launcher_tools() {
     let mut h = Harness::new();
     let v = h.ok("launcher_list", json!({}));
-    // Hardest first: C450, 1X, Guest - Beginner.
+    // Hardest first: C450, 1X, Guest.
     assert_eq!(v["launchers"].as_array().unwrap().len(), 3);
     assert_eq!(v["launchers"][0]["range_label"], "7-11");
     assert_eq!(v["launchers"][0]["nominal"], 9);
-    assert_eq!(v["launchers"][2]["name"], "Guest - Beginner");
+    assert_eq!(v["launchers"][2]["name"], "Guest");
+    assert_eq!(v["launchers"][2]["range_label"], "ALL");
+    h.fails("launcher_delete", json!({ "name": "Guest" }));
     assert_eq!(v["modes"].as_array().unwrap().len(), 6);
     assert_eq!(v["default_mode"], "solo");
     assert_eq!(v["default_preset"], "1X");
@@ -351,7 +353,7 @@ fn launcher_tools() {
         .iter()
         .map(|l| l["name"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(names, ["C450", "Team", "Duo", "1X", "Guest - Beginner"]);
+    assert_eq!(names, ["C450", "Team", "Duo", "1X", "Guest"]);
 
     h.ok("launcher_delete", json!({ "name": "Duo" }));
     h.fails("launcher_delete", json!({ "name": "Duo" }));

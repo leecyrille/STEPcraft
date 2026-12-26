@@ -14,6 +14,8 @@ use stepcraft_config::{
     preset_order, ConfigFile, ConfigStore, Launcher, MenuStyle, PlayMode, SpeedMod,
 };
 use stepcraft_gameplay::DifficultyRange;
+
+use crate::screens::wheel::preset_range;
 use stepcraft_input::backend::sdl::SdlBackend;
 use stepcraft_input::{
     control_name, footer_hint, spin_rows, ActionEvent, DeviceInfo, InputBackend, InputPipeline,
@@ -102,6 +104,27 @@ impl Session {
     /// Player 1's preset (drives the wheel and saves scores).
     pub fn p1(&self) -> &Launcher {
         &self.presets[0]
+    }
+
+    /// Somebody plays as Guest: every song shows.
+    pub fn has_guest(&self) -> bool {
+        self.presets.iter().any(Launcher::guest)
+    }
+
+    /// Nobody here has a level that is known.
+    pub fn all_guests(&self) -> bool {
+        self.presets.iter().all(Launcher::guest)
+    }
+
+    /// The levels the wheel shows: the easiest player's, or all of them with
+    /// a Guest.
+    pub fn wheel_range(&self) -> DifficultyRange {
+        let easiest = preset_range(&self.presets[self.lowest()]);
+        if self.has_guest() {
+            DifficultyRange::new(1, easiest.nominal(), 99).unwrap_or(easiest)
+        } else {
+            easiest
+        }
     }
 
     /// The player with the easiest preset (by the menu's preset order); the
@@ -417,6 +440,9 @@ pub struct Ctx {
     pub song_speed: f64,
     /// Traditional menu: each player slot's options for this run.
     pub player_options: [PlayerOptions; 4],
+    /// Guest as each player (P1 first) last set it, for as long as the game
+    /// runs. Every start is back at [`Launcher::guest_default`].
+    pub guests: [Launcher; 4],
     /// Song pack optimizer jobs (Settings > Optimize packs), running on a
     /// worker thread.
     pub optimizer: stepcraft_pack_optimizer::job::Manager,
@@ -503,6 +529,7 @@ impl Ctx {
             ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
             song_speed,
             player_options: Default::default(),
+            guests: std::array::from_fn(|_| Launcher::guest_default()),
             optimizer: stepcraft_pack_optimizer::job::Manager::new(),
             timing,
             visualizer: crate::visualizer::Visualizer::new(None),
@@ -767,6 +794,23 @@ impl Ctx {
         true
     }
 
+    /// Puts player `p`'s (0-based) picks for the session where they last: a
+    /// Guest's until the game closes. Returns false for a saved profile,
+    /// which the caller saves.
+    pub fn keep_guest(&mut self, p: usize) -> bool {
+        let played = self.session.as_ref().and_then(|s| s.presets.get(p));
+        let Some(l) = played.filter(|l| l.guest()) else {
+            return false;
+        };
+        // Whoever comes next starts on the easiest charts again.
+        let nominal = Launcher::guest_default().nominal;
+        self.guests[p.min(3)] = Launcher {
+            nominal,
+            ..l.clone()
+        };
+        true
+    }
+
     /// Re-reads the presets by name after a config change.
     fn refresh_preset(&mut self) {
         if self.session.as_ref().is_some_and(|s| s.traditional) {
@@ -774,7 +818,7 @@ impl Ctx {
         }
         let Some(s) = &mut self.session else { return };
         let mut changed = false;
-        for p in &mut s.presets {
+        for p in s.presets.iter_mut().filter(|p| !p.guest()) {
             if let Some(newer) = self.store.launchers().get(&p.name) {
                 if newer != p {
                     *p = newer.clone();

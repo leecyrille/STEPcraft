@@ -429,6 +429,11 @@ pub(crate) const SHARED: &[Desc] = &[
         "Preset the main-menu cursor starts on (null = the 1X preset).",
     ),
     d(
+        "launcher.show_guest",
+        bool_k,
+        "Offer the Guest profile (default true): party mode for whoever walks up, with every song, C150 each time the game starts, and no scores or skill kept. It can't be edited or deleted, only hidden.",
+    ),
+    d(
         "launcher.menu_style",
         || ValueKind::Choice {
             values: vec!["modern".into(), "traditional".into()],
@@ -715,7 +720,7 @@ pub(crate) const LAUNCHER: &[Desc] = &[
     d(
         "session_only",
         bool_k,
-        "Learn during one session only, starting over after 2 hours idle (always on for \"Guest - Beginner\").",
+        "Learn during one session only, starting over after 2 hours idle.",
     ),
 ];
 

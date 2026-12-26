@@ -373,6 +373,10 @@ impl TrainingScreen {
         if p.robot.is_some() || log.steps() == 0 {
             return know;
         }
+        // A Guest's training isn't kept: the next one starts from nothing.
+        if self.preset.guest() {
+            return know;
+        }
         let mut measured = p.run.measured();
         if !p.before.contains(&Lesson::Streams)
             && know.limits.contains_key(&Lesson::Streams)

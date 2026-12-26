@@ -501,6 +501,12 @@ pub fn levels(
     if alpha <= 0.004 {
         return;
     }
+    if l.guest() {
+        let px = (px * 1.25).round();
+        let ink = c.ink.with_alpha(alpha);
+        text(frame, f, "All songs", x, cy, px, ink, align);
+        return;
+    }
     let gap = 4.0;
     let (lo, nom, hi) = (l.min.min(l.nominal), l.nominal, l.max.max(l.nominal));
     let (cw, short) = chip_layout(hi - lo + 1, w, gap, max_w);
@@ -643,7 +649,9 @@ pub fn shown_skill(l: &Launcher, s: &Skill, keyboard: bool) -> [Option<f64>; 2] 
 
 /// How the profile's levels are set, in a few words.
 pub fn profile_tag(l: &Launcher, s: &Skill) -> String {
-    if !l.adaptive() {
+    if l.guest() {
+        "Party".into()
+    } else if !l.adaptive() {
         "Fixed".into()
     } else if l.session_only() {
         "Single session".into()
@@ -742,5 +750,6 @@ mod tests {
         assert_eq!(shown_skill(&l, &s, true), [None, Some(4.0)]);
         assert_eq!(profile_tag(&l, &s), "Adaptive");
         assert_eq!(skill_text(None), "\u{2013}");
+        assert_eq!(profile_tag(&Launcher::guest_default(), &s), "Party");
     }
 }

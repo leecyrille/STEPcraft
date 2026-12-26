@@ -176,10 +176,11 @@ impl PresetScreen {
         }
     }
 
-    /// Editing the only preset left: it can't be deleted (the main menu
-    /// needs one).
+    /// Editing the only preset left besides Guest: it can't be deleted (the
+    /// main menu needs one).
     fn last_preset(&self) -> bool {
-        self.original.is_some() && self.taken.len() <= 1
+        let guest = stepcraft_config::GUEST_LAUNCHER;
+        self.original.is_some() && self.taken.iter().filter(|n| *n != guest).count() <= 1
     }
 
     fn buttons(&self) -> Vec<Button> {

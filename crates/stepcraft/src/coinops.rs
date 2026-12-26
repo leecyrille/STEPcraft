@@ -327,7 +327,7 @@ pub fn pick_song(lib: &SongLibrary, preset: &Launcher, query: Option<&str>) -> O
 fn presets(store: &ConfigStore, names: &[String]) -> Result<Vec<Launcher>> {
     let all = store.launchers();
     if names.is_empty() {
-        return Ok(all.sorted().into_iter().cloned().collect());
+        return Ok(store.launchers_sorted().into_iter().cloned().collect());
     }
     names
         .iter()

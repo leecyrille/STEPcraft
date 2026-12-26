@@ -42,11 +42,12 @@ use stepcraft_render::{Align, Color, Frame, Rect, Renderer, TextureId};
 use super::gameplay::ring;
 use super::gameplay::{ComboRun, Graphs, PlayRequest, Plot, LIFE_SAMPLE};
 use super::upnext::{self, Fit, Pick};
-use super::wheel::{pct, preset_range};
+use super::wheel::pct;
 use super::Next;
 use crate::app::{Ctx, Input};
 use crate::images::{decode_file, Decode, ImageLoader, Job};
 use crate::library::SongMeta;
+use crate::playlog::StepLog;
 use crate::theme::{self, judgment_color, pal, player_color, H, W};
 use crate::ui::{self, hit, Dir};
 use crate::visualizer;
@@ -188,6 +189,8 @@ pub struct PlayerResult {
     pub steps_today: u32,
     /// Where on the life graph (0-1) the player failed.
     pub fail_at: Option<f32>,
+    /// Played as Guest: what the profile panel shows of the song instead.
+    pub guest: Option<GuestSong>,
     /// The skill rating before and after this play (None when the play
     /// didn't count: autoplay, chart-changing mods).
     pub skill: Option<SkillChange>,
@@ -195,6 +198,41 @@ pub struct PlayerResult {
     pub skill_note: Option<String>,
     /// Whether the skill rating learned from the play.
     pub taught: bool,
+}
+
+/// A song a Guest played, for the profile panel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GuestSong {
+    /// The chart's Overall, Fitness and Technical ratings as played.
+    pub level: (f64, f64, f64),
+    /// Accuracy (0-1) in each quarter of the song (`None`: no steps there).
+    pub parts: [Option<f64>; 4],
+}
+
+/// The accuracy (0-1) in each quarter of the steps' time, `end` being the
+/// last step's: a row counts as its worst arrow, holds don't count.
+pub fn accuracy_in_parts(events: &[StepLog], end: f64) -> [Option<f64>; 4] {
+    let mut rows: std::collections::BTreeMap<i32, (f64, f64)> = Default::default();
+    for e in events {
+        let points = match e.k {
+            "W1" => 1.0,
+            "W2" => 2.0 / 3.0,
+            "W3" => 1.0 / 3.0,
+            "W4" | "W5" | "Miss" => 0.0,
+            _ => continue,
+        };
+        let row = rows.entry(e.r).or_insert((f64::from(e.t), points));
+        row.1 = row.1.min(points);
+    }
+    let start = rows.values().next().map_or(0.0, |r| r.0);
+    let long = (end - start).max(1.0);
+    let mut sums = [(0.0, 0u32); 4];
+    for (t, points) in rows.into_values() {
+        let k = ((t - start) / long * 4.0).clamp(0.0, 3.0) as usize;
+        sums[k].0 += points;
+        sums[k].1 += 1;
+    }
+    sums.map(|(sum, n)| (n > 0).then(|| sum / f64::from(n)))
 }
 
 /// What a play did to the player's skill rating.
@@ -470,7 +508,7 @@ impl ResultsScreen {
             .map(|p| {
                 let base = ctx.store.launchers().get(&p.name).unwrap_or(p);
                 let skill = crate::skill::skill_of(ctx.store.profile(), base);
-                upnext::Aim::new((!traditional).then_some(&skill), preset_range(p), 0)
+                upnext::Aim::of(p, (!traditional).then_some(&skill), 0)
             })
             .collect();
         let n = data.players.len();
@@ -738,7 +776,8 @@ impl ResultsScreen {
     /// Saves the tile as the profile's last pick (where the highlight starts
     /// next time).
     fn remember_pick(&self, ctx: &mut Ctx, tile: Tile) {
-        if self.p1_name.is_empty() || self.data.autoplay || self.nonstop {
+        let guest = self.data.players.first().is_some_and(|p| p.guest.is_some());
+        if guest || self.p1_name.is_empty() || self.data.autoplay || self.nonstop {
             return;
         }
         let picks: Vec<Pick> = self.next.iter().map(|s| s.pick.clone()).collect();
@@ -1455,7 +1494,7 @@ impl ResultsScreen {
             };
             tags.push((t, FAIL_RED));
         }
-        if p.unsaved {
+        if p.unsaved && p.guest.is_none() {
             let why = match p.changed_to {
                 Some(to) if to != p.meter => format!("LV {} \u{2192} {to}", p.meter),
                 Some(_) => "LEVEL CHANGED".into(),
@@ -1752,7 +1791,7 @@ impl ResultsScreen {
         let mut sx = rx;
         ui::label(frame, f.semi, &plus, sx, ly, 14.0, pc, Align::Right);
         sx -= frame.measure_text(f.semi, &plus, 14.0)[0] + 10.0;
-        if !self.data.autoplay {
+        if !self.data.autoplay && p.guest.is_none() {
             let today = group(p.steps_today);
             ui::label(
                 frame,
@@ -1769,7 +1808,11 @@ impl ResultsScreen {
         ui::spaced(
             frame,
             f.bold,
-            "STEPS TODAY",
+            if p.guest.is_some() {
+                "STEPS"
+            } else {
+                "STEPS TODAY"
+            },
             sx,
             ly,
             14.0,
@@ -1805,7 +1848,15 @@ impl ResultsScreen {
         ui::spaced(
             frame,
             f.heavy,
-            &format!("P{} PROFILE", i + 1),
+            &format!(
+                "P{} {}",
+                i + 1,
+                if p.guest.is_some() {
+                    "THIS SONG"
+                } else {
+                    "PROFILE"
+                }
+            ),
             head.x + head.w * 0.5,
             head.y + 26.0,
             22.0,
@@ -1825,13 +1876,235 @@ impl ResultsScreen {
         let sy = rule_y - 14.0 - 12.0;
         let spark_bottom = sy - 20.0 - 12.0;
 
+        let top = head.y + head.h + 12.0;
+        match &p.guest {
+            Some(g) => self.draw_guest_song(ctx, frame, g, (lx, rx), top, spark_bottom, pc),
+            None => self.draw_skill(ctx, frame, p, (lx, rx), top, spark_bottom),
+        }
+
+        // Timing.
+        let t = &p.timing;
+        frame.rect(
+            Rect::new(r.x, rule_y, r.w, 2.0),
+            Color::WHITE.with_alpha(0.3),
+        );
+        ui::spaced(
+            frame,
+            f.bold,
+            "TIMING \u{b7} THIS SONG",
+            lx,
+            tlabel_y,
+            12.0,
+            2.0,
+            pal().text,
+            Align::Left,
+        );
+        let mut ax = lx;
+        ax += ui::spaced(
+            frame,
+            f.bold,
+            "AVG:",
+            ax,
+            avg_y,
+            12.0,
+            1.0,
+            pal().text,
+            Align::Left,
+        ) + 6.0;
+        let (avg, err) = if t.hits == 0 {
+            ("\u{2014}".to_string(), "\u{2014}".to_string())
+        } else {
+            (t.mean_label(), t.error_label())
+        };
+        ui::label(
+            frame,
+            f.xbold,
+            &avg,
+            ax,
+            avg_y,
+            15.0,
+            pal().text,
+            Align::Left,
+        );
+        let ew = frame.measure_text(f.xbold, &err, 15.0)[0];
+        ui::label(
+            frame,
+            f.xbold,
+            &err,
+            rx,
+            avg_y,
+            15.0,
+            pal().text,
+            Align::Right,
+        );
+        ui::spaced(
+            frame,
+            f.bold,
+            "AVG ERROR:",
+            rx - ew - 6.0,
+            avg_y,
+            12.0,
+            1.0,
+            pal().text,
+            Align::Right,
+        );
+        // Histogram: one bar per 5 ms, early left, late right.
+        let peak = t.bins.iter().copied().max().unwrap_or(0).max(1) as f32;
+        let bw = (hist.w - (TIMING_BINS as f32 - 1.0)) / TIMING_BINS as f32;
+        for (k, &b) in t.bins.iter().enumerate() {
+            if b == 0 {
+                continue;
+            }
+            let h = (b as f32 / peak * 42.0).max(2.0);
+            let bx = hist.x + k as f32 * (bw + 1.0);
+            frame.rect(Rect::new(bx, hist.y + hist.h - h, bw, h), pc);
+        }
+        frame.rect(
+            Rect::new(hist.x, hist.y + hist.h - 1.0, hist.w, 1.0),
+            Color::WHITE.with_alpha(0.25),
+        );
+        frame.rect(
+            Rect::new(hist.x + hist.w * 0.5 - 1.0, hist.y - 2.0, 2.0, hist.h + 6.0),
+            Color::WHITE,
+        );
+        ui::spaced(
+            frame,
+            f.bold,
+            "STEPS",
+            hist.x + 2.0,
+            hist.y + 5.0,
+            10.0,
+            1.0,
+            pal().text.with_alpha(0.7),
+            Align::Left,
+        );
+        for (k, s) in [
+            (0usize, "\u{2212}50"),
+            (5, "\u{2212}25"),
+            (10, "0"),
+            (15, "+25"),
+            (20, "+50"),
+        ] {
+            let cx = hist.x + (k as f32 + 0.5) * (hist.w / TIMING_BINS as f32);
+            ui::label(
+                frame,
+                f.bold,
+                s,
+                cx,
+                ticks_y,
+                11.0,
+                pal().text.with_alpha(0.85),
+                Align::Center,
+            );
+        }
+        let mut ex = lx;
+        ui::tri(frame, [ex + 4.0, axis_y], 8.0, Dir::Left, pal().text);
+        ex += 12.0;
+        ui::spaced(
+            frame,
+            f.bold,
+            "EARLY",
+            ex,
+            axis_y,
+            11.0,
+            1.0,
+            pal().text,
+            Align::Left,
+        );
+        ui::spaced(
+            frame,
+            f.bold,
+            "LATE",
+            rx - 12.0,
+            axis_y,
+            11.0,
+            1.0,
+            pal().text,
+            Align::Right,
+        );
+        ui::tri(frame, [rx - 4.0, axis_y], 8.0, Dir::Right, pal().text);
+        ui::label(
+            frame,
+            f.bold,
+            "ms off the beat",
+            (lx + rx) * 0.5,
+            axis_y,
+            12.0,
+            pal().text.with_alpha(0.75),
+            Align::Center,
+        );
+
+        // STEPS TODAY, just above the timing.
+        frame.rect(
+            Rect::new(lx, sy - 20.0, rx - lx, 1.0),
+            Color::WHITE.with_alpha(0.1),
+        );
+        ui::spaced(
+            frame,
+            f.xbold,
+            if p.guest.is_some() {
+                "STEPS HIT"
+            } else {
+                "STEPS TODAY"
+            },
+            lx,
+            sy,
+            14.0,
+            3.0,
+            pal().text,
+            Align::Left,
+        );
+        if p.guest.is_some() {
+            let steps = group(p.steps_song);
+            ui::label(
+                frame,
+                f.heavy,
+                &steps,
+                rx,
+                sy,
+                24.0,
+                pal().text,
+                Align::Right,
+            );
+            frame.round_border(r, radius, 1.5, pc.with_alpha(0.4));
+            return;
+        }
+        let plus = format!("+{}", group(p.steps_song));
+        ui::label(frame, f.bold, &plus, rx, sy, 15.0, pc, Align::Right);
+        if !self.data.autoplay {
+            let pw = frame.measure_text(f.bold, &plus, 15.0)[0];
+            ui::label(
+                frame,
+                f.heavy,
+                &group(p.steps_today),
+                rx - pw - 10.0,
+                sy,
+                24.0,
+                pal().text,
+                Align::Right,
+            );
+        }
+        frame.round_border(r, radius, 1.5, pc.with_alpha(0.4));
+    }
+
+    /// The profile panel's skill sections, from `top` down to `spark_bottom`.
+    fn draw_skill(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        p: &PlayerResult,
+        (lx, rx): (f32, f32),
+        top: f32,
+        spark_bottom: f32,
+    ) {
+        let f = &ctx.fonts;
         // The skill sections of the board: VS YOUR EXPECTED, PLAYER SKILL
         // (Overall, Technical, Fitness stacked, Lee's wording) and the
         // Overall graph. The ratings, the expected score and fatigue come
         // with profiles; until then they read "—" and say so, rather than
         // show numbers that mean nothing.
         let dim = pal().text.with_alpha(0.35);
-        let mut y = head.y + head.h + 12.0;
+        let mut y = top;
         ui::spaced(
             frame,
             f.xbold,
@@ -2072,191 +2345,88 @@ impl ResultsScreen {
                 }
             }
         }
+    }
 
-        // Timing.
-        let t = &p.timing;
-        frame.rect(
-            Rect::new(r.x, rule_y, r.w, 2.0),
-            Color::WHITE.with_alpha(0.3),
-        );
-        ui::spaced(
-            frame,
-            f.bold,
-            "TIMING \u{b7} THIS SONG",
-            lx,
-            tlabel_y,
-            12.0,
-            2.0,
-            pal().text,
-            Align::Left,
-        );
-        let mut ax = lx;
-        ax += ui::spaced(
-            frame,
-            f.bold,
-            "AVG:",
-            ax,
-            avg_y,
-            12.0,
-            1.0,
-            pal().text,
-            Align::Left,
-        ) + 6.0;
-        let (avg, err) = if t.hits == 0 {
-            ("\u{2014}".to_string(), "\u{2014}".to_string())
-        } else {
-            (t.mean_label(), t.error_label())
+    /// What the profile panel shows a Guest instead: how hard the song was
+    /// and how each quarter of it went. Nothing about the player, who could
+    /// be anybody.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_guest_song(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        g: &GuestSong,
+        (lx, rx): (f32, f32),
+        top: f32,
+        bottom: f32,
+        color: Color,
+    ) {
+        let f = &ctx.fonts;
+        let white = pal().text;
+        let head = |frame: &mut Frame<'_>, s: &str, y: f32| {
+            ui::spaced(frame, f.xbold, s, lx, y, 13.0, 2.0, white, Align::Left);
         };
-        ui::label(
-            frame,
-            f.xbold,
-            &avg,
-            ax,
-            avg_y,
-            15.0,
-            pal().text,
-            Align::Left,
-        );
-        let ew = frame.measure_text(f.xbold, &err, 15.0)[0];
-        ui::label(
-            frame,
-            f.xbold,
-            &err,
-            rx,
-            avg_y,
-            15.0,
-            pal().text,
-            Align::Right,
-        );
-        ui::spaced(
-            frame,
-            f.bold,
-            "AVG ERROR:",
-            rx - ew - 6.0,
-            avg_y,
-            12.0,
-            1.0,
-            pal().text,
-            Align::Right,
-        );
-        // Histogram: one bar per 5 ms, early left, late right.
-        let peak = t.bins.iter().copied().max().unwrap_or(0).max(1) as f32;
-        let bw = (hist.w - (TIMING_BINS as f32 - 1.0)) / TIMING_BINS as f32;
-        for (k, &b) in t.bins.iter().enumerate() {
-            if b == 0 {
-                continue;
-            }
-            let h = (b as f32 / peak * 42.0).max(2.0);
-            let bx = hist.x + k as f32 * (bw + 1.0);
-            frame.rect(Rect::new(bx, hist.y + hist.h - h, bw, h), pc);
-        }
-        frame.rect(
-            Rect::new(hist.x, hist.y + hist.h - 1.0, hist.w, 1.0),
-            Color::WHITE.with_alpha(0.25),
-        );
-        frame.rect(
-            Rect::new(hist.x + hist.w * 0.5 - 1.0, hist.y - 2.0, 2.0, hist.h + 6.0),
-            Color::WHITE,
-        );
-        ui::spaced(
-            frame,
-            f.bold,
-            "STEPS",
-            hist.x + 2.0,
-            hist.y + 5.0,
-            10.0,
-            1.0,
-            pal().text.with_alpha(0.7),
-            Align::Left,
-        );
-        for (k, s) in [
-            (0usize, "\u{2212}50"),
-            (5, "\u{2212}25"),
-            (10, "0"),
-            (15, "+25"),
-            (20, "+50"),
+        let mut y = top + 7.0;
+        head(frame, "HOW HARD IT WAS", y);
+        y += 22.0;
+        let (overall, fitness, technical) = g.level;
+        for (name, v, px, vpx, h) in [
+            ("OVERALL", overall, 16.0, 30.0, 38.0),
+            ("TECHNICAL", technical, 14.0, 22.0, 30.0),
+            ("FITNESS", fitness, 14.0, 22.0, 30.0),
         ] {
-            let cx = hist.x + (k as f32 + 0.5) * (hist.w / TIMING_BINS as f32);
-            ui::label(
+            let cy = y + h * 0.5;
+            ui::spaced(frame, f.xbold, name, lx, cy, px, 2.0, white, Align::Left);
+            // Out of 20, the end of the ITG scale.
+            let bar = Rect::new(lx + 132.0, cy - 5.0, rx - lx - 132.0 - 64.0, 10.0);
+            frame.round_rect(bar, 5.0, Color::WHITE.with_alpha(0.14));
+            let part = (v as f32 / 20.0).clamp(0.0, 1.0);
+            let on = Rect::new(bar.x, bar.y, (bar.w * part).max(10.0), bar.h);
+            frame.round_rect(on, 5.0, color);
+            let v = format!("{v:.1}");
+            ui::label(frame, f.heavy, &v, rx, cy, vpx, white, Align::Right);
+            y += h;
+        }
+        y += 26.0;
+        head(frame, "HOW IT WENT", y);
+        y += 18.0;
+        // One bar per quarter of the song, as high as its accuracy.
+        let gap = 8.0;
+        let w = (rx - lx - gap * 3.0) / 4.0;
+        let floor = bottom - 24.0;
+        let room = (floor - y - 26.0).max(20.0);
+        for (k, (name, part)) in ["START", "2ND QUARTER", "3RD QUARTER", "END"]
+            .into_iter()
+            .zip(g.parts)
+            .enumerate()
+        {
+            let x = lx + k as f32 * (w + gap);
+            let cx = x + w * 0.5;
+            let track = Rect::new(x, floor - room, w, room);
+            frame.round_rect(track, 6.0, Color::WHITE.with_alpha(0.05));
+            let h = (room * part.unwrap_or(0.0) as f32).max(3.0);
+            frame.round_rect(
+                Rect::new(x, floor - h, w, h),
+                3.0,
+                color.with_alpha(if part.is_some() { 0.75 } else { 0.2 }),
+            );
+            let v = part.map_or("\u{2014}".into(), |v| format!("{:.0}%", v * 100.0));
+            let vy = floor - h - 14.0;
+            ui::label(frame, f.heavy, &v, cx, vy, 20.0, white, Align::Center);
+            let px = if w < 90.0 { 9.0 } else { 11.0 };
+            let quiet = white.with_alpha(0.75);
+            ui::spaced(
                 frame,
                 f.bold,
-                s,
+                name,
                 cx,
-                ticks_y,
-                11.0,
-                pal().text.with_alpha(0.85),
+                floor + 13.0,
+                px,
+                0.5,
+                quiet,
                 Align::Center,
             );
         }
-        let mut ex = lx;
-        ui::tri(frame, [ex + 4.0, axis_y], 8.0, Dir::Left, pal().text);
-        ex += 12.0;
-        ui::spaced(
-            frame,
-            f.bold,
-            "EARLY",
-            ex,
-            axis_y,
-            11.0,
-            1.0,
-            pal().text,
-            Align::Left,
-        );
-        ui::spaced(
-            frame,
-            f.bold,
-            "LATE",
-            rx - 12.0,
-            axis_y,
-            11.0,
-            1.0,
-            pal().text,
-            Align::Right,
-        );
-        ui::tri(frame, [rx - 4.0, axis_y], 8.0, Dir::Right, pal().text);
-        ui::label(
-            frame,
-            f.bold,
-            "ms off the beat",
-            (lx + rx) * 0.5,
-            axis_y,
-            12.0,
-            pal().text.with_alpha(0.75),
-            Align::Center,
-        );
-
-        // STEPS TODAY, just above the timing.
-        frame.rect(
-            Rect::new(lx, sy - 20.0, rx - lx, 1.0),
-            Color::WHITE.with_alpha(0.1),
-        );
-        ui::spaced(
-            frame,
-            f.xbold,
-            "STEPS TODAY",
-            lx,
-            sy,
-            14.0,
-            3.0,
-            pal().text,
-            Align::Left,
-        );
-        let plus = format!("+{}", group(p.steps_song));
-        ui::label(frame, f.bold, &plus, rx, sy, 15.0, pc, Align::Right);
-        if !self.data.autoplay {
-            let pw = frame.measure_text(f.bold, &plus, 15.0)[0];
-            ui::label(
-                frame,
-                f.heavy,
-                &group(p.steps_today),
-                rx - pw - 10.0,
-                sy,
-                24.0,
-                pal().text,
-                Align::Right,
-            );
-        }
-        frame.round_border(r, radius, 1.5, pc.with_alpha(0.4));
     }
 
     fn draw_next(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
@@ -3531,6 +3701,23 @@ mod tests {
         assert_eq!(TimingStats::new(&[]).hits, 0);
         assert_eq!(TimingStats::new(&[0.4, -0.3]).mean_label(), "on time");
         assert_eq!(TimingStats::new(&[6.0]).mean_label(), "6 ms late");
+    }
+
+    #[test]
+    fn quarters_of_a_song() {
+        use TapJudgment as J;
+        let step = |t: f64, j| StepLog::tap(t, (t * 48.0) as i32, 0, j, None);
+        let events = [
+            step(10.0, J::Marvelous),
+            step(12.0, J::Miss),
+            // A jump counts as its worse arrow.
+            step(50.0, J::Marvelous),
+            step(50.0, J::Perfect),
+            step(90.0, J::Marvelous),
+        ];
+        let parts = accuracy_in_parts(&events, 90.0);
+        assert_eq!(parts, [Some(0.5), None, Some(2.0 / 3.0), Some(1.0)]);
+        assert_eq!(accuracy_in_parts(&[], 90.0), [None; 4]);
     }
 
     #[test]

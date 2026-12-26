@@ -245,7 +245,8 @@ impl GameplayScreen {
                 continue;
             };
             preset.fail = fail;
-            if !session.traditional {
+            let traditional = session.traditional;
+            if !traditional && !ctx.keep_guest(p) {
                 let patch = Map::from_iter([("fail".to_string(), json!(fail.key()))]);
                 let name = &pl.preset.name;
                 match ctx.store.launcher_update(name, &patch) {

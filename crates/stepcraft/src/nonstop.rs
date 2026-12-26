@@ -73,6 +73,9 @@ const REST: f64 = -2.5;
 #[derive(Debug, Clone)]
 pub struct RunPlayer {
     pub name: String,
+    /// A Guest: songs are picked for the others, and the run learns nothing
+    /// from how they play.
+    pub guest: bool,
     /// Learned skill (from the start of the run, updated after each song
     /// that counts).
     pub skill: Skill,
@@ -86,7 +89,7 @@ pub struct RunPlayer {
 impl RunPlayer {
     /// Fatigue 0-1 now (always 0 on a keyboard).
     pub fn tired(&self, now: f64) -> f64 {
-        if self.keyboard {
+        if self.keyboard || self.guest {
             0.0
         } else {
             self.fatigue.level(now)
@@ -163,6 +166,7 @@ impl Run {
             .iter()
             .map(|l| RunPlayer {
                 name: l.name.clone(),
+                guest: l.guest(),
                 skill: crate::skill::skill_of(profile, l),
                 keyboard: crate::skill::on_keyboard(profile, l),
                 fatigue: Fatigue::new(now),
@@ -191,15 +195,18 @@ impl Run {
         }
     }
 
-    /// The player songs are picked for: the highest learned Overall.
+    /// The player songs are picked for: the highest learned Overall, a Guest
+    /// only among Guests.
     pub fn lead(&self) -> usize {
         (0..self.players.len())
             .max_by(|&a, &b| {
-                self.players[a]
+                let guest = |p: usize| self.players[p].guest;
+                let known = guest(b).cmp(&guest(a));
+                let level = self.players[a]
                     .skill
                     .overall
-                    .total_cmp(&self.players[b].skill.overall)
-                    .then(b.cmp(&a))
+                    .total_cmp(&self.players[b].skill.overall);
+                known.then(level).then(b.cmp(&a))
             })
             .unwrap_or(0)
     }
@@ -337,7 +344,7 @@ impl Run {
         chart: (f64, f64),
         accuracy: f64,
     ) -> bool {
-        let Some(pl) = self.players.get_mut(p) else {
+        let Some(pl) = self.players.get_mut(p).filter(|pl| !pl.guest) else {
             return true;
         };
         let load = if pl.keyboard {
@@ -404,7 +411,7 @@ impl Run {
         if self.rest_now {
             parts.push("+REST".to_string());
         }
-        for p in self.players.iter().filter(|p| !p.keyboard) {
+        for p in self.players.iter().filter(|p| !p.keyboard && !p.guest) {
             let t = p.tired(now);
             if t < FRESH {
                 parts.push(format!("{} FRESH", p.name.to_uppercase()));
@@ -460,6 +467,7 @@ mod tests {
     fn player(overall: f64) -> RunPlayer {
         RunPlayer {
             name: "Lee".into(),
+            guest: false,
             skill: Skill::starting(overall),
             keyboard: false,
             fatigue: Fatigue::new(0.0),

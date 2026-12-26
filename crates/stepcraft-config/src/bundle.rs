@@ -421,10 +421,11 @@ impl ConfigStore {
             report.settings_imported = true;
         }
 
-        // Launchers.
-        let mut launchers = self.launchers.clone();
-        if let Some(b) = b_launchers {
-            for l in b.launchers {
+        // Launchers (Guest is the game's own, not the bundle's).
+        let mut launchers = self.launchers.saved();
+        if let Some(mut b) = b_launchers {
+            b.add_guest();
+            for l in b.saved().launchers {
                 if let Err(m) = l.validate() {
                     report
                         .warnings
@@ -444,7 +445,7 @@ impl ConfigStore {
                     }
                     None => {
                         report.launchers_added.push(l.name.clone());
-                        launchers.launchers.push(l);
+                        launchers.add(l);
                     }
                 }
             }

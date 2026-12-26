@@ -362,6 +362,8 @@ pub struct LauncherSettings {
     /// Preset the menu cursor starts on (None = the 1X preset).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_preset: Option<String>,
+    /// Offer the Guest profile (it can't be deleted, only hidden).
+    pub show_guest: bool,
     /// Modern (preset launcher) or traditional (play style, then the wheel,
     /// with per-player options behind a double-tap of Start).
     pub menu_style: MenuStyle,
@@ -379,6 +381,7 @@ impl Default for LauncherSettings {
             default_mode: PlayMode::default(),
             hidden_modes: Vec::new(),
             default_preset: None,
+            show_guest: true,
             menu_style: MenuStyle::Modern,
             default_speed_p1: SpeedMod::X(1.0),
             default_speed_p2: SpeedMod::X(1.0),

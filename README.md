@@ -133,6 +133,7 @@ Batocera `/userdata/system/configs/stepcraft/logs/stepcraft.log`).
 
 - **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the PactoTech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
 - **Song selection that knows each player.** Every player keeps their own speed and difficulty range, and the wheel only shows songs they can play. Learning profiles keep a skill rating per person that updates after every song and keeps the filter matched to how they actually play. *(Built.)*
+- **Guest for parties.** Anyone can jump in: Guest shows every song, starts at an easy C150 and keeps no scores or skill, only how each song went. Settings can hide it.
 - **One difficulty scale for every song.** Packs rate their charts on different scales, so STEPcraft computes its own rating for every chart, on the In The Groove scale, and shows it beside the pack's number. *(Built; see [below](#one-difficulty-scale-for-every-pack).)*
 - **Learn to play, or get better.** Training mode teaches brand-new players from their first step to a first song, finds out what you can do, and gives lessons on what holds you back, at your pace, over music that builds as you improve. *(Built; see [below](#training-mode).)*
 - **Continuous play.** Nonstop runs (Cruise, Redline, Intervals) pick the next song for you from your skill and estimated fatigue, so you can just keep dancing. *(Built.)*
