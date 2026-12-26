@@ -9,14 +9,16 @@
 use serde_json::{json, Map};
 use stepcraft_config::bindings::Action;
 use stepcraft_config::FailSetting;
+use stepcraft_gameplay::mods::transform_notes;
 use stepcraft_gameplay::wheel::charts_by_meter;
 use stepcraft_gameplay::{ChartStyle, JudgmentCounts};
 use stepcraft_render::{Align, Color, Frame, Rect};
 
-use super::{fail_mode, shuffle_seed, GameplayScreen, Player, ReadyChart};
+use super::{fail_mode, shuffle_seed, speed_mod, GameplayScreen, Player, ReadyChart, State};
 use crate::app::Ctx;
+use crate::busiest;
 use crate::speed;
-use crate::theme::{difficulty_color, pal, player_color, W};
+use crate::theme::{difficulty_color, pal, player_color, H, W};
 use crate::ui::{self, Dir};
 
 /// Height of one row, and of the hint under the rows.
@@ -252,6 +254,69 @@ impl GameplayScreen {
                 }
             }
         }
+    }
+
+    /// The song's busiest part loops beside the card, at the speed picked,
+    /// while someone is on the Song speed row.
+    pub(super) fn update_busiest(&mut self, ctx: &Ctx) {
+        let levels = self.levels();
+        let on = matches!(self.state, State::Paused)
+            && !self.tempo.waiting()
+            && (0..self.players.len()).any(|p| self.row_at(p, &levels) == Some(Row::Speed));
+        if !on {
+            self.busiest.hide(ctx);
+            return;
+        }
+        let lanes = (0..self.players.len())
+            .filter(|p| !self.players[*p].session.is_stopped())
+            .map(|p| {
+                let pl = &self.players[p];
+                busiest::Lane {
+                    player: p + 1,
+                    chart: self.picked_level(p).unwrap_or(pl.chart_index),
+                    speed: speed_mod(&pl.preset),
+                    mods: pl.mods.clone(),
+                    skin: self.skin_name(ctx, p),
+                }
+            })
+            .collect();
+        let shown = busiest::Shown {
+            lanes,
+            columns: self.columns,
+            rate: self.speed_pick(),
+            music: self.meta.music.clone(),
+        };
+        let (players, song, columns) = (&self.players, &self.simfile, self.columns);
+        self.busiest.show(ctx, shown, |l| {
+            let pl = &players[l.player - 1];
+            if l.chart == pl.chart_index {
+                return Some((pl.chart.notes.clone(), pl.timing.clone()));
+            }
+            let chart = song.charts.get(l.chart)?;
+            let mut notes = chart.notes.clone();
+            transform_notes(&mut notes, columns, &l.mods, 0x5EED);
+            Some((notes, chart.timing(song).clone()))
+        });
+        self.busiest.update(ctx);
+    }
+
+    /// The busiest part beside the card `r`: on the right for one player,
+    /// else half the players' steps on each side.
+    pub(super) fn draw_busiest(&self, ctx: &Ctx, frame: &mut Frame<'_>, r: Rect) {
+        let n = self.players.len();
+        let ahead = super::arrows_ahead(n, self.columns);
+        let gap = 24.0;
+        let w = busiest::PANEL_W.min(r.x - gap * 2.0);
+        let left = Rect::new(r.x - gap - w, 40.0, w, H - 80.0);
+        let right = Rect::new(r.x + r.w + gap, 40.0, w, H - 80.0);
+        if n == 1 {
+            self.busiest.draw(ctx, frame, right, 0..1, ahead);
+            return;
+        }
+        let shown = self.busiest.len();
+        let half = shown.div_ceil(2);
+        self.busiest.draw(ctx, frame, left, 0..half, ahead);
+        self.busiest.draw(ctx, frame, right, half..shown, ahead);
     }
 
     // ---- drawing ---------------------------------------------------------

@@ -65,6 +65,32 @@ impl Sound {
         Ok(Self::from_interleaved(&data, channels, rate, target_rate))
     }
 
+    /// Exactly `length` seconds from `start`, with silence where the file has
+    /// nothing (before 0, past its end). Decodes from the top of the file,
+    /// so unlike [`decode_range`](Self::decode_range) it can't be an encoder
+    /// delay off: for music played along with steps. Blocking.
+    pub fn decode_clip(
+        path: impl AsRef<Path>,
+        target_rate: u32,
+        start: f64,
+        length: f64,
+    ) -> Result<Self> {
+        let length = length.max(0.0);
+        let end = (start + length).max(0.0);
+        let (data, channels, rate) = decode_raw(path.as_ref(), 0.0, Some(end))?;
+        let ch = channels.max(1);
+        let from = (start * f64::from(rate)).round() as i64;
+        let frames = (length * f64::from(rate)).round() as usize;
+        let mut clip = vec![0.0f32; frames * ch];
+        for (i, out) in clip.chunks_exact_mut(ch).enumerate() {
+            let at = usize::try_from(from + i as i64).ok();
+            if let Some(f) = at.and_then(|k| data.get(k * ch..(k + 1) * ch)) {
+                out.copy_from_slice(f);
+            }
+        }
+        Ok(Self::from_interleaved(&clip, ch, rate, target_rate))
+    }
+
     /// Interleaved stereo samples.
     pub fn samples(&self) -> &[f32] {
         &self.samples
@@ -412,6 +438,44 @@ impl LoadHandle {
     }
 }
 
+/// Runs `work` on a new decoder thread.
+fn spawn_load(
+    path: PathBuf,
+    work: impl FnOnce(&Path) -> Result<Sound> + Send + 'static,
+) -> LoadHandle {
+    let (tx, rx) = mpsc::channel();
+    let p = path.clone();
+    let spawn = thread::Builder::new()
+        .name("stepcraft-audio-decode".into())
+        .spawn(move || {
+            let _ = tx.send(work(&p));
+        });
+    if let Err(e) = spawn {
+        log::error!("cannot spawn decoder thread: {e}");
+    }
+    LoadHandle { rx, path }
+}
+
+/// [`Sound::decode_clip`] on a background thread.
+pub fn load_clip(
+    path: impl Into<PathBuf>,
+    target_rate: u32,
+    start: f64,
+    length: f64,
+) -> LoadHandle {
+    spawn_load(path.into(), move |p| {
+        Sound::decode_clip(p, target_rate, start, length)
+    })
+}
+
+/// [`Sound::time_stretched`] on a background thread.
+pub fn stretch_async(sound: Arc<Sound>, music_rate: f64) -> LoadHandle {
+    spawn_load(
+        PathBuf::new(),
+        move |_| Ok(sound.time_stretched(music_rate)),
+    )
+}
+
 /// Decode a file (or a range of it, see [`Sound::decode_range`]) on a new
 /// background thread, so the game never stalls while a song loads.
 pub fn load_async(
@@ -433,31 +497,20 @@ pub fn load_async_at_rate(
     length: Option<f64>,
     music_rate: f64,
 ) -> LoadHandle {
-    let path = path.into();
-    let (tx, rx) = mpsc::channel();
-    let p = path.clone();
-    let spawn = thread::Builder::new()
-        .name("stepcraft-audio-decode".into())
-        .spawn(move || {
-            let mut res = Sound::decode_range(&p, target_rate, start, length);
-            if (music_rate - 1.0).abs() > 1e-6 {
-                if let Ok(s) = &res {
-                    let t = std::time::Instant::now();
-                    let stretched = s.time_stretched(music_rate);
-                    log::info!(
-                        "music rate {music_rate:.2}: stretched {:.1} s of audio in {} ms",
-                        s.duration(),
-                        t.elapsed().as_millis()
-                    );
-                    res = Ok(stretched);
-                }
-            }
-            let _ = tx.send(res);
-        });
-    if let Err(e) = spawn {
-        log::error!("cannot spawn decoder thread: {e}");
-    }
-    LoadHandle { rx, path }
+    spawn_load(path.into(), move |p| {
+        let sound = Sound::decode_range(p, target_rate, start, length)?;
+        if (music_rate - 1.0).abs() <= 1e-6 {
+            return Ok(sound);
+        }
+        let t = std::time::Instant::now();
+        let stretched = sound.time_stretched(music_rate);
+        log::info!(
+            "music rate {music_rate:.2}: stretched {:.1} s of audio in {} ms",
+            sound.duration(),
+            t.elapsed().as_millis()
+        );
+        Ok(stretched)
+    })
 }
 
 #[cfg(test)]
@@ -491,6 +544,30 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("stepcraft-audio-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(name)
+    }
+
+    #[test]
+    fn a_clip_is_exact_and_padded_with_silence() {
+        let path = std::env::temp_dir().join(format!("stepcraft-clip-{}.wav", std::process::id()));
+        // Two seconds at 1 kHz: each frame's value is its number.
+        let ramp: Vec<i16> = (0..2000).collect();
+        write_wav(&path, 1000, 1, &ramp);
+        let clip = |start, length| Sound::decode_clip(&path, 1000, start, length).unwrap();
+        let at = |s: &Sound, i| (s.frame(i).0 * 32768.0).round() as i32;
+        let mid = clip(0.5, 1.0);
+        assert_eq!(
+            (mid.frames(), at(&mid, 0), at(&mid, 999)),
+            (1000, 500, 1499)
+        );
+        let early = clip(-0.25, 1.0);
+        assert_eq!((early.frames(), at(&early, 249)), (1000, 0));
+        assert_eq!(at(&early, 251), 1);
+        let late = clip(1.5, 1.0);
+        assert_eq!(
+            (late.frames(), at(&late, 499), at(&late, 500)),
+            (1000, 1999, 0)
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

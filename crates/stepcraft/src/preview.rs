@@ -6,7 +6,8 @@
 //! Each [`Pattern`] is built to show off one kind of option: Remove gets a
 //! busy chart (16ths, jumps, hands, a quad, holds, a roll, mines), Insert a
 //! sparse one, Speed a stream whose tempo doubles and halves again so X, C
-//! and M visibly part ways.
+//! and M visibly part ways. The busiest part of a real chart loops the same
+//! way (see [`crate::busiest`]).
 
 use stepcraft_chart::{BeatValue, Note, NoteKind, TimingData, TimingSegments, ROWS_PER_BEAT};
 use stepcraft_gameplay::mods::{self, ArrowEffects, Modifiers};
@@ -177,73 +178,117 @@ pub struct PreviewSpec {
     pub speed: SpeedMod,
 }
 
+/// Steps to loop: a built-in pattern, or part of a real chart.
+pub struct LoopSpec {
+    /// Any transforms (Turn, Remove, Insert) already applied.
+    pub notes: Vec<Note>,
+    pub timing: TimingData,
+    pub columns: u8,
+    /// Arrow effects.
+    pub mods: Modifiers,
+    /// As [`SpeedMod::for_song_at_rate`] gives it.
+    pub speed: SpeedMod,
+    /// Song time the loop starts at.
+    pub from: f64,
+    /// Song seconds in the loop.
+    pub length: f64,
+    /// Song seconds per real second.
+    pub rate: f64,
+}
+
 /// One looping preview.
 pub struct ModPreview {
-    spec: PreviewSpec,
     raw: Vec<Note>,
     notes: Vec<FieldNote>,
     timing: TimingData,
+    columns: u8,
     fx: ArrowEffects,
     judge: Judge,
     auto: AutoPlayer,
     /// App time the current loop started.
     start: f64,
-    /// Loop length, seconds.
+    from: f64,
     length: f64,
+    rate: f64,
     /// Last press per column (song time), for the receptor flash.
-    pressed: [f64; 4],
-    /// The spec's speed for this pattern (M turned into its X).
+    pressed: Vec<f64>,
     speed: SpeedMod,
 }
 
 const COLUMNS: u8 = 4;
+/// Room beside the lanes and from the top edge to the receptors' centre, in
+/// arrow sizes.
+pub const SIDE_ROOM: f32 = 0.6;
+pub const TOP_ROOM: f32 = 0.8;
 
 impl ModPreview {
+    /// A built-in pattern (the explainer cards).
     pub fn new(spec: PreviewSpec, now: f64) -> Self {
         let timing = spec.pattern.timing();
         let mut raw = spec.pattern.notes();
         mods::transform_notes(&mut raw, COLUMNS, &spec.mods, 0x5EED);
-        let notes = notes::prepare(&raw, &timing, COLUMNS);
-        let last = notes
+        let last = notes::prepare(&raw, &timing, COLUMNS)
             .iter()
             .map(|n| n.end_time)
             .fold(0.0f64, f64::max)
             .max(timing.time_at_beat(spec.pattern.beats() * f64::from(REPEATS)));
-        let fx = ArrowEffects::new(&spec.mods, usize::from(COLUMNS));
-        let mut p = ModPreview {
-            judge: Judge::new(&raw, &timing, COLUMNS, TimingWindows::default()),
-            auto: AutoPlayer::default(),
-            raw,
-            notes,
-            fx,
-            start: now,
-            length: last + TAIL,
-            pressed: [f64::NEG_INFINITY; 4],
+        let spec = LoopSpec {
+            notes: raw,
+            columns: COLUMNS,
+            // M turned into its X for this pattern.
             speed: spec.speed.for_song(&timing),
             timing,
-            spec,
+            mods: spec.mods,
+            from: 0.0,
+            length: last + TAIL,
+            rate: 1.0,
+        };
+        ModPreview::looping(spec, now)
+    }
+
+    /// Any steps.
+    pub fn looping(spec: LoopSpec, now: f64) -> Self {
+        let columns = spec.columns;
+        let mut p = ModPreview {
+            judge: Judge::new(&spec.notes, &spec.timing, columns, TimingWindows::default()),
+            auto: AutoPlayer::default(),
+            notes: notes::prepare(&spec.notes, &spec.timing, columns),
+            raw: spec.notes,
+            fx: ArrowEffects::new(&spec.mods, usize::from(columns)),
+            start: now,
+            from: spec.from,
+            length: spec.length,
+            rate: spec.rate,
+            pressed: Vec::new(),
+            speed: spec.speed,
+            timing: spec.timing,
+            columns,
         };
         p.restart(now);
         p
     }
 
-    pub fn spec(&self) -> &PreviewSpec {
-        &self.spec
-    }
-
     fn restart(&mut self, now: f64) {
         self.start = now;
-        self.judge = Judge::new(&self.raw, &self.timing, COLUMNS, TimingWindows::default());
-        self.auto = AutoPlayer::new(autoplay::script(&self.raw, &self.timing, COLUMNS));
-        self.pressed = [f64::NEG_INFINITY; 4];
+        self.judge = Judge::new(
+            &self.raw,
+            &self.timing,
+            self.columns,
+            TimingWindows::default(),
+        );
+        self.auto = AutoPlayer::new(autoplay::script(&self.raw, &self.timing, self.columns));
+        self.pressed = vec![f64::NEG_INFINITY; usize::from(self.columns)];
     }
 
     /// Plays the autoplay script up to app time `now`.
     pub fn update(&mut self, now: f64) {
-        if now - self.start > self.length {
-            self.restart(now);
+        let real = self.length / self.rate;
+        if now - self.start > real {
+            // In whole passes, so music looping beside it stays with it.
+            let passes = ((now - self.start) / real).floor();
+            self.restart(self.start + passes * real);
         }
-        let t = now - self.start;
+        let t = self.time(now);
         let due: Vec<_> = self.auto.due(t).to_vec();
         for i in due {
             if i.pressed {
@@ -260,7 +305,7 @@ impl ModPreview {
 
     /// Song time of the loop at app time `now`.
     fn time(&self, now: f64) -> f64 {
-        (now - self.start).clamp(0.0, self.length)
+        self.from + ((now - self.start) * self.rate).clamp(0.0, self.length)
     }
 
     /// Draws the preview into `rect` (clipped to it). `dark` hides the
@@ -277,13 +322,14 @@ impl ModPreview {
         scratch: &mut Scratch,
     ) {
         let t = self.time(now);
-        // Four lanes with a little room either side; the field is taller
+        // The lanes with a little room either side; the field is taller
         // than wide, so the width decides the arrow size.
-        let note = (rect.w / 4.6).min(rect.h / 2.6).max(4.0);
+        let lanes = f32::from(self.columns);
+        let note = (rect.w / (lanes + SIDE_ROOM)).min(rect.h / 2.6).max(4.0);
         let geom = FieldGeom {
             center_x: rect.w * 0.5,
-            receptor_y: note * 0.8,
-            reverse_y: rect.h - note * 0.8,
+            receptor_y: note * TOP_ROOM,
+            reverse_y: rect.h - note * TOP_ROOM,
             note_size: note,
             canvas: [rect.w, rect.h],
         };
@@ -291,14 +337,16 @@ impl ModPreview {
         let beat = self.timing.beat_at_time(t);
         fx.set_clock(t as f32, beat as f32);
         let cam = geom.camera(&mut fx);
-        let x0 = geom.center_x - note * 2.0;
+        let x0 = geom.center_x - note * lanes * 0.5;
         scratch.lanes.clear();
-        scratch.lanes.extend((0..usize::from(COLUMNS)).map(|i| {
-            LaneView::new(
-                x0 + (i as f32 + 0.5) * note,
-                stepcraft_render::dance_rotation(i),
-            )
-        }));
+        scratch
+            .lanes
+            .extend((0..usize::from(self.columns)).map(|i| {
+                LaneView::new(
+                    x0 + (i as f32 + 0.5) * note,
+                    stepcraft_render::dance_rotation(i),
+                )
+            }));
         notes::place_lanes(&fx, &cam, geom.receptor_y, dark, &mut scratch.lanes);
         notes::visible_notes_fx(
             &self.notes,
