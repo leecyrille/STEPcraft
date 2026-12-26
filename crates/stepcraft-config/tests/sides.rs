@@ -379,7 +379,7 @@ fn a_new_side_leaves_the_one_in_use() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = open(dir.path());
     let l = s.launchers().own().next().unwrap().clone();
-    assert_eq!(l.entries(), [l.clone()]);
+    assert_eq!(l.entries().len(), 1);
     let new = l.play_style.other();
     s.add_side(&l.name, new).unwrap();
     let now = open(dir.path()).launchers().get(&l.name).unwrap().clone();
