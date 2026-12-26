@@ -462,6 +462,8 @@ pub struct Wheel {
     /// Suggested songs (library index, chart index) listed above Random,
     /// top first. Not shown while searching.
     suggestions: Vec<(usize, usize)>,
+    /// List the Nonstop modes at the top.
+    nonstop: bool,
     /// Pack group name -> its parent folder, for packs inside one.
     parents: HashMap<String, String>,
     /// Pack group name -> the name it shows under inside its parent (a
@@ -622,6 +624,7 @@ impl Wheel {
             show_all: false,
             search: None,
             suggestions: Vec::new(),
+            nonstop: true,
             parents,
             short_names,
         };
@@ -656,6 +659,15 @@ impl Wheel {
     /// Song rows in the list (Random and suggestions not counted).
     pub fn song_count(&self) -> usize {
         song_rows(&self.entries)
+    }
+
+    /// Leaves out the Nonstop rows, for players whose level isn't known.
+    /// Goes back to the first song: call it before anything is selected.
+    pub fn without_nonstop(mut self) -> Self {
+        self.nonstop = false;
+        self.entries = self.build(self.group);
+        self.selected = self.first_index();
+        self
     }
 
     /// Lists `picks` (library index, chart index) above Random, top
@@ -1188,7 +1200,7 @@ impl Wheel {
             _ => usize::MAX,
         };
         let mut entries: Vec<WheelEntry> = if self.search.is_none() {
-            (0..NONSTOP_ROWS)
+            (0..if self.nonstop { NONSTOP_ROWS } else { 0 })
                 .map(WheelEntry::Nonstop)
                 .chain(
                     self.suggestions

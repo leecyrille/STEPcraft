@@ -315,39 +315,46 @@ pub(crate) const SHARED: &[Desc] = &[
         "Show a small warning in the corner during a song when the frame rate drops below the target (default true).",
     ),
     d(
+        "gameplay.timing",
+        || ValueKind::Choice {
+            values: vec!["itg".into(), "ddr".into(), "stepmania".into()],
+        },
+        "How exact a step must be for each judgment: \"itg\" (In The Groove, default), \"ddr\" (strictest; players' measurements, Konami publishes none) or \"stepmania\". Every play is scored under all three, so best scores switch with it. The skill rating doesn't depend on it.",
+    ),
+    d(
         "gameplay.judge_windows.marvelous_ms",
         judge_k,
-        "Marvelous window in ms (null = default 22.5).",
+        "Marvelous window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.perfect_ms",
         judge_k,
-        "Perfect window in ms (null = default 45).",
+        "Perfect window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.great_ms",
         judge_k,
-        "Great window in ms (null = default 90).",
+        "Great window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.good_ms",
         judge_k,
-        "Good window in ms (null = default 135).",
+        "Good window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.boo_ms",
         judge_k,
-        "Boo window in ms (null = default 180).",
+        "Boo window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.hold_ms",
         judge_k,
-        "Hold OK window in ms (null = default 250).",
+        "Hold OK window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.roll_ms",
         judge_k,
-        "Roll OK window in ms (null = default 500).",
+        "Roll OK window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.most_played_n",
@@ -449,6 +456,11 @@ pub(crate) const SHARED: &[Desc] = &[
         "Preset the main-menu cursor starts on (null = the 1X preset).",
     ),
     d(
+        "launcher.show_guest",
+        bool_k,
+        "Offer the Guest profile (default true): party mode for whoever walks up, with every song, C150 each time the game starts, and no scores or skill kept. It can't be edited or deleted, only hidden.",
+    ),
+    d(
         "launcher.menu_style",
         || ValueKind::Choice {
             values: vec!["modern".into(), "traditional".into()],
@@ -510,6 +522,11 @@ pub(crate) const SHARED: &[Desc] = &[
         "input.raw_hid",
         bool_k,
         "Windows: read HID joysticks and dance pads through Raw Input instead of SDL (pads SDL doesn't list; two identical pads told apart by USB port; timestamps at receipt). XInput controllers and gamepads SDL maps stay with SDL. Off by default; no effect on other systems. Applies at once.",
+    ),
+    d(
+        "input.own_thread",
+        bool_k,
+        "Windows: read the keyboard and controllers on threads of their own, so presses are timed when they happen instead of once a frame. On by default; turn it off if a key remapping program stops working in the game. No effect on other systems. Applies at once.",
     ),
     d(
         "update.mode",
@@ -742,7 +759,7 @@ pub(crate) const LAUNCHER: &[Desc] = &[
     d(
         "session_only",
         bool_k,
-        "Learn during one session only, starting over after 2 hours idle (always on for \"Guest - Beginner\").",
+        "Learn during one session only, starting over after 2 hours idle.",
     ),
 ];
 

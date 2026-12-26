@@ -37,7 +37,7 @@ use stepcraft_render::{Frame, Renderer};
 
 use crate::app::{Ctx, Input};
 
-pub use gameplay::{GameplayScreen, PlayRequest};
+pub use gameplay::{GameplayScreen, PlayRequest, PracticeRequest};
 pub use menu::MenuScreen;
 pub use modifiers::ModifiersScreen;
 pub use offset::OffsetScreen;
@@ -64,6 +64,8 @@ pub enum Next {
     Offset,
     Wheel,
     Play(PlayRequest),
+    /// A section of a song on a loop.
+    Practice(PracticeRequest),
     /// Modifiers (Start twice on the wheel or on a song on results), then this song.
     PlayerOptions(PlayRequest),
     Results(Box<ResultsData>),
@@ -103,6 +105,24 @@ impl Screen {
         Screen::Wheel(Box::new(WheelScreen::new(ctx)))
     }
 
+    /// The song, or the wheel saying why it can't start.
+    fn song(ctx: &mut Ctx, song: anyhow::Result<GameplayScreen>) -> Self {
+        match song {
+            Ok(g) => Screen::Gameplay(Box::new(g)),
+            Err(e) => {
+                log::error!("cannot start song: {e:#}");
+                if !ctx.notice.as_ref().is_some_and(|n| n.until > ctx.now) {
+                    ctx.notice = Some(crate::app::Notice {
+                        title: "Couldn't start this song".into(),
+                        detail: format!("{e:#}"),
+                        until: ctx.now + crate::app::Notice::SECONDS,
+                    });
+                }
+                Self::wheel(ctx)
+            }
+        }
+    }
+
     /// Builds the screen a transition asks for.
     pub fn enter(next: Next, ctx: &mut Ctx, renderer: &mut Renderer) -> Self {
         match next {
@@ -116,20 +136,14 @@ impl Screen {
             Next::Training => Screen::Training(Box::new(TrainingScreen::new(ctx))),
             Next::Offset => Screen::Offset(Box::new(OffsetScreen::new(ctx))),
             Next::Wheel | Next::Stay | Next::Quit => Self::wheel(ctx),
-            Next::Play(req) => match GameplayScreen::new(ctx, renderer, req) {
-                Ok(g) => Screen::Gameplay(Box::new(g)),
-                Err(e) => {
-                    log::error!("cannot start song: {e:#}");
-                    if !ctx.notice.as_ref().is_some_and(|n| n.until > ctx.now) {
-                        ctx.notice = Some(crate::app::Notice {
-                            title: "Couldn't start this song".into(),
-                            detail: format!("{e:#}"),
-                            until: ctx.now + crate::app::Notice::SECONDS,
-                        });
-                    }
-                    Self::wheel(ctx)
-                }
-            },
+            Next::Play(req) => {
+                let g = GameplayScreen::new(ctx, renderer, req);
+                Self::song(ctx, g)
+            }
+            Next::Practice(req) => {
+                let g = GameplayScreen::practice(ctx, renderer, req);
+                Self::song(ctx, g)
+            }
             Next::PlayerOptions(req) => {
                 Screen::Options(Box::new(ModifiersScreen::new(ctx, renderer, req)))
             }

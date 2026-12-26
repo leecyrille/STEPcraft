@@ -136,6 +136,8 @@ pub(crate) enum Command {
     /// Pause (true) or resume (false) the transport.
     Pause(bool),
     Metronome(Option<Metronome>),
+    /// A sound at moments of the transport (until it stops).
+    Claps(Option<Claps>),
     Sfx {
         sound: Arc<Sound>,
         volume: f32,
@@ -205,8 +207,18 @@ impl Shared {
     }
 }
 
+/// A one-shot sound at given transport frames.
+pub(crate) struct Claps {
+    pub sound: Arc<Sound>,
+    /// In order.
+    pub at: Vec<i64>,
+    pub volume: f32,
+}
+
 struct SfxVoice {
     sound: Arc<Sound>,
+    /// Frames into the next output block it starts.
+    wait: usize,
     pos: usize,
     volume: f32,
 }
@@ -351,6 +363,19 @@ impl PreviewVoice {
     }
 }
 
+/// Starts a one-shot `wait` frames into the next output block.
+fn push_voice(voices: &mut Vec<SfxVoice>, sound: Arc<Sound>, volume: f32, wait: usize) {
+    if voices.len() == MAX_SFX_VOICES {
+        voices.remove(0);
+    }
+    voices.push(SfxVoice {
+        sound,
+        wait,
+        pos: 0,
+        volume,
+    });
+}
+
 /// The callback-side mixer.
 pub(crate) struct Mixer {
     rx: Receiver<Command>,
@@ -366,6 +391,7 @@ pub(crate) struct Mixer {
     /// The version of the song it just left (a change of speed), fading out.
     leaving: Option<Handover>,
     metronome: Option<Metronome>,
+    claps: Option<Claps>,
     sfx: Vec<SfxVoice>,
     preview: Option<PreviewVoice>,
     volumes: Volumes,
@@ -390,6 +416,7 @@ impl Mixer {
             stream_buf: vec![0.0; STREAM_BLOCK * 2],
             leaving: None,
             metronome: None,
+            claps: None,
             sfx: Vec::with_capacity(MAX_SFX_VOICES),
             preview: None,
             volumes: Volumes::default(),
@@ -444,13 +471,21 @@ impl Mixer {
                 self.song = None;
                 self.stream = None;
                 self.leaving = None;
+                self.claps = None;
                 self.transport = None;
                 self.running = false;
                 self.epoch = epoch;
             }
             Command::Seek { frame, epoch } => {
-                if self.transport.is_some() {
-                    self.leaving = None;
+                if let Some(pos) = self.transport {
+                    // A jump while it plays (a looped section) fades over
+                    // from where it was: no click.
+                    let old = self.song.as_ref().filter(|_| self.running && pos >= 0);
+                    self.leaving = old.map(|sound| Handover {
+                        sound: Arc::clone(sound),
+                        pos: pos as usize,
+                        rem: SWITCH_FRAMES,
+                    });
                     self.transport = Some(frame);
                     self.shared.song_ended.store(false, Ordering::Relaxed);
                 }
@@ -458,16 +493,8 @@ impl Mixer {
             }
             Command::Pause(p) => self.running = !p && self.transport.is_some(),
             Command::Metronome(m) => self.metronome = m,
-            Command::Sfx { sound, volume } => {
-                if self.sfx.len() == MAX_SFX_VOICES {
-                    self.sfx.remove(0);
-                }
-                self.sfx.push(SfxVoice {
-                    sound,
-                    pos: 0,
-                    volume,
-                });
-            }
+            Command::Claps(c) => self.claps = c,
+            Command::Sfx { sound, volume } => push_voice(&mut self.sfx, sound, volume, 0),
             Command::Preview { sound, config } => {
                 self.preview = Some(PreviewVoice::new(sound, &config, self.sample_rate));
             }
@@ -557,13 +584,22 @@ impl Mixer {
                     f[1] += s;
                 }
             }
-            self.transport = Some(pos + frames as i64);
+            let end = pos + frames as i64;
+            if let Some(c) = &self.claps {
+                let first = c.at.partition_point(|t| *t < pos);
+                for t in c.at[first..].iter().take_while(|t| **t < end) {
+                    let wait = (t - pos) as usize;
+                    push_voice(&mut self.sfx, Arc::clone(&c.sound), c.volume, wait);
+                }
+            }
+            self.transport = Some(end);
         }
 
         // One-shots.
         for voice in &mut self.sfx {
             let g = voice.volume * v.sfx;
-            for f in out.chunks_exact_mut(2) {
+            let wait = std::mem::take(&mut voice.wait);
+            for f in out.chunks_exact_mut(2).skip(wait) {
                 let (l, r) = voice.sound.frame(voice.pos as i64);
                 f[0] += l * g;
                 f[1] += r * g;
@@ -642,6 +678,75 @@ mod tests {
 
     fn dc(value: f32, frames: usize) -> Arc<Sound> {
         Arc::new(Sound::from_stereo(vec![value; frames * 2], 1000))
+    }
+
+    /// Each clap starts on its own frame, whatever block it falls in, and
+    /// again when the transport jumps back.
+    #[test]
+    fn claps_land_on_their_frames() {
+        let (tx, mut mixer, _) = setup();
+        tx.send(Command::Play {
+            song: None,
+            start_frame: -5,
+            epoch: 1,
+        })
+        .unwrap();
+        tx.send(Command::Claps(Some(Claps {
+            sound: dc(0.5, 2),
+            at: vec![3, 19, 20, 60],
+            volume: 1.0,
+        })))
+        .unwrap();
+        let mut heard = Vec::new();
+        for _ in 0..4 {
+            let mut buf = vec![0.0; 16];
+            mixer.render(&mut buf, timing());
+            heard.extend(buf.chunks(2).map(|f| f[0]));
+        }
+        let on: Vec<usize> = (0..heard.len()).filter(|i| heard[*i] > 0.0).collect();
+        // Transport frame 3 is output frame 8.
+        assert_eq!(on, [8, 9, 24, 25, 26]);
+        tx.send(Command::Seek { frame: 0, epoch: 2 }).unwrap();
+        let mut buf = vec![0.0; 16];
+        mixer.render(&mut buf, timing());
+        assert!(buf[4] == 0.0 && buf[6] > 0.0);
+        // Gone once the song stops.
+        tx.send(Command::Stop { epoch: 3 }).unwrap();
+        tx.send(Command::Play {
+            song: None,
+            start_frame: 0,
+            epoch: 4,
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 16];
+        mixer.render(&mut buf, timing());
+        assert!(buf.iter().all(|s| *s == 0.0));
+    }
+
+    /// Jumping back while the song plays has no step in it.
+    #[test]
+    fn a_jump_fades_over() {
+        let (tx, mut mixer, _) = setup();
+        let mut samples = vec![0.0; 4000];
+        samples.extend(vec![0.8; 4000]);
+        tx.send(Command::Play {
+            song: Some(Arc::new(Sound::from_stereo(samples, 1000))),
+            start_frame: 2000,
+            epoch: 1,
+        })
+        .unwrap();
+        let mut buf = vec![0.0; 200];
+        mixer.render(&mut buf, timing());
+        tx.send(Command::Seek { frame: 0, epoch: 2 }).unwrap();
+        let mut last = buf[198];
+        for _ in 0..20 {
+            mixer.render(&mut buf, timing());
+            for f in buf.chunks(2) {
+                assert!((f[0] - last).abs() < 0.01);
+                last = f[0];
+            }
+        }
+        assert_eq!(last, 0.0);
     }
 
     #[test]

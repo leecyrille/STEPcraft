@@ -4,6 +4,35 @@ use stepcraft_config::bindings::{Action, Control, DeviceKey};
 
 use crate::time::Timestamp;
 
+/// How a device's presses get their time (docs/SPEC.md, "How exact press
+/// times are").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Stamp {
+    /// As each one arrives, on a thread that does nothing else.
+    Arrival,
+    /// By a thread that reads the device every millisecond.
+    Polled,
+    /// By the operating system.
+    System,
+    /// Windows' message time, which moves in steps of about 16 ms (early).
+    Message,
+    /// When the frame reads them (up to a frame late).
+    Frame,
+}
+
+impl Stamp {
+    /// The name in the play log.
+    pub fn key(self) -> &'static str {
+        match self {
+            Stamp::Arrival => "arrival",
+            Stamp::Polled => "polled",
+            Stamp::System => "system",
+            Stamp::Message => "message",
+            Stamp::Frame => "frame",
+        }
+    }
+}
+
 /// One control changing state on one device, as reported by a backend.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RawEvent {

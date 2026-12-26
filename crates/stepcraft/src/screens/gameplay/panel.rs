@@ -82,6 +82,20 @@ pub(super) fn count_row(
     true
 }
 
+/// Steps and runs with song time `from` as their 0.
+fn moved(events: &[StepLog], runs: &[ComboRun], from: f64) -> (Vec<StepLog>, Vec<ComboRun>) {
+    let mut events = events.to_vec();
+    for e in &mut events {
+        e.t -= from as f32;
+    }
+    let runs = runs.iter().map(|r| ComboRun {
+        start: r.start - from,
+        end: r.end - from,
+        ..*r
+    });
+    (events, runs.collect())
+}
+
 /// What happened in one slice of the song.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Slice {
@@ -739,23 +753,32 @@ impl GameplayScreen {
     /// Timing, life and combos, beside the counts.
     fn panel_graphs(&self, ctx: &Ctx, frame: &mut Frame<'_>, pl: &Player) {
         let x0 = X0 + STEPS_W;
-        let windows = windows_from(&ctx.store.settings().gameplay.judge_windows);
+        let windows = windows_from(&ctx.store.settings().gameplay);
         let mut life: Vec<(f64, f32)> = pl
             .life_trace
             .iter()
             .enumerate()
             .map(|(k, v)| (k as f64 * LIFE_SAMPLE, *v))
             .collect();
-        let now = self.reached();
+        // A practiced section has the whole width.
+        let from = self.graphs_from();
+        let (events, runs);
+        let (events, runs) = if from == 0.0 {
+            (&pl.events, &pl.runs)
+        } else {
+            (events, runs) = moved(&pl.events, &pl.runs, from);
+            (&events, &runs)
+        };
+        let now = self.reached() - from;
         if now > 0.0 {
             life.retain(|p| p.0 < now);
             life.push((now, pl.session.life.life() as f32));
         }
         let graphs = Graphs {
-            events: &pl.events,
-            runs: &pl.runs,
+            events,
+            runs,
             life: &life,
-            end: self.last_time,
+            end: self.last_time - from,
             edges: window_edges(&windows),
             fail: None,
             color: player_color(1),
@@ -779,7 +802,7 @@ impl GameplayScreen {
         let c = sc.counts();
         let best = pl.best.map_or("\u{2014}".into(), |b| format!("{b:.2}%"));
         let holds = c.held + c.let_go + c.missed_hold;
-        let cells = [
+        let mut cells = vec![
             ("YOUR BEST", best, 190.0),
             (
                 "STRICT SCORE (EX)",
@@ -790,6 +813,13 @@ impl GameplayScreen {
             ("HOLDS", format!("{}/{holds}", c.held), 170.0),
             ("SCORE", money(sc.percent()), 310.0),
         ];
+        if pl.preset.guest() {
+            // Nothing is saved, so there is no best: the others get its room.
+            let (_, _, room) = cells.remove(0);
+            for c in &mut cells {
+                c.2 += room / 4.0;
+            }
+        }
         let last = cells.len() - 1;
         let mut x = X0;
         for (k, (label, value, w)) in cells.iter().enumerate() {

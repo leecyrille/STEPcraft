@@ -10,6 +10,7 @@
 //! stops, delays and warps.
 
 mod error;
+mod hash;
 pub mod msd;
 mod notes;
 pub mod rating;
@@ -18,11 +19,14 @@ mod song;
 mod timing;
 
 pub use error::ChartError;
+pub use hash::ChartHashes;
 pub use notes::{parse_note_data, Note, NoteKind};
-pub use scan::{find_simfile, load_song_file, scan_library, ScanReport, ScannedSong};
+pub use scan::{
+    find_simfile, hash_song_file, load_song_file, scan_library, ScanReport, ScannedSong,
+};
 pub use song::{
-    parse_bg_changes, parse_simfile, parse_sm, parse_ssc, BgChange, Chart, Difficulty, DisplayBpm,
-    SimfileFormat, Song, StepsType,
+    chart_hashes, parse_bg_changes, parse_simfile, parse_sm, parse_ssc, BgChange, Chart,
+    Difficulty, DisplayBpm, SimfileFormat, Song, StepsType,
 };
 pub use timing::{BeatValue, SongPosition, TimingData, TimingSegments};
 
@@ -38,8 +42,9 @@ pub fn row_to_beat(row: i32) -> f64 {
     f64::from(row) / f64::from(ROWS_PER_BEAT)
 }
 
-/// Converts a beat to the nearest note row.
+/// Converts a beat to the nearest note row (a tie goes to the even one, as in
+/// StepMania).
 #[inline]
 pub fn beat_to_row(beat: f64) -> i32 {
-    (beat * f64::from(ROWS_PER_BEAT)).round() as i32
+    (beat * f64::from(ROWS_PER_BEAT)).round_ties_even() as i32
 }

@@ -15,9 +15,12 @@ pub const METER_RANGE: std::ops::RangeInclusive<u8> = 1..=99;
 /// preset put back when the last one is gone. It can be edited and deleted
 /// like any other.
 pub const FALLBACK_LAUNCHER: &str = "1X";
-/// Name of the built-in beginner preset (C150, 1 / 2 / 3) for anyone who
-/// walks up to the machine.
-pub const GUEST_LAUNCHER: &str = "Guest - Beginner";
+/// Name of the Guest profile: a system profile for whoever walks up to the
+/// machine ([`Launcher::guest`]).
+pub const GUEST_LAUNCHER: &str = "Guest";
+/// What Guest was called while it was an ordinary built-in preset. Saved
+/// copies are dropped; the name still finds Guest.
+const OLD_GUEST_LAUNCHER: &str = "Guest - Beginner";
 /// Longest allowed preset name.
 pub const MAX_NAME_LEN: usize = 32;
 
@@ -63,8 +66,7 @@ pub struct Launcher {
     /// Fitness or fatigue), and the two never mix.
     #[serde(default)]
     pub play_style: PlayStyle,
-    /// Learns during a session only and starts over after 2 hours idle
-    /// ("Guest - Beginner").
+    /// Learns during a session only and starts over after 2 hours idle.
     #[serde(default)]
     pub session_only: bool,
 }
@@ -283,10 +285,23 @@ impl Launcher {
         self.difficulty == DifficultyMode::Adaptive || self.session_only()
     }
 
-    /// Learns during one session only: set on the profile, and always for
-    /// the built-in "Guest - Beginner".
+    /// Learns during one session only.
     pub fn session_only(&self) -> bool {
-        self.session_only || self.name == GUEST_LAUNCHER
+        self.session_only
+    }
+
+    /// The Guest profile as every run of the game starts it: C150, all
+    /// songs, the easiest chart first.
+    pub fn guest_default() -> Self {
+        Launcher::new(GUEST_LAUNCHER, SpeedMod::C(150), 1, 2, 99)
+    }
+
+    /// The Guest profile (Lee, Dec 26, 2026: "basically party mode"): shows
+    /// every song, keeps no scores and learns nothing. It comes with the
+    /// game, so it isn't in `launchers.toml` and can't be changed or
+    /// deleted, only hidden (`settings.launcher.show_guest`).
+    pub fn guest(&self) -> bool {
+        self.name == GUEST_LAUNCHER
     }
 
     /// The inclusive meter range `(min, max)`.
@@ -294,9 +309,12 @@ impl Launcher {
         (self.min, self.max)
     }
 
-    /// "MIN-MAX" for logos and lists, e.g. "7-11" (just "4" if min == max).
+    /// "MIN-MAX" for logos and lists, e.g. "7-11" (just "4" if min == max,
+    /// "ALL" for Guest).
     pub fn range_label(&self) -> String {
-        if self.min == self.max {
+        if self.guest() {
+            "ALL".into()
+        } else if self.min == self.max {
             self.min.to_string()
         } else {
             format!("{}-{}", self.min, self.max)
@@ -399,16 +417,12 @@ impl Default for Launchers {
 
 impl Launchers {
     /// Built-in presets (min / nominal / max): C450 (7/9/11), 1X (3/4/5)
-    /// and "Guest - Beginner" at C150 (1/2/3).
+    /// and Guest.
     pub fn builtins() -> Vec<Launcher> {
         vec![
             Launcher::new("C450", SpeedMod::C(450), 7, 9, 11),
             Self::fallback_default(),
-            Launcher {
-                difficulty: DifficultyMode::Adaptive,
-                session_only: true,
-                ..Launcher::new(GUEST_LAUNCHER, SpeedMod::C(150), 1, 2, 3)
-            },
+            Launcher::guest_default(),
         ]
     }
 
@@ -419,17 +433,27 @@ impl Launchers {
 
     /// Find a preset by exact name.
     pub fn get(&self, name: &str) -> Option<&Launcher> {
-        self.launchers.iter().find(|l| l.name == name)
+        self.index_of(name).map(|i| &self.launchers[i])
     }
 
     /// Index of a preset by name; names match case-insensitively for
     /// uniqueness checks but lookups are exact.
     pub fn index_of(&self, name: &str) -> Option<usize> {
+        let name = if name == OLD_GUEST_LAUNCHER {
+            GUEST_LAUNCHER
+        } else {
+            name
+        };
         self.launchers.iter().position(|l| l.name == name)
     }
 
     /// True if any preset other than `except` has this name (case-insensitive).
+    /// Guest's old name stays Guest's.
     pub fn name_taken(&self, name: &str, except: Option<usize>) -> bool {
+        let old_guest = except.is_some_and(|i| self.launchers[i].name == OLD_GUEST_LAUNCHER);
+        if name.eq_ignore_ascii_case(OLD_GUEST_LAUNCHER) && !old_guest {
+            return true;
+        }
         self.launchers
             .iter()
             .enumerate()
@@ -456,14 +480,59 @@ impl Launchers {
         Ok(())
     }
 
-    /// Put the built-in 1X preset back if there are no presets at all (the
-    /// main menu needs one). Returns true if added.
+    /// The players' own presets: all but Guest.
+    pub fn own(&self) -> impl Iterator<Item = &Launcher> {
+        self.launchers.iter().filter(|l| !l.guest())
+    }
+
+    /// Put the built-in 1X preset back if there are none but Guest (the
+    /// main menu needs one, as Guest can be hidden). Returns true if added.
     pub fn ensure_not_empty(&mut self) -> bool {
-        if !self.launchers.is_empty() {
+        if self.own().next().is_some() {
             return false;
         }
         self.launchers.push(Self::fallback_default());
         true
+    }
+
+    /// Adds Guest to presets read from a file, which never holds it. A saved
+    /// copy of the old "Guest - Beginner" preset goes; a player's own preset
+    /// that happens to be called Guest gets a free name. Returns true if the
+    /// file needs saving again.
+    pub fn add_guest(&mut self) -> bool {
+        let saved = self.launchers.len();
+        self.launchers.retain(|l| l.name != OLD_GUEST_LAUNCHER);
+        let mut changed = self.launchers.len() != saved;
+        let own = self
+            .launchers
+            .iter()
+            .position(|l| l.name.eq_ignore_ascii_case(GUEST_LAUNCHER));
+        if let Some(i) = own {
+            let free = (2..)
+                .map(|n| format!("{GUEST_LAUNCHER} {n}"))
+                .find(|n| !self.name_taken(n, None));
+            self.launchers[i].name = free.expect("some number is free");
+            changed = true;
+        }
+        self.launchers.push(Launcher::guest_default());
+        changed
+    }
+
+    /// Adds a player's own preset. Guest stays last, as it is after a restart.
+    pub(crate) fn add(&mut self, launcher: Launcher) {
+        let end = self
+            .launchers
+            .iter()
+            .position(Launcher::guest)
+            .unwrap_or(self.launchers.len());
+        self.launchers.insert(end, launcher);
+    }
+
+    /// As written to `launchers.toml`: without Guest.
+    pub fn saved(&self) -> Launchers {
+        Launchers {
+            launchers: self.own().cloned().collect(),
+        }
     }
 }
 
@@ -503,7 +572,8 @@ mod tests {
         assert_eq!(l.get("C450").unwrap().nominal, 9);
         assert_eq!(l.get("1X").unwrap().range(), (3, 5));
         assert_eq!(l.get("1X").unwrap().nominal, 4);
-        assert_eq!(l.get(GUEST_LAUNCHER).unwrap().range(), (1, 3));
+        assert_eq!(l.get(GUEST_LAUNCHER).unwrap().range(), (1, 99));
+        assert!(l.get(OLD_GUEST_LAUNCHER).unwrap().guest());
         assert_eq!(l.get("C450").unwrap().range_label(), "7-11");
         l.validate().unwrap();
     }

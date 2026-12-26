@@ -10,6 +10,7 @@
 //! | `bindings.toml` | [`BindingTable`]: input bindings |
 //! | `profile.toml` | [`Profile`]: play counts, favorites, collections, best scores |
 //! | `training.json` | [`training`]: what training mode remembers |
+//! | `timing-scores.json` | [`timed_scores`]: best scores under the other timings, rebuilt from the play log when missing |
 //! | `skill-moments.json` | [`moments`]: what the skill rating learns from, rebuilt from the play log when missing |
 //!
 //! [`ConfigStore`] is the one API over all of it: typed accessors, path based
@@ -43,6 +44,7 @@ pub mod settings;
 pub mod speed;
 mod store;
 pub mod theme;
+pub mod timed_scores;
 pub mod training;
 pub mod version;
 
@@ -52,7 +54,9 @@ pub use bindings::{BindingTable, PlayMode};
 pub use bundle::{BundleManifest, ExportOptions, ImportOptions, ImportReport};
 pub use catalog::{SettingInfo, ValueKind};
 pub use fsutil::{atomic_write, current_platform, default_config_dir, now_unix, rfc3339, HOME_ENV};
-pub use launchers::{preset_order, DifficultyMode, FailSetting, Launcher, Launchers, PlayStyle};
+pub use launchers::{
+    preset_order, DifficultyMode, FailSetting, Launcher, Launchers, PlayStyle, GUEST_LAUNCHER,
+};
 pub use lights::{
     LedRange, LightsDriver, LightsSettings, WledProtocol, LIGHT_NAMES, PACTO_HOST, PACTO_PORT,
 };
@@ -63,7 +67,7 @@ pub use profile::{
     SpeedTier, SKILL_PLAYS,
 };
 pub use settings::{
-    AccuracyPosition, CoachVoice, DeviceRole, DeviceRule, HeavyPresets, InputSettings,
+    AccuracyPosition, CoachVoice, DeviceRole, DeviceRule, HeavyPresets, InputSettings, JudgeTiming,
     LauncherSettings, MachineSettings, MachineVisualizerApp, MenuStyle, OptimizerSettings,
     OptimizerVideo, Quality, Resolution, Settings, SongBackground, SpinAxis, SpinDevice, TargetFps,
     UpdateMode, UpdateSettings, VideoSettings, VisualizerKind, VisualizerPresets,
@@ -72,6 +76,7 @@ pub use settings::{
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};
 pub use theme::{PlayerColors, Rgb, ThemeColors, ThemeFonts, ThemeSettings};
+pub use timed_scores::TimedScores;
 pub use training::{Trained, TrainedLimit, Training};
 pub use version::{version_label, Version};
 
@@ -96,7 +101,7 @@ pub enum ConfigError {
     NotFound(String),
     #[error("already exists: {0}")]
     AlreadyExists(String),
-    /// An operation refused to protect required data (e.g. deleting the 1X preset).
+    /// An operation refused to protect required data (e.g. deleting Guest).
     #[error("not allowed: {0}")]
     Protected(String),
     #[error("bundle: {0}")]

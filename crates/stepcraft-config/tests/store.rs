@@ -237,7 +237,7 @@ fn launcher_crud() {
         .iter()
         .map(|l| l.name.as_str())
         .collect();
-    assert_eq!(order, ["Guest - Beginner", "1X", "Doubles 8", "C450", "D9"]);
+    assert_eq!(order, ["Guest", "1X", "Doubles 8", "C450", "D9"]);
 
     store.launcher_delete("D9").unwrap();
     assert!(matches!(
@@ -256,14 +256,13 @@ fn built_in_presets_can_be_deleted() {
     // The built-ins edit like any preset.
     store.set("launchers.1X.nominal", json!(5)).unwrap();
     store.set("launchers.1X.name", json!("One")).unwrap();
-    // ...and delete, down to the last one.
+    // ...and delete, down to the last one besides Guest.
     store.launcher_delete("One").unwrap();
-    store.launcher_delete("C450").unwrap();
     assert!(matches!(
-        store.launcher_delete("Guest - Beginner"),
+        store.launcher_delete("C450"),
         Err(ConfigError::Protected(_))
     ));
-    assert_eq!(store.default_launcher().name, "Guest - Beginner");
+    assert_eq!(store.default_launcher().name, "C450");
     let again = open(dir.path());
     let names: Vec<_> = again
         .launchers()
@@ -271,11 +270,7 @@ fn built_in_presets_can_be_deleted() {
         .iter()
         .map(|l| l.name.as_str())
         .collect();
-    assert_eq!(
-        names,
-        ["Guest - Beginner"],
-        "deleted built-ins stay deleted"
-    );
+    assert_eq!(names, ["C450", "Guest"], "deleted built-ins stay deleted");
 
     // A hand-edited file without 1X keeps it out.
     std::fs::write(
@@ -290,13 +285,64 @@ fn built_in_presets_can_be_deleted() {
         .iter()
         .map(|l| l.name.as_str())
         .collect();
-    assert_eq!(names, ["C900"]);
+    assert_eq!(names, ["C900", "Guest"]);
 
     // One with no presets at all gets 1X back (the menu needs one).
     std::fs::write(dir.path().join("launchers.toml"), "").unwrap();
     let again = open(dir.path());
-    assert_eq!(again.launchers().launchers.len(), 1);
+    assert_eq!(again.launchers().own().count(), 1);
     assert_eq!(again.default_launcher().name, "1X");
+}
+
+#[test]
+fn guest_comes_with_the_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path());
+    let file = dir.path().join("launchers.toml");
+    let saved = || std::fs::read_to_string(&file).unwrap();
+    assert!(!saved().contains("Guest"));
+    // Not changed, renamed or deleted.
+    for r in [
+        store.set("launchers.Guest.speed_mod", json!("C300")).err(),
+        store.set("launchers.Guest.name", json!("Me")).err(),
+        store.launcher_delete("Guest").err(),
+    ] {
+        assert!(matches!(r, Some(ConfigError::Protected(_))), "{r:?}");
+    }
+    // A copy is an ordinary profile.
+    let copy = store.launcher_duplicate("Guest", "Visitor").unwrap();
+    assert!(!copy.guest() && copy.range() == (1, 99));
+
+    // Hidden: gone from the menus, not started on either.
+    store
+        .set("settings.launcher.default_preset", json!("Guest"))
+        .unwrap();
+    assert!(store.default_launcher().guest());
+    store
+        .set("settings.launcher.show_guest", json!(false))
+        .unwrap();
+    assert!(store.launchers_sorted().iter().all(|l| !l.guest()));
+    assert_eq!(store.default_launcher().name, "1X");
+
+    // The preset it used to be goes from the file; its name still works. A
+    // player's own "Guest" gets another name.
+    let preset = |name: &str| {
+        format!(
+            "[[launcher]]\nname = \"{name}\"\nspeed_mod = \"C300\"\nmin = 1\nnominal = 2\nmax = 4\n"
+        )
+    };
+    std::fs::write(
+        &file,
+        preset("Lee") + &preset("Guest - Beginner") + &preset("guest"),
+    )
+    .unwrap();
+    let store = open(dir.path());
+    let names: Vec<_> = store.launchers().own().map(|l| l.name.as_str()).collect();
+    assert_eq!(names, ["Lee", "Guest 2"]);
+    assert!(!saved().contains("Beginner") && saved().contains("Guest 2"));
+    let guest = store.launchers().get("Guest - Beginner").unwrap();
+    assert_eq!(*guest, stepcraft_config::Launcher::guest_default());
+    assert_eq!(open(dir.path()).launchers(), store.launchers());
 }
 
 #[test]
@@ -426,16 +472,14 @@ fn notifications_and_external_reload() {
 
     // Another process (e.g. the MCP server) edits the files.
     let mut other = open(dir.path());
-    other
-        .set("launchers.Guest - Beginner.max", json!(4))
-        .unwrap();
+    other.set("launchers.C450.max", json!(12)).unwrap();
     // Ensure a different stamp even on coarse-mtime filesystems.
     let p = dir.path().join("launchers.toml");
     let text = std::fs::read_to_string(&p).unwrap();
     std::fs::write(&p, format!("{text}\n")).unwrap();
 
     assert_eq!(store.reload_if_changed().unwrap(), [ConfigFile::Launchers]);
-    assert_eq!(store.launchers().get("Guest - Beginner").unwrap().max, 4);
+    assert_eq!(store.launchers().get("C450").unwrap().max, 12);
     assert_eq!(
         rx.try_recv().unwrap(),
         ConfigChange {

@@ -133,6 +133,7 @@ Batocera `/userdata/system/configs/stepcraft/logs/stepcraft.log`).
 
 - **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the PactoTech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
 - **Song selection that knows each player.** Every player keeps their own speed and difficulty range, and the wheel only shows songs they can play. Learning profiles keep a skill rating per person that updates after every song and keeps the filter matched to how they actually play. *(Built.)*
+- **Guest for parties.** Anyone can jump in: Guest shows every song, starts at an easy C150 and keeps no scores or skill, only how each song went. Settings can hide it.
 - **One difficulty scale for every song.** Packs rate their charts on different scales, so STEPcraft computes its own rating for every chart, on the In The Groove scale, and shows it beside the pack's number. *(Built; see [below](#one-difficulty-scale-for-every-pack).)*
 - **Learn to play, or get better.** Training mode teaches brand-new players from their first step to a first song, finds out what you can do, and gives lessons on what holds you back, at your pace, over music that builds as you improve. *(Built; see [below](#training-mode).)*
 - **Continuous play.** Nonstop runs (Cruise, Redline, Intervals) pick the next song for you from your skill and estimated fatigue, so you can just keep dancing. *(Built.)*
@@ -201,6 +202,10 @@ the fastest part) really differ. Choices are saved to your profile.
 Song speed plays any song from 50% to 200%, in 5% steps, without changing its pitch. Set it at
 the top of the Modifiers screen or on the pause card, or let "Slow down 20%" ease the song off
 when you would have failed.
+
+Practice a section loops the few measures you keep missing, at any speed, with a clap on every
+arrow if you want one. Hold Start on a song, or pick "Practice this part" when paused. Pick the
+section on a time bar as wide as the screen, from the pad or by dragging it with a mouse.
 
 <p align="center">
   <img src="docs/screenshots/home/song-speed.png" alt="Waveforms of the same moment of a song at 120%, 100% and 80% speed. Each drum hit keeps its length; the sound between hits is 0.75 times as long at 120% and 1.37 times as long at 80%. Below, one drum hit at 80% speed: it starts clean and on the beat in STEPcraft, and starts early and blurred when everything is stretched the same." width="100%">
@@ -291,7 +296,7 @@ Lee, is a long-time fan of StepMania and OutFox and has been playing StepMania s
 2006. STEPcraft wouldn't exist without them.
 
 **StepMania 5** (MIT, [stepmania/stepmania](https://github.com/stepmania/stepmania)), by the StepMania team:
-- The simfile format and its parsing rules (`.sm` / `.ssc`, the MSD tokenizer), timing data (BPM changes, stops, delays, warps, fakes), judging, timing windows, hold and roll rules, mines and the "Normal" life bar all follow StepMania 5's behaviour.
+- The simfile format and its parsing rules (`.sm` / `.ssc`, the MSD tokenizer), timing data (BPM changes, stops, delays, warps, fakes), judging, hold and roll rules, the StepMania step timing, mines and the "Normal" life bar all follow StepMania 5's behaviour.
 - The SextetStream lights encoding is ported from StepMania 5 (code by Peter S. May; licence in [NOTICE](NOTICE)).
 - The modifiers (Turn, Remove, Insert, Accel, Drunk, Tornado, Hidden, Reverse, Hallway and the rest) are ported from StepMania 5's NoteDataUtil and ArrowEffects (Chris Danford, Glenn Maynard; licence in [NOTICE](NOTICE)).
 - Note skin, song folder and theme-part layouts, quantization colours, the global offset convention and banner fallbacks match StepMania so existing content just works.

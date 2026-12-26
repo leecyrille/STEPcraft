@@ -97,6 +97,10 @@ impl GameplayScreen {
     /// Starts the celebration for each player whose last step was just
     /// judged.
     pub(super) fn celebrate_full_combos(&mut self, now: f64) {
+        // A part of a song is not a full combo; the next pass says how it went.
+        if self.practice.is_some() {
+            return;
+        }
         for pl in &mut self.players {
             if pl.full_combo_fx.is_some() {
                 continue;

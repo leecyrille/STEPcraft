@@ -33,7 +33,7 @@ pub mod time;
 pub use backend::mock::MockBackend;
 pub use backend::{HeldControls, InputBackend};
 pub use debounce::{Debouncer, DEFAULT_DEBOUNCE};
-pub use event::{column, ActionEvent, RawEvent};
+pub use event::{column, ActionEvent, RawEvent, Stamp};
 pub use hint::footer_hint;
 pub use known::{known_device, KnownDevice, KNOWN_DEVICES};
 pub use mouse::{

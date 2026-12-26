@@ -6,6 +6,7 @@ use stepcraft_render::{Align, Color, Frame, Rect, Sprite};
 use super::look::{
     self, lean_x, text, GaugeSize, NameSpace, Shade, Slab, BUTTON_H, NEAR_BLACK, YELLOW,
 };
+use super::turn::{self, Open, Upright};
 use super::{quit_caps, Confirm, Item, MenuScreen, Step, Versus, CONFIRM_KEYS, CONFIRM_SECS};
 use crate::app::Ctx;
 use crate::theme::{self, pal, H, W};
@@ -114,6 +115,22 @@ pub fn row_slab(d: f32) -> Slab {
     Slab::column(along(&ROW_LEFT, d), along(&ROW_LEFT, d + 1.0) - GAP)
 }
 
+/// Width for the name and the speed on the open slab.
+const OPEN_ROOM: f32 = 590.0;
+
+/// The chosen profile's name: as big as it fits, long ones over two lines.
+fn open_name(dx: f32) -> Open<'static> {
+    Open {
+        x: 496.0 + dx,
+        cy: 390.0,
+        room: NameSpace {
+            width: OPEN_ROOM,
+            one: &[410.0, 330.0, 270.0],
+            two: &[220.0, 180.0, 150.0, 120.0],
+        },
+    }
+}
+
 pub fn solo_button() -> Slab {
     look::button_slab(748.0, 560.0)
 }
@@ -123,6 +140,9 @@ pub fn solo_button() -> Slab {
 pub fn details_area() -> Slab {
     Slab::new(1050.0, 1392.0, 140.0, 710.0)
 }
+
+/// What Guest is, where the other profiles have their skill.
+const GUEST_LINES: [&str; 2] = ["Anyone can jump in", "No scores are kept"];
 
 /// Edit and Delete for the mouse, under the skill bars (Unlocked).
 pub fn edit_buttons() -> [Slab; 2] {
@@ -399,13 +419,13 @@ impl MenuScreen {
             }
             (Step::Profile, None) => {
                 let mut v = vec![(LEFT_RIGHT, "Player"), (START, "Play")];
-                if matches!(self.item(), Some(Item::Preset(_))) {
+                if matches!(self.item(), Some(Item::Preset(_))) && !self.on_guest() {
                     v.push((Key::Arrows(&[Dir::Down]), "Full profile"));
                 }
                 if !self.only_mode() {
                     v.push(back);
                 }
-                if self.unlocked {
+                if self.unlocked && !self.on_guest() {
                     v.push((Key::Text("HOLD START"), "Edit profile"));
                 }
                 v
@@ -659,6 +679,13 @@ impl MenuScreen {
         for (d, it) in named.into_iter().rev() {
             self.draw_row_slab(ctx, frame, d as f32 - off, it, d == 0);
         }
+        if off == 0.0 {
+            for d in [1, -1] {
+                if let Some(Item::Preset(i)) = self.item_at(self.pos + d) {
+                    turn::warm(frame, &ctx.fonts, &self.presets[i].name, &open_name(0.0));
+                }
+            }
+        }
     }
 
     fn draw_row_slab(
@@ -692,28 +719,27 @@ impl MenuScreen {
         };
         look::column(frame, s, shade, lit);
         let x = along(&ROW_CENTER, d);
-        // Beside the chosen one: the name running up the slab.
+        // Everything on the open slab moves with it.
+        let dx = x - ROW_CENTER[4];
+        // Beside the chosen one: speed and levels under the name.
         let a = ((d.abs() - 0.5) * 2.2).clamp(0.0, 1.0);
         if a > 0.0 {
             match item {
                 Some(Item::Preset(i)) => {
-                    let l = &self.presets[i];
-                    let sizes = [160.0, 140.0, 118.0, 96.0, 78.0];
-                    let name = l.name.to_uppercase();
-                    let (px, name) = look::fit(frame, f, &name, &sizes, 600.0);
-                    look::text_up(frame, f, &name, x, 432.0, px, shade.ink.with_alpha(a));
+                    let l = self.preset(ctx, i, 0).unwrap_or(&self.presets[i]);
                     let white = Color::WHITE.with_alpha(a);
                     let mut line = |s: &str, cy: f32, sizes: &[f32]| {
                         let (px, s) = look::fit(frame, f, s, sizes, 140.0);
                         text(frame, f, &s, lean_x(x, cy), cy, px, white, Align::Center);
                     };
                     line(&l.speed_mod.to_string(), 815.0, &[62.0, 52.0, 42.0]);
-                    line("Levels", 877.0, &[32.0]);
-                    line(
-                        &format!("{}\u{2013}{}", l.min, l.max),
-                        934.0,
-                        &[72.0, 60.0, 50.0],
-                    );
+                    let (what, range) = if l.guest() {
+                        ("Songs", "All".to_string())
+                    } else {
+                        ("Levels", format!("{}\u{2013}{}", l.min, l.max))
+                    };
+                    line(what, 877.0, &[32.0]);
+                    line(&range, 934.0, &[72.0, 60.0, 50.0]);
                 }
                 Some(Item::New) => {
                     let white = Color::WHITE.with_alpha(a);
@@ -726,14 +752,9 @@ impl MenuScreen {
             }
         }
         let a = ((near - 0.5) * 2.0).clamp(0.0, 1.0);
-        if a <= 0.0 {
-            return;
-        }
-        // Everything on the open slab moves with it.
-        let dx = x - ROW_CENTER[4];
         match item {
-            Some(Item::Preset(i)) => self.draw_open(ctx, frame, i, shade, dx, a),
-            Some(Item::New) => {
+            Some(Item::Preset(i)) if a > 0.0 => self.draw_open(ctx, frame, i, shade, dx, a),
+            Some(Item::New) if a > 0.0 => {
                 let white = Color::WHITE.with_alpha(a);
                 ui::plus(
                     frame,
@@ -756,17 +777,30 @@ impl MenuScreen {
                 let hot = self.hot(ctx, b);
                 look::button(frame, f, b, "START to create", 50.0, false, hot, a);
             }
-            None => {}
+            _ => {}
+        }
+        // The name runs up the slab beside the chosen one and turns level as
+        // the slab opens.
+        if let Some(Item::Preset(i)) = item {
+            let up = Upright {
+                x,
+                cy: 432.0,
+                sizes: &[160.0, 140.0, 118.0, 96.0, 78.0],
+                length: 600.0,
+            };
+            let t = turn::progress(d);
+            let name = &self.presets[i].name;
+            turn::name(frame, f, name, &up, &open_name(dx), t, shade.ink);
         }
     }
 
     /// The chosen profile, `dx` off its place while the row turns.
     fn draw_open(&self, ctx: &Ctx, frame: &mut Frame<'_>, i: usize, c: Shade, dx: f32, a: f32) {
         let f = &ctx.fonts;
-        let l = &self.presets[i];
+        let l = self.preset(ctx, i, 0).unwrap_or(&self.presets[i]);
         let (skill, keyboard) = &self.skills[i];
         let ink = c.ink.with_alpha(a);
-        look::big_arrow(frame, [750.0 + dx, 440.0], false, c.main.lerp(c.print(), a));
+        look::big_arrow(frame, [750.0 + dx, 440.0], false, c.print().with_alpha(a));
         let x = 536.0 + dx;
         let tw = look::tag(
             frame,
@@ -788,25 +822,9 @@ impl MenuScreen {
             c.dark.with_alpha(a),
             Color::WHITE.with_alpha(a),
         );
-        // The name, as big as it fits; long ones over two lines.
-        let room = 590.0;
-        look::name(
-            frame,
-            f,
-            &l.name,
-            496.0 + dx,
-            390.0,
-            &NameSpace {
-                width: room,
-                one: &[410.0, 330.0, 270.0],
-                two: &[220.0, 180.0, 150.0, 120.0],
-            },
-            ink,
-            Align::Left,
-        );
         text(frame, f, "Speed", 458.0 + dx, 581.0, 34.0, ink, Align::Left);
         let speed = l.speed_mod.to_string();
-        let (px, speed) = look::fit(frame, f, &speed, &[166.0, 140.0], room);
+        let (px, speed) = look::fit(frame, f, &speed, &[166.0, 140.0], OPEN_ROOM);
         text(frame, f, &speed, 454.0 + dx, 677.0, px, ink, Align::Left);
         look::levels(
             frame,
@@ -822,10 +840,18 @@ impl MenuScreen {
         );
         // Fitness and Technical as bars running up.
         let skills = look::shown_skill(l, skill, *keyboard);
-        for (x, label, v, color) in [
+        let bars = [
             (1130.0, "Fitness", skills[0], FITNESS),
             (1312.0, "Technical", skills[1], TECHNICAL),
-        ] {
+        ];
+        if l.guest() {
+            // Lower right, clear of the big name.
+            for (line, cy) in GUEST_LINES.iter().zip([606.0, 672.0]) {
+                let cx = lean_x(1190.0, cy) + dx;
+                text(frame, f, line, cx, cy, 52.0, ink, Align::Center);
+            }
+        }
+        for (x, label, v, color) in bars.into_iter().filter(|_| !l.guest()) {
             text(
                 frame,
                 f,
@@ -878,7 +904,7 @@ impl MenuScreen {
             }
             .fill(frame, YELLOW);
         }
-        if self.unlocked && ctx.pointer.pos.is_some() {
+        if self.unlocked && ctx.pointer.pos.is_some() && !l.guest() {
             for (b, label) in edit_buttons().into_iter().zip(["Edit", "Delete"]) {
                 look::button(frame, f, b, label, 44.0, false, self.hot(ctx, b), a);
             }
@@ -901,7 +927,8 @@ impl MenuScreen {
             let over = c.print().with_alpha(if v.ready[p] { 1.0 } else { 0.5 });
             let ax = if right { 1290.0 } else { 580.0 };
             look::big_arrow(frame, [ax, 440.0], right, over);
-            let l = &self.presets[v.cursors[p]];
+            let i = v.cursors[p];
+            let l = self.preset(ctx, i, p).unwrap_or(&self.presets[i]);
             let (skill, keyboard) = &self.skills[v.cursors[p]];
             // Turning the list nudges the name the way it goes.
             let nudge = v.turn[p] * 26.0;
@@ -966,8 +993,14 @@ impl MenuScreen {
             };
             let gx = if right { 1084.0 } else { 56.0 };
             let skills = look::shown_skill(l, skill, *keyboard);
-            look::gauge(frame, f, "Fitness", skills[0], gx, 794.0, size, FITNESS);
-            look::gauge(frame, f, "Technical", skills[1], gx, 855.0, size, TECHNICAL);
+            if l.guest() {
+                for (line, cy) in GUEST_LINES.iter().zip([794.0, 850.0]) {
+                    text(frame, f, line, gx, cy, 40.0, c.ink, Align::Left);
+                }
+            } else {
+                look::gauge(frame, f, "Fitness", skills[0], gx, 794.0, size, FITNESS);
+                look::gauge(frame, f, "Technical", skills[1], gx, 855.0, size, TECHNICAL);
+            }
             self.draw_lock_button(ctx, frame, v, p, 50.0);
             self.draw_list(ctx, frame, v, p, c);
         }
@@ -1096,7 +1129,7 @@ impl MenuScreen {
                 NEAR_BLACK,
             );
             let i = v.cursors[p];
-            let l = &self.presets[i];
+            let l = self.preset(ctx, i, p).unwrap_or(&self.presets[i]);
             let (skill, keyboard) = &self.skills[i];
             // The names slide into place as the reel turns (harder above).
             let slide = -v.turn[p] * 46.0;
@@ -1178,6 +1211,12 @@ impl MenuScreen {
                 ("Fitness", skills[0], FITNESS, 803.0),
                 ("Technical", skills[1], TECHNICAL, 857.0),
             ] {
+                if l.guest() {
+                    let line = GUEST_LINES[usize::from(cy > 830.0)];
+                    let cx = lean_x(x, cy);
+                    text(frame, f, line, cx, cy, 34.0, c.ink, Align::Center);
+                    continue;
+                }
                 let gx = lean_x(x, cy) - size.total() * 0.5;
                 look::gauge(frame, f, label, value, gx, cy, size, color);
             }

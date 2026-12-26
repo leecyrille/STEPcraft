@@ -49,6 +49,7 @@ pub mod playlog;
 pub mod pressed;
 pub mod preview;
 pub mod record;
+pub mod rescore;
 pub mod scan;
 pub mod screens;
 pub mod shortcuts;

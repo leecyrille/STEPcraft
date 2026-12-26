@@ -851,6 +851,9 @@ impl ModifiersScreen {
                 }
             }
         }
+        for p in 0..self.picks.len() {
+            ctx.keep_guest(p);
+        }
     }
 
     /// Saves changed picks to each player's preset (launcher menu). A preset
@@ -867,7 +870,8 @@ impl ModifiersScreen {
             let Some(l) = session.presets.get(p) else {
                 continue;
             };
-            if done.contains(&l.name.as_str()) {
+            // Kept by `apply`, until the game closes.
+            if l.guest() || done.contains(&l.name.as_str()) {
                 continue;
             }
             done.push(&l.name);
@@ -1231,6 +1235,7 @@ impl ModifiersScreen {
             lanes,
             columns,
             rate: self.song_speed,
+            part: None,
             music: meta.and_then(|m| m.music.clone()),
         };
         self.busiest.show(ctx, shown, |l| {
@@ -1419,8 +1424,16 @@ impl ModifiersScreen {
                 Align::Left,
             );
         }
+        let (all, any) = ctx
+            .session
+            .as_ref()
+            .map_or((false, false), |s| (s.all_guests(), s.has_guest()));
         let saved = if self.traditional {
             "Kept for each player until the game restarts"
+        } else if all {
+            "Guest keeps these until the game restarts"
+        } else if any {
+            "Saved to each preset except Guest's"
         } else {
             "Saved to each player's preset"
         };

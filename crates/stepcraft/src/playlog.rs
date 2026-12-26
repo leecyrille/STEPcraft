@@ -13,7 +13,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use stepcraft_gameplay::{HoldResult, TapJudgment};
+use stepcraft_gameplay::{HoldResult, TapJudgment, TimingWindows};
+use stepcraft_sync::check::Fix;
 
 /// Format version of a [`PlayRecord`] line.
 /// v2: `setup.fail` is the "When you fail" setting by name; results add
@@ -34,7 +35,17 @@ use stepcraft_gameplay::{HoldResult, TapJudgment};
 /// `rate_changes`; `setup.music_rate` is the speed the song started at.
 /// v8 (Lee, Dec 25: learn from the parts that were played): songs left before
 /// their end are logged too, with `result.left_early`.
-pub const VERSION: u32 = 8;
+/// v9 (Lee, Dec 26: save complete play data): `replay` (every press and
+/// release, see [`ReplayLog`]), `chart.steps`, `chart.groovestats`,
+/// `game`, and in `setup` `devices`, `windows`, `debounce_ms`, `noteskin` and
+/// `background_brightness`. Songs left before their end are logged however
+/// little was played.
+/// Also v9 (ITG timing, with DDR and StepMania to choose from): `setup.timing`;
+/// lines without it were judged by StepMania's. `skill.expected` stays on
+/// StepMania timing, as the skill rating does.
+/// v10 (Dec 26: presses timed on their own thread): `setup.devices` adds `stamp`.
+/// No installed game wrote v9: its fields and this one came together.
+pub const VERSION: u32 = 10;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -190,6 +201,11 @@ pub struct ChartLog {
     pub pack: String,
     /// Simfile content hash (changes when the chart file changes).
     pub hash: String,
+    /// Hash of only the steps and their timing (`stepcraft_chart::ChartHashes`):
+    /// the same for a renamed song, another for edited steps.
+    pub steps: String,
+    /// The id GrooveStats knows the chart by.
+    pub groovestats: String,
     /// Song length, seconds.
     pub length: f64,
     /// `dance-single` / `dance-double`.
@@ -200,6 +216,23 @@ pub struct ChartLog {
     pub chart: usize,
     /// Taps, jumps, holds, mines, hands, rolls, lifts, fakes.
     pub counts: crate::songart::StepStats,
+}
+
+/// A device used in the song (by any player).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct DeviceLog {
+    /// `keyboard`, `pad`, `encoder` or `gamepad`.
+    pub kind: String,
+    pub name: String,
+    /// USB vendor and product, `03EB:8041`.
+    pub id: String,
+    /// Buttons pressed on it, also those that aren't arrows.
+    pub presses: u32,
+    /// How its presses were timed: `arrival`, `polled` (every ms), `system`,
+    /// `message` (Windows' message time, up to 16 ms early) or `frame` (up to
+    /// a frame late). Logs before v10 don't say: on Windows the keyboard was
+    /// `message`, and a controller `frame` unless raw HID read it.
+    pub stamp: String,
 }
 
 /// How it was played.
@@ -219,16 +252,26 @@ pub struct SetupLog {
     pub visual_offset_ms: f64,
     /// The profile's play style: `pad` or `keyboard`.
     pub play_style: String,
+    /// Whose timing steps were judged by: `itg`, `ddr` or `stepmania`
+    /// (what lines without it were).
+    pub timing: String,
     /// What the arrows were pressed on: `keyboard`, `pad`, `encoder`,
     /// `gamepad`, `mixed`, or empty when unknown. The profile's
     /// `play_style` is only what someone chose.
     pub input: String,
+    pub devices: Vec<DeviceLog>,
     /// ms the song timing correction moved the steps, mid-song (0: none).
     pub song_fix_ms: f64,
     /// Where the sound went, and the latency it reported: another output
     /// can shift every hit of a session.
     pub audio_device: String,
     pub audio_latency_ms: f64,
+    /// The judge's timing windows, seconds.
+    pub windows: TimingWindows,
+    /// Releases shorter than this are taken for contact chatter.
+    pub debounce_ms: u32,
+    pub noteskin: String,
+    pub background_brightness: f32,
 }
 
 /// A level changed to from the pause card, mid-song: from `t` (song time) on
@@ -247,6 +290,124 @@ pub struct LevelChange {
 pub struct RateChange {
     pub t: f64,
     pub rate: f64,
+}
+
+/// What a panel did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PressKind {
+    Up = 0,
+    Down = 1,
+    /// While the song was paused: the panel's state changed, no step.
+    PausedUp = 2,
+    PausedDown = 3,
+}
+
+/// One press or release, written as `[t, column, kind]` or, when the judge
+/// took it for later than it was, `[t, column, kind, by]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PressLog {
+    /// Song time (chart seconds) of the device's own time stamp.
+    pub t: f64,
+    pub column: u8,
+    pub kind: PressKind,
+    /// The judge doesn't go back in time: a press stamped before the last
+    /// frame counts as made at that frame, this much later (chart seconds).
+    pub late: f64,
+}
+
+impl PressLog {
+    pub fn new(t: f64, column: u8, kind: PressKind, late: f64) -> Self {
+        PressLog {
+            t: r5(t),
+            column,
+            kind,
+            late: r5(late.max(0.0)),
+        }
+    }
+}
+
+/// To 10 microseconds.
+fn r5(x: f64) -> f64 {
+    (x * 1e5).round() / 1e5
+}
+
+impl Serialize for PressLog {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let (t, c, k) = (self.t, self.column, self.kind as u8);
+        if self.late > 0.0 {
+            (t, c, k, self.late).serialize(s)
+        } else {
+            (t, c, k).serialize(s)
+        }
+    }
+}
+
+/// A chart that was played, from `t` on.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct ChartPlayed {
+    /// Song time its first notes could come at; absent: from the start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t: Option<f64>,
+    /// Index in the simfile.
+    pub chart: usize,
+    /// As [`ChartLog::steps`] and [`ChartLog::groovestats`].
+    pub steps: String,
+    pub groovestats: String,
+    /// The simfile's `#OFFSET`, seconds.
+    pub offset: f64,
+    /// The song timing correction on top: a note at `t` was due at
+    /// `t + shift + stretch * t`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix: Option<Fix>,
+    /// What the shuffle modifiers were made with (hex, 64 bits).
+    pub seed: String,
+}
+
+impl ChartPlayed {
+    pub fn new(t: Option<f64>, chart: usize, seed: u64) -> Self {
+        ChartPlayed {
+            t: t.map(r5),
+            chart,
+            seed: format!("{seed:016x}"),
+            ..Default::default()
+        }
+    }
+}
+
+/// The song went back after a pause.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct PauseLog {
+    /// The first of `presses` after it.
+    pub i: usize,
+    /// Song time it was paused at, and went on from.
+    pub t: f64,
+    pub to: f64,
+    /// Real seconds it stayed paused.
+    pub seconds: f64,
+}
+
+impl PauseLog {
+    pub fn new(i: usize, t: f64, to: f64, seconds: f64) -> Self {
+        PauseLog {
+            i,
+            t: r5(t),
+            to: r5(to),
+            seconds: (seconds * 10.0).round() / 10.0,
+        }
+    }
+}
+
+/// Everything needed to judge the play again by other rules, with the
+/// chart that `steps` names (docs/SPEC.md "Replays").
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct ReplayLog {
+    /// The chart played and any switched to mid-song, in order.
+    pub charts: Vec<ChartPlayed>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pauses: Vec<PauseLog>,
+    /// Every press and release of an arrow, in the order the judge got them,
+    /// also those that hit nothing.
+    pub presses: Vec<PressLog>,
 }
 
 /// The outcome.
@@ -295,6 +456,8 @@ pub struct ResultLog {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct PlayRecord {
     pub v: u32,
+    /// The game's version: the rules and constants it judged and scored by.
+    pub game: String,
     /// Unix seconds at the end of the song.
     pub time: u64,
     /// The local play day (rolls over at 4 AM).
@@ -316,6 +479,7 @@ pub struct PlayRecord {
     pub life: Vec<f32>,
     /// Every judged step, hold and mine hit, in order.
     pub events: Vec<StepLog>,
+    pub replay: ReplayLog,
 }
 
 /// `<config>/plays/YYYY-MM.jsonl` for `day` (`YYYY-MM-DD`).
@@ -357,6 +521,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let rec = PlayRecord {
             v: VERSION,
+            game: "1".into(),
             time: 1,
             day: "2026-12-20".into(),
             profile: "Lee".into(),
@@ -367,6 +532,8 @@ mod tests {
                 artist: "A".into(),
                 pack: "Pack".into(),
                 hash: "h".into(),
+                steps: "s1:0".into(),
+                groovestats: "0".into(),
                 length: 100.0,
                 style: "dance-single".into(),
                 difficulty: "Hard".into(),
@@ -385,10 +552,16 @@ mod tests {
                 global_offset_ms: 0.0,
                 visual_offset_ms: 0.0,
                 play_style: "pad".into(),
+                timing: "itg".into(),
                 input: "keyboard".into(),
+                devices: Vec::new(),
                 song_fix_ms: 0.0,
                 audio_device: "Speakers".into(),
                 audio_latency_ms: 20.0,
+                windows: TimingWindows::default(),
+                debounce_ms: 20,
+                noteskin: "cyber".into(),
+                background_brightness: 0.5,
             },
             result: ResultLog {
                 percent: 95.5,
@@ -423,6 +596,15 @@ mod tests {
                 StepLog::hold(2.0, 144, 2, false, HoldResult::Held),
                 StepLog::mine(3.0, 208, 3),
             ],
+            replay: ReplayLog {
+                charts: vec![ChartPlayed::new(None, 3, 255)],
+                pauses: vec![PauseLog::new(2, 9.0, 6.0, 12.34)],
+                presses: vec![
+                    PressLog::new(1.0123456, 0, PressKind::Down, -0.5),
+                    PressLog::new(1.1, 0, PressKind::Up, 0.0123),
+                    PressLog::new(9.0, 2, PressKind::PausedDown, 0.0),
+                ],
+            },
         };
         let path = append(dir.path(), "2026-12-20", std::slice::from_ref(&rec)).unwrap();
         append(dir.path(), "2026-12-21", &[rec]).unwrap();
@@ -440,5 +622,16 @@ mod tests {
         assert_eq!(v["rating"]["overall"], 9.12);
         assert_eq!(v["rating"]["features"]["ln_load_p90"], 0.5);
         assert_eq!(v["setup"]["play_style"], "pad");
+        assert_eq!(
+            v["replay"],
+            serde_json::json!({
+                "charts": [{
+                    "chart": 3, "steps": "", "groovestats": "", "offset": 0.0,
+                    "seed": "00000000000000ff"
+                }],
+                "pauses": [{"i": 2, "t": 9.0, "to": 6.0, "seconds": 12.3}],
+                "presses": [[1.01235, 0, 1], [1.1, 0, 0, 0.0123], [9.0, 2, 3]]
+            })
+        );
     }
 }

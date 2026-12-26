@@ -91,6 +91,11 @@ impl Tempo {
         self.resume
     }
 
+    /// The song at `rate`, once it is made.
+    pub fn sound_at(&self, rate: f64) -> Option<&Arc<Sound>> {
+        self.ready(rate)?.sound.as_ref()
+    }
+
     /// The version at `rate`, if it is ready.
     fn ready(&self, rate: f64) -> Option<&Version> {
         self.next
@@ -191,6 +196,19 @@ impl GameplayScreen {
     pub(super) fn resume(&mut self, ctx: &mut Ctx) {
         self.tempo.resume = false;
         self.busiest.hide(ctx);
+        if self.practice.is_some() {
+            self.begin_practice(ctx);
+        } else {
+            self.resume_song(ctx);
+        }
+        self.pick_from_now();
+        ctx.audio.resume();
+        self.state = State::Playing;
+        self.idle_pause = false;
+        self.idle.reset();
+    }
+
+    fn resume_song(&mut self, ctx: &mut Ctx) {
         let at = self.reached();
         self.song_time = at;
         self.change_levels(ctx);
@@ -204,16 +222,11 @@ impl GameplayScreen {
                 ctx.song_speed = self.music_rate;
             }
         }
-        self.pick_from_now();
         self.rewind_to_resume(ctx, at);
-        ctx.audio.resume();
-        self.state = State::Playing;
-        self.idle_pause = false;
-        self.idle.reset();
     }
 
     /// Plays on at `rate` from here. `slowed`: by the "Slow down" option.
-    fn change_speed(&mut self, ctx: &Ctx, rate: f64, slowed: bool) {
+    pub(super) fn change_speed(&mut self, ctx: &Ctx, rate: f64, slowed: bool) {
         let Some(sound) = self
             .tempo
             .next
@@ -235,7 +248,7 @@ impl GameplayScreen {
         self.music_rate = rate;
         // Wall-clock seconds, as the timing windows.
         self.visual_offset *= rate / old;
-        let windows = windows_from(&ctx.store.settings().gameplay.judge_windows).scaled(rate);
+        let windows = windows_from(&ctx.store.settings().gameplay).scaled(rate);
         // Before the first step it is as if the speed had been picked on the
         // Modifiers screen.
         let fresh = !slowed && self.players.iter().all(|p| p.untouched());
@@ -254,7 +267,13 @@ impl GameplayScreen {
             // A mix of two charts still has no result to be held against.
             if pl.changes.is_empty() {
                 pl.best = saved_best(ctx, &pl.preset, &self.meta, style, pl.picked.0, other);
-                pl.pace_target = pace_target(pl.best, pl.skill_before.as_ref(), pl.rating, rate);
+                pl.pace_target = pace_target(
+                    pl.best,
+                    pl.skill_before.as_ref(),
+                    pl.rating,
+                    rate,
+                    &pl.windows,
+                );
             }
             if !fresh {
                 pl.speed_note = Some(SpeedNote {

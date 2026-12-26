@@ -152,7 +152,8 @@ Launcher PactoTech note (Lee, Dec 20): the right end of the launcher's footer sh
 "Brought to you by" and the PactoTech logo (`brand/out/pactotech-logo.png`, a trademark
 used with permission, not MIT). The README carries a line about its hardware under the
 tagline.
-Defaults: C450 = 7/9/11, 1X = 3/4/5, "Guest - Beginner" (C150) = 1/2/3, the preset for anyone who walks up to the machine. Once profiles land it is the Guest profile: it learns during a session and resets afterwards.
+Defaults: C450 = 7/9/11, 1X = 3/4/5, plus Guest, which comes with the game ("Guest" under
+Launchers).
 Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
 (last N, default 30), user collections, then every song pack (folder) A-Z. The N lists
 count only songs inside MIN..MAX.
@@ -192,7 +193,8 @@ and name). No folder icons.
 Start menu (Lee, Dec 24: "possible to do everything with the dance pad controls (arrows +
 back + start, that is it)"): holding Start 0.5 s on a song list or the group list opens a
 menu; Up/Down choose, Start does it and closes, Back closes. Rows: Add to / Remove from
-favorites, Modifiers (both only on a song), Show all songs / only songs in my range,
+favorites, Modifiers, Practice a section (these three only on a song; see "Practice a
+section"), Show all songs / only songs in my range,
 Difficulty range (Left/Right shift it by one, the list follows), Search, Random song (not
 on the group list), Player profiles (see "Player profile screen"). Filter and range are left out while searching and in the traditional
 menu. Each row names its keyboard and XInput shortcut from the live bindings. A "KEEP
@@ -241,8 +243,34 @@ goes away when someone types on a real keyboard.
 
 ## Gameplay
 Judgments: Marvelous, Perfect, Great, Good, Boo, Miss; OK/NG for holds and rolls.
-StepMania default windows (tunable): Marvelous 22.5 ms, Perfect 45, Great 90,
-Good 135, Boo 180; hold OK window 250 ms, roll 500 ms (+ SM's 1.5 ms window add).
+Step timing (Lee, Dec 26: "let's go with ITG", "add a profile for ITG, DDR, and stepmania
+in options"): `settings.gameplay.timing`, Settings > Game & menus > Step timing. In ms either
+way:
+
+| Timing | Marvelous | Perfect | Great | Good | Boo | Hold | Roll | Mine |
+|---|---|---|---|---|---|---|---|---|
+| `itg` (default) | 23 | 44.5 | 103.5 | 136.5 | 181.5 | 321.5 | 351.5 | 71.5 |
+| `ddr` | 16.7 | 33.3 | 91.7 | 141.7 | 225 | 251.5 | 501.5 | 91.5 |
+| `stepmania` (all there was until then) | 24 | 46.5 | 91.5 | 136.5 | 181.5 | 251.5 | 501.5 | 91.5 |
+
+The ITG and StepMania rows include the 1.5 ms both games add to every window. Konami publishes
+no numbers: DDR's are players' (1, 2, 5.5, 8.5 and 13.5 frames), its hold, roll and mine
+windows StepMania's for want of any. `gameplay.judge_windows.*_ms` still overrides single
+windows. Only the timing changes: names, points, grades and the life bar are the same under all
+three. Training always uses ITG's, which its lessons' pass marks go by.
+- **Bests per timing**: every play is saved under all three, the other two worked out from its
+  steps' offsets (`rescore.rs`; misses, holds, rolls and mines count as they went), so
+  switching the timing switches the bests and records everywhere. StepMania's stay in
+  `profile.toml`, ITG's and DDR's are in `timing-scores.json`. At the first start that file is
+  made from the play log, for charts that have a best; bests the log lacks are estimated.
+  `profile.toml` isn't changed by it, and the file can be deleted.
+- **Skill doesn't depend on the timing**: it is always measured by StepMania's windows, as
+  every play before was (`moments::RULER`), so switching never moves a skill. Expected scores
+  are turned into the timing in use when shown (`skill::under`; an estimate, off by 0.3 points
+  for ITG and 0.8 for DDR on 39 of Lee's plays).
+- On those 39 plays ITG scores are 0.5 points lower on average (from +0.9 to -1.4: the wider
+  Great gives less than the slightly tighter Marvelous and Perfect take), DDR ones 8 lower.
+
 Life bar StepMania-style. "When you fail" (`fail` on each preset, also on the Modifiers
 screen; Lee, Dec 20):
 - **Drop level** (default): the first time life empties, a big FAILED band ("LEVEL 9 → 3 ·
@@ -338,6 +366,8 @@ speed, "When you fail" (Lee, Dec 25) and FAST / SLOW (Lee, Dec 26). Code: `scree
   9 → 5". Steps today and the play log count as always; the log's `level_changes` has the
   song time, chart index and meter of each change.
 - "Drop level" still works afterwards, from the new level, if it hasn't been used.
+- Practice this part, the last row: Start on it leaves the song to practice the part it was
+  paused in (see "Practice a section"). The song counts as left early. Not in Nonstop.
 - Not on the "nobody stepping" card, where any arrow resumes.
 
 #### Coming back from a pause
@@ -546,7 +576,11 @@ left out.
 on the left, that Left/Right turn (wrapping; LB / RB jump to the easiest / hardest). The
 chosen one is open in the middle: name, tag, speed, levels with the usual one in yellow,
 and FITNESS and TECHNICAL as bars of 20 going up. The others show their
-name, speed and levels. Start plays. Down (or a click on the bars) opens the chosen
+name, speed and levels. As the row turns, the profile's name turns with it: from running up
+its closed slab to lying across the open one, growing on the way, in one movement of about
+a quarter of a second (and back when the choice moves on). The second word of a name on two
+lines drops under the first as it goes. It follows the row, so quick presses never wait for
+it. Start plays. Down (or a click on the bars) opens the chosen
 profile in detail. A mouse click on a slab turns the row to it.
 
 **Who's playing?, 2-4 players**: everybody picks at the same time on their own controls:
@@ -1084,7 +1118,7 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
 
 Every play by every player (not autoplay) is also appended, in full, to
 `<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
-8), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+9), as raw material for tuning the chart rating, skill, fatigue and outlier checks
 later (Lee, Dec 20): time, local day, profile and session number; the chart (song
 id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
 index, step counts); the setup (mode, player, players, speed mod, modifiers, music
@@ -1105,7 +1139,83 @@ song timing correction in use), `audio_device` and `audio_latency_ms`. Since v6 
 has `level_changes` when the level was changed on the pause card. Since v7 it has
 `rate_changes` (`{t, rate}`, song time) when the song's speed changed after steps were
 judged; `setup.music_rate` is the speed it started at. Since v8 songs left before their end are
-logged too, once 5 moments (about 30 s) were played: `left_early` is the song time. Lines are only ever appended.
+logged too: `left_early` is the song time (since v9 however little was played; the skill rating
+still needs 5 moments, about 30 s). `skill.expected` stays on
+StepMania timing. Lines are only ever appended.
+
+Since v9 (Lee, Dec 26: "make sure your results are logging EVERYTHING") a line has all it
+takes to judge the play again later by ITG, DDR or any other rules, and to check who may be
+compared with whom. It all stays on the player's PC; nothing is sent anywhere. New are `game`
+(the version, so the rules and constants in force), `chart.steps` and `chart.groovestats`
+(below), `replay` (below), and in `setup`: `timing` (the step timing it was judged by: `itg`, `ddr` or `stepmania`; lines
+without it: `stepmania`), `devices` (kind, name, USB id and presses of
+everything used, by any player), `windows` (the judge's timing windows, seconds),
+`debounce_ms`, `noteskin` and `background_brightness`. Since v10 each device has `stamp`, how its
+presses were timed (see "How exact press times are").
+
+#### Replays
+`replay` is what the player's feet did (`PressLog` and its neighbours in `playlog.rs`, recorded
+in `screens/gameplay/replay.rs`):
+- `presses`: every press and release of an arrow, also those that hit nothing, in the order the
+  judge got them: `[t, column, kind]`, `t` in song time (s, to 10 µs) and `kind` 1 = down,
+  0 = up. While paused, 3 = down and 2 = up: the panel moved, but it is no step. They are what
+  is left after the release debounce.
+- `t` is the device's own time stamp. The judge doesn't go back in time, so a press stamped
+  before the last frame counts as made at that frame; then a fourth number says how much later.
+  With it added, the presses give exactly the judgments in `events`.
+- `charts`: the chart played, and any switched to mid-song ("Drop level", pause card) from song
+  time `t` on: its index, hashes, `#OFFSET`, the song timing correction on it (`fix`) and the
+  `seed` of the shuffle modifiers.
+- `pauses`: the song went back from `t` to `to` before press number `i`, after `seconds`.
+- To judge a play again: find the chart by `steps`, apply `fix`, `setup.mods` and the seed, and
+  feed the presses to a judge. Speed changes are in `result.rate_changes`.
+
+#### What identifies a chart
+`chart.hash` is of the whole simfile, so a new title changes it. For matching scores there are
+two more, one per chart (`stepcraft_chart::ChartHashes`, `hash.rs`):
+- `steps`: STEPcraft's own, `s1:` and a SHA-256 of the notes and their timing (BPMs, stops,
+  delays, warps, fakes). A renamed song, new artwork, another difficulty or meter, a file saved
+  again or as .sm and .ssc, and a new `#OFFSET` (a sync fix) keep it; moving a single arrow
+  changes it. **It must never change**, or scores stop matching: tests pin it, and another
+  recipe would be an `s2:` beside it.
+- `groovestats`: the id GrooveStats knows the chart by. Checked on Dec 26 against 22 charts of
+  In The Groove 2 in a public list (all equal). It leaves out stops, so `steps` is the one to
+  trust. Written from what the id is known to cover, without Simply Love's (GPL) code.
+
+#### How exact press times are (Dec 26)
+On Windows the keyboard and the controllers are read on threads of their own
+(`settings.input.own_thread`, on by default, applies at once; no row in Settings), so a
+press is stamped when it happens. The rest of the input path is unchanged: the events wait
+in SDL's queue for the next frame.
+- Keyboard: SDL's Raw Input reader (`SDL_WINDOWS_RAW_KEYBOARD`), stamped as each key
+  arrives. Only while the game has the focus. Turn the setting off if a key remapping
+  program stops working in the game.
+- Controllers SDL reads (XInput, DirectInput, dance pads without raw HID):
+  `backend/poller.rs` makes SDL read them every millisecond while one is connected.
+- Pads read by raw HID (`settings.input.raw_hid`) are stamped as each report arrives, as
+  before.
+- Linux: controllers have the kernel's time; keys are stamped when the frame reads them.
+
+Before (and with the setting off): SDL stamps keys with Windows' message time, which moves
+in steps of 15.6 ms, so 0 to 16 ms early; the judge moves a press up to the last frame at
+least, so what it judges is at most a frame early. Controllers were read once a frame and
+so up to a frame late.
+
+Measured with SDL 3.4.22 and a virtual controller pressed 150 times at known times, on
+Windows 11 at 144 frames a second: 3.4 ms late on average before (95% under 6.5), 0.7 ms
+after (95% under 1.5). `tests/sdl_own_thread.rs` runs the same test at 60 frames a second in
+Linux: about 8.5 ms before, 0.5 ms after. The keyboard on the same PC, with
+injected keys: before, 48 presses in 4 short runs were judged between 5 ms early and 7 ms
+late, about 0 on average; SDL lines the message time up with its own clock as it goes, and
+the longer the game runs, the earlier the stamps get, up to the limits above. After, 12
+presses with the focus were 0.5 to 1.1 ms late (0.7 on average), and 150 more read in the
+background gave the same average (95% under 1.0).
+
+`setup.devices[].stamp` in the play log says how each device was timed (`arrival`, `polled`,
+`system`, `message`, `frame`). Saved plays aren't rewritten, and lines before v10 have no
+`stamp`: on Windows their keyboard was `message` and their controllers `frame`. Compare the
+offsets of old and new plays with that in mind. The skill rating takes each song's own
+steady offset out, so a few ms between old and new plays don't look like a change of skill.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve. Showcase recordings in a
@@ -1420,7 +1530,8 @@ all settings screens are mouse-friendly. The scroll wheel rips through the song 
 (accelerating with scroll speed). A specific mouse/trackball can be mapped by VID/PID
 (raw HID) to song-wheel spin, with an adjustable speed, so a trackball spins the wheel
 like an arcade spinner. Other mice keep normal behaviour. In Locked mode the mouse can
-still pick presets and songs but can't reach settings.
+still pick presets and songs but can't reach settings. In a song the mouse does nothing,
+except in a practice (see "Practice a section").
 Click and hold (Lee, Dec 20) repeats like a held key: after 0.4 s every 0.15 s,
 speeding up to every 0.03 s. Only things that step take repeats: ◀ ▶ steppers in
 Modifiers, the preset editor and Settings (where long holds jump in bigger steps), the
@@ -1437,8 +1548,7 @@ fail, difficulty Fixed / Adaptive, plays with Dance pad / Keyboard, background b
 
 ### Profiles and the learned skill
 A preset is a player's profile (the launcher asks "Who's playing?"). It shows the
-name, a tag (FIXED; ADAPTIVE; ADAPTIVE · LEARNING n/5 for its first 5 songs; ADAPTIVE ·
-SINGLE SESSION for Guest - Beginner), the speed and the LEARNED SKILL: FITNESS (white on the launcher, pink elsewhere)
+name, a tag (FIXED; ADAPTIVE; ADAPTIVE · LEARNING n/5 for its first 5 songs; PARTY for Guest), the speed and the LEARNED SKILL: FITNESS (white on the launcher, pink elsewhere)
 and TECHNICAL (yellow on the launcher, cyan elsewhere) on the ITG 1-20 scale ("—" for Fitness when the last song was
 played on a keyboard).
 - Every song that isn't autoplay and doesn't use chart-changing mods (Remove,
@@ -1529,12 +1639,42 @@ played on a keyboard).
   `skill_plays` / `skill_verdict` keep or discard a play by hand.
 - Adaptive profiles past LEARNING play the range round(Overall)-1 to +2 with nominal
   round(Overall) (the launcher, wheel and Up Next all use it); Fixed profiles keep
-  their range. Guest - Beginner is adaptive for one session: only plays since the last
-  2 h gap count.
+  their range. A preset with `session_only` learns from the plays since the last 2 h gap
+  only. Guest has no learned skill at all ("Guest" below).
 - Results' profile panel shows the expected % against the actual, the verdict band, and
   OVERALL / TECHNICAL / FITNESS for this song and the profile with ▲ / ▼ changes, plus
   the last 15 Overall values. The profile's numbers are the ones for the input the song
   was played on.
+### Guest
+Party mode (Lee, Dec 26: "just show all songs, not have a player score or learning, and
+only show analysis on a per song basis ... random people jumping on in a jumbled order, at
+mixed difficulties. Default to C150 each time the program restarts, but people can change
+it"; "a system profile you don't delete. You can hide it in the options").
+- Guest comes with the game. It isn't in `launchers.toml` and
+  can't be edited, renamed or deleted (the config API and MCP answer that it is
+  protected). Settings > Game menus > "Guest profile" (`launcher.show_guest`, default on)
+  hides it from the launcher. It doesn't count as one of the player's own presets, of
+  which the last can't be deleted.
+- An old saved "Guest - Beginner" preset is dropped from `launchers.toml` on the first
+  start; that name still finds Guest (`--profile`, `default_launcher`). A player's own
+  preset called Guest becomes "Guest 2". Old plays and scores stay in `profile.toml`.
+- It starts at C150 with normal modifiers each time the game starts. What a Guest changes
+  on the Modifiers screen is kept per player slot until the game closes, never saved.
+- With a Guest in play the wheel shows every song, whatever the other players' ranges, and
+  the filter and range controls are gone. A Guest starts on the easiest chart; after
+  someone picks another level, later songs start near that one for the rest of the session.
+- Nothing about a Guest is a skill: no Fitness / Technical, fit faces, expected score,
+  best, fatigue, profile screen or steps today. Its scores aren't saved and can't be
+  records. Other players' records still show. Song play counts and the play log are
+  written as for anyone.
+- Results show a Guest's score as usual; the profile panel becomes "THIS SONG": how hard
+  the chart was (Overall, Technical, Fitness), accuracy by quarter of the song, steps hit
+  and timing. With 3 or 4 players only the parts about the profile are left out.
+- Others playing next to a Guest keep their learning, bests, records and suggestions; Up
+  Next aims at them. When everyone is a Guest there are no suggested songs, Up Next songs
+  or Nonstop runs. In a Nonstop run a Guest never leads the choice of songs.
+- Training works for a Guest but isn't remembered.
+
 ### Nonstop
 Opening CRUISE, REDLINE or INTERVALS on the wheel's group list (or inside a group with
 subgroups, or from the Nonstop rows at the top of any song list) starts a run of songs
@@ -1741,8 +1881,51 @@ speed you have set ... restart each time you change the speed". Code: `busiest.r
   last one, corrected for the output latency and the audio and visual offsets.
 - Below it: the song speed (one player) or whose it is, and steps per second at that speed.
 
+### Practice a section
+A few measures of a real song's chart on a loop, such as its hard 20 seconds. Opened from the
+wheel's Start menu ("Practice a section") or the pause card ("Practice this part"). Any
+number of players, each on their own chart, share one section. Code:
+`screens/gameplay/practice.rs`; it is the gameplay screen with the chart cut to the section.
+- It opens on a screen of its own (`screens/gameplay/practice/setup.rs`; Lee, Dec 26: "Just
+  make sure the interface kicks ass. Try to make it workable with pad only, but awesome if you
+  have a mouse available").
+- Across the whole screen is a time bar of the song: how busy each moment is, the section
+  marked on it with its times over it, a grip at each end, and a line where the loop is now.
+  The section's steps and music loop on the right at the speed picked.
+- Everything is reachable from the pad: Up/Down move between the rows, Left/Right change one
+  (held, they repeat, ever faster), Start plays, Back or holding Start leaves to the wheel.
+  Rows:
+  - Section: moves by one measure (4 beats).
+  - Length: 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48 or 64 measures, or the whole song.
+  - Song speed, as on the pause card, but only for this practice: it starts at the session's
+    speed and doesn't change it. (A new speed is stretched first, 1-3 s.)
+  - Clap on arrows: a hand clap on every step (a jump is one, mines none). Off when the game
+    starts, then as last set.
+- With a mouse, on the time bar: drag the section to move it, drag an end to stretch it (to
+  any whole number of measures), drag over empty song to mark a new section, click there to
+  move the section there, scroll to make it longer or shorter. Pointing shows the time.
+  The rows' arrows (held, they repeat) and the Play and Leave buttons can be clicked, and
+  scrolling over a row changes it. Right click leaves. While a section plays, a click
+  brings the setup back. The mouse's tips only show while it is in use.
+- The setup shows each player's best pass, as long as the section and speed are the same.
+- It starts on the busiest part from the wheel, and on the part leading up to the pause from
+  the pause card; the length nearest 15 s.
+- A pass is at least 2 s of music with no steps (GET READY), the section, then back. Every
+  pass starts with a fresh score, combo and life. The next lead-in says how the last pass went
+  and the best one; the pace's + / - and YOUR BEST are against the best pass. A new section or
+  speed starts the count over.
+- Passes begin and end on a beat, and the jump back keeps the time already gone past the end,
+  so the beat carries on through it. The sound fades over in 30 ms.
+- Start while playing brings the setup back; the next Start begins a new pass.
+- Life can't fail, drop the level or slow the song. Nothing is saved: no scores, skill, steps
+  today or play log. SKILL and EXPECTED are hidden, as they are about whole songs, and a clean pass isn't
+  celebrated as a full combo. The song's
+  background video isn't played (it would restart with every pass).
+- Claps are mixed on the exact sample of the music's own beat (`AudioEngine::set_claps`), so
+  the audio offset doesn't move them.
+
 ## Traditional menu
-Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
+Settings > Game & menus > Menu style (`settings.launcher.menu_style`) switches between
 `modern` (the preset launcher with profiles above, the default) and `traditional`,
 which works like other StepMania-style games:
 1. Style screen: pick SOLO, DOUBLES, 2P, 3P, 4P or 2P DOUBLE (the visible modes).

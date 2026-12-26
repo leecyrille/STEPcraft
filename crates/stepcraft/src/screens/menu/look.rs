@@ -243,7 +243,7 @@ pub fn big_arrow(frame: &mut Frame<'_>, c: [f32; 2], down: bool, color: Color) {
 }
 
 /// Extra letter spacing for `px` lettering (big sizes sit tighter).
-fn tracking(px: f32) -> f32 {
+pub fn tracking(px: f32) -> f32 {
     if px >= 140.0 {
         px * -0.02
     } else {
@@ -294,6 +294,14 @@ pub struct NameSpace<'a> {
     pub two: &'a [f32],
 }
 
+/// One line of a name, placed: its anchor, middle and size.
+pub struct Line {
+    pub s: String,
+    pub x: f32,
+    pub cy: f32,
+    pub px: f32,
+}
+
 /// A profile's name as big as it fits around `cy`: on one line, else over
 /// two, else at the smallest of `two` and cut short.
 pub fn name(
@@ -306,10 +314,25 @@ pub fn name(
     color: Color,
     align: Align,
 ) {
+    for l in name_lines(frame, f, s, x, cy, room) {
+        text(frame, f, &l.s, l.x, l.cy, l.px, color, align);
+    }
+}
+
+/// The one or two lines [`name`] draws.
+pub fn name_lines(
+    frame: &Frame<'_>,
+    f: &Fonts,
+    s: &str,
+    x: f32,
+    cy: f32,
+    room: &NameSpace<'_>,
+) -> Vec<Line> {
+    let line = |s: String, x: f32, cy: f32, px: f32| Line { s, x, cy, px };
     let whole = |px: &&f32, s: &str, frame: &Frame<'_>| text_w(frame, f, s, **px) <= room.width;
     let s = s.to_uppercase();
     if let Some(&px) = room.one.iter().find(|px| whole(px, &s, frame)) {
-        return text(frame, f, &s, x, cy, px, color, align);
+        return vec![line(s, x, cy, px)];
     }
     if let Some((a, b)) = two_lines(&s) {
         let px = room
@@ -319,31 +342,33 @@ pub fn name(
         if let Some(&px) = px {
             // Lines 0.82 em apart; each follows the lean.
             let dy = px * 0.41;
-            text(frame, f, &a, x + dy * LEAN, cy - dy, px, color, align);
-            text(frame, f, &b, x - dy * LEAN, cy + dy, px, color, align);
-            return;
+            return vec![
+                line(a, x + dy * LEAN, cy - dy, px),
+                line(b, x - dy * LEAN, cy + dy, px),
+            ];
         }
     }
     let (px, s) = fit(frame, f, &s, room.two, room.width);
-    text(frame, f, &s, x, cy, px, color, align);
+    vec![line(s, x, cy, px)]
 }
+
+/// The way text runs up a slab: along the lean, 80 degrees up from level.
+pub const UP: f32 = -80.0 * std::f32::consts::PI / 180.0;
 
 /// Text turned to run up a slab, centred on its leaning line at `cy`.
 pub fn text_up(frame: &mut Frame<'_>, f: &Fonts, s: &str, x: f32, cy: f32, px: f32, color: Color) {
     if color.a <= 0.004 {
         return;
     }
-    // Along the lean: 80 degrees up from level.
-    let a = -80.0f32.to_radians();
     let mid = frame.cap_middle(f.display, px);
-    let (sin, cos) = a.sin_cos();
+    let (sin, cos) = UP.sin_cos();
     let c = [lean_x(x, cy), cy];
     frame.text_rotated(
         f.display,
         s,
         [c[0] + mid * sin, c[1] - mid * cos],
         &TextStyle::new(px).color(color).align(Align::Center),
-        a,
+        UP,
     );
 }
 
@@ -474,6 +499,12 @@ pub fn levels(
     alpha: f32,
 ) {
     if alpha <= 0.004 {
+        return;
+    }
+    if l.guest() {
+        let px = (px * 1.25).round();
+        let ink = c.ink.with_alpha(alpha);
+        text(frame, f, "All songs", x, cy, px, ink, align);
         return;
     }
     let gap = 4.0;
@@ -618,7 +649,9 @@ pub fn shown_skill(l: &Launcher, s: &Skill, keyboard: bool) -> [Option<f64>; 2] 
 
 /// How the profile's levels are set, in a few words.
 pub fn profile_tag(l: &Launcher, s: &Skill) -> String {
-    if !l.adaptive() {
+    if l.guest() {
+        "Party".into()
+    } else if !l.adaptive() {
         "Fixed".into()
     } else if l.session_only() {
         "Single session".into()
@@ -717,5 +750,6 @@ mod tests {
         assert_eq!(shown_skill(&l, &s, true), [None, Some(4.0)]);
         assert_eq!(profile_tag(&l, &s), "Adaptive");
         assert_eq!(skill_text(None), "\u{2013}");
+        assert_eq!(profile_tag(&Launcher::guest_default(), &s), "Party");
     }
 }

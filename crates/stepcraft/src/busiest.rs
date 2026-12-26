@@ -29,6 +29,8 @@ use crate::ui;
 const LOOP: f64 = 15.0;
 /// Of those, the time before the first step.
 const LEAD: f64 = 1.0;
+/// After the end of a part that was asked for, so its last steps are seen.
+const PART_TAIL: f64 = 0.3;
 /// Steps after the loop's end that may already be in view.
 const AHEAD: f64 = 10.0;
 /// The music follows once the speed stays put this long (the steps change at
@@ -66,6 +68,9 @@ pub struct Shown {
     /// Song speed.
     pub rate: f64,
     pub music: Option<PathBuf>,
+    /// This part (song time from, to) and not the busiest: the section
+    /// being practiced.
+    pub part: Option<(f64, f64)>,
 }
 
 struct Field {
@@ -184,14 +189,18 @@ impl Busiest {
             .flat_map(|(_, (notes, timing))| rows(notes, timing, shown.columns))
             .collect();
         rows.sort_by(|a, b| a.time.total_cmp(&b.time));
-        let Some((first, last)) = busiest(&rows, LOOP - LEAD) else {
+        let (first, from, length) = if let Some((a, b)) = shown.part {
+            let from = (a - LEAD).max(0.0).min(a);
+            (a, from, b - from + PART_TAIL)
+        } else if let Some((first, last)) = busiest_rows(&rows, LOOP - LEAD) {
+            let from = first - LEAD;
+            // A song shorter than the loop.
+            (first, from, (last - from + LEAD).min(LOOP))
+        } else {
             self.fields.clear();
             self.shown = Some(shown);
             return;
         };
-        let from = first - LEAD;
-        // A song shorter than the loop.
-        let length = (last - from + LEAD).min(LOOP);
         self.part = (from, length);
         let inside = |t: f64| (first - 1e-6..from + length).contains(&t);
         self.fields = charts
@@ -248,6 +257,13 @@ impl Busiest {
         self.fields.is_empty()
     }
 
+    /// Song time the loop is at; `None` while nothing is shown.
+    pub fn position(&self, now: f64) -> Option<f64> {
+        let rate = self.shown.as_ref().filter(|_| !self.is_empty())?.rate;
+        let into = ((now - self.since) * rate).rem_euclid(self.part.1.max(0.001));
+        Some(self.part.0 + into)
+    }
+
     /// Every frame.
     pub fn update(&mut self, ctx: &Ctx) {
         for f in &mut self.fields {
@@ -260,9 +276,25 @@ impl Busiest {
         if self.fields.is_empty() || self.music.playing || ctx.now - self.since < SETTLE {
             return;
         }
-        let Some(sound) = self.music.at(rate) else {
+        if let Some(sound) = self.music.at(rate) {
+            self.play(ctx, sound, 0.0, rate);
+        }
+    }
+
+    /// Every frame, for a loop with no music file of its own: plays its part
+    /// of `song`, the whole song at the speed shown.
+    pub fn play_along(&mut self, ctx: &Ctx, song: &Arc<Sound>) {
+        let Some(rate) = self.shown.as_ref().map(|s| s.rate) else {
             return;
         };
+        if self.music.playing || ctx.now - self.since < SETTLE {
+            return;
+        }
+        self.play(ctx, Arc::clone(song), self.part.0 / rate, rate);
+    }
+
+    /// Plays the loop's music: `sound`, which has it `base` seconds in.
+    fn play(&mut self, ctx: &Ctx, sound: Arc<Sound>, base: f64, rate: f64) {
         // Joins the steps where they are, corrected as the song is.
         let length = self.part.1 / rate;
         let offset = ctx.audio.output_latency()
@@ -272,12 +304,12 @@ impl Busiest {
         ctx.audio.play_preview(
             sound,
             PreviewConfig {
-                start,
+                start: base + start,
                 length: Some(length - start),
                 fade_in: FADE_IN,
                 fade_out: FADE_OUT,
                 looping: true,
-                loop_start: Some(0.0),
+                loop_start: Some(base),
                 volume: 1.0,
             },
         );
@@ -314,17 +346,20 @@ impl Busiest {
         ui::gradient_border(frame, r, 16.0, 1.5, &ui::ring_quiet());
 
         let cy = r.y + HEAD * 0.5;
-        let when = format!(
-            "{} \u{2013} {}",
-            clock(self.part.0),
-            clock(self.part.0 + self.part.1)
-        );
+        let (a, b) = shown
+            .part
+            .unwrap_or((self.part.0, self.part.0 + self.part.1));
+        let when = format!("{} \u{2013} {}", clock(a), clock(b));
         let (tx, ty) = (r.x + PAD + 4.0, cy);
         let text = pal().text;
         ui::spaced(
             frame,
             f.xbold,
-            "BUSIEST PART",
+            if shown.part.is_some() {
+                "YOUR SECTION"
+            } else {
+                "BUSIEST PART"
+            },
             tx,
             ty,
             18.0,
@@ -378,8 +413,17 @@ impl Busiest {
     }
 }
 
+/// Arrow heights past the receptors in view when a panel for `n` players
+/// is as tall as `area`.
+pub fn ahead_in(area: Rect, n: usize, columns: u8) -> f32 {
+    let n = n as f32;
+    let fw = (area.w - PAD * 2.0 - GAP * (n - 1.0)) / n;
+    let lane = fw / (f32::from(columns) + SIDE_ROOM);
+    (area.h - HEAD - FOOT) / lane - TOP_ROOM
+}
+
 /// "1:05".
-fn clock(t: f64) -> String {
+pub(crate) fn clock(t: f64) -> String {
     let s = t.max(0.0).round() as i64;
     format!("{}:{:02}", s / 60, s % 60)
 }
@@ -414,9 +458,24 @@ fn rows(notes: &[Note], timing: &TimingData, columns: u8) -> Vec<Row> {
     out
 }
 
+/// The times a player steps at (a jump is one), in order.
+pub(crate) fn step_times(notes: &[Note], timing: &TimingData, columns: u8) -> Vec<f64> {
+    rows(notes, timing, columns)
+        .iter()
+        .map(|r| r.time)
+        .collect()
+}
+
+/// The `secs` seconds with the most of `times` (in order): the first and last
+/// of them.
+pub(crate) fn busiest(times: &[f64], secs: f64) -> Option<(f64, f64)> {
+    let rows: Vec<Row> = times.iter().map(|&time| Row { time, arrows: 1 }).collect();
+    busiest_rows(&rows, secs)
+}
+
 /// The `secs` seconds with the most rows (`rows` in time order): the times of
 /// the first and last one. Jumps only settle ties, then the earliest wins.
-fn busiest(rows: &[Row], secs: f64) -> Option<(f64, f64)> {
+fn busiest_rows(rows: &[Row], secs: f64) -> Option<(f64, f64)> {
     let mut best: Option<((usize, u32), usize, usize)> = None;
     let (mut end, mut arrows) = (0, 0);
     for start in 0..rows.len() {
@@ -451,7 +510,7 @@ mod tests {
         let mut t: Vec<f64> = (0..60).map(f64::from).collect();
         t.extend((0..80).map(|i| 30.01 + f64::from(i) / 8.0));
         t.sort_by(f64::total_cmp);
-        let (a, b) = busiest(&at(t), 14.0).unwrap();
+        let (a, b) = busiest_rows(&at(t), 14.0).unwrap();
         assert!(a <= 30.01 && b >= 39.8, "{a} {b}");
         assert!(b - a < 14.0);
     }
@@ -459,11 +518,11 @@ mod tests {
     #[test]
     fn jumps_settle_a_tie_and_short_songs_fit_whole() {
         let mut r = at((0..40).map(f64::from));
-        assert_eq!(busiest(&r, 14.0), Some((0.0, 13.0)));
+        assert_eq!(busiest_rows(&r, 14.0), Some((0.0, 13.0)));
         r[30].arrows = 2;
-        assert_eq!(busiest(&r, 14.0), Some((17.0, 30.0)));
-        assert_eq!(busiest(&r[..3], 14.0), Some((0.0, 2.0)));
-        assert_eq!(busiest(&[], 14.0), None);
+        assert_eq!(busiest_rows(&r, 14.0), Some((17.0, 30.0)));
+        assert_eq!(busiest_rows(&r[..3], 14.0), Some((0.0, 2.0)));
+        assert_eq!(busiest_rows(&[], 14.0), None);
     }
 
     #[test]
@@ -496,7 +555,7 @@ mod tests {
     fn a_long_stream_takes_no_time() {
         let r = at((0..20_000).map(|i| f64::from(i) * 0.05));
         let t = std::time::Instant::now();
-        assert!(busiest(&r, 14.0).is_some());
+        assert!(busiest_rows(&r, 14.0).is_some());
         assert!(t.elapsed().as_millis() < 50);
     }
 }

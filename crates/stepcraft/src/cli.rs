@@ -73,7 +73,8 @@ pub struct PlayArgs {
     #[arg(long, hide = true, value_name = "SPEC")]
     pub inject: Vec<String>,
     /// Synthetic pointer / typing steps for captures and tests:
-    /// `SECS:move:X:Y`, `SECS:click:X:Y`, `SECS:right`, `SECS:wheel:N`,
+    /// `SECS:move:X:Y`, `SECS:click:X:Y`, `SECS:down:X:Y`,
+    /// `SECS:up:X:Y`, `SECS:right`, `SECS:wheel:N`,
     /// `SECS:hwheel:N`, `SECS:spin:N`, `SECS:type:TEXT`,
     /// `SECS:key:enter|backspace|escape|tab` (X/Y in 1920x1080 canvas pixels).
     #[arg(long, hide = true, value_name = "SPEC")]

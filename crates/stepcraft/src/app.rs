@@ -14,10 +14,12 @@ use stepcraft_config::{
     preset_order, ConfigFile, ConfigStore, Launcher, MenuStyle, PlayMode, SpeedMod,
 };
 use stepcraft_gameplay::DifficultyRange;
+
+use crate::screens::wheel::preset_range;
 use stepcraft_input::backend::sdl::SdlBackend;
 use stepcraft_input::{
     control_name, footer_hint, spin_rows, ActionEvent, DeviceInfo, InputBackend, InputPipeline,
-    MouseInfo, MouseMotion, RawEvent, Spinner, Timestamp, WheelAccel,
+    MouseInfo, MouseMotion, RawEvent, Spinner, Stamp, Timestamp, WheelAccel,
 };
 use stepcraft_render::{Color, RenderConfig, Renderer};
 
@@ -102,6 +104,27 @@ impl Session {
     /// Player 1's preset (drives the wheel and saves scores).
     pub fn p1(&self) -> &Launcher {
         &self.presets[0]
+    }
+
+    /// Somebody plays as Guest: every song shows.
+    pub fn has_guest(&self) -> bool {
+        self.presets.iter().any(Launcher::guest)
+    }
+
+    /// Nobody here has a level that is known.
+    pub fn all_guests(&self) -> bool {
+        self.presets.iter().all(Launcher::guest)
+    }
+
+    /// The levels the wheel shows: the easiest player's, or all of them with
+    /// a Guest.
+    pub fn wheel_range(&self) -> DifficultyRange {
+        let easiest = preset_range(&self.presets[self.lowest()]);
+        if self.has_guest() {
+            DifficultyRange::new(1, easiest.nominal(), 99).unwrap_or(easiest)
+        } else {
+            easiest
+        }
     }
 
     /// The player with the easiest preset (by the menu's preset order); the
@@ -258,6 +281,8 @@ pub struct RawPress {
     pub control: Control,
     /// Friendly name, e.g. "Keyboard  Left" or "L-TEK Dance Pad PRO  Start".
     pub label: String,
+    /// How its time was taken.
+    pub stamp: Stamp,
 }
 
 /// Something a screen needs the app loop to do.
@@ -417,8 +442,14 @@ pub struct Ctx {
     /// the pause card, the same for everyone. Never saved: back to normal
     /// when players are picked again or the game restarts (Lee, Dec 25).
     pub song_speed: f64,
+    /// Practice claps on every arrow (its card's row). Off when the game
+    /// starts, then as last set.
+    pub practice_clap: bool,
     /// Traditional menu: each player slot's options for this run.
     pub player_options: [PlayerOptions; 4],
+    /// Guest as each player (P1 first) last set it, for as long as the game
+    /// runs. Every start is back at [`Launcher::guest_default`].
+    pub guests: [Launcher; 4],
     /// Song pack optimizer jobs (Settings > Optimize packs), running on a
     /// worker thread.
     pub optimizer: stepcraft_pack_optimizer::job::Manager,
@@ -504,7 +535,9 @@ impl Ctx {
             broken_audio: Default::default(),
             ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
             song_speed,
+            practice_clap: false,
             player_options: Default::default(),
+            guests: std::array::from_fn(|_| Launcher::guest_default()),
             optimizer: stepcraft_pack_optimizer::job::Manager::new(),
             timing,
             visualizer: crate::visualizer::Visualizer::new(None),
@@ -770,6 +803,23 @@ impl Ctx {
         true
     }
 
+    /// Puts player `p`'s (0-based) picks for the session where they last: a
+    /// Guest's until the game closes. Returns false for a saved profile,
+    /// which the caller saves.
+    pub fn keep_guest(&mut self, p: usize) -> bool {
+        let played = self.session.as_ref().and_then(|s| s.presets.get(p));
+        let Some(l) = played.filter(|l| l.guest()) else {
+            return false;
+        };
+        // Whoever comes next starts on the easiest charts again.
+        let nominal = Launcher::guest_default().nominal;
+        self.guests[p.min(3)] = Launcher {
+            nominal,
+            ..l.clone()
+        };
+        true
+    }
+
     /// Re-reads the presets by name after a config change.
     fn refresh_preset(&mut self) {
         if self.session.as_ref().is_some_and(|s| s.traditional) {
@@ -777,7 +827,7 @@ impl Ctx {
         }
         let Some(s) = &mut self.session else { return };
         let mut changed = false;
-        for p in &mut s.presets {
+        for p in s.presets.iter_mut().filter(|p| !p.guest()) {
             if let Some(newer) = self.store.launchers().get(&p.name) {
                 if newer != p {
                     *p = newer.clone();
@@ -805,12 +855,15 @@ impl Ctx {
 }
 
 /// One synthetic pointer or keyboard step from `--pointer` (captures and
-/// tests): `SECS:move:X:Y`, `SECS:click:X:Y`, `SECS:right`, `SECS:wheel:N`,
+/// tests): `SECS:move:X:Y`, `SECS:click:X:Y`, `SECS:down:X:Y` and
+/// `SECS:up:X:Y` (a drag, with moves between), `SECS:right`, `SECS:wheel:N`,
 /// `SECS:hwheel:N`, `SECS:spin:N`, `SECS:type:TEXT`, `SECS:key:enter|backspace|escape`.
 #[derive(Debug, Clone, PartialEq)]
 enum PointerOp {
     Move([f32; 2]),
     Click([f32; 2]),
+    Down([f32; 2]),
+    Up([f32; 2]),
     Right,
     Wheel(i32),
     HWheel(i32),
@@ -829,6 +882,8 @@ impl PointerOp {
         let op = match parts.get(1).copied().unwrap_or("") {
             "move" => PointerOp::Move([num(2)?, num(3)?]),
             "click" => PointerOp::Click([num(2)?, num(3)?]),
+            "down" => PointerOp::Down([num(2)?, num(3)?]),
+            "up" => PointerOp::Up([num(2)?, num(3)?]),
             "right" => PointerOp::Right,
             "wheel" => PointerOp::Wheel(num(2)? as i32),
             "hwheel" => PointerOp::HWheel(num(2)? as i32),
@@ -859,6 +914,17 @@ impl PointerOp {
                 p.moved = true;
                 p.click = Some(*at);
                 p.release = Some(*at);
+            }
+            PointerOp::Down(at) => {
+                *pos = Some(*at);
+                p.pos = Some(*at);
+                p.click = Some(*at);
+                p.down = true;
+            }
+            PointerOp::Up(at) => {
+                *pos = Some(*at);
+                p.release = Some(*at);
+                p.down = false;
             }
             PointerOp::Right => p.right_click = true,
             PointerOp::Wheel(n) => p.wheel_rows += n,
@@ -1226,6 +1292,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let mut store = open_store(args.config_dir.as_ref())?;
     log::info!("config in {}", store.dir().display());
     crate::moments::measure_saved(&mut store);
+    crate::rescore::fill_saved(&mut store);
 
     // Validate --profile / --mode early.
     let mut presets = Vec::new();
@@ -1431,6 +1498,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
     // `settings.input.raw_hid` as last applied (checked every frame, so the
     // Settings screen and MCP both take effect at once).
     let mut raw_hid_applied: Option<bool> = None;
+    // The same for `settings.input.own_thread`.
+    let mut own_thread_applied = false;
     let mut last_frame = sdl_seconds();
     let mut actions: Vec<ActionEvent> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
@@ -1621,6 +1690,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         while pointer_script.first().is_some_and(|(t, _)| elapsed >= *t) {
             let (_, op) = pointer_script.remove(0);
             op.apply(&mut ptr, &mut ctx.text, &mut mouse.canvas_pos);
+            mouse.left_down = ptr.down;
             mouse.last_motion = frame_start;
         }
         let playing = matches!(screen, Screen::Gameplay(_));
@@ -1630,13 +1700,15 @@ pub fn run(args: PlayArgs) -> Result<()> {
         } else {
             ctx.fps.reset();
         }
-        let show = !playing && frame_start - mouse.last_motion < CURSOR_IDLE_HIDE;
+        // In a song there is no mouse, but setting up a practice has one.
+        let no_mouse = matches!(&screen, Screen::Gameplay(g) if !g.takes_mouse());
+        let show = !no_mouse && frame_start - mouse.last_motion < CURSOR_IDLE_HIDE;
         if show != mouse.cursor_shown {
             mouse_util.show_cursor(show);
             mouse.cursor_shown = show;
         }
         ptr.pos = if show { mouse.canvas_pos } else { None };
-        if playing {
+        if no_mouse {
             ptr.click = None;
             ptr.repeat = None;
             ptr.right_click = false;
@@ -1659,6 +1731,14 @@ pub fn run(args: PlayArgs) -> Result<()> {
         if raw_hid_applied != Some(want_raw_hid) {
             raw_hid_applied = Some(want_raw_hid);
             set_raw_hid(&mut input, want_raw_hid);
+        }
+        let want_own_thread = cfg!(windows) && ctx.store.settings().input.own_thread;
+        if own_thread_applied != want_own_thread {
+            own_thread_applied = want_own_thread;
+            match input.set_own_thread(want_own_thread) {
+                Ok(()) => log::info!("input on its own thread: {want_own_thread}"),
+                Err(e) => log::warn!("input on its own thread: {e}"),
+            }
         }
         actions.clear();
         raw_events.clear();
@@ -1684,6 +1764,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 device: key,
                 control: ev.control.clone(),
                 label,
+                stamp: input.stamp(&ev.device),
             });
         }
         pipeline.push(&raw_events, &mut actions);

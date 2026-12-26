@@ -29,6 +29,7 @@
 mod draw;
 pub(super) mod look;
 mod music;
+mod turn;
 
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::Launcher;
@@ -481,6 +482,19 @@ impl MenuScreen {
         self.item_at(self.pos)
     }
 
+    /// Profile `i` as player `p` (0-based) would play it: a Guest has what
+    /// that player last set.
+    fn preset<'a>(&'a self, ctx: &'a Ctx, i: usize, p: usize) -> Option<&'a Launcher> {
+        let l = self.presets.get(i)?;
+        Some(if l.guest() { &ctx.guests[p.min(3)] } else { l })
+    }
+
+    /// Guest is chosen in the one-player row: it has no details, and can't be
+    /// edited or deleted.
+    fn on_guest(&self) -> bool {
+        matches!(self.item(), Some(Item::Preset(i)) if self.presets[i].guest())
+    }
+
     fn toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), self.now));
     }
@@ -488,7 +502,8 @@ impl MenuScreen {
     fn start_session(&mut self, ctx: &mut Ctx, picks: &[usize]) -> Next {
         let presets = picks
             .iter()
-            .filter_map(|&i| self.presets.get(i).cloned())
+            .enumerate()
+            .filter_map(|(p, &i)| Some(self.preset(ctx, i, p)?.clone()))
             .collect();
         let session = Session::new(self.mode(), presets);
         if ctx.session.as_ref() != Some(&session) {
@@ -549,7 +564,7 @@ impl MenuScreen {
     }
 
     fn ask_delete(&mut self, name: &str) {
-        if self.presets.len() <= 1 {
+        if self.presets.iter().filter(|l| !l.guest()).count() <= 1 {
             self.toast("The last profile can't be deleted: add another first");
         } else {
             self.confirm = Some(Confirm {
@@ -603,6 +618,10 @@ impl MenuScreen {
             // Holding Start edits the profile.
             Some(FlowCommand::OpenMenu) if self.confirm.is_none() => {
                 let edit = self.step == Step::Profile && !self.on_settings;
+                if edit && self.on_guest() {
+                    self.toast("Guest can\u{2019}t be edited. Settings > Game menus can hide it");
+                    return Next::Stay;
+                }
                 if let (true, Some(Item::Preset(i))) = (edit, self.item()) {
                     return Next::EditPreset(Some(self.presets[i].name.clone()));
                 }
@@ -664,7 +683,7 @@ impl MenuScreen {
                 Step::Mode => self.mode_input(i.action),
                 Step::Profile => {
                     // Down: the profile in detail.
-                    let details = i.action == Action::Down && !self.on_settings;
+                    let details = i.action == Action::Down && !self.on_settings && !self.on_guest();
                     if let (true, Some(Item::Preset(k))) = (details, self.item()) {
                         return Next::Profile(self.presets[k].name.clone(), From::Launcher);
                     }
@@ -871,10 +890,11 @@ impl MenuScreen {
         if draw::solo_button().contains(click) {
             return self.activate(ctx);
         }
-        if let (true, Some(Item::Preset(i))) = (draw::details_area().contains(click), item) {
+        let own = !self.on_guest();
+        if let (true, Some(Item::Preset(i))) = (own && draw::details_area().contains(click), item) {
             return Next::Profile(self.presets[i].name.clone(), From::Launcher);
         }
-        if let (true, Some(Item::Preset(i))) = (self.unlocked, item) {
+        if let (true, Some(Item::Preset(i))) = (own && self.unlocked, item) {
             let name = self.presets[i].name.clone();
             let [edit, del] = draw::edit_buttons();
             if edit.contains(click) {

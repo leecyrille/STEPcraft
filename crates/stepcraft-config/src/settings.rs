@@ -255,7 +255,10 @@ pub enum HeavyPresets {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct GameplaySettings {
-    /// Judge window overrides in ms; unset values use StepMania defaults.
+    /// How exact a step must be for each judgment: ITG's, DDR's or
+    /// StepMania's timing.
+    pub timing: JudgeTiming,
+    /// Judge window overrides in ms; unset values are the timing's.
     pub judge_windows: JudgeWindows,
     /// Size of the MOST PLAYED wheel group.
     pub most_played_n: u32,
@@ -315,6 +318,7 @@ fn noteskin_name<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
 impl Default for GameplaySettings {
     fn default() -> Self {
         GameplaySettings {
+            timing: JudgeTiming::default(),
             judge_windows: JudgeWindows::default(),
             most_played_n: 30,
             recent_n: 30,
@@ -330,7 +334,52 @@ impl Default for GameplaySettings {
     }
 }
 
-/// Optional judge window overrides (ms). `None` keeps the default.
+/// Whose timing windows steps are judged by (Settings > Game & menus "Timing";
+/// Lee, Dec 26: "let's go with ITG", with DDR and StepMania to choose from).
+/// The numbers are `stepcraft_gameplay::TimingWindows`'.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum JudgeTiming {
+    /// In The Groove (default).
+    #[default]
+    Itg,
+    /// Dance Dance Revolution, as measured by players.
+    Ddr,
+    /// StepMania 5's defaults.
+    Stepmania,
+}
+
+impl JudgeTiming {
+    pub const ALL: [JudgeTiming; 3] = [JudgeTiming::Itg, JudgeTiming::Ddr, JudgeTiming::Stepmania];
+
+    /// The settings value: "itg", "ddr" or "stepmania".
+    pub fn key(self) -> &'static str {
+        match self {
+            JudgeTiming::Itg => "itg",
+            JudgeTiming::Ddr => "ddr",
+            JudgeTiming::Stepmania => "stepmania",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<JudgeTiming> {
+        JudgeTiming::ALL.into_iter().find(|t| t.key() == key)
+    }
+}
+
+/// Optional judge window overrides (ms). `None` keeps the timing's own.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct JudgeWindows {
@@ -350,19 +399,6 @@ pub struct JudgeWindows {
     pub roll_ms: Option<f64>,
 }
 
-impl JudgeWindows {
-    /// StepMania default windows in ms: (field, default).
-    pub const DEFAULTS: [(&'static str, f64); 7] = [
-        ("marvelous_ms", 22.5),
-        ("perfect_ms", 45.0),
-        ("great_ms", 90.0),
-        ("good_ms", 135.0),
-        ("boo_ms", 180.0),
-        ("hold_ms", 250.0),
-        ("roll_ms", 500.0),
-    ];
-}
-
 /// Main-menu launcher settings: which play modes it offers,
 /// and the menu style.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -376,6 +412,8 @@ pub struct LauncherSettings {
     /// Preset the menu cursor starts on (None = the 1X preset).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_preset: Option<String>,
+    /// Offer the Guest profile (it can't be deleted, only hidden).
+    pub show_guest: bool,
     /// Modern (preset launcher) or traditional (play style, then the wheel,
     /// with per-player options behind a double-tap of Start).
     pub menu_style: MenuStyle,
@@ -393,6 +431,7 @@ impl Default for LauncherSettings {
             default_mode: PlayMode::default(),
             hidden_modes: Vec::new(),
             default_preset: None,
+            show_guest: true,
             menu_style: MenuStyle::Modern,
             default_speed_p1: SpeedMod::X(1.0),
             default_speed_p2: SpeedMod::X(1.0),
@@ -402,7 +441,7 @@ impl Default for LauncherSettings {
     }
 }
 
-/// How the game starts (Settings > Game menus "Menu style").
+/// How the game starts (Settings > Game & menus "Menu style").
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MenuStyle {
@@ -448,7 +487,7 @@ impl LauncherSettings {
 
 /// Input settings beyond the binding table: mice mapped as wheel spinners,
 /// the raw HID reader.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct InputSettings {
     /// Mice / trackballs (by USB VID/PID) whose motion spins the song wheel
@@ -460,11 +499,25 @@ pub struct InputSettings {
     /// USB port, timestamps at receipt). XInput controllers and gamepads SDL
     /// maps stay with SDL. Off by default; ignored on other systems.
     pub raw_hid: bool,
+    /// Windows: read the keyboard and controllers on threads of their own,
+    /// so presses are timed when they happen and not once a frame.
+    pub own_thread: bool,
     /// Per-device player overrides (Settings > Controls > Players). Devices
     /// without one follow the automatic rules: dance pads take P1, P2, ...;
     /// PactoTech encoders keep their XInput order and share players with
     /// pads; other gamepads take the first player no pad or encoder holds.
     pub devices: Vec<DeviceRule>,
+}
+
+impl Default for InputSettings {
+    fn default() -> Self {
+        InputSettings {
+            spin_devices: Vec::new(),
+            raw_hid: false,
+            own_thread: true,
+            devices: Vec::new(),
+        }
+    }
 }
 
 /// How a controller claims a player (see [`InputSettings::devices`]).
