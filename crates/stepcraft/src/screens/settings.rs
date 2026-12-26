@@ -180,6 +180,8 @@ enum RowId {
     MenuStyle,
     /// `launcher.show_guest`.
     ShowGuest,
+    /// `launcher.kiosk_idle_seconds`.
+    KioskIdle,
     /// `update.mode`.
     UpdateMode,
     /// Check / download / restart to install.
@@ -1009,7 +1011,7 @@ impl SettingsScreen {
                     "Note skin",
                     v(skin_label(&s.gameplay.noteskin)),
                 )];
-                for p in 2..=4u8 {
+                for p in 2..=ctx.args.pads.players() {
                     let own = match p {
                         2 => &s.gameplay.noteskin_p2,
                         3 => &s.gameplay.noteskin_p3,
@@ -1046,7 +1048,14 @@ impl SettingsScreen {
                         v(cur.clone().unwrap_or_else(|| "Built in".into())),
                     ));
                 }
-                for (k, c) in s.theme.players.all().into_iter().enumerate() {
+                for (k, c) in s
+                    .theme
+                    .players
+                    .all()
+                    .into_iter()
+                    .enumerate()
+                    .take(ctx.args.pads.players().into())
+                {
                     rows.push(swatch(
                         RowId::PlayerColor(k as u8 + 1),
                         &format!("Player {}", k + 1),
@@ -1176,7 +1185,16 @@ impl SettingsScreen {
                     let shown = if l.show_guest { "Shown" } else { "Hidden" };
                     rows.insert(1, row(RowId::ShowGuest, "Guest profile", v(shown.into())));
                 }
-                for p in 0..4u8 {
+                let idle = match l.kiosk_idle_seconds {
+                    0 => "Never".to_string(),
+                    n => format!("{n} s without a press"),
+                };
+                let at = rows.len() - 1;
+                rows.insert(
+                    at,
+                    row(RowId::KioskIdle, "Kiosk starts over after", v(idle)),
+                );
+                for p in 0..ctx.args.pads.players() {
                     rows.push(row(
                         RowId::DefaultSpeed(p),
                         &format!("P{} default speed", p + 1),
@@ -2181,6 +2199,18 @@ impl SettingsScreen {
                 let on = !s.launcher.show_guest;
                 self.set(ctx, "settings.launcher.show_guest", json!(on));
             }
+            RowId::KioskIdle => {
+                const ALL: [u32; 7] = [0, 30, 60, 90, 120, 180, 300];
+                let cur = s.launcher.kiosk_idle_seconds;
+                let next = if dir < 0 {
+                    ALL.iter().rev().find(|n| **n < cur)
+                } else {
+                    ALL.iter().find(|n| **n > cur)
+                };
+                if let Some(n) = next {
+                    self.set(ctx, "settings.launcher.kiosk_idle_seconds", json!(n));
+                }
+            }
             RowId::DefaultSpeed(p) => {
                 let cur = s.launcher.default_speed(p + 1);
                 let next = super::modifiers::step_speed(cur, dir);
@@ -2216,7 +2246,8 @@ impl SettingsScreen {
                 self.set(ctx, "settings.video.fast_slow_spread", json!(n));
             }
             RowId::CtlSlot => {
-                self.slot = ((i32::from(self.slot) - 1 + dir).rem_euclid(4) + 1) as u8;
+                let n = i32::from(ctx.args.pads.players());
+                self.slot = ((i32::from(self.slot) - 1 + dir).rem_euclid(n) + 1) as u8;
             }
             RowId::CtlLayer => {
                 self.layer = match self.layer {
@@ -2230,7 +2261,11 @@ impl SettingsScreen {
                 };
                 let mut list = s.input.devices.clone();
                 let now = DeviceChoice::of(s.input.device_rule(d.vid, d.pid, &d.os_name));
-                let all = DeviceChoice::ALL;
+                let players = ctx.args.pads.players();
+                let all: Vec<DeviceChoice> = DeviceChoice::ALL
+                    .into_iter()
+                    .filter(|c| !matches!(c, DeviceChoice::Player(p) if *p > players))
+                    .collect();
                 let k = all.iter().position(|c| *c == now).unwrap_or(0) as i32;
                 let next = all[(k + dir).rem_euclid(all.len() as i32) as usize];
                 list.retain(|r| !r.matches(d.vid, d.pid, &d.os_name));
@@ -3484,6 +3519,7 @@ impl SettingsScreen {
                             tier: 0,
                             age: if len > 0.0 { done } else { age },
                             bright: false,
+                            grey: false,
                         });
                         lane.glow = (1.0 - done * 4.0).clamp(0.0, 1.0);
                     }
@@ -4034,7 +4070,7 @@ fn draw_lights_live(ctx: &Ctx, frame: &mut Frame<'_>) {
     let cell = 30.0;
     let places = [(0.0, 1.0), (1.0, 2.0), (1.0, 0.0), (2.0, 1.0), (1.0, 1.0)];
     let buttons = ["left", "down", "up", "right", "start"];
-    for p in 0..4 {
+    for p in 0..usize::from(ctx.args.pads.players()) {
         let px = r.x + 200.0 + gap * 0.5 + p as f32 * (pad_w + gap);
         let color = theme::player_color(p + 1);
         for (b, (gx, gy)) in places.iter().enumerate() {

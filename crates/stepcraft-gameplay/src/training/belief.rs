@@ -14,10 +14,12 @@ const N: usize = 82;
 /// How quickly steps go past the limit (log odds a doubling).
 const SLOPE: f64 = 4.5;
 /// Steps lost for no reason, and hit by luck.
-const LAPSE: f64 = 0.015;
+pub(super) const LAPSE: f64 = 0.015;
 const LUCK: f64 = 0.08;
 /// Steps in one phrase go wrong together: they count for this share.
 const TOGETHER: f64 = 0.5;
+/// Tries that go wrong for another reason than the speed.
+const STUMBLE: f64 = 0.07;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Belief {
@@ -76,6 +78,34 @@ impl Belief {
         }
         self.normalize();
         self.seen += n as u32;
+    }
+
+    /// [`observe`](Self::observe) for a test: the stretch may also have been
+    /// a stumble that says nothing, so one bad try never rules anything out.
+    /// Returns how well it fits what was believed (log likelihood).
+    /// `also`: the share lost for a reason already known.
+    pub fn try_at(&mut self, speed: f64, n: u32, lost: u32, also: f64) -> f64 {
+        if n == 0 || speed <= 0.0 {
+            return 0.0;
+        }
+        let lost = lost.min(n);
+        let ways: f64 = (1..=lost)
+            .map(|k| (f64::from(n - lost + k) / f64::from(k)).ln())
+            .sum();
+        let (all, bad) = (f64::from(n), f64::from(lost));
+        let any = STUMBLE * (1.0 / (all + 1.0)).powf(TOGETHER);
+        let fits: Vec<f64> = (0..N)
+            .map(|i| {
+                let q = 1.0 - (1.0 - lost_at(speed, x(i).exp2())) * (1.0 - also);
+                let l = ways + bad * q.ln() + (all - bad) * (1.0 - q).ln();
+                (1.0 - STUMBLE) * (TOGETHER * l).exp() + any
+            })
+            .collect();
+        let whole: f64 = self.p.iter().zip(&fits).map(|(p, f)| p * f).sum();
+        self.p.iter_mut().zip(&fits).for_each(|(p, f)| *p *= f);
+        self.normalize();
+        self.seen += n;
+        whole.max(1e-12).ln()
     }
 
     fn mean(&self) -> f64 {

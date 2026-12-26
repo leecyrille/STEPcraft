@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use stepcraft_config::{ConfigStore, JudgeTiming, Score, ScoreKey, SpeedTier};
+use stepcraft_config::{ConfigStore, JudgeTiming, PlayStyle, Score, ScoreKey, SpeedTier};
 use stepcraft_gameplay::{
     ChartTotals, GradeConfig, HoldResult, JudgeEvent, ScoreKeeper, ScoreWeights, TapJudgment,
     TimingWindows,
@@ -231,9 +231,15 @@ fn read(line: &str) -> Option<Logged> {
             difficulty: text(&chart["difficulty"])?,
             rate_mod,
             speed: SpeedTier::Any,
+            side: Some(moments::side_of(&v)),
         },
         scores: under_all(&score, timing, &played),
     })
+}
+
+fn skill_plays<'a>(store: &'a ConfigStore, player: &str) -> &'a [stepcraft_config::SkillPlay] {
+    let of = store.profile().players.get(player);
+    of.map_or(&[], |d| &d.skill)
 }
 
 /// Works out the bests under ITG and DDR timing where they are missing: the
@@ -260,6 +266,15 @@ pub fn fill_saved(store: &mut ConfigStore) -> bool {
         match std::fs::read_to_string(&path) {
             Ok(text) => logged.extend(text.lines().filter_map(read)),
             Err(e) => log::warn!("can't read {}: {e}", path.display()),
+        }
+    }
+    for l in &mut logged {
+        l.profile = store.launchers().current_name(&l.profile).to_string();
+        // Moved to the other side after the song.
+        let plays = skill_plays(store, &l.profile);
+        let at = l.scores[0].1.achieved;
+        if let Some(s) = plays.iter().find(|s| s.at.abs_diff(at) <= 2) {
+            l.key.side = Some(PlayStyle::of(s.keyboard));
         }
     }
     let (mut scored, mut estimated) = (0, 0);
@@ -383,6 +398,7 @@ mod tests {
             difficulty: "Hard".into(),
             rate_mod: false,
             speed: SpeedTier::Any,
+            side: Some(PlayStyle::Pad),
         };
         let mut store = open();
         store

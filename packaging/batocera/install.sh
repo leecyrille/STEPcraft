@@ -10,7 +10,8 @@
 #   --version TAG   install a given release (e.g. 20270105_0907 or v0.3.0) instead of the latest
 #
 # What goes where:
-#   /userdata/roms/ports/STEPcraft.sh, "STEPcraft (Unlocked).sh"   launchers (Ports system)
+#   /userdata/roms/ports/STEPcraft.sh, "STEPcraft (Unlocked).sh"
+#   and the other "STEPcraft (...).sh"                              launchers (Ports system)
 #   /userdata/roms/ports/.data/STEPcraft                            the game
 #   /userdata/roms/stepcraft                                        your songs
 #   /userdata/system/configs/stepcraft                              settings, scores, presets, log
@@ -111,7 +112,7 @@ rm -rf "$PORTS/.data/STEPcraft.old"
 for f in "$tmp/game/"*.sh "$tmp/game/"*.keys; do
     cp "$f" "$PORTS/"
 done
-chmod +x "$PORTS/STEPcraft.sh" "$PORTS/STEPcraft (Unlocked).sh" \
+chmod +x "$PORTS"/STEPcraft*.sh \
     "$PORTS/.data/STEPcraft/stepcraft" "$PORTS/.data/STEPcraft/stepcraft-pack-optimizer" \
     "$PORTS/.data/STEPcraft/stepcraft-visualizer"
 mkdir -p "$SONGS" "$CONFIG"
@@ -149,5 +150,8 @@ cat <<'DONE'
 STEPcraft is installed. On the TV: Start > Game settings > Update gamelists,
 then open Ports and pick STEPcraft (Unlocked) once to set up your pad
 (Settings > Controls). After that, STEPcraft is the everyday launcher.
-Back + Start quits to EmulationStation.
+Back + Start quits to EmulationStation. With one or two pads, STEPcraft
+(1 Pad + Profiles) and (2 Pads + Profiles) hide what needs more. For a public cabinet use
+STEPcraft (Kiosk 1 Pad), (Kiosk 2 Pad) or (Kiosk All Pads): everyone plays as
+Guest and no button quits it.
 DONE

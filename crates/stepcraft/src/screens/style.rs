@@ -41,7 +41,7 @@ pub struct StyleScreen {
 impl StyleScreen {
     pub fn new(ctx: &mut Ctx) -> Self {
         let l = &ctx.store.settings().launcher;
-        let modes = l.visible_modes();
+        let modes = ctx.play_modes();
         // Start on the style played last, else the default mode.
         let want = ctx
             .session
@@ -103,7 +103,7 @@ impl StyleScreen {
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input]) -> Next {
         if ctx.launchers_changed {
             // Hidden modes may have changed in Settings (by MCP or by hand).
-            let modes = ctx.store.settings().launcher.visible_modes();
+            let modes = ctx.play_modes();
             if modes != self.modes {
                 let cur = match self.focus {
                     Focus::Mode(i) => self.modes.get(i).copied(),
@@ -270,7 +270,7 @@ impl StyleScreen {
             pal().faint,
             Align::Right,
         );
-        ui::quit_hold(frame, f, self.flow.quit_progress(ctx.now));
+        ui::quit_hold(frame, ctx, self.flow.quit_progress(ctx.now));
     }
 }
 

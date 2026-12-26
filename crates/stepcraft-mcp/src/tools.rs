@@ -63,7 +63,7 @@ fn launcher_props() -> Value {
         "fail": { "type": "string", "enum": ["drop_level", "slow_down", "at_end", "immediately", "off"], "description": "When you fail: drop_level (default; switch to the next easier chart mid-song, still a fail), slow_down (the song slows by 20% each time life runs out, not a fail; the score counts as the easier, slower song's), at_end (play on, result shows a fail), immediately (the song stops), off (never fail). Old true/false still read as drop_level/at_end." },
         "background_brightness": { "type": "number", "minimum": 0, "maximum": 1, "description": "0 = black, 1 = full (default 0.5)." },
         "difficulty": { "type": "string", "enum": ["fixed", "adaptive"], "description": "fixed (min / nominal / max as set) or adaptive (the range follows the learned skill rating once it has 5 songs)." },
-        "play_style": { "type": "string", "enum": ["pad", "keyboard"], "description": "pad or keyboard (keyboard plays teach Technical only)." },
+        "play_style": { "type": "string", "enum": ["pad", "keyboard"], "description": "The side of the profile in use, pad or keyboard (game controllers count as keyboard). Each side has its own speed_mod, min, nominal, max, difficulty, noteskin and mods, and its own skill and bests; changing play_style switches to the other side, and the changes sent with it go there." },
         "session_only": { "type": "boolean", "description": "Learn during one session only, starting over after 2 hours idle." }
     })
 }
@@ -285,6 +285,20 @@ pub const TOOLS: &[ToolDef] = &[
         "Duplicate launcher preset",
         "Copy a preset under a new name (placed right after the original).",
         WRITE,
+        || obj(json!({ "name": { "type": "string" }, "new_name": { "type": "string" } }), &["name", "new_name"]),
+    ),
+    tool(
+        "profiles_join",
+        "Join two profiles",
+        "Make one profile of two that are the same person's, one set to play_style pad and one to keyboard. Each becomes a side of it with its settings, skill and bests. Ask the player first. The files are copied to a backups folder before (its path is returned); profile_split undoes it. Close the game first.",
+        DESTRUCTIVE,
+        || obj(json!({ "name": { "type": "string" }, "other": { "type": "string" }, "new_name": { "type": "string", "description": "What to call the profile. Default: the two names without words like Pad and Keyboard." } }), &["name", "other"]),
+    ),
+    tool(
+        "profile_split",
+        "Split a profile's sides",
+        "Make the side of a profile that isn't in use a profile of its own, with its settings, skill and bests. The files are copied to a backups folder before (its path is returned). Close the game first.",
+        DESTRUCTIVE,
         || obj(json!({ "name": { "type": "string" }, "new_name": { "type": "string" } }), &["name", "new_name"]),
     ),
     tool(
@@ -707,6 +721,20 @@ pub fn call(
                 .launcher_duplicate(s(args, "name")?, s(args, "new_name")?)
                 .map_err(err)?;
             Ok(json!({ "created": launcher_json(&l) }))
+        }
+        "profiles_join" => {
+            let (name, other) = (s(args, "name")?, s(args, "other")?);
+            let new = match args.get("new_name").and_then(Value::as_str) {
+                Some(n) => n.to_string(),
+                None => store.joined_name(name, other),
+            };
+            let backup = store.join_profiles(name, other, &new).map_err(err)?;
+            Ok(json!({ "joined": new, "backup": backup }))
+        }
+        "profile_split" => {
+            let (name, new) = (s(args, "name")?, s(args, "new_name")?);
+            let backup = store.split_profile(name, new).map_err(err)?;
+            Ok(json!({ "split": [name, new], "backup": backup }))
         }
         "bindings_list" => bindings_list(store, args),
         "binding_add" => {

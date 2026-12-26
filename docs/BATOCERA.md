@@ -50,7 +50,8 @@ STEPcraft writes is under `/userdata`, so Batocera upgrades keep it.
    MilkDrop presets for the visualizer. Skip either with
    `| bash -s -- --no-songs --no-presets`.
 4. On the TV: **Start > Game settings > Update gamelists**. **Ports** now lists
-   **STEPcraft** and **STEPcraft (Unlocked)**.
+   **STEPcraft**, **STEPcraft (Unlocked)**, **STEPcraft (1 Pad + Profiles)**, **STEPcraft (2 Pads + Profiles)**
+   and three **STEPcraft (Kiosk ...)** ones.
 
 From 0.2.0 STEPcraft also updates itself, like on Windows: it downloads a new
 release in the background and installs it the next time it starts (Settings >
@@ -64,7 +65,7 @@ way only the game is replaced; songs, settings and scores stay.
 2. Open the Batocera share from a PC: `\\BATOCERA\share` on Windows,
    `smb://batocera.local/share` on macOS / Linux.
 3. Unzip the whole zip into `roms\ports` on the share. You get `STEPcraft.sh`,
-   `STEPcraft (Unlocked).sh`, two `.keys` files and a `.data\STEPcraft` folder
+   `STEPcraft (Unlocked).sh`, five more `STEPcraft (...).sh`, four `.keys` files and a `.data\STEPcraft` folder
    (Windows hides folders starting with a dot; it is there).
 4. Optional: make a folder `roms\stepcraft` on the share and unzip
    [`STEPcraft-Starter-Songs.zip`](https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip) into it.
@@ -75,8 +76,25 @@ way only the game is replaced; songs, settings and scores stay.
 1. Start **STEPcraft (Unlocked)** from Ports. It has Settings: map your pad under
    **Settings > Controls**, check the audio offset, and add song folders under
    **Settings > Songs** if your songs are somewhere else.
-2. After that, start plain **STEPcraft**: the kiosk launcher with just the presets
+2. After that, start plain **STEPcraft**: the everyday launcher with just the presets
    and play modes, nothing for guests to break.
+
+With one or two pads you can use **STEPcraft (1 Pad + Profiles)** or
+**STEPcraft (2 Pads + Profiles)** instead: profiles and Settings as in Unlocked, without
+what needs more pads.
+
+## Kiosk for a public cabinet
+
+For a cabinet anyone can walk up to, with everyone as Guest:
+
+- **STEPcraft (Kiosk 1 Pad)** opens right on the songs, for one player.
+- **STEPcraft (Kiosk 2 Pad)** asks first: Solo, Doubles or 2 players.
+- **STEPcraft (Kiosk All Pads)** offers every play mode, up to 4 players.
+
+No button in the game quits it, and it goes back to the start when
+nobody has pressed anything for a minute. To start it with the machine, hold the South button
+on it in Ports and turn on **Advanced game options > Launch at start** (names as in Batocera
+38). To get out, press Alt + F4 on a keyboard, or run `killall stepcraft` over SSH.
 
 ## Songs
 
@@ -88,7 +106,7 @@ in while you're on the song wheel.
 
 ## Quitting
 
-**Back + Start** together quits from anywhere and returns to EmulationStation.
+Except in the kiosks, **Back + Start** together quits from anywhere and returns to EmulationStation.
 On a controller with a Batocera hotkey, **Hotkey + Start** also quits (that is
 what the `.keys` files set up). On a keyboard it is **Esc + Enter**.
 
