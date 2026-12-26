@@ -298,6 +298,7 @@ impl ConfigStore {
                 let mut p: Profile = parse_toml(&text).map_err(parse_err)?;
                 dirty = p.fill_speed_tiers();
                 crate::moments::attach(&self.dir, &mut p);
+                p.training = crate::Training::load(&self.dir);
                 self.profile = p;
             }
         }
@@ -887,6 +888,18 @@ impl ConfigStore {
             }
         })?;
         crate::moments::save(&self.dir, &self.profile)
+    }
+
+    /// Changes what training remembers of `player` on the keyboard or the
+    /// pad, and saves it.
+    pub fn update_training(
+        &mut self,
+        player: &str,
+        keys: bool,
+        f: impl FnOnce(&mut crate::Trained),
+    ) -> Result<()> {
+        f(self.profile.training.of_mut(player, keys));
+        self.profile.training.save(&self.dir)
     }
 
     /// Whether the plays' moments have ever been measured here (else the

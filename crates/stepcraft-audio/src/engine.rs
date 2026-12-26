@@ -10,7 +10,7 @@ use crate::backend::{AudioBackend, NullBackend};
 use crate::clock::{RawPosition, SongClock};
 use crate::cpal_backend::{AudioConfig, CpalBackend};
 use crate::error::Result;
-use crate::mixer::{Command, Mixer, PreviewConfig, Shared, Volumes};
+use crate::mixer::{Command, Mixer, PreviewConfig, Shared, StreamSource, Volumes};
 use crate::pcm::PcmTap;
 use crate::preview::PreviewLoad;
 use crate::sound::{load_async, LoadHandle, Sound};
@@ -218,6 +218,33 @@ impl AudioEngine {
         let start_frame = (start_time * self.sample_rate as f64).round() as i64;
         self.send(Command::Play {
             song,
+            start_frame,
+            epoch: st.epoch,
+        });
+    }
+
+    /// Start the transport at `start_time` (negative = lead-in) with music
+    /// made as it plays. The song clock, pause, seek and stop work as for a
+    /// song; [`song_ended`](Self::song_ended) stays false.
+    pub fn play_stream(&self, source: Box<dyn StreamSource>, start_time: f64) {
+        *self.rate.lock().unwrap() = 1.0;
+        self.with_manual(|m| {
+            *m = ManualClock {
+                time: start_time,
+                active: true,
+                paused: false,
+                end: None,
+            }
+        });
+        let mut st = self.state.lock().unwrap();
+        st.epoch += 1;
+        st.active = true;
+        st.paused = false;
+        let latency = st.latency;
+        st.clock.reset(start_time - latency);
+        let start_frame = (start_time * self.sample_rate as f64).round() as i64;
+        self.send(Command::PlayStream {
+            source,
             start_frame,
             epoch: st.epoch,
         });

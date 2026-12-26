@@ -24,6 +24,7 @@ stepcraft-gameplay.workspace = true
 stepcraft-config.workspace = true
 stepcraft-input = { workspace = true, features = ["sdl"] }
 stepcraft-audio.workspace = true
+stepcraft-music.workspace = true
 stepcraft-render.workspace = true
 stepcraft-mcp.workspace = true
 stepcraft-lights.workspace = true
@@ -38,6 +39,7 @@ log.workspace = true
 env_logger.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
 sha2.workspace = true
 clap = { version = "4", features = ["derive"] }
 libloading = "0.8"

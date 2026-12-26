@@ -230,6 +230,8 @@ pub enum BatchKind {
     /// The tone layer composited onto the frame through the tone map
     /// (one canvas-sized quad; `texture` is unused).
     Composite,
+    /// A [`crate::ScenePart`] straight onto the frame (`texture` is unused).
+    Scene,
 }
 
 /// Instances in painter's order, split into batches when the texture changes.
@@ -318,6 +320,23 @@ impl DrawList {
             end: i + 1,
             kind: BatchKind::Composite,
             clip: None,
+        });
+    }
+
+    /// A picture of [`crate::Scene`] filling `quad`. Nothing inside the tone
+    /// layer.
+    pub fn scene(&mut self, quad: Instance) {
+        if self.in_layer {
+            return;
+        }
+        let i = self.instances.len() as u32;
+        self.instances.push(quad);
+        self.batches.push(Batch {
+            texture: TextureId::ATLAS,
+            start: i,
+            end: i + 1,
+            kind: BatchKind::Scene,
+            clip: self.clip,
         });
     }
 

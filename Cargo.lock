@@ -2575,10 +2575,12 @@ dependencies = [
  "stepcraft-input",
  "stepcraft-lights",
  "stepcraft-mcp",
+ "stepcraft-music",
  "stepcraft-pack-optimizer",
  "stepcraft-render",
  "stepcraft-sync",
  "tempfile",
+ "toml",
  "windows-sys 0.61.2",
  "zip",
 ]
@@ -2665,6 +2667,14 @@ dependencies = [
  "stepcraft-lights",
  "stepcraft-pack-optimizer",
  "tempfile",
+]
+
+[[package]]
+name = "stepcraft-music"
+version = "20261225.1552.0"
+dependencies = [
+ "log",
+ "stepcraft-audio",
 ]
 
 [[package]]

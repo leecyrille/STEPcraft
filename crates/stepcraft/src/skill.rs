@@ -96,16 +96,52 @@ pub fn on_keyboard(profile: &Profile, l: &Launcher) -> bool {
         .map_or(l.play_style == PlayStyle::Keyboard, |p| p.keyboard)
 }
 
+/// Songs up to which the level found in training is the starting level, and
+/// from which it has no say any more.
+const TRAINED_SONGS: (f64, f64) = (5.0, 20.0);
+/// How far under the level measured in training a profile starts: short
+/// drills are easier than whole songs.
+const TRAINED_UNDER: f64 = 0.5;
+
+/// The song level training found for this profile (docs/TRAINING.md,
+/// "Skill"). A guest's only counts for the session.
+fn trained_level(profile: &Profile, l: &Launcher, keyboard: bool, now: u64) -> Option<f64> {
+    let t = profile.training.of(&l.name, keyboard)?;
+    if l.session_only() && now.saturating_sub(t.level_at) > SESSION_GAP_SECS {
+        return None;
+    }
+    t.level.filter(|v| v.is_finite())
+}
+
+/// Where the skill starts before any song: the profile's set level, or the
+/// one found in training (Lee, Dec 25, 2026: training should give "decent
+/// ball park recommendations", and matter little to someone with lots of
+/// songs). It fades with the songs played: from 20 on the skill is exactly
+/// what the songs say.
+fn trained_start(set: f64, trained: Option<f64>, songs: usize) -> f64 {
+    let Some(level) = trained else {
+        return set;
+    };
+    let (full, none) = TRAINED_SONGS;
+    let w = ((none - songs as f64) / (none - full)).clamp(0.0, 1.0);
+    set + ((level - TRAINED_UNDER).clamp(1.0, 20.0) - set) * w
+}
+
 /// The plays on a keyboard, or the others, and the model's options.
 fn plays_on(profile: &Profile, l: &Launcher, keyboard: bool) -> (Vec<SkillPlay>, Options) {
     let now = stepcraft_config::now_unix();
-    let plays = plays_for(profile, l, now)
+    let plays: Vec<SkillPlay> = plays_for(profile, l, now)
         .iter()
         .filter(|p| p.keyboard == keyboard)
         .cloned()
         .collect();
+    let start = trained_start(
+        f64::from(l.nominal),
+        trained_level(profile, l, keyboard, now),
+        plays.len(),
+    );
     let o = Options {
-        start: f64::from(l.nominal),
+        start,
         now,
         utc_offset: crate::localtime::utc_offset_secs(),
     };
@@ -211,7 +247,13 @@ pub fn effective(profile: &Profile, l: &Launcher) -> Launcher {
         return l.clone();
     }
     let s = skill_of(profile, l);
-    if s.learning() {
+    // Until it knows some songs: the range as set, unless training has found
+    // the player's level.
+    let trained = || {
+        let now = stepcraft_config::now_unix();
+        trained_level(profile, l, on_keyboard(profile, l), now).is_some()
+    };
+    if s.learning() && !trained() {
         return l.clone();
     }
     let (min, nom, max) = s.range();

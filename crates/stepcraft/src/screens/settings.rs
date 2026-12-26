@@ -20,8 +20,8 @@ use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
 use stepcraft_config::{
-    assets, AccuracyPosition, HeavyPresets, LightsDriver, MenuStyle, OptimizerVideo, Quality,
-    Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps, ThemeColors, UpdateMode,
+    assets, AccuracyPosition, CoachVoice, HeavyPresets, LightsDriver, MenuStyle, OptimizerVideo,
+    Quality, Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps, ThemeColors, UpdateMode,
     VisualizerKind, VisualizerPresets, VisualizerResolution,
 };
 use stepcraft_input::{control_name, known_device, DeviceInfo};
@@ -130,6 +130,7 @@ enum RowId {
     MenuSounds,
     LauncherMusic,
     ResultsMusic,
+    CoachVoice,
     AudioDevice,
     AudioBuffer,
     GlobalOffset,
@@ -489,6 +490,15 @@ impl SettingsScreen {
                         RowId::ResultsMusic,
                         "Results music",
                         v(pct(m.audio.results_music_volume)),
+                    ),
+                    row(
+                        RowId::CoachVoice,
+                        "Coach's voice",
+                        v(match m.audio.coach_voice {
+                            CoachVoice::Full => "Full".into(),
+                            CoachVoice::Less => "Less".into(),
+                            CoachVoice::Off => "Off (words only)".into(),
+                        }),
                     ),
                     row(
                         RowId::OffsetTester,
@@ -1783,6 +1793,16 @@ impl SettingsScreen {
                     // Let the new level be heard.
                     ctx.ui_sound(crate::uisound::UiSound::Move);
                 }
+            }
+            RowId::CoachVoice => {
+                const ALL: [&str; 3] = ["full", "less", "off"];
+                let i = match m.audio.coach_voice {
+                    CoachVoice::Full => 0,
+                    CoachVoice::Less => 1,
+                    CoachVoice::Off => 2,
+                };
+                let next = ALL[(i + dir).rem_euclid(3) as usize];
+                self.set(ctx, "settings.audio.coach_voice", json!(next));
             }
             RowId::HideNoAudio => {
                 let on = !m.library.hide_songs_without_audio;

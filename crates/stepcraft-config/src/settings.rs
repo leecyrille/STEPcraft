@@ -120,6 +120,20 @@ pub enum AccuracyPosition {
     Hidden,
 }
 
+/// How much the training coach says aloud (Settings > Audio "Coach's voice").
+/// The words are always on screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CoachVoice {
+    /// Everything (default).
+    #[default]
+    Full,
+    /// Only what teaches something, and the results.
+    Less,
+    /// Nothing.
+    Off,
+}
+
 /// Song background (Settings > Display "Song background").
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -811,6 +825,8 @@ pub struct MachineAudio {
     pub results_music_volume: u8,
     /// Where that replay starts in the song, seconds.
     pub results_music_start_s: f64,
+    /// How much the training coach says aloud.
+    pub coach_voice: CoachVoice,
 }
 
 impl Default for MachineAudio {
@@ -824,6 +840,7 @@ impl Default for MachineAudio {
             launcher_music_volume: 40,
             results_music_volume: 50,
             results_music_start_s: 15.0,
+            coach_voice: CoachVoice::Full,
         }
     }
 }

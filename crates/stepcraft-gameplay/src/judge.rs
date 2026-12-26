@@ -378,6 +378,63 @@ impl Judge {
         }
     }
 
+    /// A judge with nothing to judge yet; notes come with
+    /// [`append`](Self::append) while it runs (training makes its steps up
+    /// as it goes).
+    pub fn empty(columns: u8, windows: TimingWindows) -> Self {
+        let timing = TimingData::constant(60.0, 0.0);
+        Self::new(&[], &timing, columns, windows)
+    }
+
+    /// Adds a note at song time `time` (its tail at `end_time`). Notes come
+    /// in time order, after the ones there; every row number is used for one
+    /// moment only and they go up. The song's timing isn't used.
+    pub fn append(&mut self, note: Note, time: f64, end_time: f64) {
+        if note.column >= self.columns || note.kind == NoteKind::Fake {
+            return;
+        }
+        debug_assert!(self.notes.last().is_none_or(|n| n.time <= time));
+        self.by_column[usize::from(note.column)].push(self.notes.len());
+        if note.kind.is_scored_step() {
+            self.totals.steps += 1;
+            let acc = self.rows.entry(note.row).or_default();
+            if acc.total == 0 {
+                self.totals.step_rows += 1;
+            }
+            acc.remaining += 1;
+            acc.total += 1;
+        }
+        match note.kind {
+            NoteKind::Mine => self.totals.mines += 1,
+            NoteKind::Hold => self.totals.holds += 1,
+            NoteKind::Roll => self.totals.rolls += 1,
+            _ => {}
+        }
+        self.notes.push(NoteState {
+            note,
+            time,
+            end_time,
+            resolved: false,
+            judgment: None,
+            body: BodyState::Idle,
+        });
+    }
+
+    /// Takes away every note from song time `from` on, judged or not, as if
+    /// they had never been there.
+    pub fn cut(&mut self, from: f64) {
+        let keep = self.notes.partition_point(|n| n.time < from);
+        if let Some(row) = self.notes[keep..].iter().map(|n| n.note.row).min() {
+            self.rows.split_off(&row);
+        }
+        self.notes.truncate(keep);
+        for col in &mut self.by_column {
+            col.retain(|&i| i < keep);
+        }
+        self.bodies.retain(|&i| i < keep);
+        self.cursor = self.cursor.min(keep);
+    }
+
     /// Judge with other windows from here on (the song's speed changed).
     pub fn set_windows(&mut self, windows: TimingWindows) {
         self.windows = windows;
@@ -799,6 +856,40 @@ mod tests {
         assert!(j.press(3, 2.5).is_empty());
         assert_eq!(taps(&j.press(3, 3.17)), vec![TapJudgment::Boo]);
         assert!(j.is_finished());
+    }
+
+    #[test]
+    fn notes_can_come_while_it_runs() {
+        let mut j = Judge::empty(4, TimingWindows::default());
+        let note = |row, column, kind| Note {
+            row,
+            column,
+            kind,
+            end_row: None,
+        };
+        assert!(j.press(0, 0.5).is_empty());
+        j.release(0, 0.6);
+        j.append(note(48, 0, NoteKind::Tap), 1.0, 1.0);
+        j.append(note(48, 3, NoteKind::Tap), 1.0, 1.0);
+        j.append(note(96, 1, NoteKind::Hold), 2.0, 3.0);
+        assert_eq!(taps(&j.press(0, 1.0)), vec![TapJudgment::Marvelous]);
+        let ev = j.press(3, 1.03);
+        assert!(ev.iter().any(|e| matches!(
+            e,
+            JudgeEvent::Row {
+                row: 48,
+                judgment: TapJudgment::Perfect,
+                notes: 2,
+                ..
+            }
+        )));
+        // The rest is called off: nothing is missed.
+        j.append(note(144, 2, NoteKind::Tap), 4.0, 4.0);
+        j.cut(1.5);
+        assert!(j.update(10.0).is_empty());
+        assert!(j.is_finished());
+        j.append(note(500, 2, NoteKind::Tap), 11.0, 11.0);
+        assert_eq!(taps(&j.press(2, 11.0)), vec![TapJudgment::Marvelous]);
     }
 
     #[test]

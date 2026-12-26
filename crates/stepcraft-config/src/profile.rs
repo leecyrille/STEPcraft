@@ -42,6 +42,10 @@ pub struct Profile {
     /// full detail is in `<config>/plays/` (see the game's play log).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub players: BTreeMap<String, PlayerStats>,
+    /// Training mode's progress, from `training.json`
+    /// ([`crate::training`]).
+    #[serde(skip)]
+    pub training: crate::Training,
 }
 
 /// A play session ends after this long without a play (2 hours, as for the

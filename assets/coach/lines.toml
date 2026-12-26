@@ -1,0 +1,3495 @@
+# The coach's lines for Training mode. Design: docs/TRAINING.md, "Coach".
+#
+# [[moment]]: id, kind, priority (higher wins when two moments ask at once),
+#   cooldown_s (quiet time before the moment may speak again), chance (0 to 1).
+#   kind is teach, result, drill, diag or react. Voice "Less" speaks teach and
+#   result only; "Off" shows captions only.
+# [[line]]: id, moment, text (the caption, and exactly what is spoken), secs
+#   (length of voice/<id>.ogg, 0 until it is recorded), and an optional
+#   device = "pad" | "keys". No device means both.
+#
+# Tone: a calm, dry, confident teacher. No exclamation marks, hype, puns,
+# taunts, or calling out an arrow while it is on its way.
+# Lines are recorded from this file by scripts/coach-voice.py.
+
+[[moment]]
+id = "hub.new"
+kind = "teach"
+priority = 90
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "hub.new.01"
+moment = "hub.new"
+text = "New here? Start with Intro."
+secs = 1.96
+
+[[line]]
+id = "hub.new.02"
+moment = "hub.new"
+text = "First time? Intro takes about five minutes."
+secs = 2.45
+
+[[moment]]
+id = "hub.back"
+kind = "react"
+priority = 20
+cooldown_s = 600
+chance = 0.6
+
+[[line]]
+id = "hub.back.01"
+moment = "hub.back"
+text = "Welcome back."
+secs = 0.72
+
+[[line]]
+id = "hub.back.02"
+moment = "hub.back"
+text = "Back again. Let's work."
+secs = 1.57
+
+[[line]]
+id = "hub.back.03"
+moment = "hub.back"
+text = "Good to see you."
+secs = 0.7
+
+[[moment]]
+id = "hub.suggest"
+kind = "react"
+priority = 30
+cooldown_s = 600
+chance = 1
+
+[[line]]
+id = "hub.suggest.01"
+moment = "hub.suggest"
+text = "I have a lesson picked out for you."
+secs = 1.47
+
+[[line]]
+id = "hub.suggest.02"
+moment = "hub.suggest"
+text = "Lessons is ready when you are."
+secs = 1.3
+
+[[line]]
+id = "hub.suggest.03"
+moment = "hub.suggest"
+text = "I know what to work on next."
+secs = 1.24
+
+[[moment]]
+id = "intro.welcome"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.welcome.01"
+moment = "intro.welcome"
+text = "Five minutes from now, you'll be playing a whole song."
+secs = 2.26
+
+[[line]]
+id = "intro.welcome.02"
+moment = "intro.welcome"
+text = "We'll start simple and build from there."
+secs = 1.68
+
+[[line]]
+id = "intro.welcome.03"
+moment = "intro.welcome"
+text = "No experience needed. Let's get you moving."
+secs = 2.59
+
+[[moment]]
+id = "intro.stand"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.stand.01"
+moment = "intro.stand"
+device = "pad"
+text = "Stand in the middle, one foot either side."
+secs = 2.18
+
+[[line]]
+id = "intro.stand.02"
+moment = "intro.stand"
+device = "pad"
+text = "Start in the centre of the pad, feet apart, knees loose."
+secs = 3.09
+
+[[line]]
+id = "intro.stand.03"
+moment = "intro.stand"
+device = "keys"
+text = "Rest your fingers on the four arrow keys."
+secs = 1.88
+
+[[line]]
+id = "intro.stand.04"
+moment = "intro.stand"
+device = "keys"
+text = "Four arrow keys, four fingers. Get comfortable."
+secs = 2.77
+
+[[moment]]
+id = "intro.try.left"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.try.left.01"
+moment = "intro.try.left"
+device = "pad"
+text = "Tap left with your left foot."
+secs = 1.22
+
+[[line]]
+id = "intro.try.left.02"
+moment = "intro.try.left"
+device = "pad"
+text = "Left arrow, left foot."
+secs = 1.76
+
+[[line]]
+id = "intro.try.left.03"
+moment = "intro.try.left"
+device = "keys"
+text = "Press left."
+secs = 0.61
+
+[[moment]]
+id = "intro.try.right"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.try.right.01"
+moment = "intro.try.right"
+device = "pad"
+text = "Now right, with your right foot."
+secs = 1.61
+
+[[line]]
+id = "intro.try.right.02"
+moment = "intro.try.right"
+device = "pad"
+text = "Right arrow, right foot."
+secs = 1.81
+
+[[line]]
+id = "intro.try.right.03"
+moment = "intro.try.right"
+device = "keys"
+text = "Now press right."
+secs = 0.86
+
+[[moment]]
+id = "intro.try.up"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.try.up.01"
+moment = "intro.try.up"
+device = "pad"
+text = "Front arrow. Use the ball of your foot."
+secs = 2.04
+
+[[line]]
+id = "intro.try.up.02"
+moment = "intro.try.up"
+device = "pad"
+text = "Now the front one. Either foot."
+secs = 1.88
+
+[[line]]
+id = "intro.try.up.03"
+moment = "intro.try.up"
+device = "keys"
+text = "Now press up."
+secs = 0.74
+
+[[moment]]
+id = "intro.try.down"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.try.down.01"
+moment = "intro.try.down"
+device = "pad"
+text = "Back arrow. Your heel will reach it."
+secs = 1.79
+
+[[line]]
+id = "intro.try.down.02"
+moment = "intro.try.down"
+device = "pad"
+text = "Now the one behind you. Just drop a heel on it."
+secs = 2.36
+
+[[line]]
+id = "intro.try.down.03"
+moment = "intro.try.down"
+device = "keys"
+text = "Now press down."
+secs = 0.84
+
+[[moment]]
+id = "intro.try.help"
+kind = "teach"
+priority = 90
+cooldown_s = 10
+chance = 1
+
+[[line]]
+id = "intro.try.help.01"
+moment = "intro.try.help"
+device = "pad"
+text = "Look for the lit arrow on the pad, and step on that one."
+secs = 3.05
+
+[[line]]
+id = "intro.try.help.02"
+moment = "intro.try.help"
+device = "pad"
+text = "Nothing yet. Check the pad is flat and plugged in."
+secs = 2.76
+
+[[line]]
+id = "intro.try.help.03"
+moment = "intro.try.help"
+device = "keys"
+text = "The lit arrow is the key to press."
+secs = 1.58
+
+[[line]]
+id = "intro.try.help.04"
+moment = "intro.try.help"
+device = "keys"
+text = "Nothing yet. Check the keyboard is connected."
+secs = 2.21
+
+[[moment]]
+id = "intro.try.done"
+kind = "teach"
+priority = 90
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.try.done.01"
+moment = "intro.try.done"
+text = "That's all four. That's the whole controller."
+secs = 2.55
+
+[[line]]
+id = "intro.try.done.02"
+moment = "intro.try.done"
+text = "Four arrows. That's everything you need."
+secs = 3.02
+
+[[moment]]
+id = "intro.read"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.read.01"
+moment = "intro.read"
+device = "pad"
+text = "Arrows rise. Step when one fills its outline at the top."
+secs = 3.38
+
+[[line]]
+id = "intro.read.02"
+moment = "intro.read"
+device = "pad"
+text = "Watch the outlines at the top. When an arrow lands in one, step."
+secs = 3.6
+
+[[line]]
+id = "intro.read.03"
+moment = "intro.read"
+device = "keys"
+text = "Arrows rise. Press when one fills its outline at the top."
+secs = 3.35
+
+[[moment]]
+id = "intro.read.help"
+kind = "teach"
+priority = 95
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.read.help.01"
+moment = "intro.read.help"
+device = "pad"
+text = "Wait for it. Step only when the arrow and its outline line up."
+secs = 3.2
+
+[[line]]
+id = "intro.read.help.02"
+moment = "intro.read.help"
+device = "pad"
+text = "Early is fine for now. Aim for the moment the two shapes match."
+secs = 3.32
+
+[[line]]
+id = "intro.read.help.03"
+moment = "intro.read.help"
+device = "keys"
+text = "Wait for it. Press when the arrow and its outline line up."
+secs = 2.64
+
+[[moment]]
+id = "intro.beat"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.beat.01"
+moment = "intro.beat"
+device = "pad"
+text = "Every arrow sits on the beat. Step with the music."
+secs = 2.58
+
+[[line]]
+id = "intro.beat.02"
+moment = "intro.beat"
+device = "pad"
+text = "Same arrow, right on the beat. Let the drum tell you when."
+secs = 3.0
+
+[[line]]
+id = "intro.beat.03"
+moment = "intro.beat"
+device = "keys"
+text = "Every arrow sits on the beat. Press with the music."
+secs = 2.62
+
+[[moment]]
+id = "intro.beat.help"
+kind = "teach"
+priority = 95
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.beat.help.01"
+moment = "intro.beat.help"
+device = "pad"
+text = "Trust your ears over your eyes. Let your foot land with the kick drum."
+secs = 3.54
+
+[[line]]
+id = "intro.beat.help.02"
+moment = "intro.beat.help"
+device = "pad"
+text = "Bounce your knees to the beat first. Then let the step join in."
+secs = 3.12
+
+[[line]]
+id = "intro.beat.help.03"
+moment = "intro.beat.help"
+device = "keys"
+text = "Trust your ears over your eyes. Tap along with the kick drum."
+secs = 2.8
+
+[[moment]]
+id = "intro.sides"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.sides.01"
+moment = "intro.sides"
+device = "pad"
+text = "Left and right now. One foot for each."
+secs = 2.07
+
+[[line]]
+id = "intro.sides.02"
+moment = "intro.sides"
+device = "pad"
+text = "Two arrows, two feet. Left foot left, right foot right."
+secs = 3.55
+
+[[line]]
+id = "intro.sides.03"
+moment = "intro.sides"
+device = "keys"
+text = "Left and right now. One finger for each."
+secs = 2.2
+
+[[moment]]
+id = "intro.sides.help"
+kind = "teach"
+priority = 95
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.sides.help.01"
+moment = "intro.sides.help"
+device = "pad"
+text = "Keep a foot over each side. They only have to press down."
+secs = 2.99
+
+[[line]]
+id = "intro.sides.help.02"
+moment = "intro.sides.help"
+device = "pad"
+text = "Left foot owns left. Right foot owns right. Nothing crosses."
+secs = 3.87
+
+[[line]]
+id = "intro.sides.help.03"
+moment = "intro.sides.help"
+device = "keys"
+text = "Keep a finger on each key. They only have to press down."
+secs = 2.94
+
+[[moment]]
+id = "intro.four"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.four.01"
+moment = "intro.four"
+device = "pad"
+text = "Now front and back. Ball of the foot in front, heel for the back."
+secs = 3.97
+
+[[line]]
+id = "intro.four.02"
+moment = "intro.four"
+device = "pad"
+text = "All four arrows. Small movements, you barely leave the middle."
+secs = 3.29
+
+[[line]]
+id = "intro.four.03"
+moment = "intro.four"
+device = "keys"
+text = "All four arrows now. One finger for each."
+secs = 2.29
+
+[[moment]]
+id = "intro.four.help"
+kind = "teach"
+priority = 95
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.four.help.01"
+moment = "intro.four.help"
+device = "pad"
+text = "You don't need to turn around. Drop a heel for the back arrow."
+secs = 3.18
+
+[[line]]
+id = "intro.four.help.02"
+moment = "intro.four.help"
+device = "pad"
+text = "Keep facing the screen. Toes reach the front, heels reach the back."
+secs = 4.0
+
+[[line]]
+id = "intro.four.help.03"
+moment = "intro.four.help"
+device = "keys"
+text = "Keep your fingers where they are. Each one has a single key."
+secs = 2.96
+
+[[moment]]
+id = "intro.stay"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.stay.01"
+moment = "intro.stay"
+device = "pad"
+text = "After a step, leave that foot where it landed. Don't go back to the middle."
+secs = 3.94
+
+[[line]]
+id = "intro.stay.02"
+moment = "intro.stay"
+device = "pad"
+text = "Watch the feet. They go from arrow to arrow, never home to the middle."
+secs = 3.76
+
+[[line]]
+id = "intro.stay.03"
+moment = "intro.stay"
+device = "keys"
+text = "Keep your fingers resting on the keys between presses."
+secs = 2.26
+
+[[moment]]
+id = "intro.stay.help"
+kind = "teach"
+priority = 95
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.stay.help.01"
+moment = "intro.stay.help"
+device = "pad"
+text = "Try standing on the arrows themselves, and move only for the next one."
+secs = 3.36
+
+[[line]]
+id = "intro.stay.help.02"
+moment = "intro.stay.help"
+device = "pad"
+text = "Going back to the middle doubles the work. Try staying where you land."
+secs = 3.35
+
+[[line]]
+id = "intro.stay.help.03"
+moment = "intro.stay.help"
+device = "keys"
+text = "Try resting on the keys instead of lifting off after each one."
+secs = 2.83
+
+[[moment]]
+id = "intro.alternate"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.alternate.01"
+moment = "intro.alternate"
+device = "pad"
+text = "One foot, then the other. Light steps, no stomping."
+secs = 3.09
+
+[[line]]
+id = "intro.alternate.02"
+moment = "intro.alternate"
+device = "pad"
+text = "Swap feet every step. The next arrow belongs to the free foot."
+secs = 3.51
+
+[[line]]
+id = "intro.alternate.03"
+moment = "intro.alternate"
+device = "keys"
+text = "One hand, then the other. Light presses."
+secs = 2.85
+
+[[moment]]
+id = "intro.alternate.help"
+kind = "teach"
+priority = 95
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.alternate.help.01"
+moment = "intro.alternate.help"
+device = "pad"
+text = "If a foot just stepped, let the other one take the next arrow."
+secs = 2.81
+
+[[line]]
+id = "intro.alternate.help.02"
+moment = "intro.alternate.help"
+device = "pad"
+text = "Think of walking. Left, right, left, right, wherever the arrows are."
+secs = 4.08
+
+[[line]]
+id = "intro.alternate.help.03"
+moment = "intro.alternate.help"
+device = "keys"
+text = "Let your fingers take turns. No need to press hard."
+secs = 2.65
+
+[[moment]]
+id = "intro.jump"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.jump.01"
+moment = "intro.jump"
+device = "pad"
+text = "Two arrows together. Land both feet at once."
+secs = 2.83
+
+[[line]]
+id = "intro.jump.02"
+moment = "intro.jump"
+device = "pad"
+text = "Side by side means jump. A small hop is plenty."
+secs = 2.78
+
+[[line]]
+id = "intro.jump.03"
+moment = "intro.jump"
+device = "keys"
+text = "Two arrows together. Press both at once."
+secs = 2.47
+
+[[moment]]
+id = "intro.jump.help"
+kind = "teach"
+priority = 95
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.jump.help.01"
+moment = "intro.jump.help"
+device = "pad"
+text = "Barely leave the ground. Both feet, one sound."
+secs = 3.16
+
+[[line]]
+id = "intro.jump.help.02"
+moment = "intro.jump.help"
+device = "pad"
+text = "Bend your knees a little, then drop onto both together."
+secs = 2.79
+
+[[line]]
+id = "intro.jump.help.03"
+moment = "intro.jump.help"
+device = "keys"
+text = "Two keys, one sound."
+secs = 1.4
+
+[[moment]]
+id = "intro.hold"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.hold.01"
+moment = "intro.hold"
+device = "pad"
+text = "A long arrow means stay on it until the tail ends."
+secs = 2.5
+
+[[line]]
+id = "intro.hold.02"
+moment = "intro.hold"
+device = "pad"
+text = "Step on the long one and leave your weight there until it runs out."
+secs = 2.78
+
+[[line]]
+id = "intro.hold.03"
+moment = "intro.hold"
+device = "keys"
+text = "A long arrow means keep it pressed until the tail ends."
+secs = 2.67
+
+[[moment]]
+id = "intro.hold.help"
+kind = "teach"
+priority = 95
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.hold.help.01"
+moment = "intro.hold.help"
+device = "pad"
+text = "Keep that foot down. The other foot can handle whatever comes next."
+secs = 3.4
+
+[[line]]
+id = "intro.hold.help.02"
+moment = "intro.hold.help"
+device = "pad"
+text = "You let go a little early. Stay until the tail is gone."
+secs = 2.49
+
+[[line]]
+id = "intro.hold.help.03"
+moment = "intro.hold.help"
+device = "keys"
+text = "Keep that key down. Your other fingers can handle the rest."
+secs = 3.04
+
+[[moment]]
+id = "intro.double_time"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.double_time.01"
+moment = "intro.double_time"
+device = "pad"
+text = "Two steps in the time of one. Smaller steps make it easy."
+secs = 2.94
+
+[[line]]
+id = "intro.double_time.02"
+moment = "intro.double_time"
+device = "pad"
+text = "Now twice as fast. Same feet, half the distance."
+secs = 3.28
+
+[[line]]
+id = "intro.double_time.03"
+moment = "intro.double_time"
+device = "keys"
+text = "Two presses in the time of one. Stay loose."
+secs = 2.61
+
+[[moment]]
+id = "intro.double_time.help"
+kind = "teach"
+priority = 95
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.double_time.help.01"
+moment = "intro.double_time.help"
+device = "pad"
+text = "Count it. One and two and. Every word is a step."
+secs = 2.78
+
+[[line]]
+id = "intro.double_time.help.02"
+moment = "intro.double_time.help"
+device = "pad"
+text = "Don't rush. The second step sits exactly between two beats."
+secs = 3.74
+
+[[line]]
+id = "intro.double_time.help.03"
+moment = "intro.double_time.help"
+device = "keys"
+text = "Count it. One and two and. Every word is a press."
+secs = 3.5
+
+[[moment]]
+id = "intro.song"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.song.01"
+moment = "intro.song"
+text = "You know everything in this one. Go play it."
+secs = 2.14
+
+[[line]]
+id = "intro.song.02"
+moment = "intro.song"
+text = "Whole song now. Nothing new in it, just yours to play."
+secs = 3.11
+
+[[moment]]
+id = "intro.done.great"
+kind = "result"
+priority = 90
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.done.great.01"
+moment = "intro.done.great"
+text = "First song, and you made it look easy."
+secs = 2.05
+
+[[line]]
+id = "intro.done.great.02"
+moment = "intro.done.great"
+text = "That was seriously good for a first song."
+secs = 1.73
+
+[[moment]]
+id = "intro.done.good"
+kind = "result"
+priority = 90
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.done.good.01"
+moment = "intro.done.good"
+text = "That's a real song, and you played it."
+secs = 1.7
+
+[[line]]
+id = "intro.done.good.02"
+moment = "intro.done.good"
+text = "Solid first song."
+secs = 1.1
+
+[[moment]]
+id = "intro.done.ok"
+kind = "result"
+priority = 90
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.done.ok.01"
+moment = "intro.done.ok"
+text = "First one done. The next one gets easier."
+secs = 2.17
+
+[[line]]
+id = "intro.done.ok.02"
+moment = "intro.done.ok"
+text = "You got through it. That's the hard part."
+secs = 1.95
+
+[[moment]]
+id = "intro.next"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.next.01"
+moment = "intro.next"
+text = "Pick anything with a low number. Have fun with it."
+secs = 2.33
+
+[[line]]
+id = "intro.next.02"
+moment = "intro.next"
+text = "Try an easy song you like. Assessment is here when you want it."
+secs = 3.48
+
+[[line]]
+id = "intro.next.03"
+moment = "intro.next"
+text = "Play a few songs. Lessons are here when you want more."
+secs = 2.79
+
+[[moment]]
+id = "assess.welcome"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.welcome.01"
+moment = "assess.welcome"
+text = "It gets harder until it gets too hard. That's how we find your level."
+secs = 3.18
+
+[[line]]
+id = "assess.welcome.02"
+moment = "assess.welcome"
+text = "About three minutes. It speeds up until something gives. Don't hold back."
+secs = 3.76
+
+[[moment]]
+id = "assess.next.timing"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.timing.01"
+moment = "assess.next.timing"
+text = "Timing."
+secs = 0.49
+
+[[moment]]
+id = "assess.next.streams"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.streams.01"
+moment = "assess.next.streams"
+text = "Streams."
+secs = 0.67
+
+[[moment]]
+id = "assess.next.bursts"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.bursts.01"
+moment = "assess.next.bursts"
+text = "Bursts."
+secs = 0.6
+
+[[moment]]
+id = "assess.next.triples"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.triples.01"
+moment = "assess.next.triples"
+text = "Triples."
+secs = 0.59
+
+[[moment]]
+id = "assess.next.doubles"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.doubles.01"
+moment = "assess.next.doubles"
+text = "Doubles."
+secs = 0.51
+
+[[moment]]
+id = "assess.next.crossovers"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.crossovers.01"
+moment = "assess.next.crossovers"
+text = "Crossovers."
+secs = 0.71
+
+[[moment]]
+id = "assess.next.repeats"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.repeats.01"
+moment = "assess.next.repeats"
+text = "Same arrow, again and again."
+secs = 1.88
+
+[[moment]]
+id = "assess.next.jumps"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.jumps.01"
+moment = "assess.next.jumps"
+text = "Jumps."
+secs = 0.5
+
+[[moment]]
+id = "assess.next.holds"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.holds.01"
+moment = "assess.next.holds"
+text = "Holds."
+secs = 0.54
+
+[[moment]]
+id = "assess.next.offbeat"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.offbeat.01"
+moment = "assess.next.offbeat"
+text = "Off the beat."
+secs = 0.7
+
+[[moment]]
+id = "assess.next.stamina"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.stamina.01"
+moment = "assess.next.stamina"
+text = "A long one. Pace yourself."
+secs = 1.61
+
+[[moment]]
+id = "assess.next.bombs"
+kind = "teach"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.next.bombs.01"
+moment = "assess.next.bombs"
+text = "Watch for bombs."
+secs = 0.86
+
+[[moment]]
+id = "assess.harder"
+kind = "diag"
+priority = 50
+cooldown_s = 15
+chance = 0.6
+
+[[line]]
+id = "assess.harder.01"
+moment = "assess.harder"
+text = "Faster."
+secs = 0.49
+
+[[line]]
+id = "assess.harder.02"
+moment = "assess.harder"
+text = "A little more."
+secs = 0.61
+
+[[line]]
+id = "assess.harder.03"
+moment = "assess.harder"
+text = "Too easy. Moving up."
+secs = 1.55
+
+[[line]]
+id = "assess.harder.04"
+moment = "assess.harder"
+text = "Next gear."
+secs = 0.72
+
+[[moment]]
+id = "assess.limit"
+kind = "diag"
+priority = 60
+cooldown_s = 10
+chance = 1
+
+[[line]]
+id = "assess.limit.01"
+moment = "assess.limit"
+text = "There's the edge. That's what we came for."
+secs = 2.04
+
+[[line]]
+id = "assess.limit.02"
+moment = "assess.limit"
+text = "Found it. Moving on."
+secs = 1.42
+
+[[line]]
+id = "assess.limit.03"
+moment = "assess.limit"
+text = "That's your limit for now. Good to know."
+secs = 2.0
+
+[[line]]
+id = "assess.limit.04"
+moment = "assess.limit"
+text = "Right there. That's the number I wanted."
+secs = 1.92
+
+[[moment]]
+id = "assess.done"
+kind = "result"
+priority = 90
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.done.01"
+moment = "assess.done"
+text = "Done. Here's where you are."
+secs = 1.29
+
+[[line]]
+id = "assess.done.02"
+moment = "assess.done"
+text = "That's everything. Take a breath."
+secs = 1.82
+
+[[moment]]
+id = "assess.strength.timing"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.timing.01"
+moment = "assess.strength.timing"
+text = "Your timing is the strong part."
+secs = 1.43
+
+[[moment]]
+id = "assess.strength.streams"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.streams.01"
+moment = "assess.strength.streams"
+text = "Streams are your thing."
+secs = 1.03
+
+[[moment]]
+id = "assess.strength.bursts"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.bursts.01"
+moment = "assess.strength.bursts"
+text = "You're quick in short bursts."
+secs = 1.34
+
+[[moment]]
+id = "assess.strength.triples"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.triples.01"
+moment = "assess.strength.triples"
+text = "Your triples are sharp."
+secs = 1.12
+
+[[moment]]
+id = "assess.strength.doubles"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.doubles.01"
+moment = "assess.strength.doubles"
+text = "Your doubles are crisp."
+secs = 1.11
+
+[[moment]]
+id = "assess.strength.crossovers"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.crossovers.01"
+moment = "assess.strength.crossovers"
+text = "You cross over well."
+secs = 1.06
+
+[[moment]]
+id = "assess.strength.repeats"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.repeats.01"
+moment = "assess.strength.repeats"
+text = "Repeated arrows don't bother you."
+secs = 1.39
+
+[[moment]]
+id = "assess.strength.jumps"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.jumps.01"
+moment = "assess.strength.jumps"
+text = "Your jumps land clean."
+secs = 1.11
+
+[[moment]]
+id = "assess.strength.holds"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.holds.01"
+moment = "assess.strength.holds"
+text = "You don't drop holds."
+secs = 1.01
+
+[[moment]]
+id = "assess.strength.offbeat"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.offbeat.01"
+moment = "assess.strength.offbeat"
+text = "You're solid off the beat."
+secs = 1.1
+
+[[moment]]
+id = "assess.strength.stamina"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.stamina.01"
+moment = "assess.strength.stamina"
+text = "You don't tire easily."
+secs = 0.97
+
+[[moment]]
+id = "assess.strength.bombs"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.strength.bombs.01"
+moment = "assess.strength.bombs"
+text = "You read bombs well."
+secs = 1.01
+
+[[moment]]
+id = "assess.weakness.timing"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.timing.01"
+moment = "assess.weakness.timing"
+text = "Timing is where the points are."
+secs = 1.35
+
+[[moment]]
+id = "assess.weakness.streams"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.streams.01"
+moment = "assess.weakness.streams"
+text = "Streams are next to work on."
+secs = 1.29
+
+[[moment]]
+id = "assess.weakness.bursts"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.bursts.01"
+moment = "assess.weakness.bursts"
+text = "Short bursts are the thing to train."
+secs = 1.75
+
+[[moment]]
+id = "assess.weakness.triples"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.triples.01"
+moment = "assess.weakness.triples"
+text = "Triples need some attention."
+secs = 1.28
+
+[[moment]]
+id = "assess.weakness.doubles"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.doubles.01"
+moment = "assess.weakness.doubles"
+text = "Quick doubles are worth a lesson."
+secs = 1.41
+
+[[moment]]
+id = "assess.weakness.crossovers"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.crossovers.01"
+moment = "assess.weakness.crossovers"
+text = "Crossovers are the next step."
+secs = 1.49
+
+[[moment]]
+id = "assess.weakness.repeats"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.repeats.01"
+moment = "assess.weakness.repeats"
+text = "Repeated arrows slow you down."
+secs = 1.52
+
+[[moment]]
+id = "assess.weakness.jumps"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.jumps.01"
+moment = "assess.weakness.jumps"
+text = "Jumps cost you the most."
+secs = 1.31
+
+[[moment]]
+id = "assess.weakness.holds"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.holds.01"
+moment = "assess.weakness.holds"
+text = "You're letting go of holds."
+secs = 1.26
+
+[[moment]]
+id = "assess.weakness.offbeat"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.offbeat.01"
+moment = "assess.weakness.offbeat"
+text = "Off the beat is where it slips."
+secs = 1.4
+
+[[moment]]
+id = "assess.weakness.stamina"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.stamina.01"
+moment = "assess.weakness.stamina"
+text = "Endurance is what runs out first."
+secs = 1.64
+
+[[moment]]
+id = "assess.weakness.bombs"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.weakness.bombs.01"
+moment = "assess.weakness.bombs"
+text = "Bombs are catching you."
+secs = 1.04
+
+[[moment]]
+id = "assess.range"
+kind = "result"
+priority = 70
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.range.01"
+moment = "assess.range"
+text = "Want your song range set to match?"
+secs = 1.57
+
+[[line]]
+id = "assess.range.02"
+moment = "assess.range"
+text = "I can set your difficulty range from this."
+secs = 1.81
+
+[[moment]]
+id = "lesson.timing.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.timing.intro.01"
+moment = "lesson.timing.intro"
+text = "Hitting the arrow is half of it. Hitting it on the beat is the rest."
+secs = 3.41
+
+[[moment]]
+id = "lesson.timing.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "lesson.timing.tip.01"
+moment = "lesson.timing.tip"
+text = "Listen first, look second. The kick drum knows."
+secs = 2.67
+
+[[line]]
+id = "lesson.timing.tip.02"
+moment = "lesson.timing.tip"
+device = "pad"
+text = "Your foot should land on the beat, not leave on it."
+secs = 2.05
+
+[[line]]
+id = "lesson.timing.tip.03"
+moment = "lesson.timing.tip"
+device = "pad"
+text = "Keep a small bounce going, even when there's nothing to step on."
+secs = 2.97
+
+[[line]]
+id = "lesson.timing.tip.04"
+moment = "lesson.timing.tip"
+device = "keys"
+text = "The key should go down on the beat, not start moving on it."
+secs = 2.59
+
+[[line]]
+id = "lesson.timing.tip.05"
+moment = "lesson.timing.tip"
+text = "Pick one drum and lock to it."
+secs = 1.29
+
+[[moment]]
+id = "lesson.timing.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.timing.done.01"
+moment = "lesson.timing.done"
+text = "Your timing got tighter."
+secs = 1.04
+
+[[line]]
+id = "lesson.timing.done.02"
+moment = "lesson.timing.done"
+text = "Right on the beat, every time."
+secs = 1.64
+
+[[moment]]
+id = "lesson.streams.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.streams.intro.01"
+moment = "lesson.streams.intro"
+device = "pad"
+text = "A stream is steady steps with no gaps. Alternate feet and let it roll."
+secs = 4.31
+
+[[line]]
+id = "lesson.streams.intro.02"
+moment = "lesson.streams.intro"
+device = "keys"
+text = "A stream is steady arrows with no gaps. Even presses, all the way through."
+secs = 3.87
+
+[[moment]]
+id = "lesson.streams.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "lesson.streams.tip.01"
+moment = "lesson.streams.tip"
+device = "pad"
+text = "Left, right, all the way through. Never the same foot twice."
+secs = 3.63
+
+[[line]]
+id = "lesson.streams.tip.02"
+moment = "lesson.streams.tip"
+device = "pad"
+text = "Stay low. Every bit of height costs you time."
+secs = 2.87
+
+[[line]]
+id = "lesson.streams.tip.03"
+moment = "lesson.streams.tip"
+text = "Look for the shape of the whole run, not each arrow."
+secs = 2.63
+
+[[line]]
+id = "lesson.streams.tip.04"
+moment = "lesson.streams.tip"
+text = "Even matters more than fast."
+secs = 1.45
+
+[[line]]
+id = "lesson.streams.tip.05"
+moment = "lesson.streams.tip"
+device = "keys"
+text = "Keep your hands loose. Tight hands slow down first."
+secs = 2.94
+
+[[moment]]
+id = "lesson.streams.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.streams.done.01"
+moment = "lesson.streams.done"
+text = "That stream was even."
+secs = 1.01
+
+[[line]]
+id = "lesson.streams.done.02"
+moment = "lesson.streams.done"
+text = "Smooth, start to finish."
+secs = 1.65
+
+[[moment]]
+id = "lesson.bursts.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.bursts.intro.01"
+moment = "lesson.bursts.intro"
+text = "A burst is a handful of fast steps, then space. Get in, get out."
+secs = 4.58
+
+[[moment]]
+id = "lesson.bursts.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "lesson.bursts.tip.01"
+moment = "lesson.bursts.tip"
+device = "pad"
+text = "Know which foot starts. The rest follows."
+secs = 2.32
+
+[[line]]
+id = "lesson.bursts.tip.02"
+moment = "lesson.bursts.tip"
+device = "pad"
+text = "Relax before it, not after it."
+secs = 1.76
+
+[[line]]
+id = "lesson.bursts.tip.03"
+moment = "lesson.bursts.tip"
+device = "pad"
+text = "Make your steps smaller as it speeds up."
+secs = 1.72
+
+[[line]]
+id = "lesson.bursts.tip.04"
+moment = "lesson.bursts.tip"
+device = "keys"
+text = "Relax your hands before it, not after it."
+secs = 2.04
+
+[[line]]
+id = "lesson.bursts.tip.05"
+moment = "lesson.bursts.tip"
+text = "Read the whole burst as one shape."
+secs = 1.63
+
+[[moment]]
+id = "lesson.bursts.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.bursts.done.01"
+moment = "lesson.bursts.done"
+text = "Those bursts cleaned up."
+secs = 1.27
+
+[[line]]
+id = "lesson.bursts.done.02"
+moment = "lesson.bursts.done"
+text = "Fast, and under control."
+secs = 1.79
+
+[[moment]]
+id = "lesson.triples.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.triples.intro.01"
+moment = "lesson.triples.intro"
+device = "pad"
+text = "Three quick steps. You start and finish on the same foot."
+secs = 2.62
+
+[[line]]
+id = "lesson.triples.intro.02"
+moment = "lesson.triples.intro"
+device = "keys"
+text = "Three quick presses, then back to the beat."
+secs = 1.86
+
+[[moment]]
+id = "lesson.triples.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "lesson.triples.tip.01"
+moment = "lesson.triples.tip"
+device = "pad"
+text = "The last one lands on the beat. Aim for that one."
+secs = 2.63
+
+[[line]]
+id = "lesson.triples.tip.02"
+moment = "lesson.triples.tip"
+device = "pad"
+text = "The same foot starts and ends it, so your lead foot changes after."
+secs = 3.19
+
+[[line]]
+id = "lesson.triples.tip.03"
+moment = "lesson.triples.tip"
+device = "pad"
+text = "Keep the middle step tiny."
+secs = 1.35
+
+[[line]]
+id = "lesson.triples.tip.04"
+moment = "lesson.triples.tip"
+text = "Hear it as one sound with three parts."
+secs = 1.79
+
+[[line]]
+id = "lesson.triples.tip.05"
+moment = "lesson.triples.tip"
+device = "keys"
+text = "Aim for the last one. The first two lead into it."
+secs = 2.39
+
+[[moment]]
+id = "lesson.triples.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.triples.done.01"
+moment = "lesson.triples.done"
+text = "Your triples are landing."
+secs = 1.1
+
+[[line]]
+id = "lesson.triples.done.02"
+moment = "lesson.triples.done"
+text = "Three steps, one move. That's it."
+secs = 2.4
+
+[[moment]]
+id = "lesson.doubles.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.doubles.intro.01"
+moment = "lesson.doubles.intro"
+device = "pad"
+text = "Two quick steps, one with each foot. Think of a gallop."
+secs = 2.91
+
+[[line]]
+id = "lesson.doubles.intro.02"
+moment = "lesson.doubles.intro"
+device = "keys"
+text = "Two quick presses, then a gap. Think of a gallop."
+secs = 3.22
+
+[[moment]]
+id = "lesson.doubles.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "lesson.doubles.tip.01"
+moment = "lesson.doubles.tip"
+device = "pad"
+text = "The first step is light. The second one takes your weight."
+secs = 2.92
+
+[[line]]
+id = "lesson.doubles.tip.02"
+moment = "lesson.doubles.tip"
+device = "pad"
+text = "Two feet, always. Don't hop it with one."
+secs = 3.15
+
+[[line]]
+id = "lesson.doubles.tip.03"
+moment = "lesson.doubles.tip"
+text = "Don't rush into it. Wait for the pair."
+secs = 2.03
+
+[[line]]
+id = "lesson.doubles.tip.04"
+moment = "lesson.doubles.tip"
+text = "Say it to yourself. Ba-dum."
+secs = 1.75
+
+[[moment]]
+id = "lesson.doubles.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.doubles.done.01"
+moment = "lesson.doubles.done"
+text = "Those pairs are tight now."
+secs = 1.18
+
+[[line]]
+id = "lesson.doubles.done.02"
+moment = "lesson.doubles.done"
+text = "Clean doubles."
+secs = 0.79
+
+[[moment]]
+id = "lesson.crossovers.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.crossovers.intro.01"
+moment = "lesson.crossovers.intro"
+device = "pad"
+text = "Sometimes your left foot goes to the right arrow. Let your hips turn with it."
+secs = 3.65
+
+[[line]]
+id = "lesson.crossovers.intro.02"
+moment = "lesson.crossovers.intro"
+device = "keys"
+text = "Crossovers are all about reading. The hands have it easy here."
+secs = 3.36
+
+[[moment]]
+id = "lesson.crossovers.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "lesson.crossovers.tip.01"
+moment = "lesson.crossovers.tip"
+device = "pad"
+text = "Turn your hips toward the arrow. Your feet will follow."
+secs = 2.75
+
+[[line]]
+id = "lesson.crossovers.tip.02"
+moment = "lesson.crossovers.tip"
+device = "pad"
+text = "Front or back arrow first, then cross. That's the setup."
+secs = 3.95
+
+[[line]]
+id = "lesson.crossovers.tip.03"
+moment = "lesson.crossovers.tip"
+device = "pad"
+text = "Keep alternating, even when it feels wrong."
+secs = 2.07
+
+[[line]]
+id = "lesson.crossovers.tip.04"
+moment = "lesson.crossovers.tip"
+device = "pad"
+text = "Look at the screen, not your feet."
+secs = 1.37
+
+[[line]]
+id = "lesson.crossovers.tip.05"
+moment = "lesson.crossovers.tip"
+device = "keys"
+text = "Read two arrows ahead. The pattern repeats."
+secs = 2.59
+
+[[moment]]
+id = "lesson.crossovers.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.crossovers.done.01"
+moment = "lesson.crossovers.done"
+device = "pad"
+text = "You turned into those nicely."
+secs = 1.29
+
+[[line]]
+id = "lesson.crossovers.done.02"
+moment = "lesson.crossovers.done"
+text = "That's a crossover, handled."
+secs = 1.59
+
+[[moment]]
+id = "lesson.repeats.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.repeats.intro.01"
+moment = "lesson.repeats.intro"
+device = "pad"
+text = "The same arrow, more than once. Use the same foot and stay light on it."
+secs = 3.64
+
+[[line]]
+id = "lesson.repeats.intro.02"
+moment = "lesson.repeats.intro"
+device = "keys"
+text = "The same arrow, more than once. Same finger, short presses."
+secs = 3.4
+
+[[moment]]
+id = "lesson.repeats.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "lesson.repeats.tip.01"
+moment = "lesson.repeats.tip"
+device = "pad"
+text = "Lift just enough for the pad to notice."
+secs = 1.89
+
+[[line]]
+id = "lesson.repeats.tip.02"
+moment = "lesson.repeats.tip"
+device = "pad"
+text = "Work from the ankle, not the whole leg."
+secs = 1.92
+
+[[line]]
+id = "lesson.repeats.tip.03"
+moment = "lesson.repeats.tip"
+device = "pad"
+text = "Other foot takes your weight."
+secs = 1.08
+
+[[line]]
+id = "lesson.repeats.tip.04"
+moment = "lesson.repeats.tip"
+device = "keys"
+text = "Lift just enough for the key to come back up."
+secs = 1.85
+
+[[line]]
+id = "lesson.repeats.tip.05"
+moment = "lesson.repeats.tip"
+text = "Keep them even. It's easy to speed up here."
+secs = 2.42
+
+[[moment]]
+id = "lesson.repeats.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.repeats.done.01"
+moment = "lesson.repeats.done"
+text = "Those repeats are even now."
+secs = 1.41
+
+[[line]]
+id = "lesson.repeats.done.02"
+moment = "lesson.repeats.done"
+text = "Light and quick. That works."
+secs = 1.83
+
+[[moment]]
+id = "lesson.jumps.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.jumps.intro.01"
+moment = "lesson.jumps.intro"
+device = "pad"
+text = "Two arrows, both feet, one landing. The trick is what you do right after."
+secs = 3.59
+
+[[line]]
+id = "lesson.jumps.intro.02"
+moment = "lesson.jumps.intro"
+device = "keys"
+text = "Two arrows at once. The trick is getting ready for the next one."
+secs = 3.06
+
+[[moment]]
+id = "lesson.jumps.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "lesson.jumps.tip.01"
+moment = "lesson.jumps.tip"
+device = "pad"
+text = "Stay low. You only need to clear the pad."
+secs = 2.22
+
+[[line]]
+id = "lesson.jumps.tip.02"
+moment = "lesson.jumps.tip"
+device = "pad"
+text = "Land soft, knees bent, ready to go again."
+secs = 2.68
+
+[[line]]
+id = "lesson.jumps.tip.03"
+moment = "lesson.jumps.tip"
+device = "pad"
+text = "One sound when you land. If you hear two, bring them together."
+secs = 3.5
+
+[[line]]
+id = "lesson.jumps.tip.04"
+moment = "lesson.jumps.tip"
+device = "keys"
+text = "Listen for one click, not two."
+secs = 1.8
+
+[[line]]
+id = "lesson.jumps.tip.05"
+moment = "lesson.jumps.tip"
+text = "Jumps love a strong beat. Listen for it."
+secs = 2.46
+
+[[moment]]
+id = "lesson.jumps.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.jumps.done.01"
+moment = "lesson.jumps.done"
+text = "Both together, every time."
+secs = 1.96
+
+[[line]]
+id = "lesson.jumps.done.02"
+moment = "lesson.jumps.done"
+text = "Those jumps are clean."
+secs = 1.07
+
+[[moment]]
+id = "lesson.holds.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.holds.intro.01"
+moment = "lesson.holds.intro"
+device = "pad"
+text = "One foot stays on the long arrow while the other one keeps dancing."
+secs = 3.34
+
+[[line]]
+id = "lesson.holds.intro.02"
+moment = "lesson.holds.intro"
+device = "keys"
+text = "One finger stays down on the long arrow while the others keep playing."
+secs = 2.88
+
+[[moment]]
+id = "lesson.holds.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "lesson.holds.tip.01"
+moment = "lesson.holds.tip"
+device = "pad"
+text = "Lean on the foot that's holding. Tap with the other."
+secs = 2.52
+
+[[line]]
+id = "lesson.holds.tip.02"
+moment = "lesson.holds.tip"
+device = "pad"
+text = "Pick the holding foot first. Everything else goes to the free one."
+secs = 3.28
+
+[[line]]
+id = "lesson.holds.tip.03"
+moment = "lesson.holds.tip"
+text = "Watch the tail, not just the start."
+secs = 1.8
+
+[[line]]
+id = "lesson.holds.tip.04"
+moment = "lesson.holds.tip"
+device = "keys"
+text = "Keep steady pressure. Don't lift until the tail is gone."
+secs = 2.98
+
+[[moment]]
+id = "lesson.holds.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.holds.done.01"
+moment = "lesson.holds.done"
+text = "You held on to all the right ones."
+secs = 1.52
+
+[[line]]
+id = "lesson.holds.done.02"
+moment = "lesson.holds.done"
+text = "Holds are solid now."
+secs = 0.98
+
+[[moment]]
+id = "lesson.offbeat.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.offbeat.intro.01"
+moment = "lesson.offbeat.intro"
+text = "These steps land between the beats. Feel the gap, then fill it."
+secs = 3.55
+
+[[moment]]
+id = "lesson.offbeat.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "lesson.offbeat.tip.01"
+moment = "lesson.offbeat.tip"
+text = "Listen for the hi-hat. That's where you live now."
+secs = 2.16
+
+[[line]]
+id = "lesson.offbeat.tip.02"
+moment = "lesson.offbeat.tip"
+device = "pad"
+text = "Nod on the beat. Step when your head comes up."
+secs = 2.55
+
+[[line]]
+id = "lesson.offbeat.tip.03"
+moment = "lesson.offbeat.tip"
+device = "pad"
+text = "Bounce down on the beat, and step on the way up."
+secs = 2.35
+
+[[line]]
+id = "lesson.offbeat.tip.04"
+moment = "lesson.offbeat.tip"
+text = "Count one and two and. You're the and."
+secs = 2.02
+
+[[moment]]
+id = "lesson.offbeat.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.offbeat.done.01"
+moment = "lesson.offbeat.done"
+text = "You found the space between."
+secs = 1.21
+
+[[line]]
+id = "lesson.offbeat.done.02"
+moment = "lesson.offbeat.done"
+text = "Right in the gap. Nice."
+secs = 1.54
+
+[[moment]]
+id = "lesson.stamina.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.stamina.intro.01"
+moment = "lesson.stamina.intro"
+device = "pad"
+text = "Long and steady. The goal is to use less energy, not more effort."
+secs = 3.98
+
+[[line]]
+id = "lesson.stamina.intro.02"
+moment = "lesson.stamina.intro"
+device = "keys"
+text = "Long and steady. Keep your hands loose and let it run."
+secs = 2.53
+
+[[moment]]
+id = "lesson.stamina.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 25
+chance = 1
+
+[[line]]
+id = "lesson.stamina.tip.01"
+moment = "lesson.stamina.tip"
+device = "pad"
+text = "Breathe. People forget."
+secs = 1.56
+
+[[line]]
+id = "lesson.stamina.tip.02"
+moment = "lesson.stamina.tip"
+device = "pad"
+text = "Quieter feet last longer."
+secs = 1.41
+
+[[line]]
+id = "lesson.stamina.tip.03"
+moment = "lesson.stamina.tip"
+device = "pad"
+text = "Drop your shoulders."
+secs = 0.94
+
+[[line]]
+id = "lesson.stamina.tip.04"
+moment = "lesson.stamina.tip"
+device = "pad"
+text = "Stay on the balls of your feet and let gravity do half of it."
+secs = 2.6
+
+[[line]]
+id = "lesson.stamina.tip.05"
+moment = "lesson.stamina.tip"
+device = "keys"
+text = "Loosen your grip. Tension is what tires you out."
+secs = 2.75
+
+[[moment]]
+id = "lesson.stamina.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.stamina.done.01"
+moment = "lesson.stamina.done"
+text = "You lasted longer than last time."
+secs = 1.53
+
+[[line]]
+id = "lesson.stamina.done.02"
+moment = "lesson.stamina.done"
+text = "That's more in the tank."
+secs = 1.0
+
+[[moment]]
+id = "lesson.bombs.intro"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.bombs.intro.01"
+moment = "lesson.bombs.intro"
+device = "pad"
+text = "A bomb means don't be on that arrow. Step off before it gets there."
+secs = 3.57
+
+[[line]]
+id = "lesson.bombs.intro.02"
+moment = "lesson.bombs.intro"
+device = "keys"
+text = "A bomb means don't press that arrow. Let go before it gets there."
+secs = 3.43
+
+[[moment]]
+id = "lesson.bombs.tip"
+kind = "teach"
+priority = 70
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "lesson.bombs.tip.01"
+moment = "lesson.bombs.tip"
+device = "pad"
+text = "Standing on it counts. Move off early."
+secs = 2.12
+
+[[line]]
+id = "lesson.bombs.tip.02"
+moment = "lesson.bombs.tip"
+device = "pad"
+text = "This is the one time the middle is a good place to be."
+secs = 2.37
+
+[[line]]
+id = "lesson.bombs.tip.03"
+moment = "lesson.bombs.tip"
+device = "pad"
+text = "Slide off to the side. You don't need to jump away."
+secs = 2.37
+
+[[line]]
+id = "lesson.bombs.tip.04"
+moment = "lesson.bombs.tip"
+device = "keys"
+text = "Holding it counts too. Let go early."
+secs = 2.18
+
+[[line]]
+id = "lesson.bombs.tip.05"
+moment = "lesson.bombs.tip"
+text = "Bombs often show you where to go next."
+secs = 1.83
+
+[[moment]]
+id = "lesson.bombs.done"
+kind = "result"
+priority = 80
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.bombs.done.01"
+moment = "lesson.bombs.done"
+text = "Not one bomb touched you."
+secs = 1.34
+
+[[line]]
+id = "lesson.bombs.done.02"
+moment = "lesson.bombs.done"
+text = "Bombs won't catch you like that again."
+secs = 1.54
+
+[[moment]]
+id = "drill.watch"
+kind = "teach"
+priority = 85
+cooldown_s = 0
+chance = 0.7
+
+[[line]]
+id = "drill.watch.01"
+moment = "drill.watch"
+text = "Watch this one."
+secs = 0.76
+
+[[line]]
+id = "drill.watch.02"
+moment = "drill.watch"
+text = "Watch first, then you."
+secs = 1.49
+
+[[line]]
+id = "drill.watch.03"
+moment = "drill.watch"
+text = "Two bars to watch."
+secs = 1.03
+
+[[line]]
+id = "drill.watch.04"
+moment = "drill.watch"
+text = "Have a look."
+secs = 0.6
+
+[[moment]]
+id = "drill.start"
+kind = "teach"
+priority = 85
+cooldown_s = 0
+chance = 0.7
+
+[[line]]
+id = "drill.start.01"
+moment = "drill.start"
+text = "Your turn."
+secs = 0.48
+
+[[line]]
+id = "drill.start.02"
+moment = "drill.start"
+text = "Now you."
+secs = 0.65
+
+[[line]]
+id = "drill.start.03"
+moment = "drill.start"
+text = "Go ahead."
+secs = 0.59
+
+[[line]]
+id = "drill.start.04"
+moment = "drill.start"
+text = "You try."
+secs = 0.56
+
+[[moment]]
+id = "drill.slow_down"
+kind = "drill"
+priority = 65
+cooldown_s = 15
+chance = 1
+
+[[line]]
+id = "drill.slow_down.01"
+moment = "drill.slow_down"
+text = "Let's take some speed off."
+secs = 1.12
+
+[[line]]
+id = "drill.slow_down.02"
+moment = "drill.slow_down"
+text = "Slower. Get it clean first."
+secs = 2.03
+
+[[line]]
+id = "drill.slow_down.03"
+moment = "drill.slow_down"
+text = "Back it off a little."
+secs = 0.82
+
+[[line]]
+id = "drill.slow_down.04"
+moment = "drill.slow_down"
+text = "Same thing, slower."
+secs = 1.63
+
+[[line]]
+id = "drill.slow_down.05"
+moment = "drill.slow_down"
+text = "Down a notch. No rush."
+secs = 1.7
+
+[[moment]]
+id = "drill.speed_up"
+kind = "drill"
+priority = 65
+cooldown_s = 15
+chance = 0.8
+
+[[line]]
+id = "drill.speed_up.01"
+moment = "drill.speed_up"
+text = "Bringing it back up."
+secs = 0.9
+
+[[line]]
+id = "drill.speed_up.02"
+moment = "drill.speed_up"
+text = "A bit faster now."
+secs = 1.03
+
+[[line]]
+id = "drill.speed_up.03"
+moment = "drill.speed_up"
+text = "That's ready for more speed."
+secs = 1.21
+
+[[line]]
+id = "drill.speed_up.04"
+moment = "drill.speed_up"
+text = "Up we go."
+secs = 0.6
+
+[[line]]
+id = "drill.speed_up.05"
+moment = "drill.speed_up"
+text = "Let's push it."
+secs = 0.69
+
+[[moment]]
+id = "drill.limit"
+kind = "drill"
+priority = 65
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "drill.limit.01"
+moment = "drill.limit"
+text = "That's the edge. Good place to practise."
+secs = 2.23
+
+[[line]]
+id = "drill.limit.02"
+moment = "drill.limit"
+text = "Right at your limit. Stay here a moment."
+secs = 2.05
+
+[[line]]
+id = "drill.limit.03"
+moment = "drill.limit"
+text = "Right here is where you improve."
+secs = 1.4
+
+[[moment]]
+id = "shake"
+kind = "drill"
+priority = 65
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "shake.01"
+moment = "shake"
+text = "Let's try this another way."
+secs = 1.3
+
+[[line]]
+id = "shake.02"
+moment = "shake"
+text = "Different exercise. Same idea."
+secs = 1.94
+
+[[line]]
+id = "shake.03"
+moment = "shake"
+text = "Switching it up."
+secs = 0.7
+
+[[line]]
+id = "shake.04"
+moment = "shake"
+text = "We'll come back to that one."
+secs = 1.05
+
+[[line]]
+id = "shake.05"
+moment = "shake"
+text = "New angle on the same thing."
+secs = 1.35
+
+[[moment]]
+id = "record"
+kind = "react"
+priority = 50
+cooldown_s = 20
+chance = 1
+
+[[line]]
+id = "record.01"
+moment = "record"
+text = "That's your fastest yet."
+secs = 1.21
+
+[[line]]
+id = "record.02"
+moment = "record"
+text = "New personal best."
+secs = 1.09
+
+[[line]]
+id = "record.03"
+moment = "record"
+text = "You've never gone that fast before."
+secs = 1.6
+
+[[line]]
+id = "record.04"
+moment = "record"
+text = "Faster than you've ever done it."
+secs = 1.39
+
+[[moment]]
+id = "drill.boss"
+kind = "teach"
+priority = 90
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "drill.boss.01"
+moment = "drill.boss"
+text = "Last one. Full speed."
+secs = 1.65
+
+[[line]]
+id = "drill.boss.02"
+moment = "drill.boss"
+text = "Everything from this lesson, all at once."
+secs = 2.27
+
+[[line]]
+id = "drill.boss.03"
+moment = "drill.boss"
+text = "This is the test."
+secs = 1.16
+
+[[moment]]
+id = "drill.boss.won"
+kind = "result"
+priority = 90
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "drill.boss.won.01"
+moment = "drill.boss.won"
+text = "That's it. You own that one."
+secs = 1.96
+
+[[line]]
+id = "drill.boss.won.02"
+moment = "drill.boss.won"
+text = "You passed, with room to spare."
+secs = 2.06
+
+[[line]]
+id = "drill.boss.won.03"
+moment = "drill.boss.won"
+text = "Test done. Well played."
+secs = 1.59
+
+[[moment]]
+id = "drill.boss.lost"
+kind = "result"
+priority = 90
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "drill.boss.lost.01"
+moment = "drill.boss.lost"
+text = "Close. We'll get it next time."
+secs = 1.65
+
+[[line]]
+id = "drill.boss.lost.02"
+moment = "drill.boss.lost"
+text = "Not yet, but it's coming."
+secs = 1.4
+
+[[line]]
+id = "drill.boss.lost.03"
+moment = "drill.boss.lost"
+text = "You're nearer than you were."
+secs = 1.19
+
+[[moment]]
+id = "drill.rest"
+kind = "teach"
+priority = 60
+cooldown_s = 0
+chance = 0.7
+
+[[line]]
+id = "drill.rest.01"
+moment = "drill.rest"
+text = "Take a breather."
+secs = 0.67
+
+[[line]]
+id = "drill.rest.02"
+moment = "drill.rest"
+text = "Shake it out."
+secs = 0.7
+
+[[line]]
+id = "drill.rest.03"
+moment = "drill.rest"
+text = "Rest for a few bars."
+secs = 1.19
+
+[[line]]
+id = "drill.rest.04"
+moment = "drill.rest"
+text = "Breathe."
+secs = 0.51
+
+[[moment]]
+id = "lesson.next"
+kind = "result"
+priority = 70
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.next.01"
+moment = "lesson.next"
+text = "I've got the next one ready."
+secs = 1.16
+
+[[line]]
+id = "lesson.next.02"
+moment = "lesson.next"
+text = "Here's what I'd do next."
+secs = 0.99
+
+[[line]]
+id = "lesson.next.03"
+moment = "lesson.next"
+text = "Another one, if you're up for it."
+secs = 1.68
+
+[[moment]]
+id = "lesson.summary.up"
+kind = "result"
+priority = 85
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.summary.up.01"
+moment = "lesson.summary.up"
+text = "Faster than when you started."
+secs = 1.28
+
+[[line]]
+id = "lesson.summary.up.02"
+moment = "lesson.summary.up"
+text = "That moved up. Look at the numbers."
+secs = 2.06
+
+[[line]]
+id = "lesson.summary.up.03"
+moment = "lesson.summary.up"
+text = "Real progress today."
+secs = 1.3
+
+[[line]]
+id = "lesson.summary.up.04"
+moment = "lesson.summary.up"
+text = "Look at the city. That tower grew."
+secs = 1.88
+
+[[moment]]
+id = "lesson.summary.same"
+kind = "result"
+priority = 85
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "lesson.summary.same.01"
+moment = "lesson.summary.same"
+text = "Held steady. That counts."
+secs = 1.61
+
+[[line]]
+id = "lesson.summary.same.02"
+moment = "lesson.summary.same"
+text = "Same level, better control."
+secs = 1.49
+
+[[line]]
+id = "lesson.summary.same.03"
+moment = "lesson.summary.same"
+text = "It'll show up next time."
+secs = 1.02
+
+[[moment]]
+id = "diag.early"
+kind = "diag"
+priority = 45
+cooldown_s = 30
+chance = 1
+
+[[line]]
+id = "diag.early.01"
+moment = "diag.early"
+text = "You're a touch early. Wait for it."
+secs = 1.66
+
+[[line]]
+id = "diag.early.02"
+moment = "diag.early"
+text = "A little ahead of the beat."
+secs = 1.08
+
+[[line]]
+id = "diag.early.03"
+moment = "diag.early"
+text = "Let the arrow come to you."
+secs = 1.17
+
+[[moment]]
+id = "diag.late"
+kind = "diag"
+priority = 45
+cooldown_s = 30
+chance = 1
+
+[[line]]
+id = "diag.late.01"
+moment = "diag.late"
+text = "A little behind. Move sooner."
+secs = 1.45
+
+[[line]]
+id = "diag.late.02"
+moment = "diag.late"
+device = "pad"
+text = "Start the step a little earlier."
+secs = 1.45
+
+[[line]]
+id = "diag.late.03"
+moment = "diag.late"
+text = "Slightly late. Lean into the beat."
+secs = 2.0
+
+[[moment]]
+id = "diag.lag"
+kind = "diag"
+priority = 55
+cooldown_s = 600
+chance = 1
+
+[[line]]
+id = "diag.lag.01"
+moment = "diag.lag"
+text = "Evenly late. Probably the screen, not you."
+secs = 2.55
+
+[[line]]
+id = "diag.lag.02"
+moment = "diag.lag"
+text = "Settings has an offset tester for that."
+secs = 1.98
+
+[[moment]]
+id = "diag.rushing"
+kind = "diag"
+priority = 45
+cooldown_s = 30
+chance = 1
+
+[[line]]
+id = "diag.rushing.01"
+moment = "diag.rushing"
+text = "You're speeding up. Stay with the drums."
+secs = 2.06
+
+[[line]]
+id = "diag.rushing.02"
+moment = "diag.rushing"
+text = "Hold it back. The beat hasn't moved."
+secs = 2.06
+
+[[line]]
+id = "diag.rushing.03"
+moment = "diag.rushing"
+text = "Easy. Let the music lead."
+secs = 1.77
+
+[[moment]]
+id = "diag.dragging"
+kind = "diag"
+priority = 45
+cooldown_s = 30
+chance = 1
+
+[[line]]
+id = "diag.dragging.01"
+moment = "diag.dragging"
+text = "You're drifting behind. Smaller steps."
+secs = 2.39
+
+[[line]]
+id = "diag.dragging.02"
+moment = "diag.dragging"
+device = "pad"
+text = "Lighter feet. You're falling back."
+secs = 1.69
+
+[[line]]
+id = "diag.dragging.03"
+moment = "diag.dragging"
+text = "Stay up with the drums."
+secs = 1.14
+
+[[moment]]
+id = "diag.arrow.left"
+kind = "diag"
+priority = 45
+cooldown_s = 40
+chance = 1
+
+[[line]]
+id = "diag.arrow.left.01"
+moment = "diag.arrow.left"
+text = "Left is the one getting away."
+secs = 1.3
+
+[[line]]
+id = "diag.arrow.left.02"
+moment = "diag.arrow.left"
+text = "Keep an eye on left."
+secs = 1.0
+
+[[moment]]
+id = "diag.arrow.down"
+kind = "diag"
+priority = 45
+cooldown_s = 40
+chance = 1
+
+[[line]]
+id = "diag.arrow.down.01"
+moment = "diag.arrow.down"
+device = "pad"
+text = "The back arrow is slipping. Use your heel."
+secs = 2.39
+
+[[line]]
+id = "diag.arrow.down.02"
+moment = "diag.arrow.down"
+device = "keys"
+text = "Down is the one getting away."
+secs = 1.33
+
+[[line]]
+id = "diag.arrow.down.03"
+moment = "diag.arrow.down"
+device = "pad"
+text = "Check your reach on the back arrow."
+secs = 1.47
+
+[[moment]]
+id = "diag.arrow.up"
+kind = "diag"
+priority = 45
+cooldown_s = 40
+chance = 1
+
+[[line]]
+id = "diag.arrow.up.01"
+moment = "diag.arrow.up"
+device = "pad"
+text = "The front arrow is slipping. Reach further."
+secs = 2.41
+
+[[line]]
+id = "diag.arrow.up.02"
+moment = "diag.arrow.up"
+device = "keys"
+text = "Up is the one getting away."
+secs = 1.34
+
+[[line]]
+id = "diag.arrow.up.03"
+moment = "diag.arrow.up"
+device = "pad"
+text = "Check your reach on the front arrow."
+secs = 1.51
+
+[[moment]]
+id = "diag.arrow.right"
+kind = "diag"
+priority = 45
+cooldown_s = 40
+chance = 1
+
+[[line]]
+id = "diag.arrow.right.01"
+moment = "diag.arrow.right"
+text = "Right is the one getting away."
+secs = 1.25
+
+[[line]]
+id = "diag.arrow.right.02"
+moment = "diag.arrow.right"
+text = "Keep an eye on right."
+secs = 0.9
+
+[[moment]]
+id = "diag.hold_dropped"
+kind = "diag"
+priority = 45
+cooldown_s = 30
+chance = 1
+
+[[line]]
+id = "diag.hold_dropped.01"
+moment = "diag.hold_dropped"
+text = "Stay on the long ones."
+secs = 1.09
+
+[[line]]
+id = "diag.hold_dropped.02"
+moment = "diag.hold_dropped"
+text = "Hold until the tail ends."
+secs = 1.2
+
+[[line]]
+id = "diag.hold_dropped.03"
+moment = "diag.hold_dropped"
+text = "That one needed a bit longer."
+secs = 1.31
+
+[[moment]]
+id = "diag.jump_split"
+kind = "diag"
+priority = 45
+cooldown_s = 30
+chance = 1
+
+[[line]]
+id = "diag.jump_split.01"
+moment = "diag.jump_split"
+device = "pad"
+text = "Land both feet together."
+secs = 1.23
+
+[[line]]
+id = "diag.jump_split.02"
+moment = "diag.jump_split"
+device = "keys"
+text = "Press both at the same moment."
+secs = 1.43
+
+[[line]]
+id = "diag.jump_split.03"
+moment = "diag.jump_split"
+device = "pad"
+text = "One landing, not two."
+secs = 1.58
+
+[[moment]]
+id = "diag.tired"
+kind = "diag"
+priority = 50
+cooldown_s = 120
+chance = 1
+
+[[line]]
+id = "diag.tired.01"
+moment = "diag.tired"
+text = "You're getting tired. Take a break."
+secs = 1.69
+
+[[line]]
+id = "diag.tired.02"
+moment = "diag.tired"
+text = "Good time for some water."
+secs = 1.23
+
+[[line]]
+id = "diag.tired.03"
+moment = "diag.tired"
+device = "pad"
+text = "Stop if anything hurts."
+secs = 1.18
+
+[[moment]]
+id = "praise.small"
+kind = "react"
+priority = 20
+cooldown_s = 25
+chance = 0.35
+
+[[line]]
+id = "praise.small.01"
+moment = "praise.small"
+text = "Good."
+secs = 0.43
+
+[[line]]
+id = "praise.small.02"
+moment = "praise.small"
+text = "Nice."
+secs = 0.47
+
+[[line]]
+id = "praise.small.03"
+moment = "praise.small"
+text = "There you go."
+secs = 0.59
+
+[[line]]
+id = "praise.small.04"
+moment = "praise.small"
+text = "Spot on."
+secs = 0.62
+
+[[line]]
+id = "praise.small.05"
+moment = "praise.small"
+text = "That's it."
+secs = 0.44
+
+[[line]]
+id = "praise.small.06"
+moment = "praise.small"
+text = "Clean."
+secs = 0.45
+
+[[line]]
+id = "praise.small.07"
+moment = "praise.small"
+text = "Better."
+secs = 0.37
+
+[[line]]
+id = "praise.small.08"
+moment = "praise.small"
+text = "Like that."
+secs = 0.51
+
+[[moment]]
+id = "praise.good"
+kind = "react"
+priority = 25
+cooldown_s = 25
+chance = 0.5
+
+[[line]]
+id = "praise.good.01"
+moment = "praise.good"
+text = "That's the way."
+secs = 0.68
+
+[[line]]
+id = "praise.good.02"
+moment = "praise.good"
+text = "Looking comfortable."
+secs = 0.96
+
+[[line]]
+id = "praise.good.03"
+moment = "praise.good"
+text = "You've got this one."
+secs = 0.83
+
+[[line]]
+id = "praise.good.04"
+moment = "praise.good"
+text = "That was tidy."
+secs = 0.7
+
+[[line]]
+id = "praise.good.05"
+moment = "praise.good"
+text = "Good control."
+secs = 0.69
+
+[[line]]
+id = "praise.good.06"
+moment = "praise.good"
+text = "Much better."
+secs = 0.61
+
+[[line]]
+id = "praise.good.07"
+moment = "praise.good"
+text = "Now it's working."
+secs = 0.79
+
+[[moment]]
+id = "praise.great"
+kind = "react"
+priority = 30
+cooldown_s = 30
+chance = 0.7
+
+[[line]]
+id = "praise.great.01"
+moment = "praise.great"
+text = "That was sharp."
+secs = 0.74
+
+[[line]]
+id = "praise.great.02"
+moment = "praise.great"
+text = "Now you're moving."
+secs = 0.78
+
+[[line]]
+id = "praise.great.03"
+moment = "praise.great"
+text = "Really well played."
+secs = 0.95
+
+[[line]]
+id = "praise.great.04"
+moment = "praise.great"
+text = "That looked effortless."
+secs = 1.11
+
+[[line]]
+id = "praise.great.05"
+moment = "praise.great"
+text = "You make that look easy."
+secs = 1.16
+
+[[line]]
+id = "praise.great.06"
+moment = "praise.great"
+text = "Okay. I'm impressed."
+secs = 1.5
+
+[[moment]]
+id = "praise.perfect"
+kind = "react"
+priority = 35
+cooldown_s = 30
+chance = 0.9
+
+[[line]]
+id = "praise.perfect.01"
+moment = "praise.perfect"
+text = "Perfect."
+secs = 0.51
+
+[[line]]
+id = "praise.perfect.02"
+moment = "praise.perfect"
+text = "Not one out of place."
+secs = 1.12
+
+[[line]]
+id = "praise.perfect.03"
+moment = "praise.perfect"
+text = "Flawless."
+secs = 0.62
+
+[[line]]
+id = "praise.perfect.04"
+moment = "praise.perfect"
+text = "Every single one."
+secs = 1.0
+
+[[line]]
+id = "praise.perfect.05"
+moment = "praise.perfect"
+text = "Can't do that any better."
+secs = 1.04
+
+[[moment]]
+id = "streak.25"
+kind = "react"
+priority = 22
+cooldown_s = 30
+chance = 0.5
+
+[[line]]
+id = "streak.25.01"
+moment = "streak.25"
+text = "Twenty-five in a row."
+secs = 1.06
+
+[[line]]
+id = "streak.25.02"
+moment = "streak.25"
+text = "Twenty-five straight."
+secs = 0.97
+
+[[moment]]
+id = "streak.50"
+kind = "react"
+priority = 28
+cooldown_s = 30
+chance = 0.8
+
+[[line]]
+id = "streak.50.01"
+moment = "streak.50"
+text = "Fifty in a row."
+secs = 0.78
+
+[[line]]
+id = "streak.50.02"
+moment = "streak.50"
+text = "Fifty. Keep it rolling."
+secs = 1.33
+
+[[moment]]
+id = "streak.100"
+kind = "react"
+priority = 34
+cooldown_s = 30
+chance = 1
+
+[[line]]
+id = "streak.100.01"
+moment = "streak.100"
+text = "One hundred in a row."
+secs = 1.16
+
+[[line]]
+id = "streak.100.02"
+moment = "streak.100"
+text = "One hundred. Still going."
+secs = 1.78
+
+[[moment]]
+id = "recover"
+kind = "react"
+priority = 30
+cooldown_s = 40
+chance = 0.7
+
+[[line]]
+id = "recover.01"
+moment = "recover"
+text = "And you're back."
+secs = 0.62
+
+[[line]]
+id = "recover.02"
+moment = "recover"
+text = "Good recovery."
+secs = 0.77
+
+[[line]]
+id = "recover.03"
+moment = "recover"
+text = "Found it again."
+secs = 0.7
+
+[[line]]
+id = "recover.04"
+moment = "recover"
+text = "Right back on it."
+secs = 0.84
+
+[[moment]]
+id = "struggle"
+kind = "react"
+priority = 30
+cooldown_s = 40
+chance = 0.6
+
+[[line]]
+id = "struggle.01"
+moment = "struggle"
+text = "No problem. Catch the next one."
+secs = 1.6
+
+[[line]]
+id = "struggle.02"
+moment = "struggle"
+text = "Let that one go. Next beat."
+secs = 2.01
+
+[[line]]
+id = "struggle.03"
+moment = "struggle"
+text = "That's a tricky one."
+secs = 0.9
+
+[[line]]
+id = "struggle.04"
+moment = "struggle"
+text = "Shake it off."
+secs = 0.71
+
+[[line]]
+id = "struggle.05"
+moment = "struggle"
+text = "Just catch the next arrow."
+secs = 1.22
+
+[[moment]]
+id = "idle"
+kind = "react"
+priority = 10
+cooldown_s = 60
+chance = 1
+
+[[line]]
+id = "idle.01"
+moment = "idle"
+text = "Still there?"
+secs = 0.65
+
+[[line]]
+id = "idle.02"
+moment = "idle"
+text = "Ready when you are."
+secs = 0.87
+
+[[line]]
+id = "idle.03"
+moment = "idle"
+text = "Take your time."
+secs = 0.67
+
+[[moment]]
+id = "quit"
+kind = "result"
+priority = 10
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "quit.01"
+moment = "quit"
+text = "See you next time."
+secs = 0.85
+
+[[line]]
+id = "quit.02"
+moment = "quit"
+text = "Good session."
+secs = 0.64
+
+[[line]]
+id = "quit.03"
+moment = "quit"
+text = "Same time tomorrow?"
+secs = 1.02

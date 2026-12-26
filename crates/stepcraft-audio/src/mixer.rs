@@ -18,6 +18,9 @@ use crate::synth::Metronome;
 /// Maximum simultaneous one-shot sound effects; the oldest is dropped beyond this.
 pub const MAX_SFX_VOICES: usize = 32;
 
+/// Frames a [`StreamSource`] is asked for at a time, at most.
+const STREAM_BLOCK: usize = 512;
+
 /// How fast the output limiter lets go again (s).
 const LIMIT_RELEASE: f32 = 0.08;
 /// Seconds the master volume takes from silent to full (no click on a mute).
@@ -91,11 +94,26 @@ impl Default for Volumes {
     }
 }
 
+/// Music made while it plays, in place of a [`Sound`].
+///
+/// `render` runs in the audio callback: it must not allocate, lock or block.
+pub trait StreamSource: Send {
+    /// Add interleaved stereo to `out`, from transport frame `pos` on.
+    /// Frames before 0 are lead-in. `pos` jumps after a seek.
+    fn render(&mut self, pos: i64, out: &mut [f32]);
+}
+
 /// Messages from the engine to the mixer.
 pub(crate) enum Command {
     /// Start the transport at `start_frame` (negative = lead-in silence), optionally with a song.
     Play {
         song: Option<Arc<Sound>>,
+        start_frame: i64,
+        epoch: u64,
+    },
+    /// Start the transport with music from a stream.
+    PlayStream {
+        source: Box<dyn StreamSource>,
         start_frame: i64,
         epoch: u64,
     },
@@ -342,6 +360,9 @@ pub(crate) struct Mixer {
     transport: Option<i64>,
     running: bool,
     song: Option<Arc<Sound>>,
+    stream: Option<Box<dyn StreamSource>>,
+    /// What a stream renders into, before the song volume.
+    stream_buf: Vec<f32>,
     /// The version of the song it just left (a change of speed), fading out.
     leaving: Option<Handover>,
     metronome: Option<Metronome>,
@@ -365,6 +386,8 @@ impl Mixer {
             transport: None,
             running: false,
             song: None,
+            stream: None,
+            stream_buf: vec![0.0; STREAM_BLOCK * 2],
             leaving: None,
             metronome: None,
             sfx: Vec::with_capacity(MAX_SFX_VOICES),
@@ -384,6 +407,20 @@ impl Mixer {
                 epoch,
             } => {
                 self.song = song;
+                self.stream = None;
+                self.leaving = None;
+                self.transport = Some(start_frame);
+                self.running = true;
+                self.epoch = epoch;
+                self.shared.song_ended.store(false, Ordering::Relaxed);
+            }
+            Command::PlayStream {
+                source,
+                start_frame,
+                epoch,
+            } => {
+                self.song = None;
+                self.stream = Some(source);
                 self.leaving = None;
                 self.transport = Some(start_frame);
                 self.running = true;
@@ -405,6 +442,7 @@ impl Mixer {
             }
             Command::Stop { epoch } => {
                 self.song = None;
+                self.stream = None;
                 self.leaving = None;
                 self.transport = None;
                 self.running = false;
@@ -500,6 +538,16 @@ impl Mixer {
                 }
                 if pos + frames as i64 >= song.frames() as i64 {
                     self.shared.song_ended.store(true, Ordering::Relaxed);
+                }
+            }
+            if let Some(source) = self.stream.as_mut() {
+                for (k, block) in out.chunks_mut(STREAM_BLOCK * 2).enumerate() {
+                    let buf = &mut self.stream_buf[..block.len()];
+                    buf.fill(0.0);
+                    source.render(pos + (k * STREAM_BLOCK) as i64, buf);
+                    for (f, s) in block.iter_mut().zip(buf) {
+                        *f += *s * v.song;
+                    }
                 }
             }
             if let Some(m) = &self.metronome {
@@ -613,6 +661,42 @@ mod tests {
         assert_eq!((r.epoch, r.frame, r.running), (1, -10, true));
         mixer.render(&mut buf, timing());
         assert_eq!(shared.report.lock().unwrap().frame, 10);
+    }
+
+    #[test]
+    fn a_stream_follows_the_transport_and_the_song_volume() {
+        /// Its own frame number as a sample, from frame 0 on.
+        struct Ramp;
+        impl StreamSource for Ramp {
+            fn render(&mut self, pos: i64, out: &mut [f32]) {
+                for (i, f) in out.chunks_exact_mut(2).enumerate() {
+                    let s = (pos + i as i64).max(0) as f32 / 10_000.0;
+                    f[0] += s;
+                    f[1] += s;
+                }
+            }
+        }
+        let (tx, mut mixer, shared) = setup();
+        tx.send(Command::Volumes(Volumes {
+            song: 0.5,
+            ..Volumes::default()
+        }))
+        .unwrap();
+        tx.send(Command::PlayStream {
+            source: Box::new(Ramp),
+            start_frame: -100,
+            epoch: 1,
+        })
+        .unwrap();
+        // More than one block at once.
+        let mut buf = vec![0.0; 2 * 1500];
+        mixer.render(&mut buf, timing());
+        assert_eq!(buf[2 * 100], 0.0);
+        assert!((buf[2 * 1100] - 0.05).abs() < 1e-5, "{}", buf[2 * 1100]);
+        assert!(!shared.song_ended.load(Ordering::Relaxed));
+        tx.send(Command::Stop { epoch: 2 }).unwrap();
+        mixer.render(&mut buf, timing());
+        assert!(buf.iter().all(|s| *s == 0.0));
     }
 
     #[test]

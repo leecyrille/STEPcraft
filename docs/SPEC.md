@@ -47,6 +47,7 @@ backgrounds and effects), Low (720p, still backgrounds; never plays video).
 | stepcraft-config | TOML config model + single config API (get/set by path, schema), launchers/presets, bindings data, `.stepcraft` export/import |
 | stepcraft-input | device registry, binding resolution, debounce, menu/game actions, hold detection; SDL3 + raw HID backends |
 | stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
+| stepcraft-music | the training mode's music: note data, synths, and a live player that mixes it in layers |
 | stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
 | stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
 | stepcraft-sync | song timing check: finds steps that are early or late against the audio, corrections, results file |
@@ -173,7 +174,7 @@ Contest 2019"). Back there goes up to the top level; Back on a song list of a su
 or of the group's ALL returns inside the group. LB/RB in a song list step through every
 group, folders and their packs included.
 Group list (Lee, Dec 20: folder rows): a fresh session opens on a list of group rows
-drawn like song rows: ALL, then the Nonstop modes CRUISE, REDLINE and INTERVALS
+drawn like song rows: ALL, then TRAINING (top level only; see Training mode), then the Nonstop modes CRUISE, REDLINE and INTERVALS
 (opening one starts a run, see Nonstop below), then the other groups above that have songs in
 range. Left/Right (also Up/Down, LB/RB, mouse scroll) move, Start or a click opens a
 group, Back on a song list returns to the groups, Back on the groups goes to the
@@ -506,6 +507,9 @@ in Barlow Condensed ExtraBold Italic. The visualizer runs behind them and shows 
 every slab that isn't chosen; the header and footer are nearly black. The four stock player
 colours have hand-picked slab shades; another colour is darkened until white text reads on
 it (light warm ones get dark text).
+Every profile has a colour of its own and keeps it when it is chosen (Lee, Dec 26: they were
+all pink then). `Shade::profile` gives them out in list order: the four player colours,
+purple, orange and teal, then again from the start, never the same for two neighbours.
 
 **How many players?** One slab per player count (1-4) that has a visible mode; the chosen
 one is wide. Left/Right pick it (wrapping). Up/Down pick between its modes: Solo / Doubles
@@ -515,8 +519,8 @@ left out.
 
 **Who's playing?, one player** (SOLO and DOUBLES): a row of slabs, one per profile, easiest
 on the left, that Left/Right turn (wrapping; LB / RB jump to the easiest / hardest). The
-chosen one is open in the middle, in P1's colour: name, tag, speed, levels with the usual
-one in yellow, and FITNESS and TECHNICAL as bars of 20 going up. The others show their
+chosen one is open in the middle: name, tag, speed, levels with the usual one in yellow,
+and FITNESS and TECHNICAL as bars of 20 going up. The others show their
 name, speed and levels. Start plays. Down (or a click on the bars) opens the chosen
 profile in detail. A mouse click on a slab turns the row to it.
 
@@ -527,6 +531,8 @@ opens; Player 1 picks the song.
 - Two players face each other on a split screen with VS in the middle, each with the list
   of profiles (five in view) down their outer edge. Three and four each have a reel: the
   chosen name in a white band, the next harder one above and the next easier one below.
+  The columns are in the players' colours; the chosen name is in its profile's colour with a
+  white outline (yellow once locked in).
 - One keyboard can still seat four: once your own pick is locked in, your buttons pick for
   the first player who isn't ready and hasn't touched any controls of their own. Your Back
   undoes the picks you made that way too.
@@ -742,6 +748,82 @@ Opus is the recommended format for exported bundles and optimized packs.
 - Known gap: symphonia ignores the MP4 edit list, so AAC in M4A starts with ~1024
   frames (about 23 ms) of encoder priming. The optimizer's Opus conversion removes it;
   otherwise fix with #OFFSET.
+
+## Training mode
+TRAINING on the group list (Lee, Dec 25: "the best DDR intro ever made"). How it teaches, the
+coach's moments and the lesson list are in [TRAINING.md](TRAINING.md); in short:
+
+- **Hub**: INTRO, ASSESSMENT and LESSONS under the player's city. Opens on Intro for a new
+  player, Lessons once the speed limits are known (from songs or an assessment), else
+  Assessment. Left/Right choose, on LESSONS Up/Down choose FULL AUTO (the default) or one of
+  up to five suggested lessons, Start goes, Back returns to the wheel. Arrows, Start and Back
+  are enough everywhere; the mouse works in the hub and the summary.
+- **A run** is a chain of phrases of a few bars. The plan (`stepcraft-gameplay/src/training`)
+  chooses the next one about 3.5 s before the current one ends, from how it is going, aiming
+  at about 85% of steps hit. Steps are laid on the music's own beats; there is no life bar and no fail.
+  Start pauses (Continue, Skip this part, Leave), holding Back leaves, 10 s of missed steps
+  pauses by itself. Resuming in the middle of steps goes back 3 s, as in a song ("Coming back
+  from a pause"); during a demonstration or words it just carries on.
+- **Footwork**: every phrase goes through a planner that knows where both feet are and what a body
+  can do (turn-taking, hip turn, holds) and finds the easiest way; nothing impossible can come
+  up, in later lessons either (TRAINING.md "Footwork").
+- **Stuck?** After two poor phrases in a row the exercise changes: first sparser and slower,
+  the next time a skill it is built on, each over another music track; then it goes back. Getting
+  past it, or beating the record, sets off the music's breakthrough. At most twice a lesson.
+- **The stage** (`stepcraft-render`, `scene.wgsl`) is drawn by one shader: sun, hills, grid
+  and lights move with the music's layers. A dance pad with a pair of feet acts out what is
+  taught; on a keyboard it shows the arrow keys instead.
+- **The city**: every lesson is a tower on the horizon as tall as the song level that skill is
+  good for (`Know::reaches`); no measurement yet is a building site. Windows light up with
+  the steps danced in training, one to three beacons on the roof are the medal of its best last
+  test (80, 90, 97% of the steps). After a run the towers grow from before to after.
+- **Remembered** in `training.json` beside `profile.toml` (whose format is unchanged): speed
+  limits, records, medals, steps and days in a row, per profile, dance pad and keyboard apart.
+  Autoplay isn't recorded.
+- **Coach**: written lines, spoken where there is a recording. Settings > Sound > Coach's voice:
+  Full, Less (teaching and results only) or Off (captions only).
+- **Pictures** without a window or sound: `stepcraft training-film --out DIR --course intro
+  --shots 5,60 [--from 20 --seconds 15] [--limit 4]` (hidden command; a simulated player who can
+  do `--limit` steps a second).
+
+## Training music
+The training mode's soundtrack is original music written as note data
+(`crates/stepcraft-music`) and played by synths written for it. There are no audio
+files, samples or models, so it adds next to nothing to the download, any tempo is
+played natively (written for 70 to 190 BPM), and it is all MIT.
+
+- **Tracks** (`Track::by_id`): `power-on` (welcoming, the Intro), `red-line` (driving,
+  distorted), `afterglow` (melodic), `overclock` (fast drills). Lee approved the sound
+  of all four on 2026-12-25; Red Line is the reference. Change the sound only on request.
+- **Sections**: Intro, Verse, Build, Drop, Breakdown, Outro, of 1 to 16 bars in 4/4.
+  A phrase is eight bars: two 4-bar sections of one kind in a row are its two halves,
+  and the next time round it takes another melody and other fills. A Build stops dead
+  on its last beat. Otherwise the kick marks every beat, at any intensity (quietly on
+  2 and 4 in a Breakdown), except while an Outro's last chord rings.
+- **Layers**: kick, snare, hats, perc, bass, heavy bass, arp, pad, guitar, lead, fx.
+  `Session::set_intensity` (0..1) brings them in one by one (`Layer::gain`), on the
+  next beat. `hit`, `fill`, `duck_for_voice` and `set_muffle` act live too.
+- **Progress**: `Session::set_key` lifts everything by semitones from the next section
+  (a level up), `set_track` changes track at the next section, which then opens with an
+  impact (a shake-up when someone is stuck), and `breakthrough` is the payoff: an impact
+  and a rising fanfare on the next beat, with every layer open for eight beats.
+- **Timeline**: `Session::queue(kind, bpm, bars)` puts a section after the last and
+  returns a `Segment`, which never moves: its start in song seconds, tempo and notes
+  are known at once. `Session::update`, called every frame, carries the music on by two
+  bars when under 1.5 s is left (not after an Outro).
+- **Step hints** (`Segment::hints`) are the notes being played, merged per moment with a
+  strength (filter for density), role, pitch and length, so steps made from them match
+  the music.
+- **Rendering**: worker threads (one fewer than the cores, at most four) render each layer of a
+  section on its own, the pulse first, at the device rate. A layer that isn't ready when
+  its section starts fades in when it is. `Session::prepare` renders a likely next
+  section early. The audio callback only mixes (kick ducking, glue compression, soft
+  clip): it never allocates or locks (tested).
+- **Engine**: `AudioEngine::play_stream` plays any `StreamSource` on the transport in
+  place of a song; clock, pause, seek, stop and the song volume work as for a song.
+- **Listening without a device**: `cargo run --release -p stepcraft-music --example render`
+  writes a WAV from a plan of sections. The ignored `balance` test prints every layer's
+  level and render time.
 
 ## Song timing check
 Lee, Dec 24: "find and fix song timing in batch as part of the program". Settings >
@@ -1391,6 +1473,14 @@ played on a keyboard).
   weeks away, older plays count less and Fitness drifts down (up to 2 levels). Keyboard
   plays teach Technical only. Overall = Technical blended with Fitness, Fitness counting
   fully from about level 8.
+- Training mode sets where a new player starts (Lee, Dec 25: "if they go play some songs, it
+  has some decent ball park recommendations"; "if someone already has lots of songs, the
+  lessons might not need to ... impact their profile as much"). The model's prior is the
+  level training measured less 0.5 instead of the nominal: fully up to 5 songs, fading to
+  nothing at 20, from where on the skill is exactly what the songs say. A new adaptive
+  profile that has trained also gets its range from it at once, without waiting for 5 songs.
+  Dance pad and keyboard apart. Nothing in the model itself changed (`trained_start` in
+  `crates/stepcraft/src/skill.rs`).
 - Someone else? After 20 counted songs a play more than 2.5 robust SD (MAD of recent
   residuals) from the profile's level is held, shown on Results as "LOOKS LIKE SOMEONE
   ELSE? · NOT COUNTED YET"; it counts once 3 of the next 5 plays agree. MCP

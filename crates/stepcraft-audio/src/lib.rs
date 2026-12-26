@@ -31,7 +31,7 @@ pub use clock::{RawPosition, SongClock, CORRECTION_TAU, SNAP_THRESHOLD};
 pub use cpal_backend::{list_output_devices, AudioConfig, CpalBackend, OutputDevice};
 pub use engine::AudioEngine;
 pub use error::{AudioError, Result};
-pub use mixer::{CallbackTiming, PreviewConfig, Volumes, MAX_SFX_VOICES};
+pub use mixer::{CallbackTiming, PreviewConfig, StreamSource, Volumes, MAX_SFX_VOICES};
 pub use pcm::PcmTap;
 pub use pcm::PCM_RING;
 pub use preview::{PreviewLoad, PreviewStatus, QUICK_CLIP};
