@@ -11,9 +11,10 @@ Getting started
 ---------------
 1. Keep this folder together (the game needs assets/, fonts/ and images/ next
    to it). Put it somewhere you own, e.g. ~/StepStream, so it can update itself.
-2. Songs: unzip STEPcraft-Starter-Songs.zip (from the release page) into
-   ~/.config/stepcraft/Songs, or add your StepMania / ITGmania / OutFox Songs
-   folder in Settings > Songs.
+2. Songs: StepStream-linux-*.zip comes with seven songs, in this folder's Songs
+   folder. Put more song packs in ~/.config/stepcraft/Songs, or add your
+   StepMania / ITGmania / OutFox Songs folder in Settings > Songs.
+   "Find more songs" there lists places to download packs.
 3. Open "StepStream Unlocked" the first time to reach Settings (controls,
    song folders, audio offset). "StepStream Locked" is for
    everyday play: presets only, nothing to break. "StepStream 1 Pad +
@@ -47,6 +48,7 @@ Optional extras
 
 Licences
 --------
-StepStream is MIT licensed (LICENSE). Bundled third-party parts and their
+StepStream is MIT licensed (LICENSE). The music in Songs is not: see
+LICENSE.txt in the song pack's folder. Bundled third-party parts and their
 licences are listed in NOTICE, and the libraries in
 THIRD-PARTY-LICENSES.txt.

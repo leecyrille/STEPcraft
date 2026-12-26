@@ -1312,6 +1312,26 @@ and StepStream unchanged. StepStream never writes into song folders except via t
 optimizer (its copy in `.stepcraft-optimizer`, and `.stepcraft-originals` when a copy
 replaces a pack); its own data (cache, scores) lives in the config dir.
 
+### Songs in the download
+Lee, Dec 26: "let's include our songs we did in the main download".
+- `StepStream-<os>-<arch>.zip` is the game with the StepStream Song Pack in `STEPcraft/Songs/`; it is the file
+  people are sent to. `STEPcraft-<os>-<arch>.zip` is the same without the songs, and is what
+  the updater fetches (older versions look for that name too), so an update doesn't download 26 MB of songs
+  each time. The updater leaves files alone that a new version doesn't have, so the songs stay; deleting the `Songs`
+  folder removes them for good. Someone who updates an older install doesn't get the songs by updating.
+  The Batocera zips have the songs too.
+- The game reads `Songs` beside the program after every other song folder (`assets::included_songs`), so a
+  player's own copy of a song wins and the other is hidden as a duplicate. Settings > Songs lists it as "Songs that came with
+  StepStream", without buttons. The optimizer only offers the player's own folders.
+- The audio isn't in this repository. The zip is a file on its own GitHub release, a pre-release so
+  it is never the "latest" one; `packaging/songs/pack.env` has its tag, name and SHA-256. `scripts/songs.sh fetch`
+  downloads and checks it, and `release.yml` stops if it can't. For a new version of the pack: `scripts/songs.sh pack`,
+  publish it under the next tag (`songs-2`), then change `pack.env`. Keep the song folders' names: scores go by them.
+- The steps are MIT; the music and pictures aren't, because Suno's terms still apply to them.
+  `packaging/songs/LICENSE.txt` has both licences and goes into the pack. Credit: "PactoTech. Made with Suno."
+- Settings > Songs > "Find more songs" opens `docs/SONGS.md`, a list of places with song packs. Links only:
+  StepStream doesn't ship those packs or claim any connection. An empty song list says where to add songs.
+
 ## Interface resolution
 Screens are laid out on a 1920x1080 canvas, but everything on them is drawn at the
 display's own resolution (Lee, Dec 2026: "keep everything crisp"):
@@ -1526,8 +1546,9 @@ The game was called STEPcraft before December 2026. People see StepStream everyw
 these keep the old name, because installs, scores, links or older versions depend on it:
 - The data folder: `%APPDATA%\STEPcraft`, `~/.config/stepcraft`, and on Batocera
   `system/configs/stepcraft`, `roms/stepcraft` and `roms/ports/.data/STEPcraft`.
-- Release files (`STEPcraft-<os>-<arch>.zip`, `STEPcraft-batocera-<arch>.zip`) and the
-  `STEPcraft/` folder inside them: older versions look for exactly these to update.
+- The release files the updater and the Batocera installer fetch (`STEPcraft-<os>-<arch>.zip`,
+  `STEPcraft-batocera-<arch>.zip`) and the `STEPcraft/` folder inside every zip: older versions look for
+  exactly these to update.
 - `stepcraft.exe` / `stepcraft` and its companion programs: shortcuts and front ends
   start them by name. Also the crates, `STEPCRAFT_*` variables, `.stepcraft` bundles,
   `stepcraft-mcp`, the shortcut file names on Linux and the sACN source name `STEPcraft`.
@@ -2223,7 +2244,7 @@ push the tag `scripts/version.sh tag` prints. `.github/workflows/release.yml` ch
 version (else the updated game would think it is still old and update forever),
 builds the three updater zips (`scripts/package.sh`; Windows is cross-built with
 mingw-w64; projectM comes from `packaging/projectm/build.sh`, for Windows in a job of its
-own on a Windows runner) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
+own on a Windows runner) and the two Batocera zips, and the zips with the songs ("Songs in the download"), writes `SHA256SUMS.txt` over all of them and
 publishes them, with `docs/releases/<label>.md` as the notes when it exists. Other
 assets (starter songs, videos) are added to the release by hand.
 `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux and the Windows

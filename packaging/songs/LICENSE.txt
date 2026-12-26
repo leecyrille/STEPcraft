@@ -1,0 +1,58 @@
+StepStream Song Pack
+====================
+
+By PactoTech. Made with Suno.
+
+The steps
+---------
+The step files (.ssc) are under the MIT licence, like the game:
+
+Copyright (c) 2026 PactoTech
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The music and pictures
+----------------------
+The audio and picture files are not under the MIT licence. PactoTech allows
+the following, as far as the rights in them are PactoTech's to give.
+
+You may, for free:
+- Play the songs, in StepStream or any other game, at home or on a public
+  machine.
+- Copy the audio and picture files and pass them on unchanged, with this file.
+  You may put them with your own steps.
+- Record, stream and post videos of the game with these songs, and earn money
+  from those videos.
+
+When you pass the songs on, or where a video has a description, please credit:
+"PactoTech. Made with Suno."
+
+Ask first if you want to:
+- Sell the songs, alone or as part of something else.
+- Publish changed versions of the music, or use it outside dance games.
+
+You may not:
+- Say that you made the music.
+- Use the music to train or run AI models, or to build a service that competes
+  with Suno. Suno's terms (https://suno.com/terms) ask this of us, so we ask it
+  of you.
+
+The music and pictures come as they are, without any warranty.
+
+Questions: support@stepstreamgame.com

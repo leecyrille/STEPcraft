@@ -103,6 +103,11 @@ jobs:
         with:
           name: projectm-windows
           path: pm-out
+      # The song pack, a file on its own release (packaging/songs/pack.env).
+      - name: Songs
+        run: |
+          scripts/songs.sh fetch "$RUNNER_TEMP/songs"
+          echo "SONGS_DIR=$RUNNER_TEMP/songs" >> "$GITHUB_ENV"
       - run: scripts/package.sh ${{ matrix.platform }} target/${{ matrix.target }}/release "$PWD/pm-out"
       - name: Batocera zip
         if: startsWith(matrix.platform, 'linux-')
