@@ -113,12 +113,41 @@ impl Shade {
         dark: Color::hex(0x17171E),
         ink: Color::WHITE,
     };
-    /// The fourth colour of the profiles beside the chosen one.
-    pub const PURPLE: Shade = Shade {
-        main: Color::hex(0x6A3FD0),
-        dark: Color::hex(0x3E1F88),
-        ink: Color::WHITE,
-    };
+    /// Profile colours after the four player colours.
+    const MORE: [Shade; 3] = [
+        Shade {
+            main: Color::hex(0x6A3FD0),
+            dark: Color::hex(0x3E1F88),
+            ink: Color::WHITE,
+        },
+        Shade {
+            main: Color::hex(0xD2431A),
+            dark: Color::hex(0x7C250B),
+            ink: Color::WHITE,
+        },
+        Shade {
+            main: Color::hex(0x0B7F90),
+            dark: Color::hex(0x064A55),
+            ink: Color::WHITE,
+        },
+    ];
+
+    /// The colour of profile `i` of `n`, the same wherever it shows and
+    /// whether it is chosen or not. Seven colours; the row wraps, so the
+    /// last profile never gets the first one's.
+    pub fn profile(i: usize, n: usize) -> Shade {
+        let colors = 4 + Self::MORE.len();
+        let k = if i > 0 && i + 1 == n && i.is_multiple_of(colors) {
+            // Not its neighbours' colours (the seventh and the first).
+            3
+        } else {
+            i % colors
+        };
+        match k.checked_sub(4) {
+            Some(m) => Self::MORE[m],
+            None => Shade::player(k),
+        }
+    }
 
     /// Player `p`'s (0-based) slab, from their configured colour: the
     /// designed shades for the stock colours, else the colour darkened until
@@ -157,14 +186,6 @@ impl Shade {
             main,
             dark: main.scale_rgb(0.58),
             ink: Color::WHITE,
-        }
-    }
-
-    pub fn mix(self, o: Shade, t: f32) -> Shade {
-        Shade {
-            main: self.main.lerp(o.main, t),
-            dark: self.dark.lerp(o.dark, t),
-            ink: self.ink.lerp(o.ink, t),
         }
     }
 
@@ -650,6 +671,19 @@ mod tests {
             } else {
                 assert!(ui::luma(s.main) > 0.66, "{c:06x}");
             }
+        }
+    }
+
+    #[test]
+    fn neighbouring_profiles_differ_in_colour() {
+        for n in 2..30 {
+            for i in 0..n {
+                let (a, b) = (Shade::profile(i, n), Shade::profile((i + 1) % n, n));
+                assert_ne!(a.main, b.main, "{i} of {n}");
+            }
+        }
+        for s in Shade::MORE {
+            assert!(white_contrast(s.main) >= 4.0);
         }
     }
 
