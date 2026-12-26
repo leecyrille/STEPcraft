@@ -100,7 +100,7 @@ so it can update.
 ### Songs
 
 The download comes with the **StepStream Song Pack**: seven original songs by PactoTech, made with
-Suno, each with five levels from Beginner to Challenge.
+Suno. Each has five levels from Beginner to Challenge, and a sixth, Edit, for expert players.
 
 | Song | Style | Length |
 |---|---|---|

@@ -1329,7 +1329,7 @@ Lee, Dec 26: "let's include our songs we did in the main download".
 - The audio isn't in this repository. The zip is a file on its own GitHub release, a pre-release so
   it is never the "latest" one; `packaging/songs/pack.env` has its tag, name and SHA-256. `scripts/songs.sh fetch`
   downloads and checks it, and `release.yml` stops if it can't. For a new version of the pack: `scripts/songs.sh pack`,
-  publish it under the next tag (`songs-2`), then change `pack.env`. Keep the song folders' names: scores go by them.
+  publish it under the next tag (`songs-2`), then change `pack.env` to the hash `pack` prints. Keep the song folders' names: scores go by them.
 - The steps are MIT; the music and pictures aren't, because Suno's terms still apply to them.
   `packaging/songs/LICENSE.txt` has both licences and goes into the pack. Credit: "PactoTech. Made with Suno."
 - Settings > Songs > "Find more songs" opens `docs/SONGS.md`, a list of places with song packs. Links only:
