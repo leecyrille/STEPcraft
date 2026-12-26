@@ -41,6 +41,7 @@ pub mod mods;
 pub mod moments;
 pub mod profile;
 pub mod settings;
+pub mod sides;
 pub mod speed;
 mod store;
 pub mod theme;
@@ -73,6 +74,7 @@ pub use settings::{
     UpdateMode, UpdateSettings, VideoSettings, VisualizerKind, VisualizerPresets,
     VisualizerResolution,
 };
+pub use sides::{Filed, Pair, SideAnswers, SideSettings};
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};
 pub use theme::{PlayerColors, Rgb, ThemeColors, ThemeFonts, ThemeSettings};

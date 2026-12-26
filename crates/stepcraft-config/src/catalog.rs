@@ -754,7 +754,7 @@ pub(crate) const LAUNCHER: &[Desc] = &[
         || ValueKind::Choice {
             values: vec![Value::String("pad".into()), Value::String("keyboard".into())],
         },
-        "pad or keyboard (keyboard plays teach Technical only).",
+        "The side in use, pad or keyboard (controllers count as keyboard). Each has its own speed, difficulty, noteskin, FAST / SLOW, modifiers, skill and bests; changing this switches to the other side's, and a side used for the first time starts with a copy. Other fields in the same change go to the side switched to.",
     ),
     d(
         "session_only",

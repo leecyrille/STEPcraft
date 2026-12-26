@@ -7,6 +7,7 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::mods::Modifiers;
+use crate::sides::SideSettings;
 use crate::speed::SpeedMod;
 
 /// Allowed difficulty meters for min / nominal / max.
@@ -62,13 +63,22 @@ pub struct Launcher {
     /// skill rating (round(Overall) - 1 ..= + 2) once it has 5 songs.
     #[serde(default)]
     pub difficulty: DifficultyMode,
-    /// Dance pad or keyboard: keyboard plays teach Technical only (no
+    /// The side in use, dance pad or keyboard (controllers count as one; see
+    /// [`crate::sides`]): the speed, difficulty, noteskin, FAST / SLOW and
+    /// modifiers above are this side's. Keyboard plays teach Technical only (no
     /// Fitness or fatigue), and the two never mix.
     #[serde(default)]
     pub play_style: PlayStyle,
     /// Learns during a session only and starts over after 2 hours idle.
     #[serde(default)]
     pub session_only: bool,
+    /// Names this profile had before two were joined into it: they still find
+    /// it (kiosk launchers, the play log).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined: Vec<String>,
+    /// The settings of the side not in use, once there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_side: Option<SideSettings>,
 }
 
 /// How a profile's difficulty range is set.
@@ -98,7 +108,20 @@ impl DifficultyMode {
 }
 
 /// What a profile plays on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Default,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayStyle {
     #[default]
@@ -147,6 +170,10 @@ struct LauncherFile {
     play_style: PlayStyle,
     #[serde(default)]
     session_only: bool,
+    #[serde(default)]
+    joined: Vec<String>,
+    #[serde(default)]
+    other_side: Option<SideSettings>,
     /// Presets used to carry their play mode; the launcher asks for it now.
     #[serde(default, rename = "play_mode", alias = "mode")]
     _play_mode: Option<IgnoredAny>,
@@ -168,6 +195,8 @@ impl From<LauncherFile> for Launcher {
             difficulty: f.difficulty,
             play_style: f.play_style,
             session_only: f.session_only,
+            joined: f.joined,
+            other_side: f.other_side,
         }
     }
 }
@@ -277,6 +306,8 @@ impl Launcher {
             difficulty: DifficultyMode::Fixed,
             play_style: PlayStyle::Pad,
             session_only: false,
+            joined: Vec::new(),
+            other_side: None,
         }
     }
 
@@ -333,6 +364,12 @@ impl Launcher {
     /// Check every field; returns a message naming the bad field.
     pub fn validate(&self) -> Result<(), String> {
         validate_name(&self.name)?;
+        if self.other_side.is_some() {
+            let mut other = self.on(self.play_style.other());
+            let side = other.play_style.key();
+            other.other_side = None;
+            other.validate().map_err(|e| format!("{side} side: {e}"))?;
+        }
         for (field, v) in [
             ("min", self.min),
             ("nominal", self.nominal),
@@ -434,6 +471,22 @@ impl Launchers {
     /// Find a preset by exact name.
     pub fn get(&self, name: &str) -> Option<&Launcher> {
         self.index_of(name).map(|i| &self.launchers[i])
+    }
+
+    /// Find a preset by its name, or by one it had before it was joined with
+    /// another ([`Launcher::joined`]).
+    pub fn find(&self, name: &str) -> Option<&Launcher> {
+        let had = |l: &&Launcher| l.joined.iter().any(|n| n == name);
+        self.get(name).or_else(|| self.launchers.iter().find(had))
+    }
+
+    /// What the profile called `name` in old play logs is called now: another
+    /// name only where it was joined into one.
+    pub fn current_name<'a>(&'a self, name: &'a str) -> &'a str {
+        match self.get(name) {
+            Some(_) => name,
+            None => self.find(name).map_or(name, |l| &l.name),
+        }
     }
 
     /// Index of a preset by name; names match case-insensitively for

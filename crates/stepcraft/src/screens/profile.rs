@@ -76,7 +76,7 @@ impl View {
     /// `keyboard`: the input to show, else what was played last.
     fn new(ctx: &Ctx, l: &Launcher, keyboard: Option<bool>) -> View {
         let profile = ctx.store.profile();
-        let keyboard = keyboard.unwrap_or_else(|| crate::skill::on_keyboard(profile, l));
+        let keyboard = keyboard.unwrap_or_else(|| crate::skill::on_keyboard(l));
         let all = crate::skill::plays_for(profile, l, stepcraft_config::now_unix());
         let plays: Vec<_> = all.iter().filter(|p| p.keyboard == keyboard).collect();
         let e = crate::skill::estimate(profile, l, keyboard);

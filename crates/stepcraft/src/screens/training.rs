@@ -17,7 +17,7 @@ mod feet;
 mod progress;
 mod run;
 
-use stepcraft_config::bindings::{Action, DeviceKey};
+use stepcraft_config::bindings::Action;
 use stepcraft_config::{now_unix, Launcher, SpeedMod};
 use stepcraft_gameplay::training::{Assess, Auto, Finished, Intro, Know, Lesson, PhraseKind};
 use stepcraft_gameplay::{
@@ -166,7 +166,7 @@ impl TrainingScreen {
             .get(&preset.name)
             .cloned()
             .unwrap_or(preset);
-        let keys = crate::skill::on_keyboard(ctx.store.profile(), &preset);
+        let keys = crate::skill::on_keyboard(&preset);
         let coach = make_coach(ctx, keys);
         let mut s = TrainingScreen {
             preset,
@@ -418,7 +418,7 @@ impl TrainingScreen {
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input]) -> Next {
         // The words and the pad on screen follow what is really pressed.
-        let on = ctx.raw.last().map(|p| p.device == DeviceKey::Keyboard);
+        let on = ctx.raw.last().map(|p| !ctx.pad_press(p));
         if let Some(keys) = on.filter(|k| *k != self.keys && !self.playing()) {
             self.keys = keys;
             self.learn_about(ctx);

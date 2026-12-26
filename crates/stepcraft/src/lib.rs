@@ -55,6 +55,7 @@ pub mod rescore;
 pub mod scan;
 pub mod screens;
 pub mod shortcuts;
+pub mod sides;
 pub mod skill;
 pub mod skins;
 pub mod songart;

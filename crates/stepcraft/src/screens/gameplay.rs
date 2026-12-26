@@ -9,7 +9,7 @@ use stepcraft_audio::{AudioError, LoadHandle, Sound};
 use stepcraft_chart::{load_song_file, Chart, Song, TimingData};
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::settings::GameplaySettings;
-use stepcraft_config::{AccuracyPosition, Quality, SongBackground};
+use stepcraft_config::{AccuracyPosition, PlayStyle, Quality, SongBackground};
 use stepcraft_config::{FailSetting, Launcher, Score, ScoreKey};
 use stepcraft_gameplay::away::AwayWatch;
 use stepcraft_gameplay::mods::{self, ArrowEffects, Hide, Modifiers};
@@ -45,6 +45,7 @@ use crate::busiest::Busiest;
 use crate::images::{decode_file, Decode};
 use crate::library::SongMeta;
 use crate::notes::{self, FieldNote, Scroll};
+use crate::pressed::{Ask, PressedOn};
 use crate::rescore::{under_all, Played};
 use crate::theme::{self, judgment_color, pal, plain, player_color, style, H, W};
 use crate::ui;
@@ -164,6 +165,8 @@ struct Player {
     events: Vec<crate::playlog::StepLog>,
     /// Every press and release, for the play log.
     replay: crate::playlog::ReplayLog,
+    /// What they really press.
+    pressed_on: PressedOn,
     /// The chart picked (results and scores go to it, even after a drop).
     picked: (stepcraft_chart::Difficulty, i32),
     /// The picked chart's (Overall, Fitness, Technical) for the skill
@@ -389,7 +392,6 @@ pub struct GameplayScreen {
     originals: replay::Originals,
     /// What the arrows were pressed on (keyboard and pad skill are learned
     /// apart).
-    pressed_on: crate::pressed::PressedOn,
     /// The pause is one the game made because nobody was stepping.
     idle_pause: bool,
     /// Resumed after a pause: the song went back a little and is on its way
@@ -742,6 +744,7 @@ fn saved_best(
         rate_mod: other_speed,
         // Pace against the best in this speed's narrowest tier.
         speed: stepcraft_config::SpeedTier::for_speed_mod(&preset.speed_mod.to_string())[0],
+        side: Some(preset.play_style),
     };
     ctx.store
         .profile()
@@ -894,6 +897,7 @@ impl GameplayScreen {
                 windows,
                 events: Vec::new(),
                 replay: crate::playlog::ReplayLog::default(),
+                pressed_on: PressedOn::default(),
                 picked: (chart.difficulty, chart.meter),
                 rating,
                 playing_rating: rating,
@@ -1034,7 +1038,6 @@ impl GameplayScreen {
             recorded: false,
             song_fix_ms,
             originals,
-            pressed_on: Default::default(),
             tempo: tempo::Tempo::new(music_rate),
             practice: None,
             can_practice: ctx.nonstop.is_none(),
@@ -1441,6 +1444,11 @@ impl GameplayScreen {
                     skill: None,
                     skill_note: None,
                     taught: false,
+                    filed: stepcraft_config::Filed {
+                        player: p.preset.name.clone(),
+                        ..Default::default()
+                    },
+                    ask: None,
                 }
             })
             .collect()
@@ -1453,6 +1461,29 @@ impl GameplayScreen {
             .collect()
     }
 
+    /// The side each player's play belongs to, and what to ask them about it
+    /// ([`crate::pressed::PressedOn::side`]).
+    fn sides(&self, ctx: &Ctx, rates: &[(f64, f64)]) -> Vec<(PlayStyle, Option<Ask>)> {
+        use stepcraft_chart::NoteKind;
+        let answers = &ctx.store.profile().sides;
+        let of = |p: &Player| {
+            let now = p.preset.play_style;
+            if p.preset.guest() {
+                return (now, None);
+            }
+            let holds: Vec<(u8, f64, f64)> = p
+                .notes
+                .iter()
+                .filter(|n| matches!(n.kind, NoteKind::Hold | NoteKind::Roll))
+                .map(|n| (n.column, n.time, n.end_time))
+                .collect();
+            let real = |t| crate::moments::real_time(rates, t);
+            let looks = crate::pressed::looks_like(&p.replay.presses, &holds, real);
+            p.pressed_on.side(now, looks, answers)
+        };
+        self.players.iter().map(of).collect()
+    }
+
     /// Player `p`'s play for the skill history: `accuracy` on a chart rated
     /// `rating`.
     fn skill_play(
@@ -1462,18 +1493,16 @@ impl GameplayScreen {
         accuracy: f64,
         failed: bool,
         up_close: stepcraft_config::Moments,
+        side: PlayStyle,
     ) -> stepcraft_config::SkillPlay {
         let style = style_name(ChartStyle::for_mode(self.mode));
-        let keyboard = self
-            .pressed_on
-            .on_keyboard(p.preset.play_style == stepcraft_config::PlayStyle::Keyboard);
         crate::skill::play_record(
             &p.preset,
             format!("{}|{style}|{}", self.meta.summary.id, p.picked.0.as_str()),
             rating,
             accuracy,
             failed,
-            keyboard,
+            side.is_keyboard(),
             &p.preset.speed_mod.to_string(),
             self.speed_played(p),
             up_close,
@@ -1492,6 +1521,7 @@ impl GameplayScreen {
         let windows = windows_from(&ctx.store.settings().gameplay);
         let rates = self.rates();
         let mut results = self.player_results(ctx);
+        let sides = self.sides(ctx, &rates);
         let now = stepcraft_config::now_unix() as f64;
         let seconds = crate::moments::real_time(&rates, self.song_time.max(0.0));
         for (k, (r, p)) in results.iter_mut().zip(&self.players).enumerate() {
@@ -1513,9 +1543,13 @@ impl GameplayScreen {
                 crate::moments::accuracy(&steps),
                 r.failed,
                 up_close,
+                sides[k].0,
             );
             match ctx.store.record_skill_play(&p.preset.name, play) {
-                Ok(()) => r.taught = true,
+                Ok(()) => {
+                    r.taught = true;
+                    ctx.use_side(k, sides[k].0);
+                }
                 Err(e) => log::warn!("skill play: {e}"),
             }
         }
@@ -1533,7 +1567,14 @@ impl GameplayScreen {
             })
             .collect();
         let day = crate::localtime::play_day();
-        self.write_play_log(ctx, &results, &day, &sessions, Some(self.song_time));
+        let sides: Vec<PlayStyle> = sides.iter().map(|s| s.0).collect();
+        self.write_play_log(
+            ctx,
+            &results,
+            &day,
+            (&sessions, &sides),
+            Some(self.song_time),
+        );
     }
 
     fn results(&mut self, ctx: &mut Ctx) -> Next {
@@ -1561,6 +1602,8 @@ impl GameplayScreen {
             })
             .collect();
         let rates = self.rates();
+        let sides = self.sides(ctx, &rates);
+        let filed: Vec<PlayStyle> = sides.iter().map(|s| s.0).collect();
         let mut up_close: Vec<_> = self
             .players
             .iter()
@@ -1591,6 +1634,10 @@ impl GameplayScreen {
         }
         if !self.autoplay || autoplay::counts_as_player() {
             let id = &self.meta.summary.id;
+            for (k, (side, ask)) in sides.into_iter().enumerate() {
+                players[k].filed.key.side = Some(side);
+                players[k].ask = ask;
+            }
             if let Err(e) = ctx.store.record_play(id) {
                 log::warn!("record play: {e}");
             }
@@ -1650,19 +1697,18 @@ impl GameplayScreen {
                     );
                     continue;
                 }
-                let keyboard = self
-                    .pressed_on
-                    .on_keyboard(p.preset.play_style == stepcraft_config::PlayStyle::Keyboard);
+                let keyboard = filed[k].is_keyboard();
                 // The saved preset: the one played may have its range (so its
                 // starting level) set from the skill.
-                let base = saved_preset(ctx, &p.preset);
+                let base = saved_preset(ctx, &p.preset).on(filed[k]);
                 let before = crate::skill::estimate(ctx.store.profile(), &base, keyboard).skill;
                 let (rating, accuracy) = if changed.is_some() {
                     (p.playing_rating, crate::moments::accuracy(&steps))
                 } else {
                     (p.rating, steady[k])
                 };
-                let mut play = self.skill_play(p, rating, accuracy, r.failed, moments);
+                let mut play = self.skill_play(p, rating, accuracy, r.failed, moments, filed[k]);
+                let at = play.at;
                 if abandoned[k] {
                     play.verdict = -1;
                 }
@@ -1670,6 +1716,7 @@ impl GameplayScreen {
                     log::warn!("skill play: {e}");
                     continue;
                 }
+                r.filed.skill_at = Some(at);
                 if abandoned[k] {
                     log::info!(
                         "{}: abandoned ({:.0}% of the steps with no arrow pressed), skill unchanged",
@@ -1694,27 +1741,13 @@ impl GameplayScreen {
                     ));
                     continue;
                 }
-                let (o, fi, te) = crate::skill::at_rate(p.rating, r.song_speed);
-                let played = |level, on| before.song_level(level, on, steady[k]);
-                r.skill = Some(super::results::SkillChange {
-                    before,
-                    after: est.skill,
-                    held: est.verdicts.last() == Some(&stepcraft_gameplay::skill::Verdict::Held),
-                    level: o,
-                    expected: crate::skill::under(before.expected(o), &windows),
+                let song = super::results::SongPlayed {
+                    level: crate::skill::at_rate(p.rating, r.song_speed),
+                    accuracy: steady[k],
                     windows: windows.clone(),
-                    song: (
-                        played(before.overall, o),
-                        played(before.fitness, fi),
-                        played(before.technical, te),
-                    ),
-                    history: crate::skill::overall_history(
-                        ctx.store.profile(),
-                        &base,
-                        keyboard,
-                        15,
-                    ),
-                });
+                };
+                let profile = ctx.store.profile();
+                r.skill = Some(song.change(profile, &base, before, &est));
                 log::info!(
                     "{}: skill {:.2} -> {:.2} (F {:.2}, T {:.2}){}",
                     p.preset.name,
@@ -1729,7 +1762,7 @@ impl GameplayScreen {
                     }
                 );
             }
-            for (r, p) in players.iter_mut().zip(&self.players) {
+            for ((r, p), side) in players.iter_mut().zip(&self.players).zip(&filed) {
                 if p.preset.guest() {
                     r.unsaved = true;
                     continue;
@@ -1768,6 +1801,7 @@ impl GameplayScreen {
                     difficulty: p.picked.0.as_str().into(),
                     rate_mod,
                     speed: stepcraft_config::SpeedTier::Any,
+                    side: Some(*side),
                 };
                 // Saved in every speed tier it counts in (1X, X, ANY); the
                 // results tag names the widest tier with a record, else the
@@ -1775,27 +1809,26 @@ impl GameplayScreen {
                 let played = Played::of(&p.events, f64::INFINITY, &rates, &windows);
                 let timing = ctx.store.settings().gameplay.timing;
                 let scores = under_all(&score, timing, &played);
+                r.filed.before = ctx.store.profile().chart_bests(&p.preset.name, &key);
+                r.filed.key = key.clone();
+                r.filed.scores.clone_from(&scores);
                 match ctx.store.record_timed_scores(&p.preset.name, key, scores) {
                     Ok(tiers) => {
-                        let pick = tiers
-                            .iter()
-                            .rev()
-                            .find(|(_, o)| o.new_record)
-                            .or_else(|| tiers.iter().rev().find(|(_, o)| o.new_best))
-                            .or(tiers.last())
-                            .cloned();
-                        if let Some((t, o)) = pick {
-                            if o.new_best {
-                                log::info!("{}: new {} best", p.preset.name, t.label());
-                            }
-                            r.tier = t;
-                            r.outcome = Some(o);
+                        r.show_outcome(&tiers);
+                        if r.outcome.as_ref().is_some_and(|o| o.new_best) {
+                            log::info!("{}: new {} best", p.preset.name, r.tier.label());
                         }
                     }
                     Err(e) => log::warn!("record score: {e}"),
                 }
             }
-            self.write_play_log(ctx, &players, &day, &sessions, None);
+            self.write_play_log(ctx, &players, &day, (&sessions, &filed), None);
+            for (k, side) in filed.iter().enumerate() {
+                if !self.players[k].preset.guest() {
+                    ctx.use_side(k, *side);
+                    ctx.chosen_sides.remove(&self.players[k].preset.name);
+                }
+            }
         }
         Next::Results(Box::new(ResultsData {
             meta: self.meta.clone(),
@@ -1817,7 +1850,7 @@ impl GameplayScreen {
         ctx: &Ctx,
         results: &[PlayerResult],
         day: &str,
-        sessions: &[u32],
+        (sessions, sides): (&[u32], &[PlayStyle]),
         left: Option<f64>,
     ) {
         use crate::playlog::{
@@ -1872,14 +1905,11 @@ impl GameplayScreen {
                         fail: p.preset.fail.key().into(),
                         global_offset_ms: audio.global_offset_ms,
                         visual_offset_ms: audio.visual_offset_ms,
-                        play_style: match p.preset.play_style {
-                            stepcraft_config::PlayStyle::Keyboard => "keyboard",
-                            _ => "pad",
-                        }
-                        .into(),
+                        play_style: p.preset.play_style.key().into(),
                         timing: ctx.store.settings().gameplay.timing.key().into(),
-                        input: self.pressed_on.name().into(),
-                        devices: self.pressed_on.devices(),
+                        input: p.pressed_on.name().into(),
+                        side: sides[i].key().into(),
+                        devices: p.pressed_on.devices(),
                         song_fix_ms: self.song_fix_ms,
                         audio_device: ctx.audio.device_name().to_string(),
                         audio_latency_ms: r2(ctx.audio.output_latency() * 1000.0),
@@ -2202,7 +2232,9 @@ impl GameplayScreen {
         }
 
         if matches!(self.state, State::Playing) && !self.autoplay {
-            self.pressed_on.count(&ctx.raw, &ctx.devices);
+            for (p, player) in (1..).zip(&mut self.players) {
+                player.pressed_on.count(p, &ctx.raw, &ctx.devices);
+            }
         }
 
         match self.update_practice_mouse(ctx) {

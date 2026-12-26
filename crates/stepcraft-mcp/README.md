@@ -65,7 +65,7 @@ Every tool has a JSON input schema and `readOnlyHint` / `destructiveHint` /
 | group | tools |
 |---|---|
 | settings | `settings_get`, `settings_set`, `settings_list`, `config_schema` |
-| launchers | `launcher_list`, `launcher_create`, `launcher_update`, `launcher_delete`, `launcher_duplicate` |
+| launchers | `launcher_list`, `launcher_create`, `launcher_update`, `launcher_delete`, `launcher_duplicate`, `profiles_join`, `profile_split` |
 | input bindings | `bindings_list`, `binding_add`, `binding_remove` |
 | profile | `favorites_list`, `favorite_add`, `favorite_remove`, `collections_list`, `collection_add`, `collection_remove`, `scores_get` |
 | portability | `bundle_export`, `bundle_inspect`, `bundle_import` |

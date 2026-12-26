@@ -549,7 +549,8 @@ wheel shows the old ratings meanwhile). Labels show whatever the filter; adaptiv
 profiles' range (round(Overall) - 1 to + 2) is about Solid + Spicy.
 
 Between the header and the banner each player has a slim profile strip (Lee, Dec 20):
-the profile name in the player colour, SKILL (learned Overall), FITNESS (a dash for
+the profile name in the player colour (after the icon of the side in use, for a profile with
+two sides and at most two players), SKILL (learned Overall), FITNESS (a dash for
 keyboard profiles), TECHNICAL and the songs learned from (LEARNING n/5 while new);
 players share the width, with shorter wording (F / T, no song count) as room runs
 out. Not in traditional mode.
@@ -572,9 +573,10 @@ for one player, One pad each / Two pads each (2P DOUBLE) for two. Start continue
 on `launcher.default_mode`, or where the player left it. With one visible mode the screen is
 left out.
 
-**What a profile plays on** (Lee, Dec 26): small icons from the profile's "Plays with"
-setting (not from what was pressed last): a dance pad, or a keyboard and a game controller
-side by side, since controllers count as keyboard play. Guest shows all three, as anybody
+**What a profile plays on** (Lee, Dec 26): small icons for the side of the profile in use
+(see "Two sides"): a dance pad, or a keyboard and a game controller
+side by side, since controllers count as keyboard play. A click on the chosen profile's
+icon switches it to its other side. Guest shows all three, as anybody
 can walk up to it on any of them. With one player they sit on top of a closed slab and move
 beside the tags as the slab opens; with two they are beside the tags and in the list's rows
 (the P1..P4 mark of a locked-in profile takes their place); with three and four they are
@@ -1010,7 +1012,8 @@ reason for a few seconds (autoplay skips that song from then on).
 ## Scores
 Every player's score is saved after a song (not in autoplay) under their preset's
 name, which acts as their profile: a best per preset per chart (song, style,
-difficulty), kept in `profile.toml` (`[[scores]]` with `profile = "Lee"`). The
+difficulty) and side (`side = "pad"` or `"keyboard"`, see "Two sides"), kept in
+`profile.toml` (`[[scores]]` with `profile = "Lee"`). The
 machine record for a chart is the best of all presets' bests (earlier wins a tie).
 The wheel's stats box shows BEST (this preset's grade, percent and score, Lee, Dec 25) and
 RECORD (the machine record's percent and score, and the preset that set it, "(you)" if it
@@ -1149,7 +1152,9 @@ has `level_changes` when the level was changed on the pause card. Since v7 it ha
 judged; `setup.music_rate` is the speed it started at. Since v8 songs left before their end are
 logged too: `left_early` is the song time (since v9 however little was played; the skill rating
 still needs 5 moments, about 30 s). `skill.expected` stays on
-StepMania timing. Lines are only ever appended.
+StepMania timing. Since v11 `setup.side` is the side of the profile the result was saved to
+(`pad` or `keyboard`; a player who moves it on Results doesn't change the line), and `input`
+and `devices` count only that player's presses. Lines are only ever appended.
 
 Since v9 (Lee, Dec 26: "make sure your results are logging EVERYTHING") a line has all it
 takes to judge the play again later by ITG, DDR or any other rules, and to check who may be
@@ -1157,7 +1162,7 @@ compared with whom. It all stays on the player's PC; nothing is sent anywhere. N
 (the version, so the rules and constants in force), `chart.steps` and `chart.groovestats`
 (below), `replay` (below), and in `setup`: `timing` (the step timing it was judged by: `itg`, `ddr` or `stepmania`; lines
 without it: `stepmania`), `devices` (kind, name, USB id and presses of
-everything used, by any player), `windows` (the judge's timing windows, seconds),
+everything used; until v10 by any player), `windows` (the judge's timing windows, seconds),
 `debounce_ms`, `noteskin` and `background_brightness`. Since v10 each device has `stamp`, how its
 presses were timed (see "How exact press times are").
 
@@ -1553,6 +1558,63 @@ a pixel at a time.
 ## Launchers
 Preset (a profile): name, speed mod (xN/CN/MN), min / nominal / max difficulty, when you
 fail, difficulty Fixed / Adaptive, plays with Dance pad / Keyboard, background brightness.
+A new profile only needs a name.
+
+### Two sides
+Lee, Dec 26: "one profile with both modes", and "xbox controllers and gamepads like that
+fall into keyboard results". A profile is a person, with a dance pad side and a keyboard side.
+Each side has its own speed, levels, Fixed / Adaptive, note skin, FAST / SLOW and mods, its own
+learned skill, bests and training. The name, what happens on a fail, the background and
+the play totals are shared. Code: `stepcraft-config/src/sides.rs` (what is saved),
+`stepcraft/src/sides.rs` (which one is in use), `stepcraft/src/pressed.rs` (what a song was
+played on), `screens/results/side.rs` (the question).
+- In `launchers.toml` the preset's own fields are the side in use, `play_style` says which one
+  that is, and `[launcher.other_side]` holds the other. A profile starts with one side; the
+  other appears, as a copy, with the first song played on it.
+- **What counts as what**: devices with the dance pad role are pads. Everything else is the
+  keyboard side: keyboards, Xbox controllers, other gamepads, and arcade encoders. Settings >
+  Controllers & mice can make any device a dance pad.
+- **Which side is in use**: the one used last. The one-player picker and the song wheel follow
+  what is pressed (the wheel opens again with that side's speed, levels and bests); with several
+  players the picker looks when the song wheel opens. A dance pad always counts. A keyboard or
+  controller counts only while no dance pad is connected, since people also choose
+  songs with those before they step on their pad, and only for a profile that has a keyboard
+  side. A click on the icon holds until the next song.
+- **Where a result goes**: to the side of the device with most of the player's presses in that
+  song, whatever side was in use, and that side stays in use. The song was still played with
+  the speed and mods it was started with.
+- **The question**: Results asks "Saved to your keyboard side: That's right / It was a dance
+  pad" when a keyboard or controller result went to another side than the one in use, when the
+  presses look like feet, or when that device was said to be a dance pad before. Whoever
+  doesn't answer agrees; in Nonstop the countdown goes on. Moving a result moves its
+  bests and what the skill learned from it, and gives the side it leaves its earlier bests
+  back. The plays log keeps the side it was first saved to.
+- **Homemade pads** (Lee: a gutted gamepad or an Arduino as the encoder, or an encoder in
+  keyboard mode "is not too uncommon"): once a device was said to be a dance pad three times
+  in a row, the presses decide, or the side in use where they can't tell, and a result that
+  went to the pad side that way is only asked about when that changes the side. One "it was a
+  keyboard" starts the count again. Answers are in `side-answers.json`.
+- **Fingers or feet**: from how long arrows are held on steps with at least 280 ms until the
+  next one, holds left out, with at least 40 such steps. A median of 110 ms or less is
+  fingers; 180 ms or more, with a quarter at most under 120 ms, is feet; anything between says
+  nothing. These numbers are an estimate by Claude Opus 5.6 (Dec 26, 2026) without a single
+  logged play on a dance pad. They only decide whether to ask, except for the devices above.
+  Check them against `replay.presses` once there are plays of both kinds. How far
+  off the hits were doesn't help: Lee's keyboard and pad plays spread the same.
+- **Joining two profiles**: at the start of the game the picker asks "Are Sam-Pad and Sam
+  Keyboard the same person?" for two profiles whose names differ only in words like Pad and
+  Keyboard, one on each side. Join them / Not now (asked again next start) / Keep them apart
+  (never again). The profile editor has "Join withâ€¦" for any profile set to the other side, and
+  "Split sides", which makes the side not in use a profile again. MCP: `profiles_join`,
+  `profile_split`. Nothing is joined without a yes. The old names still find the profile
+  (`joined`), for shortcuts and the play log.
+- **Backups**: before joining, splitting and the first start that sorts older bests by side,
+  the config files are copied to `backups/<time>-<why>/`. Copied back with the game closed
+  they undo it.
+- Bests from before (no `side`) go to the side of the skill play of the same song, else
+  of the one nearest in time within a day, else to the side the profile is set to.
+- The traditional menu has no profiles: the bests of "Player 1".."Player 4" are kept by side
+  too, and the side is the one of their last song.
 
 ### Profiles and the learned skill
 A preset is a player's profile (the launcher asks "Who's playing?"). It shows the
@@ -1561,7 +1623,7 @@ and TECHNICAL (yellow on the launcher, cyan elsewhere) on the ITG 1-20 scale ("â
 played on a keyboard).
 - Every song that isn't autoplay and doesn't use chart-changing mods (Remove,
   Insert, holds to rolls, shuffles) stores a skill play in `profile.toml`
-  (`[[players.<name>.skill]]`, last 150): time, chart key, the chart's Overall /
+  (`[[players.<name>.skill]]`, the last 150 of each side): time, chart key, the chart's Overall /
   Fitness / Technical rating (`stepcraft_chart::rating` of the unmodified chart, the
   pack meter where it can't rate), accuracy (up to the fail point on a fail), failed,
   keyboard, weight and verdict.
@@ -1570,11 +1632,8 @@ played on a keyboard).
   counted again, so a sitting played 30 ms late isn't read as low skill. It is never lower
   than the score, and scores themselves don't change (`steady_accuracy` in
   `crates/stepcraft/src/skill.rs`).
-- Keyboard and dance pad are learned apart (Lee, Dec 24: "quite different"). A play is a
-  keyboard one when 90% or more of the song's presses came from the keyboard
-  (`crates/stepcraft/src/pressed.rs`); the profile's Dance pad / Keyboard setting only
-  decides when the presses don't say (another controller, players on different devices).
-  A profile shows, and picks songs by, the skill of whatever its last song was played on.
+- Keyboard and dance pad are learned apart (Lee, Dec 24: "quite different"). Which one a play
+  is, see "Two sides". A profile shows, and picks songs by, the skill of the side in use.
 - Abandoned songs don't count (Lee, Dec 24): when steps go by missed for 10 s without the
   player pressing any arrow, that stretch is "away" (at most 2 s counts between two missed
   steps, so a break in the chart isn't), and a play with 25% or more of its steps in away
@@ -1951,7 +2010,7 @@ MCP tool groups: settings (get/set by path, list with schema; theme_get / theme_
 for theme and player colours and the note skin; noteskins_list and
 theme_parts_list for drop-in skins, judgments, fonts and backgrounds), lights
 (lights_status, lights_test), launchers (CRUD,
-duplicate, render logo; coinops_export writes logos and attract videos),
+duplicate, join two, split one; render logo; coinops_export writes logos and attract videos),
 input (list devices, live presses, add/remove bindings),
 songs (list/search, import, rescan, charts; song_timing finds and fixes songs that
 are off the music), calibration, game control (launch

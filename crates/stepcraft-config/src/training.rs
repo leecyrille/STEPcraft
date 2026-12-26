@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 
-const FILE: &str = "training.json";
+pub(crate) const FILE: &str = "training.json";
 /// Lessons remembered (so the same one doesn't come again at once).
 const RECENT: usize = 6;
 
@@ -84,7 +84,7 @@ pub struct Training {
     pub profiles: BTreeMap<String, BTreeMap<String, Trained>>,
 }
 
-fn kind(keys: bool) -> &'static str {
+pub(crate) fn kind(keys: bool) -> &'static str {
     if keys {
         "keys"
     } else {

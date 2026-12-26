@@ -156,6 +156,8 @@ pub struct PlayerOptions {
     pub nominal: Option<u8>,
     /// Modifiers picked on the Modifiers screen.
     pub mods: stepcraft_config::Modifiers,
+    /// What the player's last song was played on.
+    pub side: stepcraft_config::PlayStyle,
 }
 
 /// Mouse state for one frame, in canvas pixels (see docs/SPEC.md "Mouse").
@@ -283,6 +285,8 @@ pub struct RawPress {
     pub label: String,
     /// How its time was taken.
     pub stamp: Stamp,
+    /// The players (1-4) it does something for.
+    pub players: Vec<u8>,
 }
 
 /// Something a screen needs the app loop to do.
@@ -418,6 +422,10 @@ pub struct Ctx {
     pub text_active: bool,
     /// Raw presses this frame (for press-to-bind).
     pub raw: Vec<RawPress>,
+    /// The side each player's last press spoke for ([`crate::sides`]).
+    pub hands: [Option<stepcraft_config::PlayStyle>; 4],
+    /// Profiles whose side was chosen by hand: it stays until their next song.
+    pub chosen_sides: std::collections::HashSet<String>,
     /// Connected button devices (keyboard, pads, gamepads).
     pub devices: Vec<DeviceInfo>,
     /// Connected mice with VID/PID.
@@ -430,6 +438,8 @@ pub struct Ctx {
     pub menu_focus: Option<String>,
     /// Where the player left the pickers, to come back to.
     pub menu_memory: Option<crate::screens::menu::Memory>,
+    /// The picker has offered to join two profiles in this run.
+    pub join_offered: bool,
     /// Note skins by name (textured ones baked in the background).
     pub skins: crate::skins::Skins,
     /// Cabinet / pad lights output (`settings.lights`).
@@ -527,12 +537,15 @@ impl Ctx {
             text: Vec::new(),
             text_active: false,
             raw: Vec::new(),
+            hands: [None; 4],
+            chosen_sides: Default::default(),
             devices: Vec::new(),
             mice: Vec::new(),
             mouse_activity: Vec::new(),
             requests: Vec::new(),
             menu_focus: None,
             menu_memory: None,
+            join_offered: false,
             notice: None,
             broken_audio: Default::default(),
             ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
@@ -767,6 +780,7 @@ impl Ctx {
         l.fail = o.fail.unwrap_or_default();
         l.fast_slow = o.fast_slow;
         l.mods = o.mods.clone();
+        l.play_style = o.side;
         if let Some(b) = o.brightness {
             l.background_brightness = b.clamp(0.0, 1.0);
         }
@@ -1299,7 +1313,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     // Validate --profile / --mode early.
     let mut presets = Vec::new();
     for name in &args.profile {
-        presets.push(store.launchers().get(name).cloned().ok_or_else(|| {
+        presets.push(store.launchers().find(name).cloned().ok_or_else(|| {
             let names: Vec<&str> = store
                 .launchers()
                 .launchers
@@ -1762,13 +1776,19 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 input.devices().describe(&key),
                 control_name(&key, &ev.control)
             );
+            let targets = pipeline.resolver.targets(&ev.device, &ev.control);
+            let mut players: Vec<u8> = targets.iter().map(|t| t.player).collect();
+            players.sort_unstable();
+            players.dedup();
             ctx.raw.push(RawPress {
                 device: key,
                 control: ev.control.clone(),
                 label,
                 stamp: input.stamp(&ev.device),
+                players,
             });
         }
+        ctx.note_presses();
         pipeline.push(&raw_events, &mut actions);
         pipeline.poll(SdlBackend::now(), &mut actions);
         inputs.clear();
@@ -1867,6 +1887,13 @@ pub fn run(args: PlayArgs) -> Result<()> {
         } else {
             &inputs
         };
+        // The wheel opens again on the side a player steps on.
+        if matches!(screen, Screen::Wheel(_)) && !ctx.text_active && ctx.follow_presses() {
+            screen.leave(&mut ctx, &mut renderer);
+            // On that side's levels.
+            ctx.wheel_memory.range = None;
+            screen = Screen::enter(Next::Wheel, &mut ctx, &mut renderer);
+        }
         let next = screen.update(&mut ctx, shown, &mut renderer);
         ctx.visualizer.after_frame();
         match next {

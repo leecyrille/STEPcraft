@@ -288,6 +288,7 @@ pub fn backdrop(ctx: &Ctx, frame: &mut Frame<'_>) {
 impl MenuScreen {
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         backdrop(ctx, frame);
+        self.icons.borrow_mut().clear();
         match (&self.versus, self.step) {
             (Some(v), _) if v.players() == 2 => self.draw_two(ctx, frame, v),
             (Some(v), _) => self.draw_reels(ctx, frame, v),
@@ -302,12 +303,41 @@ impl MenuScreen {
         if let Some(c) = &self.confirm {
             self.draw_confirm(ctx, frame, c);
         }
+        if let Some(offer) = &self.join {
+            offer.draw(ctx, frame);
+        }
         ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
+    }
+
+    /// The icon of chosen profile `i`, a button that switches its side.
+    fn side_button(
+        &self,
+        ctx: &Ctx,
+        frame: &mut Frame<'_>,
+        i: usize,
+        [x, cy, h]: [f32; 3],
+        ink: Color,
+    ) {
+        let l = &self.presets[i];
+        let on = look::plays_on(l);
+        if !l.guest() {
+            let w = look::play_icons_w(on, h);
+            let pad = h * 0.3;
+            let r = Rect::new(x - pad, cy - h * 0.5 - pad, w + pad * 2.0, h + pad * 2.0);
+            let free = self.confirm.is_none() && self.join.is_none();
+            if free && hit(ctx.pointer.pos, r) {
+                frame.round_rect(r, pad, ink.with_alpha(0.18));
+            }
+            self.icons.borrow_mut().push((r, i));
+        }
+        look::play_icons(frame, on, x, cy, h, ink);
     }
 
     /// The pointer is on `s` and a click would reach it.
     fn hot(&self, ctx: &Ctx, s: Slab) -> bool {
-        self.confirm.is_none() && ctx.pointer.pos.is_some_and(|p| s.contains(p))
+        self.confirm.is_none()
+            && self.join.is_none()
+            && ctx.pointer.pos.is_some_and(|p| s.contains(p))
     }
 
     // ---- header and footer ----------------------------------------------------------
@@ -811,14 +841,16 @@ impl MenuScreen {
                 let h = if up_rows > 1 { h.min(46.0) } else { h };
                 let cy = 160.0 + (row as f32 - (up_rows - 1) as f32 * 0.35) * 54.0;
                 let closed = lean_x(x, cy) - look::play_icons_w(on, h) * 0.5;
-                look::play_icons(
-                    frame,
-                    on,
+                let at = [
                     closed + (open - closed) * t,
                     cy + (167.0 - cy) * t,
                     h + (TAG_ICON - h) * t,
-                    shade.ink,
-                );
+                ];
+                if chosen && t >= 1.0 {
+                    self.side_button(ctx, frame, i, at, shade.ink);
+                } else {
+                    look::play_icons(frame, on, at[0], at[1], at[2], shade.ink);
+                }
                 open += look::play_icons_w(on, TAG_ICON) + 14.0;
             }
             let name = &l.name;
@@ -992,7 +1024,7 @@ impl MenuScreen {
             // Clear of the list on the right, of the other side on the left.
             let room = [1000.0, 1612.0][p] - ix;
             let h = (room / look::play_icons_w(on, 1.0)).min(TAG_ICON);
-            look::play_icons(frame, on, ix, 167.0, h, c.ink);
+            self.side_button(ctx, frame, i, [ix, 167.0, h], c.ink);
             look::name(
                 frame,
                 f,
@@ -1229,7 +1261,7 @@ impl MenuScreen {
             let h = h.min(TAG_ICON);
             let iw = look::play_icons_w(on, h) + 22.0;
             let sx = lean_x(x, 632.0) - (iw + sw) * 0.5;
-            look::play_icons(frame, on, sx, 634.0, h, c.ink);
+            self.side_button(ctx, frame, i, [sx, 634.0, h], c.ink);
             text(frame, f, &speed, sx + iw, 634.0, 92.0, c.ink, Align::Left);
             look::levels(
                 frame,

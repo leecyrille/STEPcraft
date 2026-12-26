@@ -28,6 +28,10 @@
 //!   highlight starts on the profile's last choice (Solid at first). The
 //!   screen waits as long as you like; Back goes to the song wheel (Switch
 //!   profile is the way to the launcher).
+//! - Where it isn't clear that the result went to the right side of the
+//!   profile, a card asks first ([`side`]).
+
+mod side;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -38,6 +42,8 @@ use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::ScoreOutcome;
 use stepcraft_gameplay::{ChartStyle, Grade, JudgmentCounts, TapJudgment};
 use stepcraft_render::{Align, Color, Frame, Rect, Renderer, TextureId};
+
+pub use side::SongPlayed;
 
 use super::gameplay::ring;
 use super::gameplay::{ComboRun, Graphs, PlayRequest, Plot, LIFE_SAMPLE};
@@ -198,6 +204,10 @@ pub struct PlayerResult {
     pub skill_note: Option<String>,
     /// Whether the skill rating learned from the play.
     pub taught: bool,
+    /// Where the result was saved, to move it to the profile's other side.
+    pub filed: stepcraft_config::Filed,
+    /// To be asked whether that was the right side.
+    pub ask: Option<crate::pressed::Ask>,
 }
 
 /// A song a Guest played, for the profile panel.
@@ -254,6 +264,8 @@ pub struct SkillChange {
     pub song: (f64, f64, f64),
     /// Overall after each of the last (up to) 15 plays, oldest first.
     pub history: Vec<f64>,
+    /// What all of it was worked out from.
+    pub played: SongPlayed,
 }
 
 impl SkillChange {
@@ -469,6 +481,8 @@ pub struct ResultsScreen {
     fav: bool,
     /// The star pill's rect from the last draw (mouse).
     fav_rect: std::cell::Cell<Option<Rect>>,
+    /// The highlighted answer to a question about sides ([`side`]).
+    ask_focus: usize,
 }
 
 /// A standard banner's shape (418x164), width over height.
@@ -633,6 +647,7 @@ impl ResultsScreen {
             stage_title,
             fav,
             fav_rect: std::cell::Cell::new(None),
+            ask_focus: 0,
             replay: data.song.clone(),
             retry: data
                 .request
@@ -849,6 +864,13 @@ impl ResultsScreen {
             if !ready {
                 continue;
             }
+            if let Some(asked) = self.asking() {
+                let n = self.ask_input(ctx, asked, i);
+                if !matches!(n, Next::Stay) {
+                    return n;
+                }
+                continue;
+            }
             let p = usize::from(i.player.max(1)) - 1;
             let p1 = !self.multi() || p == 0;
             // Between P1's two taps: a second START opens Modifiers, Back
@@ -905,7 +927,10 @@ impl ResultsScreen {
             }
         }
         if ready {
-            let n = self.update_mouse(ctx);
+            let n = match self.asking() {
+                Some(p) => self.ask_mouse(ctx, p),
+                None => self.update_mouse(ctx),
+            };
             if !matches!(n, Next::Stay) {
                 return n;
             }
@@ -1259,6 +1284,9 @@ impl ResultsScreen {
             self.draw_next(ctx, frame);
         }
         self.draw_footer(ctx, frame);
+        if let Some(p) = self.asking() {
+            self.draw_ask(ctx, frame, p);
+        }
     }
 
     fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>, hx: f32, hw: f32) {
@@ -3655,6 +3683,11 @@ mod tests {
             windows: crate::moments::RULER,
             song: (0.0, 0.0, 0.0),
             history: Vec::new(),
+            played: SongPlayed {
+                level: (level, level, level),
+                accuracy: actual / 100.0,
+                windows: crate::moments::RULER,
+            },
         };
         expected_band(change.vs_expected(actual / 100.0))
     }
