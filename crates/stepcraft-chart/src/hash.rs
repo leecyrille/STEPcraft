@@ -41,8 +41,8 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
 use crate::notes::{Note, NoteKind};
-use crate::timing::{BeatValue, TimingSegments};
-use crate::{beat_to_row, StepsType};
+use crate::timing::{BeatValue, TimingData, TimingSegments};
+use crate::{beat_to_row, row_to_beat, StepsType};
 
 /// A chart's identity. See the module docs.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -77,13 +77,94 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// A chart rebuilt from the text its steps hash is made of
+/// ([`steps_text`]): all that judging needs and nothing else. Beat 0 is at
+/// 0 s, because the hash leaves `#OFFSET` out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HashedChart {
+    /// `s1:` and 64 hex digits.
+    pub steps: String,
+    pub steps_type: StepsType,
+    pub notes: Vec<Note>,
+    pub timing: TimingData,
+}
+
+impl HashedChart {
+    /// Reads the text. `None` unless it is exactly what [`steps_text`]
+    /// writes for some chart, so that one chart has one text.
+    pub fn parse(text: &str) -> Option<HashedChart> {
+        let mut lines = text.strip_suffix('\n')?.split('\n');
+        let steps_type = StepsType::parse(lines.next()?);
+        let columns = steps_type.columns()?;
+        let mut t = TimingSegments::default();
+        let mut notes = Vec::new();
+        for line in lines {
+            let (letter, rest) = line.split_once(' ')?;
+            let n: Vec<i64> = rest
+                .split(' ')
+                .map(|x| x.parse().ok())
+                .collect::<Option<_>>()?;
+            let row = i32::try_from(*n.first()?).ok()?;
+            let kind = match letter {
+                "1" => NoteKind::Tap,
+                "2" => NoteKind::Hold,
+                "4" => NoteKind::Roll,
+                "M" => NoteKind::Mine,
+                "L" => NoteKind::Lift,
+                "F" => NoteKind::Fake,
+                _ => {
+                    let [_, value] = n[..] else { return None };
+                    let list = match letter {
+                        "B" => &mut t.bpms,
+                        "S" => &mut t.stops,
+                        "D" => &mut t.delays,
+                        "W" => &mut t.warps,
+                        // "F" is a fake note too: told apart below.
+                        _ => return None,
+                    };
+                    list.push(BeatValue::new(row_to_beat(row), value as f64 / 1000.0));
+                    continue;
+                }
+            };
+            // A fake region comes before the first note, and is longer than
+            // any column number.
+            if kind == NoteKind::Fake && notes.is_empty() && n.len() == 2 && n[1] >= 16 {
+                t.fakes
+                    .push(BeatValue::new(row_to_beat(row), n[1] as f64 / 1000.0));
+                continue;
+            }
+            let column = u8::try_from(*n.get(1)?).ok().filter(|c| *c < columns)?;
+            let end_row = match n.get(2) {
+                Some(e) => Some(i32::try_from(*e).ok().filter(|e| *e > row)?),
+                None => None,
+            };
+            if n.len() > 3 || end_row.is_some() != kind.has_tail() {
+                return None;
+            }
+            notes.push(Note {
+                row,
+                column,
+                kind,
+                end_row,
+            });
+        }
+        let again = steps_text(&steps_type, &notes, &t);
+        (again == text).then(|| HashedChart {
+            steps: format!("s1:{}", hex(&Sha256::digest(text))),
+            steps_type,
+            notes,
+            timing: TimingData::new(t),
+        })
+    }
+}
+
 /// In thousandths, by way of the 32-bit float StepMania keeps it in.
 fn thousandths(x: f64) -> i64 {
     (f64::from(x as f32) * 1000.0).round() as i64
 }
 
-/// The text the steps hash is made of.
-fn steps_text(steps_type: &StepsType, notes: &[Note], timing: &TimingSegments) -> String {
+/// The text the steps hash is made of ([`HashedChart::parse`] reads it).
+pub fn steps_text(steps_type: &StepsType, notes: &[Note], timing: &TimingSegments) -> String {
     let last = notes
         .iter()
         .map(|n| n.end_row.unwrap_or(n.row))
@@ -193,6 +274,37 @@ mod tests {
 
     fn of(text: &str) -> ChartHashes {
         one(text, SimfileFormat::Sm)
+    }
+
+    #[test]
+    fn the_text_can_be_read_back() {
+        let head = format!("{HEAD}#FAKES:12.000=1.000;\n#WARPS:6.000=0.250;\n");
+        let song = crate::parse_ssc(&format!(
+            "#VERSION:0.83;\n{head}#NOTEDATA:;\n#STEPSTYPE:dance-single;\n\
+             #DIFFICULTY:Edit;\n#METER:12;\n#NOTES:\n{GRID};\n"
+        ))
+        .unwrap();
+        let c = &song.charts[0];
+        let text = steps_text(&c.steps_type, &c.notes, song.timing.segments());
+        assert!(text.contains("\nF 576 1000\n") || text.contains("\nW 288 250\n"));
+        let back = HashedChart::parse(&text).unwrap();
+        assert_eq!(back.notes, c.notes);
+        for n in &c.notes {
+            let (a, b) = (
+                song.timing.time_at_row(n.row),
+                back.timing.time_at_row(n.row),
+            );
+            assert!((a - 0.1 - b).abs() < 1e-4, "{a} {b}");
+        }
+        for bad in [
+            "",
+            "x",
+            "dance-single\n1 0 9\n",
+            "dance-single\n1 5 0\n1 0 0\n",
+        ] {
+            assert_eq!(HashedChart::parse(bad), None, "{bad:?}");
+        }
+        assert_eq!(HashedChart::parse(&format!("{text}\n")), None);
     }
 
     /// Scores are stored under these: if this test fails, the change that

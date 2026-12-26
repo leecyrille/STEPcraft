@@ -26,6 +26,7 @@ use stepcraft_render::{
 
 mod fastslow;
 mod full_combo;
+mod online;
 mod panel;
 pub(super) use panel::{ComboRun, Graphs, Plot};
 mod pause;
@@ -1441,6 +1442,7 @@ impl GameplayScreen {
                     skill: None,
                     skill_note: None,
                     taught: false,
+                    online: None,
                 }
             })
             .collect()
@@ -1796,6 +1798,10 @@ impl GameplayScreen {
                 }
             }
             self.write_play_log(ctx, &players, &day, &sessions, None);
+            let sent = self.send_online(ctx, &players);
+            for (r, id) in players.iter_mut().zip(sent) {
+                r.online = id;
+            }
         }
         Next::Results(Box::new(ResultsData {
             meta: self.meta.clone(),

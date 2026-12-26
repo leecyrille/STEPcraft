@@ -198,6 +198,29 @@ pub struct PlayerResult {
     pub skill_note: Option<String>,
     /// Whether the skill rating learned from the play.
     pub taught: bool,
+    /// The play's id online, when it was sent to be ranked.
+    pub online: Option<String>,
+}
+
+/// Where the play got its player online: their rank, and with room for it
+/// how much more the next place takes.
+fn online_tag(ctx: &Ctx, p: &PlayerResult, players: usize) -> Option<String> {
+    use crate::online::PlayState;
+    Some(match ctx.online.play_state(p.online.as_deref()?)? {
+        PlayState::Sending => "ONLINE \u{b7} SENDING".into(),
+        PlayState::Waiting => "ONLINE \u{b7} SENT LATER".into(),
+        PlayState::Refused(_) => "ONLINE \u{b7} NOT RANKED".into(),
+        PlayState::Ranked(r) => {
+            let place = format!("ONLINE #{} OF {}", r.rank, r.total);
+            match &r.above {
+                Some((name, score)) if players <= 2 => {
+                    let more = f64::from(score.saturating_sub(r.best)) / 1e4;
+                    format!("{place} \u{b7} {more:.2}% TO {}", name.to_uppercase())
+                }
+                _ => place,
+            }
+        }
+    })
 }
 
 /// A song a Guest played, for the profile panel.
@@ -1508,6 +1531,9 @@ impl ResultsScreen {
         }
         if let Some(t) = new_tag(p, p.song_speed) {
             tags.push((t, pal().highlight_end));
+        }
+        if let Some(t) = online_tag(ctx, p, self.data.players.len()) {
+            tags.push((t, pal().accent));
         }
         if let Some(level) = p.counts_as {
             let speed = crate::speed::label(p.song_speed);

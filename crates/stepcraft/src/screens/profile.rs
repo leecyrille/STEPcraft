@@ -22,15 +22,15 @@ use crate::app::{Ctx, Input};
 use crate::theme::{self, pal, H, W};
 use crate::ui::{self, hit, Cap, Dir};
 
-const HEAD_H: f32 = 130.0;
-const FOOT_H: f32 = 78.0;
-const MARGIN: f32 = 56.0;
+pub(super) const HEAD_H: f32 = 130.0;
+pub(super) const FOOT_H: f32 = 78.0;
+pub(super) const MARGIN: f32 = 56.0;
 const GAP: f32 = 24.0;
 /// The three columns' widths.
 const COLUMNS: [f32; 3] = [500.0, 640.0, 620.0];
 /// How dark the panels are over the visualizer.
-const SHADE: f32 = 0.8;
-const PAD: f32 = 26.0;
+pub(super) const SHADE: f32 = 0.8;
+pub(super) const PAD: f32 = 26.0;
 /// Last songs listed.
 const RECENT: usize = 6;
 /// The slowest and fastest speed on the bars (steps a second).
@@ -743,7 +743,7 @@ fn input_box() -> Rect {
 }
 
 /// Quieter text.
-fn soft() -> Color {
+pub(super) fn soft() -> Color {
     pal().text.with_alpha(0.75)
 }
 
@@ -761,7 +761,7 @@ fn fit_color(f: Fit) -> Color {
 
 /// A panel with its title and a note on the right; returns where its
 /// contents start.
-fn panel(ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, title: &str, note: &str) -> f32 {
+pub(super) fn panel(ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, title: &str, note: &str) -> f32 {
     let f = &ctx.fonts;
     frame.rect(r, Color::BLACK.with_alpha(SHADE));
     let (x, cy) = (r.x + PAD, r.y + 32.0);
@@ -784,7 +784,7 @@ fn grid_line(ctx: &Ctx, frame: &mut Frame<'_>, g: Rect, y: f32, name: &str) {
 }
 
 /// Why a panel is empty.
-fn empty(ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, why: &str) {
+pub(super) fn empty(ctx: &Ctx, frame: &mut Frame<'_>, r: Rect, why: &str) {
     let font = ctx.fonts.medium;
     let lines = ui::wrap(frame, font, why, 20.0, r.w - 2.0 * PAD - 40.0);
     let x = r.x + r.w * 0.5;
@@ -810,7 +810,7 @@ fn fit_range(lo: f64, hi: f64) -> (String, Option<f64>) {
 }
 
 /// 12345 as "12,345".
-fn thousands(n: u64) -> String {
+pub(super) fn thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {

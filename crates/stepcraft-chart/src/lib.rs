@@ -19,14 +19,15 @@ mod song;
 mod timing;
 
 pub use error::ChartError;
-pub use hash::ChartHashes;
+pub use hash::{steps_text, ChartHashes, HashedChart};
 pub use notes::{parse_note_data, Note, NoteKind};
 pub use scan::{
-    find_simfile, hash_song_file, load_song_file, scan_library, ScanReport, ScannedSong,
+    find_simfile, hash_song_file, load_song_file, scan_library, song_file_texts, ScanReport,
+    ScannedSong,
 };
 pub use song::{
-    chart_hashes, parse_bg_changes, parse_simfile, parse_sm, parse_ssc, BgChange, Chart,
-    Difficulty, DisplayBpm, SimfileFormat, Song, StepsType,
+    chart_hashes, chart_texts, parse_bg_changes, parse_simfile, parse_sm, parse_ssc, BgChange,
+    Chart, Difficulty, DisplayBpm, SimfileFormat, Song, StepsType,
 };
 pub use timing::{BeatValue, SongPosition, TimingData, TimingSegments};
 

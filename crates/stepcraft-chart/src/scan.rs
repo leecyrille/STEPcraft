@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::hash::ChartHashes;
-use crate::song::{chart_hashes, parse_simfile, SimfileFormat, Song};
+use crate::song::{chart_hashes, chart_texts, parse_simfile, SimfileFormat, Song};
 use crate::ChartError;
 
 /// A song found on disk.
@@ -48,6 +48,12 @@ pub fn load_song_file(path: &Path) -> Result<Song, ChartError> {
 pub fn hash_song_file(path: &Path) -> Result<Vec<ChartHashes>, ChartError> {
     let (text, format) = read_text(path)?;
     chart_hashes(&text, format)
+}
+
+/// [`chart_texts`] of a simfile.
+pub fn song_file_texts(path: &Path) -> Result<Vec<String>, ChartError> {
+    let (text, format) = read_text(path)?;
+    chart_texts(&text, format)
 }
 
 fn read_text(path: &Path) -> Result<(String, SimfileFormat), ChartError> {

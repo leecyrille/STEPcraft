@@ -5,6 +5,7 @@
 //!                 ^                |  ^              |  Back / hold Start 2 s   |
 //!                 +------Back------+  +--------------+--------------------------+
 //! Menu (Down) or Wheel (Start menu) -> Profile -> back there.
+//! Wheel (Start menu) -> Online -> Wheel.
 //! Wheel (TRAINING on the group list) -> Training -> Wheel.
 //! Unlocked: Menu -> Preset (new / edit) -> Menu; Menu -> Settings <-> Offset tester.
 //! Back on the menu (or on the wheel without a menu), or Back + Start anywhere: quit.
@@ -23,6 +24,7 @@ pub mod gameplay;
 pub mod menu;
 pub mod modifiers;
 pub mod offset;
+pub mod online;
 pub mod preset;
 pub mod profile;
 pub mod results;
@@ -41,6 +43,7 @@ pub use gameplay::{GameplayScreen, PlayRequest, PracticeRequest};
 pub use menu::MenuScreen;
 pub use modifiers::ModifiersScreen;
 pub use offset::OffsetScreen;
+pub use online::OnlineScreen;
 pub use preset::PresetScreen;
 pub use profile::ProfileScreen;
 pub use results::{ResultsData, ResultsScreen};
@@ -70,6 +73,8 @@ pub enum Next {
     PlayerOptions(PlayRequest),
     Results(Box<ResultsData>),
     Training,
+    /// Online rankings of a song, or the account without one.
+    Online(Option<Box<online::Target>>),
     Quit,
 }
 
@@ -84,6 +89,7 @@ pub enum Screen {
     Settings(Box<SettingsScreen>),
     Offset(Box<OffsetScreen>),
     Training(Box<TrainingScreen>),
+    Online(Box<OnlineScreen>),
     /// Traditional menu: play style.
     Style(Box<StyleScreen>),
     /// Modifiers, opened from the wheel or results.
@@ -134,6 +140,7 @@ impl Screen {
             Next::Settings => Screen::Settings(Box::new(SettingsScreen::new(ctx, None))),
             Next::SettingsTab(t) => Screen::Settings(Box::new(SettingsScreen::new(ctx, Some(t)))),
             Next::Training => Screen::Training(Box::new(TrainingScreen::new(ctx))),
+            Next::Online(t) => Screen::Online(Box::new(OnlineScreen::new(ctx, t.map(|t| *t)))),
             Next::Offset => Screen::Offset(Box::new(OffsetScreen::new(ctx))),
             Next::Wheel | Next::Stay | Next::Quit => Self::wheel(ctx),
             Next::Play(req) => {
@@ -205,6 +212,7 @@ impl Screen {
             Screen::Settings(s) => s.update(ctx, inputs),
             Screen::Offset(s) => s.update(ctx, inputs),
             Screen::Training(s) => s.update(ctx, inputs),
+            Screen::Online(s) => s.update(ctx, inputs, renderer),
             Screen::Style(s) => s.update(ctx, inputs),
             Screen::Options(s) => s.update(ctx, inputs),
         }
@@ -221,6 +229,7 @@ impl Screen {
             Screen::Settings(s) => s.draw(ctx, frame),
             Screen::Offset(s) => s.draw(ctx, frame),
             Screen::Training(s) => s.draw(ctx, frame),
+            Screen::Online(s) => s.draw(ctx, frame),
             Screen::Style(s) => s.draw(ctx, frame),
             Screen::Options(s) => s.draw(ctx, frame),
         }
@@ -243,7 +252,7 @@ impl Screen {
             Screen::Menu(_) | Screen::Style(_) | Screen::Preset(_) | Screen::Profile(_) => {
                 GameScreen::Menu
             }
-            Screen::Wheel(_) | Screen::Options(_) => GameScreen::Select,
+            Screen::Wheel(_) | Screen::Options(_) | Screen::Online(_) => GameScreen::Select,
             Screen::Gameplay(_) => GameScreen::Gameplay,
             Screen::Training(t) if t.playing() => GameScreen::Gameplay,
             Screen::Training(_) => GameScreen::Select,
@@ -270,7 +279,11 @@ impl Screen {
             Screen::Results(s) => s.leave(ctx, renderer),
             Screen::Options(s) => s.leave(renderer),
             Screen::Menu(s) => s.leave(ctx),
-            Screen::Preset(_) | Screen::Profile(_) | Screen::Settings(_) | Screen::Style(_) => {}
+            Screen::Preset(_)
+            | Screen::Profile(_)
+            | Screen::Settings(_)
+            | Screen::Style(_)
+            | Screen::Online(_) => {}
         }
     }
 }

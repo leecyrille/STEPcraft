@@ -36,6 +36,8 @@ pub(super) enum Item {
     Random,
     /// The profiles in detail, player 1's first.
     Profile,
+    /// Online rankings, where there is a server.
+    Online,
 }
 
 /// What the wheel is showing, as far as the menu's rows depend on it.
@@ -48,6 +50,8 @@ pub(super) struct Scene {
     pub searching: bool,
     /// Traditional menu: no difficulty range.
     pub traditional: bool,
+    /// There is a leaderboard server.
+    pub online: bool,
     /// Somebody plays as Guest: every song shows, no difficulty range.
     pub guest: bool,
 }
@@ -68,6 +72,9 @@ pub(super) fn items(s: Scene) -> Vec<Item> {
     }
     if !s.traditional {
         v.push(Item::Profile);
+    }
+    if s.online {
+        v.push(Item::Online);
     }
     v
 }
@@ -168,12 +175,13 @@ pub(crate) fn shortcut(ctx: &Ctx, actions: &[Action]) -> String {
 }
 
 impl WheelScreen {
-    fn scene(&self) -> Scene {
+    fn scene(&self, ctx: &Ctx) -> Scene {
         Scene {
             song: self.folders.is_none() && self.selected_song().is_some(),
             groups: self.folders.is_some(),
             searching: self.search.is_some(),
             traditional: self.session.traditional,
+            online: ctx.online.on(),
             guest: self.session.has_guest(),
         }
     }
@@ -191,7 +199,7 @@ impl WheelScreen {
         self.last_diff = None;
         // Releases while the menu is up don't reach the wheel.
         self.held = Default::default();
-        self.menu = items(self.scene()).first().copied();
+        self.menu = items(self.scene(ctx)).first().copied();
     }
 
     /// Input while the menu is open (player 1's; any device in SOLO).
@@ -216,7 +224,7 @@ impl WheelScreen {
         if !i.pressed {
             return Next::Stay;
         }
-        let rows = items(self.scene());
+        let rows = items(self.scene(ctx));
         let sel = if rows.contains(&sel) { sel } else { rows[0] };
         match i.action {
             Action::Up => self.menu = Some(step(&rows, sel, -1)),
@@ -250,6 +258,18 @@ impl WheelScreen {
             Item::Random => {
                 self.select_random(ctx);
                 self.anim = 0.0;
+            }
+            Item::Online => {
+                self.remember(ctx);
+                let song = self.scene(ctx).song.then(|| self.request(ctx)).flatten();
+                let target = song.and_then(|r| {
+                    Some(Box::new(crate::screens::online::Target {
+                        meta: ctx.library.songs.get(r.song)?.clone(),
+                        chart: *r.charts.first()?,
+                        style: stepcraft_gameplay::ChartStyle::for_mode(self.session.mode),
+                    }))
+                });
+                return Next::Online(target);
             }
             Item::Profile => {
                 self.remember(ctx);
@@ -385,7 +405,7 @@ impl WheelScreen {
             self.open_menu(ctx);
             return Some(Next::Stay);
         };
-        let rows = items(self.scene());
+        let rows = items(self.scene(ctx));
         let scroll = ctx.pointer.take_scroll();
         if scroll != 0 {
             self.menu = Some(step(&rows, sel, scroll.signum() as isize));
@@ -428,7 +448,7 @@ impl WheelScreen {
                 (back, false, "End search"),
             ];
         }
-        let scene = self.scene();
+        let scene = self.scene(ctx);
         if let Some(sel) = self.menu {
             let mut v = vec![(Cap::UpDown, false, "Choose")];
             if sel == Item::Range {
@@ -488,7 +508,7 @@ impl WheelScreen {
             return;
         };
         let f = &ctx.fonts;
-        let rows = items(self.scene());
+        let rows = items(self.scene(ctx));
         let sel = if rows.contains(&sel) { sel } else { rows[0] };
         frame.rect(Rect::new(0.0, 0.0, W, H), pal().background.with_alpha(0.6));
         const ROW: f32 = 72.0;
@@ -546,6 +566,7 @@ impl WheelScreen {
                 Item::Search => ("Search", &[Action::Search]),
                 Item::Random => ("Random song", &[Action::Random]),
                 Item::Profile => ("Player profiles", &[]),
+                Item::Online => ("Online leaderboards", &[]),
             };
             let mut x = rr.x + 24.0;
             if *item == Item::Favorite {

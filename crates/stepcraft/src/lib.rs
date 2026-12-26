@@ -24,6 +24,7 @@
 //! - [`scan`]: song scanning in the background at start-up.
 //! - [`report`]: "Report a problem", a text to read and paste into an issue.
 //! - [`shortcuts`]: `stepcraft shortcuts` (Locked / Unlocked launchers).
+//! - [`online`]: the online leaderboard and what follows a player between PCs.
 //! - [`update`]: automatic updates from the GitHub releases.
 //! - [`ui`]: shared drawing helpers (cards, buttons, keycaps, difficulty strips).
 
@@ -46,6 +47,7 @@ pub mod logo_colors;
 pub mod moments;
 pub mod nonstop;
 pub mod notes;
+pub mod online;
 pub mod playlog;
 pub mod pressed;
 pub mod preview;
