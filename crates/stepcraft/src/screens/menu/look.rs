@@ -126,8 +126,8 @@ impl Shade {
             ink: Color::WHITE,
         },
         Shade {
-            main: Color::hex(0x0B7F90),
-            dark: Color::hex(0x064A55),
+            main: Color::hex(0x1769D6),
+            dark: Color::hex(0x0B3F87),
             ink: Color::WHITE,
         },
     ];
@@ -161,8 +161,8 @@ impl Shade {
         if is_stock {
             let (main, dark, ink) = match p % 4 {
                 0 => (c, Color::hex(0x8F0057), Color::WHITE),
-                1 => (Color::hex(0x1769D6), Color::hex(0x0B3F87), Color::WHITE),
-                2 => (Color::hex(0x0F8F5B), Color::hex(0x075436), Color::WHITE),
+                1 => (c, Color::hex(0x1A7FA6), DARK_INK),
+                2 => (c, Color::hex(0x5A8417), DARK_INK),
                 _ => (c, Color::hex(0xB87600), DARK_INK),
             };
             return Shade { main, dark, ink };
@@ -861,7 +861,9 @@ mod tests {
 
     #[test]
     fn player_shades_read_with_their_ink() {
-        for c in [0x3FA9FF, 0x2ED18A, 0xFF0000, 0x00FFFF, 0x808080, 0xEC008C] {
+        for c in [
+            0x3BC6F3, 0xA6E64A, 0x3FA9FF, 0xFF0000, 0x00FFFF, 0x808080, 0xEC008C,
+        ] {
             let s = Shade::from_color(Color::hex(c));
             if s.ink == Color::WHITE {
                 assert!(white_contrast(s.main) >= 4.0, "{c:06x}");

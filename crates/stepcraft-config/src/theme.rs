@@ -150,8 +150,8 @@ macro_rules! theme_colors {
         pub(crate) const THEME_DESCS: &[Desc] = &[
             $( d(concat!("theme.colors.", stringify!($field)), color_k, $desc), )*
             d("theme.players.p1", color_k, "Player 1 colour: launcher picks, wheel chart tags, receptors and HUD (default pink)."),
-            d("theme.players.p2", color_k, "Player 2 colour (default blue)."),
-            d("theme.players.p3", color_k, "Player 3 colour (default green)."),
+            d("theme.players.p2", color_k, "Player 2 colour (default cyan)."),
+            d("theme.players.p3", color_k, "Player 3 colour (default lime)."),
             d("theme.players.p4", color_k, "Player 4 colour (default amber)."),
         ];
     };
@@ -227,9 +227,9 @@ theme_colors! {
 pub struct PlayerColors {
     /// Player 1 (pink).
     pub p1: Rgb,
-    /// Player 2 (blue).
+    /// Player 2 (cyan).
     pub p2: Rgb,
-    /// Player 3 (green).
+    /// Player 3 (lime).
     pub p3: Rgb,
     /// Player 4 (amber).
     pub p4: Rgb,
@@ -240,15 +240,27 @@ impl PlayerColors {
     pub fn all(&self) -> [Rgb; 4] {
         [self.p1, self.p2, self.p3, self.p4]
     }
+
+    /// Settings saved with the stock colours from before December 2026 (pink,
+    /// blue, green, amber) get today's. Colours somebody picked stay.
+    /// Returns whether anything changed.
+    pub fn update_old_stock(&mut self) -> bool {
+        let old = [0xEC008C, 0x3FA9FF, 0x2ED18A, 0xFFB21A].map(Rgb);
+        let stock = self.all() == old;
+        if stock {
+            *self = PlayerColors::default();
+        }
+        stock
+    }
 }
 
 impl Default for PlayerColors {
     fn default() -> Self {
         PlayerColors {
             p1: Rgb(0xEC008C),
-            p2: Rgb(0x3FA9FF),
-            p3: Rgb(0x2ED18A),
-            p4: Rgb(0xFFB21A),
+            p2: Rgb(0x3BC6F3),
+            p3: Rgb(0xA6E64A),
+            p4: Rgb(0xFFB547),
         }
     }
 }

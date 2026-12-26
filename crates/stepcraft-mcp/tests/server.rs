@@ -651,7 +651,7 @@ fn theme_and_player_colours_through_settings() {
         .iter()
         .find(|i| i["path"] == "settings.theme.players.p2")
         .unwrap();
-    assert_eq!(p2["value"], "#3FA9FF");
+    assert_eq!(p2["value"], "#3BC6F3");
     // Get / set by path; normalized; bad values refused.
     let v = h.ok(
         "settings_set",
@@ -732,7 +732,7 @@ fn theme_tools_set_and_reload() {
     let v = h.ok("theme_get", json!({}));
     assert_eq!(v["noteskin"], "cyber");
     assert_eq!(v["players"]["p1"]["value"], "#EC008C");
-    assert_eq!(v["players"]["p4"]["value"], "#FFB21A");
+    assert_eq!(v["players"]["p4"]["value"], "#FFB547");
     assert_eq!(v["colors"]["background"]["value"], "#07070B");
     assert!(v["colors"]["judgment_miss"]["description"].is_string());
 
@@ -772,7 +772,7 @@ fn theme_tools_set_and_reload() {
     // Reset restores the defaults.
     let v = h.ok("theme_set", json!({ "reset": true }));
     assert_eq!(v["colors"]["accent"]["value"], "#EC008C");
-    assert_eq!(v["players"]["p2"]["value"], "#3FA9FF");
+    assert_eq!(v["players"]["p2"]["value"], "#3BC6F3");
 }
 
 #[test]
