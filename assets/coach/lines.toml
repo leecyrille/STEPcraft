@@ -1794,7 +1794,7 @@ id = "lesson.repeats.tip.03"
 moment = "lesson.repeats.tip"
 device = "pad"
 text = "Other foot takes your weight."
-secs = 1.08
+secs = 1.2
 
 [[line]]
 id = "lesson.repeats.tip.04"
@@ -3203,14 +3203,14 @@ chance = 1
 [[line]]
 id = "intro.keys.01"
 moment = "intro.keys"
-text = "On a keyboard the basics are the same. Keep one finger on each key, it helps later on."
-secs = 0
+text = "On a keyboard, the basics are the same. One finger per key helps later on."
+secs = 3.86
 
 [[line]]
 id = "intro.keys.02"
 moment = "intro.keys"
 text = "Playing on keys? Same basics. A finger for each key pays off later."
-secs = 0
+secs = 4.37
 
 [[moment]]
 id = "intro.gamepad"
@@ -3222,8 +3222,8 @@ chance = 1
 [[line]]
 id = "intro.gamepad.01"
 moment = "intro.gamepad"
-text = "On a gamepad the basics are the same. The small pad shows your buttons."
-secs = 0
+text = "On a gamepad, the basics are the same. The small pad shows your buttons."
+secs = 3.65
 
 [[moment]]
 id = "intro.later"
@@ -3236,13 +3236,13 @@ chance = 1
 id = "intro.later.01"
 moment = "intro.later"
 text = "We still need to work on that. Let's try something else for now."
-secs = 0
+secs = 3.09
 
 [[line]]
 id = "intro.later.02"
 moment = "intro.later"
 text = "That one needs more time. We'll come back to it."
-secs = 0
+secs = 2.18
 
 [[moment]]
 id = "intro.again"
@@ -3255,13 +3255,13 @@ chance = 1
 id = "intro.again.01"
 moment = "intro.again"
 text = "Back to the one we left. A bit slower this time."
-secs = 0
+secs = 2.7
 
 [[line]]
 id = "intro.again.02"
 moment = "intro.again"
 text = "Let's have another go at this one. Simpler this time."
-secs = 0
+secs = 2.76
 
 [[moment]]
 id = "intro.got_it"
@@ -3274,13 +3274,13 @@ chance = 1
 id = "intro.got_it.01"
 moment = "intro.got_it"
 text = "There it is. That one's yours now."
-secs = 0
+secs = 2.15
 
 [[line]]
 id = "intro.got_it.02"
 moment = "intro.got_it"
 text = "That's it. It only needed a second go."
-secs = 0
+secs = 2.05
 
 [[moment]]
 id = "intro.unfinished"
@@ -3293,13 +3293,13 @@ chance = 1
 id = "intro.unfinished.01"
 moment = "intro.unfinished"
 text = "A part of it still needs work. It'll be here when you want it."
-secs = 0
+secs = 2.87
 
 [[line]]
 id = "intro.unfinished.02"
 moment = "intro.unfinished"
-text = "Not everything stuck yet, and that's fine. Come back to it any time."
-secs = 0
+text = "Not everything has clicked yet, and that's fine. Come back any time."
+secs = 3.35
 
 [[moment]]
 id = "assess.often"
@@ -3312,13 +3312,13 @@ chance = 1
 id = "assess.often.01"
 moment = "assess.often"
 text = "Same thing, more of them."
-secs = 0
+secs = 1.58
 
 [[line]]
 id = "assess.often.02"
 moment = "assess.often"
 text = "Shorter breaks between them now."
-secs = 0
+secs = 1.48
 
 [[moment]]
 id = "assess.mix"
@@ -3331,13 +3331,13 @@ chance = 1
 id = "assess.mix.01"
 moment = "assess.mix"
 text = "Now all of it together, like a real song."
-secs = 0
+secs = 2.08
 
 [[line]]
 id = "assess.mix.02"
 moment = "assess.mix"
 text = "Everything mixed now, the way songs do it."
-secs = 0
+secs = 2.4
 
 [[moment]]
 id = "mash"
@@ -3350,25 +3350,25 @@ chance = 1
 id = "mash.01"
 moment = "mash"
 text = "One step at a time. Wait for the arrow."
-secs = 0
+secs = 2.55
 
 [[line]]
 id = "mash.02"
 moment = "mash"
 text = "Easy. One arrow, one step."
-secs = 0
+secs = 2.33
 
 [[line]]
 id = "mash.03"
 moment = "mash"
 text = "Slow down. Listen for the beat."
-secs = 0
+secs = 2.1
 
 [[line]]
 id = "mash.04"
 moment = "mash"
 text = "Only the arrows you see. Nothing extra."
-secs = 0
+secs = 2.17
 
 [[moment]]
 id = "struggle"
