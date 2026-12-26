@@ -48,6 +48,7 @@ backgrounds and effects), Low (720p, still backgrounds; never plays video).
 | stepcraft-input | device registry, binding resolution, debounce, menu/game actions, hold detection; SDL3 + raw HID backends |
 | stepcraft-audio | cpal output, symphonia decode, audio-device song clock, preview playback |
 | stepcraft-music | the training mode's music: note data, synths, and a live player that mixes it in layers |
+| stepcraft-songs | the StepStream Song Pack, written as notes and rendered to audio files (a tool, not in the game) |
 | stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
 | stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
 | stepcraft-sync | song timing check: finds steps that are early or late against the audio, corrections, results file |
@@ -926,6 +927,27 @@ played natively (written for 70 to 190 BPM), and it is all MIT.
 - **Listening without a device**: `cargo run --release -p stepcraft-music --example render`
   writes a WAV from a plan of sections. The ignored `balance` test prints every layer's
   level and render time.
+
+## StepStream Song Pack
+Ten original instrumentals (`crates/stepcraft-songs`), written as notes like the training
+music and rendered to files. No samples, no vocals, no outside music: all MIT. The game
+doesn't include them yet and they have no charts yet.
+
+- **Build**: `python3 scripts/build-song-pack.py OUT_DIR [song-id ...]` writes the pack
+  (needs ffmpeg). The audio isn't in the repository.
+- **Shape** (Lee, 2026-12-26: "kick ass progressions, and this should be integrated into the
+  way the steps flow"): every song climbs to its last big section. Each section has an
+  `energy` from 1 to 10, which also sets its level (0.35 dB a point), so steps should get
+  denser and harder with it.
+- **Length**: 1:34 to 2:20. Measured medians: ITG 1 2:03, ITG 2 1:48, SuperNOVA 1:39.
+- **Timing**: one tempo a song, 4/4 throughout, beat 0 at exactly 0.1 s (`#OFFSET:-0.1`).
+  Tall Grass counts 7 + 7 + 7 + 11 eighths, which is four plain bars. Swing moves only
+  cymbals and ghost notes, never the notes that steps would follow.
+- **`notes.json`** in each folder: sections, every drum hit `[beat, strength]` and note
+  `[beat, length, MIDI note, strength]` by instrument, for making steps. Some songs have
+  `menu_loop_beats`: a part that is easy to listen to and starts and ends on a phrase.
+- **Mix**: tracks are set by measured loudness, balanced against Red Line; every song ends
+  at about -9.7 LUFS.
 
 ## Song timing check
 Lee, Dec 24: "find and fix song timing in batch as part of the program". Settings >
