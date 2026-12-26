@@ -980,8 +980,11 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
   LIFE at the bottom of each board. 3P / 4P: only LIFE, in the player colour.
 - **Profile panel** beside each board with 1-2 players (1P: right of the board; 2P:
   outside each board): VS YOUR EXPECTED (the five verdicts WEAK / SUBPAR / TYPICAL /
-  STRONG / PEAK, the reached one lit; each segment is one level wide and a vertical line
-  marks the exact result, stopping at the ends, Lee, Dec 25), PLAYER SKILL with
+  STRONG / PEAK, the reached one lit, and a vertical line
+  marks the exact result, stopping at the ends, Lee, Dec 25). Over the expected score
+  the percent points decide: PEAK is 10 points over (Lee, Dec 26), or half of what was
+  left to 100% where that is less (expected 90%: from 95%), and STRONG starts halfway
+  there. Under it, SUBPAR starts half a level down and WEAK a level and a half. PLAYER SKILL has
   OVERALL / TECHNICAL / FITNESS stacked (this song and the profile), the OVERALL SKILL ·
   LAST 15 SONGS graph, then STEPS TODAY and the song's timing. Plays that don't count (autoplay, chart-changing mods) say so instead
   of showing skill. With 3-4 players STEPS TODAY sits beside the LIFE label.
@@ -1357,6 +1360,14 @@ Packages:
   (`--no-songs`, `--no-presets`, `--version TAG`). It unzips with Python so
   Windows-made zips (backslash paths) extract correctly.
 User steps: docs/BATOCERA.md. aarch64 is untested on hardware.
+
+**Tested in VMs** (Dec 2026, VirtualBox, x86_64, a simulated Xbox 360 pad): Batocera 43.1 and an
+Ubuntu 26.04 desktop (GNOME on Wayland). What was covered is listed in the README. A virtual
+machine says nothing about frame rates, audio latency, real pads or real graphics drivers.
+Tips for doing it again: a VirtualBox sound card on the null driver never moves its clock, which
+hangs EmulationStation (load `snd-aloop` in the guest instead); the guest's `vmwgfx` driver
+crashed in the kernel once in several runs, freezing the picture; Ubuntu only got past its boot
+screen with 3D acceleration off.
 
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
@@ -1784,7 +1795,7 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
   (`--autoplay`, `--inject`, `--pointer`, `--record`, `--screenshot-after`,
   `--quit-after`) and `STEPCRAFT_NO_UPDATE=1` never check or install.
 - Downloads use the system's `curl` (Windows 10 1803+ and 11 have it built in; no
-  console window), HTTPS only. The release must have this platform's zip
+  console window), or `wget` where there is no curl (a fresh Ubuntu desktop), HTTPS only. The release must have this platform's zip
   (`STEPcraft-<os>-<arch>.zip`) and `SHA256SUMS.txt`; a zip whose SHA-256 doesn't
   match is thrown away. A good one is unpacked into `<config>/updates/<version>`
   (the zip's top `STEPcraft/` folder dropped, Unix permissions kept). The install
