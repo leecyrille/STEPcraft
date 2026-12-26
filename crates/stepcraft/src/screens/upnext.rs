@@ -329,6 +329,23 @@ where
     out.into_iter().map(|(_, _, p)| p).collect()
 }
 
+/// [`recommend`] out of the songs `from` only (indices into `songs`), such
+/// as a pack's. The picks index `songs`.
+pub fn recommend_from(
+    songs: &[SongSummary],
+    from: &[usize],
+    style: ChartStyle,
+    aims: &[Aim],
+    skip: &HashSet<&str>,
+    seed: u64,
+) -> Vec<Pick> {
+    let mut picks = recommend(from.iter().map(|&i| &songs[i]), style, aims, skip, seed);
+    for p in &mut picks {
+        p.song = from[p.song];
+    }
+    picks
+}
+
 /// Steps player chart `current` up (`dir` 1) or down (-1) through the
 /// song's charts of `style`, easiest first. `None` at either end.
 pub fn step_chart(
@@ -416,6 +433,30 @@ mod tests {
         assert_eq!(m[3], 10, "{m:?}");
         // Two different Solid songs.
         assert_ne!(picks[1].song, picks[2].song);
+    }
+
+    #[test]
+    fn picks_from_some_songs_never_leave_them() {
+        // Every song fits a 9, but only three are in the open pack.
+        let songs: Vec<SongSummary> = (0..20).map(|i| song(&i.to_string(), &[7, 9, 10])).collect();
+        let from = [17, 4, 11];
+        for seed in 0..20 {
+            let picks = recommend_from(
+                &songs,
+                &from,
+                ChartStyle::Single,
+                &[range(7, 9, 11).into()],
+                &HashSet::new(),
+                seed,
+            );
+            let mut got: Vec<usize> = picks.iter().map(|p| p.song).collect();
+            got.sort_unstable();
+            assert_eq!(got, [4, 11, 17], "seed {seed}");
+        }
+        // Skipped songs aren't made up for from outside.
+        let skip: HashSet<&str> = ["4", "11", "17"].into_iter().collect();
+        let aims = [range(7, 9, 11).into()];
+        assert!(recommend_from(&songs, &from, ChartStyle::Single, &aims, &skip, 0).is_empty());
     }
 
     #[test]

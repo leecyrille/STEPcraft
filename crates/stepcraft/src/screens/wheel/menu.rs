@@ -9,7 +9,7 @@
 //! the live bindings. Its Search row opens [`KeyGrid`], an on-screen keyboard.
 
 use stepcraft_config::bindings::{Action, BindingLayer, Control, DeviceKey, PadButton};
-use stepcraft_gameplay::{FlowCommand, Screen as FlowScreen, WheelEntry};
+use stepcraft_gameplay::{FlowCommand, GroupKind, Screen as FlowScreen, WheelEntry};
 use stepcraft_render::{Align, Frame, Rect};
 
 use super::{Folder, Hits, Next, WheelScreen, PANEL_W, PANEL_X, SEARCH_MAX};
@@ -334,7 +334,11 @@ impl WheelScreen {
             return;
         }
         log::info!("favourite {id}: {on}");
+        let in_favorites = *self.wheel.group() == GroupKind::Favorites;
         self.wheel.set_favorite(&id, on);
+        if in_favorites {
+            self.refresh_suggestions(ctx);
+        }
         *self.counts.borrow_mut() = None;
         self.totals.borrow_mut().clear();
         self.last_scroll = None;
