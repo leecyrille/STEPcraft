@@ -143,6 +143,12 @@ impl AudioEngine {
         load_async(path, self.sample_rate, start, Some(length))
     }
 
+    /// Decode exactly `length` seconds from `start` (may be before the
+    /// music) on a background thread; see [`Sound::decode_clip`].
+    pub fn load_clip(&self, path: impl Into<PathBuf>, start: f64, length: f64) -> LoadHandle {
+        crate::sound::load_clip(path, self.sample_rate, start, length)
+    }
+
     // ---- transport & song clock ------------------------------------------------------------
 
     /// Switch to a hand-stepped song clock (`true`) or back to the device

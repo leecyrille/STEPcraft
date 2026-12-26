@@ -36,6 +36,7 @@ use super::wheel::style_name;
 use super::Next;
 use crate::app::{Ctx, Input};
 use crate::autoplay::{self, AutoPlayer};
+use crate::busiest::Busiest;
 use crate::images::{decode_file, Decode};
 use crate::library::SongMeta;
 use crate::notes::{self, FieldNote, Scroll};
@@ -85,6 +86,12 @@ impl IdleWatch {
     fn is_idle(&self) -> bool {
         self.idle >= IDLE_PAUSE
     }
+}
+
+/// Arrow heights in view past the receptors with this many players.
+pub(super) fn arrows_ahead(players: usize, columns: u8) -> f32 {
+    let hud = Hud::new(players, columns);
+    (H - hud.bar_h - hud.receptor_y) / hud.lane
 }
 
 /// What to play: indices from the wheel.
@@ -368,6 +375,8 @@ pub struct GameplayScreen {
     rewind: Option<f64>,
     /// Changes of the song's speed, on their way and done.
     tempo: tempo::Tempo,
+    /// Beside the pause card while its Song speed row is used.
+    busiest: Busiest,
     /// Song background image (tone-mapped), when the setting allows images.
     /// None: the visualizer.
     bg: Option<TextureId>,
@@ -963,6 +972,7 @@ impl GameplayScreen {
             song_fix_ms,
             pressed_on: Default::default(),
             tempo: tempo::Tempo::new(music_rate),
+            busiest: Default::default(),
             idle_pause: false,
             rewind: None,
             request,
@@ -993,6 +1003,17 @@ impl GameplayScreen {
             burst: (Burst::NONE, f64::NEG_INFINITY),
             song_ended: false,
         })
+    }
+
+    /// Player `fi`'s (0-based) note skin.
+    fn skin_name(&self, ctx: &Ctx, fi: usize) -> String {
+        let set = &ctx.store.settings().gameplay;
+        ctx.session
+            .as_ref()
+            .and_then(|s| s.noteskin(fi))
+            .or(self.players[fi].preset.noteskin.as_deref())
+            .unwrap_or_else(|| set.noteskin_for(fi as u8 + 1))
+            .to_string()
     }
 
     fn start_time(&self) -> f64 {
@@ -2077,6 +2098,7 @@ impl GameplayScreen {
             self.song_time = ctx.audio.song_time();
             self.update_rewind();
             self.update_tempo(ctx);
+            self.update_busiest(ctx);
         }
         self.update_video(r);
         if matches!(self.state, State::Playing) {
@@ -2344,6 +2366,7 @@ impl GameplayScreen {
 
     pub fn leave(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
         ctx.audio.stop();
+        self.busiest.hide(ctx);
         self.left_early(ctx);
         // Left mid-song (exit, quit): the song ends uncleared.
         self.end_signals(false);
@@ -2584,13 +2607,7 @@ impl GameplayScreen {
                 beat_pulse: pulse,
                 beat: beat as f32,
                 alpha: 1.0,
-                skin: ctx.skins.resolve(
-                    ctx.session
-                        .as_ref()
-                        .and_then(|s| s.noteskin(fi))
-                        .or(pl.preset.noteskin.as_deref())
-                        .unwrap_or_else(|| settings.gameplay.noteskin_for(fi as u8 + 1)),
-                ),
+                skin: ctx.skins.resolve(&self.skin_name(ctx, fi)),
                 accent: player_color(fi + 1),
                 hold_path: &paths,
             });
@@ -2699,6 +2716,9 @@ impl GameplayScreen {
             logo_room + rows + if paused { 352.0 } else { 300.0 },
         );
         let r = Rect::new((W - pw) * 0.5, (H - ph) * 0.5, pw, ph);
+        if screen == FlowScreen::Paused {
+            self.draw_busiest(ctx, frame, r);
+        }
         ui::glow(frame, r, 18.0, [-6.0, 6.0], 18.0, pal().accent, 0.45);
         ui::glow(frame, r, 18.0, [6.0, -6.0], 18.0, pal().highlight_end, 0.35);
         frame.round_rect(r, 18.0, Color::rgba(0.0, 0.0, 0.0, 0.85));

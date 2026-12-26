@@ -254,23 +254,50 @@ pub struct SkillChange {
 }
 
 impl SkillChange {
-    /// How the result compares with the expected one, in levels (0 =
-    /// as expected).
+    /// Where a result sits on the VS YOUR EXPECTED bar: 0 is as expected,
+    /// the segments meet at -1.5, -0.5, 0.5 and 1.5.
+    ///
+    /// Below the expected score that is how many levels off it was. Above it,
+    /// it goes by the percent points shown on the panel, PEAK from
+    /// [`peak_gain`] up and STRONG from half of that. Levels don't work there:
+    /// near a player's top accuracy a better score hardly says "higher level",
+    /// so 12 points over the expected score was no PEAK, and on easier charts
+    /// not even a perfect score was.
     pub fn vs_expected(&self, actual: f64) -> f64 {
-        self.before.residual(self.level, actual)
+        // A hair more, so that exactly 10 points over is 10 points.
+        let over = (actual - self.expected + 1e-9) / peak_gain(self.expected);
+        if over <= 0.0 {
+            self.before.residual(self.level, actual).min(0.0)
+        } else if over <= 0.5 {
+            over
+        } else {
+            0.5 + (over - 0.5) * 2.0
+        }
     }
 }
 
-/// Where a result `d` levels off sits on the VS YOUR EXPECTED bar: the
-/// segment (as [`expected_band`]) and how far across it, 0..1. Each segment
-/// is one level wide; results past the ends stop at the end.
+/// How far over the expected score (0-1) a result is a PEAK: 10 points
+/// (Lee, Dec 26), or half of what was left to 100% where that is less.
+///
+/// Checked by Claude Opus 5.6, Dec 26, 2026, against 35 of Lee's keyboard
+/// plays (each judged from the ones before, the first 5 songs left out): the
+/// expected score was off by 5 points on average, and 2 plays were PEAKs
+/// (none before). One player's data: with a few hundred plays, look again at
+/// whether the line should tighten as a profile gets more songs.
+fn peak_gain(expected: f64) -> f64 {
+    ((1.0 - expected) * 0.5).clamp(0.01, 0.10)
+}
+
+/// Where a result `d` off (see [`SkillChange::vs_expected`]) sits on the VS
+/// YOUR EXPECTED bar: the segment (as [`expected_band`]) and how far across
+/// it, 0..1. Results past the ends stop at the end.
 fn expected_mark(d: f64) -> (usize, f32) {
     let band = expected_band(d);
     let across = d.clamp(-2.5, 2.5) + 2.5 - band as f64;
     (band, across.clamp(0.0, 1.0) as f32)
 }
 
-/// VS YOUR EXPECTED band (0 WEAK .. 4 PEAK) for a result `d` levels off.
+/// VS YOUR EXPECTED band (0 WEAK .. 4 PEAK) for a result `d` off.
 fn expected_band(d: f64) -> usize {
     if d < -1.5 {
         0
@@ -278,7 +305,7 @@ fn expected_band(d: f64) -> usize {
         1
     } else if d <= 0.5 {
         2
-    } else if d <= 1.5 {
+    } else if d < 1.5 {
         3
     } else {
         4
@@ -3602,6 +3629,47 @@ mod tests {
         assert_eq!(label(&[-20.0, -22.0, 10.0]), "20 ms early");
         assert_eq!(label(&[-20.0, 20.0]), "20 ms");
         assert_eq!(label(&[0.0, 0.0]), "0 ms");
+    }
+
+    /// The verdict for `actual` where `expected` was expected (percent).
+    fn verdict(expected: f64, actual: f64) -> usize {
+        let before = stepcraft_gameplay::skill::Skill {
+            top: 0.96,
+            ..stepcraft_gameplay::skill::Skill::starting(8.2)
+        };
+        // The chart on which that is the expected score.
+        let level = (0..2000)
+            .map(|i| f64::from(i) * 0.01)
+            .find(|l| before.expected(*l) * 100.0 <= expected)
+            .unwrap();
+        let change = SkillChange {
+            before,
+            after: before,
+            held: false,
+            level,
+            expected: expected / 100.0,
+            song: (0.0, 0.0, 0.0),
+            history: Vec::new(),
+        };
+        expected_band(change.vs_expected(actual / 100.0))
+    }
+
+    #[test]
+    fn ten_points_over_the_expected_score_is_a_peak() {
+        // Lee's example, which read STRONG.
+        assert_eq!(verdict(81.71, 93.88), 4);
+        assert_eq!(verdict(70.0, 80.0), 4);
+        assert_eq!(verdict(70.0, 79.0), 3);
+        assert_eq!(verdict(70.0, 74.0), 2);
+        assert_eq!(verdict(45.0, 56.0), 4);
+        // Little is left above 90%: half of it is a peak.
+        assert_eq!(verdict(90.0, 95.1), 4);
+        assert_eq!(verdict(90.0, 94.0), 3);
+        assert_eq!(verdict(90.0, 92.0), 2);
+        // Under the expected score, levels decide as before.
+        assert_eq!(verdict(80.0, 80.0), 2);
+        assert_eq!(verdict(80.0, 73.0), 1);
+        assert_eq!(verdict(80.0, 50.0), 0);
     }
 
     #[test]

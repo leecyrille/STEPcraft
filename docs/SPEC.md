@@ -314,7 +314,8 @@ speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
   in this style. No row when the song has one level, or for a player whose song is over
   (fail "Immediately").
 - Song speed: 5% steps, with the original and new BPM. It stays for the next songs, like the
-  Modifiers row (see "Song speed"). The new version is made once a speed stays put for
+  Modifiers row (see "Song speed"). While someone is on this row the song's busiest part
+  loops beside the card (see "Busiest part preview"). The new version is made once a speed stays put for
   0.35 s; if Start comes before it is ready, the song resumes by itself when it is.
 - When you fail: saved to the player's preset, as from the Modifiers screen.
 - Nothing changes until Start resumes the song. Then the new chart's arrows (same mods) come
@@ -977,8 +978,11 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
   LIFE at the bottom of each board. 3P / 4P: only LIFE, in the player colour.
 - **Profile panel** beside each board with 1-2 players (1P: right of the board; 2P:
   outside each board): VS YOUR EXPECTED (the five verdicts WEAK / SUBPAR / TYPICAL /
-  STRONG / PEAK, the reached one lit; each segment is one level wide and a vertical line
-  marks the exact result, stopping at the ends, Lee, Dec 25), PLAYER SKILL with
+  STRONG / PEAK, the reached one lit, and a vertical line
+  marks the exact result, stopping at the ends, Lee, Dec 25). Over the expected score
+  the percent points decide: PEAK is 10 points over (Lee, Dec 26), or half of what was
+  left to 100% where that is less (expected 90%: from 95%), and STRONG starts halfway
+  there. Under it, SUBPAR starts half a level down and WEAK a level and a half. PLAYER SKILL has
   OVERALL / TECHNICAL / FITNESS stacked (this song and the profile), the OVERALL SKILL ·
   LAST 15 SONGS graph, then STEPS TODAY and the song's timing. Plays that don't count (autoplay, chart-changing mods) say so instead
   of showing skill. With 3-4 players STEPS TODAY sits beside the LIFE label.
@@ -1355,6 +1359,14 @@ Packages:
   Windows-made zips (backslash paths) extract correctly.
 User steps: docs/BATOCERA.md. aarch64 is untested on hardware.
 
+**Tested in VMs** (Dec 2026, VirtualBox, x86_64, a simulated Xbox 360 pad): Batocera 43.1 and an
+Ubuntu 26.04 desktop (GNOME on Wayland). What was covered is listed in the README. A virtual
+machine says nothing about frame rates, audio latency, real pads or real graphics drivers.
+Tips for doing it again: a VirtualBox sound card on the null driver never moves its clock, which
+hangs EmulationStation (load `snd-aloop` in the guest instead); the guest's `vmwgfx` driver
+crashed in the kernel once in several runs, freezing the picture; Ubuntu only got past its boot
+screen with 3D acceleration off.
+
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
 - **STEPcraft Locked** (kiosk): picking the play mode and profiles only. No new preset,
@@ -1642,7 +1654,8 @@ option with a live, muted preview: a small notefield drawn by the engine with th
 real note skin and that option on, autoplaying a built-in loop (`preview.rs`;
 Remove gets a busy pattern, Insert a sparse one, Speed a stream at 150, then 300,
 then 150 BPM so X, C and M differ). Two to four players get a column each and every
-row, without cards. Up/Down change row (wrapping), Left/Right change a value or move
+row, without cards. On the two speed rows the song's busiest part plays (see "Busiest part
+preview"). Up/Down change row (wrapping), Left/Right change a value or move
 along a stackable row, START toggles a stackable option, opens Advanced, readies
 on OK and otherwise jumps to OK; the song starts when everyone is ready; BACK
 un-readies, else returns to the wheel. Mouse: hover explains, click picks.
@@ -1708,6 +1721,26 @@ Modifiers screen, a row on the pause card, and what "Slow down 20%" turns down. 
   speed). A change on the pause card before the first step is as if it had been picked
   beforehand.
 
+#### Busiest part preview
+Lee, Dec 26: "show a dense part of a stream from the song you are lining up to play, at the
+speed you have set ... restart each time you change the speed". Code: `busiest.rs`.
+- Shown on the Modifiers screen's Song speed and Speed rows (one player: a panel down the
+  right side, the rows make room), and beside the pause card on its Song speed row: right of
+  the card for one player, half the players on each side for 2-4. The Modifiers screen has no
+  room for it with 2-4 players; there the music plays alone, on the Song speed row.
+- The part: 1 s, then the 14 s with the most steps (a jump is one step; jumps settle ties,
+  then the earliest wins). Counted as the screen needs it, from the steps after Turn, Remove
+  and Insert. With several players it is the busiest for all their charts together. These are
+  song seconds, so every speed shows the same steps.
+- Autoplayed with the player's scroll speed, note skin and modifiers, and as many arrow
+  heights in view as in the song, so it reads the same. On the pause card a level picked there
+  is the one shown. (Shuffle turns are random each play, so those differ in the song.)
+- Its music loops with it at the song speed, as a preview (Preview volume). Decoded once from
+  the top of the file, so it is on the steps; only the 15 s are stretched for each speed. The
+  steps restart at once on any change, the music joins them where they are 0.15 s after the
+  last one, corrected for the output latency and the audio and visual offsets.
+- Below it: the song speed (one player) or whose it is, and steps per second at that speed.
+
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
 `modern` (the preset launcher with profiles above, the default) and `traditional`,
@@ -1759,7 +1792,7 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
   (`--autoplay`, `--inject`, `--pointer`, `--record`, `--screenshot-after`,
   `--quit-after`) and `STEPCRAFT_NO_UPDATE=1` never check or install.
 - Downloads use the system's `curl` (Windows 10 1803+ and 11 have it built in; no
-  console window), HTTPS only. The release must have this platform's zip
+  console window), or `wget` where there is no curl (a fresh Ubuntu desktop), HTTPS only. The release must have this platform's zip
   (`STEPcraft-<os>-<arch>.zip`) and `SHA256SUMS.txt`; a zip whose SHA-256 doesn't
   match is thrown away. A good one is unpacked into `<config>/updates/<version>`
   (the zip's top `STEPcraft/` folder dropped, Unix permissions kept). The install

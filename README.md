@@ -109,6 +109,26 @@ and open **STEPcraft Unlocked** (or **STEPcraft Locked** for kiosk play). Settin
 builds all update themselves the same way. (The v0.1.0 release has `.tar.gz` Linux packages
 without the launchers: run `./stepcraft --unlocked` there.)
 
+### What has been tested on Linux
+
+So far only in virtual machines, on x86_64, with a simulated Xbox controller (December 2026):
+
+| | Batocera 43.1 | Ubuntu 26.04 desktop (GNOME, Wayland) |
+|---|---|---|
+| Install | the one-line installer, from the release | the release zip, unpacked |
+| Start and quit | from the Ports menu, with the pad | yes |
+| Play a song; training mode (newer than the release, from the main branch) | yes | yes |
+| Updating itself | 0.3.0 to 20261225_1552 | failed: needed `curl`, which Ubuntu doesn't come with. The next release also works with `wget`; until then, `sudo apt install curl` |
+| projectM visualizer | no Vulkan in the VM, so the built-in one ran | yes |
+
+Not tested yet: real Linux and Batocera machines, real dance pads and arcade encoders on Linux,
+frame rates and audio timing there, and a Raspberry Pi or any other arm64 board.
+
+**If you try it on one of these, please say how it went**, good or bad, in an
+[issue](https://github.com/leecyrille/STEPcraft/issues): which machine and graphics card, which
+Linux or Batocera version, which pad, and the log (`~/.config/stepcraft/logs/stepcraft.log`, on
+Batocera `/userdata/system/configs/stepcraft/logs/stepcraft.log`).
+
 ## Major objectives
 
 - **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the PactoTech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
