@@ -524,6 +524,11 @@ pub(crate) const SHARED: &[Desc] = &[
         "Windows: read HID joysticks and dance pads through Raw Input instead of SDL (pads SDL doesn't list; two identical pads told apart by USB port; timestamps at receipt). XInput controllers and gamepads SDL maps stay with SDL. Off by default; no effect on other systems. Applies at once.",
     ),
     d(
+        "input.own_thread",
+        bool_k,
+        "Windows: read the keyboard and controllers on threads of their own, so presses are timed when they happen instead of once a frame. On by default; turn it off if a key remapping program stops working in the game. No effect on other systems. Applies at once.",
+    ),
+    d(
         "update.mode",
         || ValueKind::Choice {
             values: vec!["auto".into(), "notify".into(), "off".into()],

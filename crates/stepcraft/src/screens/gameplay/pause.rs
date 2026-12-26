@@ -353,7 +353,8 @@ impl GameplayScreen {
                 continue;
             };
             preset.fast_slow = own;
-            if !session.traditional {
+            let traditional = session.traditional;
+            if !traditional && !ctx.keep_guest(p) {
                 let patch = Map::from_iter([("fast_slow".to_string(), json!(own))]);
                 let name = &pl.preset.name;
                 match ctx.store.launcher_update(name, &patch) {

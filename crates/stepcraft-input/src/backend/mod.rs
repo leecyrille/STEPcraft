@@ -13,6 +13,8 @@ use crate::time::Timestamp;
 #[cfg(target_os = "linux")]
 pub mod evdev;
 pub mod mock;
+#[cfg(feature = "sdl")]
+mod poller;
 #[cfg(feature = "rawhid")]
 pub mod rawhid;
 #[cfg(windows)]
