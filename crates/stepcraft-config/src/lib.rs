@@ -52,7 +52,9 @@ pub use bindings::{BindingTable, PlayMode};
 pub use bundle::{BundleManifest, ExportOptions, ImportOptions, ImportReport};
 pub use catalog::{SettingInfo, ValueKind};
 pub use fsutil::{atomic_write, current_platform, default_config_dir, now_unix, rfc3339, HOME_ENV};
-pub use launchers::{preset_order, DifficultyMode, FailSetting, Launcher, Launchers, PlayStyle};
+pub use launchers::{
+    preset_order, DifficultyMode, FailSetting, Launcher, Launchers, PlayStyle, GUEST_LAUNCHER,
+};
 pub use lights::{
     LedRange, LightsDriver, LightsSettings, WledProtocol, LIGHT_NAMES, PACTO_HOST, PACTO_PORT,
 };
@@ -95,7 +97,7 @@ pub enum ConfigError {
     NotFound(String),
     #[error("already exists: {0}")]
     AlreadyExists(String),
-    /// An operation refused to protect required data (e.g. deleting the 1X preset).
+    /// An operation refused to protect required data (e.g. deleting Guest).
     #[error("not allowed: {0}")]
     Protected(String),
     #[error("bundle: {0}")]

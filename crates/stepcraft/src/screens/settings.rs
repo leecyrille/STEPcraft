@@ -161,6 +161,8 @@ enum RowId {
     CoinOps,
     /// `launcher.menu_style`.
     MenuStyle,
+    /// `launcher.show_guest`.
+    ShowGuest,
     /// `update.mode`.
     UpdateMode,
     /// Check / download / restart to install.
@@ -1083,6 +1085,11 @@ impl SettingsScreen {
                         },
                     ),
                 ];
+                if !traditional {
+                    // Above the note, which is about the speeds.
+                    let shown = if l.show_guest { "Shown" } else { "Hidden" };
+                    rows.insert(1, row(RowId::ShowGuest, "Guest profile", v(shown.into())));
+                }
                 for p in 0..4u8 {
                     rows.push(row(
                         RowId::DefaultSpeed(p),
@@ -1940,6 +1947,10 @@ impl SettingsScreen {
                     MenuStyle::Traditional => MenuStyle::Modern,
                 };
                 self.set(ctx, "settings.launcher.menu_style", json!(next.key()));
+            }
+            RowId::ShowGuest => {
+                let on = !s.launcher.show_guest;
+                self.set(ctx, "settings.launcher.show_guest", json!(on));
             }
             RowId::DefaultSpeed(p) => {
                 let cur = s.launcher.default_speed(p + 1);

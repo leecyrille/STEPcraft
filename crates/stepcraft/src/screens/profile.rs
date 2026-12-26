@@ -150,8 +150,14 @@ pub struct ProfileScreen {
 impl ProfileScreen {
     /// Opens on profile `name`.
     pub fn new(ctx: &mut Ctx, name: &str, from: From) -> Self {
-        let mut profiles: Vec<Launcher> =
-            ctx.store.launchers_sorted().into_iter().cloned().collect();
+        // Guest has nothing to show.
+        let mut profiles: Vec<Launcher> = ctx
+            .store
+            .launchers_sorted()
+            .into_iter()
+            .filter(|l| !l.guest())
+            .cloned()
+            .collect();
         if profiles.is_empty() {
             profiles.push(ctx.store.default_launcher().clone());
         }

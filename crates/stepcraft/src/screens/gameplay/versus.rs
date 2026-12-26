@@ -123,10 +123,12 @@ impl GameplayScreen {
                 }),
             ));
         }
-        rows.push((
-            "BEST",
-            players.map(|p| p.best.map_or_else(none, |b| format!("{b:.2}%"))),
-        ));
+        if players.iter().any(|p| !p.preset.guest()) {
+            rows.push((
+                "BEST",
+                players.map(|p| p.best.map_or_else(none, |b| format!("{b:.2}%"))),
+            ));
+        }
         rows.push((
             "MAX COMBO",
             players.map(|p| p.session.score.max_combo().to_string()),

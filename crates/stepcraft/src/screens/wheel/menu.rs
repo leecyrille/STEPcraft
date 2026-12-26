@@ -46,6 +46,8 @@ pub(super) struct Scene {
     pub searching: bool,
     /// Traditional menu: no difficulty range.
     pub traditional: bool,
+    /// Somebody plays as Guest: every song shows, no difficulty range.
+    pub guest: bool,
 }
 
 /// The rows that do something in `s`.
@@ -55,7 +57,7 @@ pub(super) fn items(s: Scene) -> Vec<Item> {
         v.extend([Item::Favorite, Item::Modifiers]);
     }
     // A search ignores the range and its filter.
-    if !s.searching && !s.traditional {
+    if !s.searching && !s.traditional && !s.guest {
         v.extend([Item::ShowAll, Item::Range]);
     }
     v.push(Item::Search);
@@ -170,6 +172,7 @@ impl WheelScreen {
             groups: self.folders.is_some(),
             searching: self.search.is_some(),
             traditional: self.session.traditional,
+            guest: self.session.has_guest(),
         }
     }
 
@@ -255,6 +258,9 @@ impl WheelScreen {
     }
 
     pub(super) fn toggle_show_all(&mut self) {
+        if self.session.has_guest() {
+            return;
+        }
         let on = !self.wheel.show_all();
         self.wheel.set_show_all(on);
         self.anim = 0.0;
@@ -262,7 +268,7 @@ impl WheelScreen {
 
     /// Moves the difficulty range by one (not in the traditional menu).
     pub(super) fn shift_range(&mut self, ctx: &Ctx, up: bool) {
-        if self.session.traditional {
+        if self.session.traditional || self.session.has_guest() {
             return;
         }
         if up {
@@ -429,7 +435,10 @@ impl WheelScreen {
             v.push((back, false, "Close"));
             return v;
         }
-        let more = match (scene.song, scene.searching || scene.traditional) {
+        let more = match (
+            scene.song,
+            scene.searching || scene.traditional || scene.guest,
+        ) {
             (true, false) => "Favorite, filter, search",
             (true, true) => "Favorite, search",
             (false, false) => "Filter, range, search",

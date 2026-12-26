@@ -124,6 +124,9 @@ pub fn details_area() -> Slab {
     Slab::new(1050.0, 1392.0, 140.0, 710.0)
 }
 
+/// What Guest is, where the other profiles have their skill.
+const GUEST_LINES: [&str; 2] = ["Anyone can jump in", "No scores are kept"];
+
 /// Edit and Delete for the mouse, under the skill bars (Unlocked).
 pub fn edit_buttons() -> [Slab; 2] {
     [1130.0, 1312.0].map(|x| look::button_slab(x, 168.0))
@@ -399,13 +402,13 @@ impl MenuScreen {
             }
             (Step::Profile, None) => {
                 let mut v = vec![(LEFT_RIGHT, "Player"), (START, "Play")];
-                if matches!(self.item(), Some(Item::Preset(_))) {
+                if matches!(self.item(), Some(Item::Preset(_))) && !self.on_guest() {
                     v.push((Key::Arrows(&[Dir::Down]), "Full profile"));
                 }
                 if !self.only_mode() {
                     v.push(back);
                 }
-                if self.unlocked {
+                if self.unlocked && !self.on_guest() {
                     v.push((Key::Text("HOLD START"), "Edit profile"));
                 }
                 v
@@ -697,7 +700,7 @@ impl MenuScreen {
         if a > 0.0 {
             match item {
                 Some(Item::Preset(i)) => {
-                    let l = &self.presets[i];
+                    let l = self.preset(ctx, i, 0).unwrap_or(&self.presets[i]);
                     let sizes = [160.0, 140.0, 118.0, 96.0, 78.0];
                     let name = l.name.to_uppercase();
                     let (px, name) = look::fit(frame, f, &name, &sizes, 600.0);
@@ -708,12 +711,13 @@ impl MenuScreen {
                         text(frame, f, &s, lean_x(x, cy), cy, px, white, Align::Center);
                     };
                     line(&l.speed_mod.to_string(), 815.0, &[62.0, 52.0, 42.0]);
-                    line("Levels", 877.0, &[32.0]);
-                    line(
-                        &format!("{}\u{2013}{}", l.min, l.max),
-                        934.0,
-                        &[72.0, 60.0, 50.0],
-                    );
+                    let (what, range) = if l.guest() {
+                        ("Songs", "All".to_string())
+                    } else {
+                        ("Levels", format!("{}\u{2013}{}", l.min, l.max))
+                    };
+                    line(what, 877.0, &[32.0]);
+                    line(&range, 934.0, &[72.0, 60.0, 50.0]);
                 }
                 Some(Item::New) => {
                     let white = Color::WHITE.with_alpha(a);
@@ -763,7 +767,7 @@ impl MenuScreen {
     /// The chosen profile, `dx` off its place while the row turns.
     fn draw_open(&self, ctx: &Ctx, frame: &mut Frame<'_>, i: usize, c: Shade, dx: f32, a: f32) {
         let f = &ctx.fonts;
-        let l = &self.presets[i];
+        let l = self.preset(ctx, i, 0).unwrap_or(&self.presets[i]);
         let (skill, keyboard) = &self.skills[i];
         let ink = c.ink.with_alpha(a);
         look::big_arrow(frame, [750.0 + dx, 440.0], false, c.main.lerp(c.print(), a));
@@ -822,10 +826,18 @@ impl MenuScreen {
         );
         // Fitness and Technical as bars running up.
         let skills = look::shown_skill(l, skill, *keyboard);
-        for (x, label, v, color) in [
+        let bars = [
             (1130.0, "Fitness", skills[0], FITNESS),
             (1312.0, "Technical", skills[1], TECHNICAL),
-        ] {
+        ];
+        if l.guest() {
+            // Lower right, clear of the big name.
+            for (line, cy) in GUEST_LINES.iter().zip([606.0, 672.0]) {
+                let cx = lean_x(1190.0, cy) + dx;
+                text(frame, f, line, cx, cy, 52.0, ink, Align::Center);
+            }
+        }
+        for (x, label, v, color) in bars.into_iter().filter(|_| !l.guest()) {
             text(
                 frame,
                 f,
@@ -878,7 +890,7 @@ impl MenuScreen {
             }
             .fill(frame, YELLOW);
         }
-        if self.unlocked && ctx.pointer.pos.is_some() {
+        if self.unlocked && ctx.pointer.pos.is_some() && !l.guest() {
             for (b, label) in edit_buttons().into_iter().zip(["Edit", "Delete"]) {
                 look::button(frame, f, b, label, 44.0, false, self.hot(ctx, b), a);
             }
@@ -901,7 +913,8 @@ impl MenuScreen {
             let over = c.print().with_alpha(if v.ready[p] { 1.0 } else { 0.5 });
             let ax = if right { 1290.0 } else { 580.0 };
             look::big_arrow(frame, [ax, 440.0], right, over);
-            let l = &self.presets[v.cursors[p]];
+            let i = v.cursors[p];
+            let l = self.preset(ctx, i, p).unwrap_or(&self.presets[i]);
             let (skill, keyboard) = &self.skills[v.cursors[p]];
             // Turning the list nudges the name the way it goes.
             let nudge = v.turn[p] * 26.0;
@@ -966,8 +979,14 @@ impl MenuScreen {
             };
             let gx = if right { 1084.0 } else { 56.0 };
             let skills = look::shown_skill(l, skill, *keyboard);
-            look::gauge(frame, f, "Fitness", skills[0], gx, 794.0, size, FITNESS);
-            look::gauge(frame, f, "Technical", skills[1], gx, 855.0, size, TECHNICAL);
+            if l.guest() {
+                for (line, cy) in GUEST_LINES.iter().zip([794.0, 850.0]) {
+                    text(frame, f, line, gx, cy, 40.0, c.ink, Align::Left);
+                }
+            } else {
+                look::gauge(frame, f, "Fitness", skills[0], gx, 794.0, size, FITNESS);
+                look::gauge(frame, f, "Technical", skills[1], gx, 855.0, size, TECHNICAL);
+            }
             self.draw_lock_button(ctx, frame, v, p, 50.0);
             self.draw_list(ctx, frame, v, p, c);
         }
@@ -1096,7 +1115,7 @@ impl MenuScreen {
                 NEAR_BLACK,
             );
             let i = v.cursors[p];
-            let l = &self.presets[i];
+            let l = self.preset(ctx, i, p).unwrap_or(&self.presets[i]);
             let (skill, keyboard) = &self.skills[i];
             // The names slide into place as the reel turns (harder above).
             let slide = -v.turn[p] * 46.0;
@@ -1178,6 +1197,12 @@ impl MenuScreen {
                 ("Fitness", skills[0], FITNESS, 803.0),
                 ("Technical", skills[1], TECHNICAL, 857.0),
             ] {
+                if l.guest() {
+                    let line = GUEST_LINES[usize::from(cy > 830.0)];
+                    let cx = lean_x(x, cy);
+                    text(frame, f, line, cx, cy, 34.0, c.ink, Align::Center);
+                    continue;
+                }
                 let gx = lean_x(x, cy) - size.total() * 0.5;
                 look::gauge(frame, f, label, value, gx, cy, size, color);
             }

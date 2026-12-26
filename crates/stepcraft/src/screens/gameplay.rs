@@ -157,7 +157,7 @@ struct Player {
     /// The rater's model inputs for that chart (play log).
     rating_inputs: Option<Vec<f64>>,
     /// The profile's learned skill when the song started (play log;
-    /// `None` in traditional mode).
+    /// `None` in traditional mode and for a Guest).
     skill_before: Option<stepcraft_gameplay::skill::Skill>,
     /// Accuracy so far when life first ran out (the skill rating uses it).
     fail_pace: Option<f64>,
@@ -787,7 +787,7 @@ impl GameplayScreen {
                 notes,
                 ..
             } = ready;
-            let skill_before = (!session.traditional)
+            let skill_before = (!session.traditional && !preset.guest())
                 .then(|| crate::skill::skill_of(profile, &saved_preset(ctx, &preset)));
             let config = GameplayConfig {
                 windows: windows_from(&s.gameplay.judge_windows).scaled(music_rate),
@@ -1330,6 +1330,10 @@ impl GameplayScreen {
                     fail_at,
                     song_speed: self.speed_played(p),
                     counts_as: self.counts_as(p),
+                    guest: p.preset.guest().then(|| super::results::GuestSong {
+                        level: crate::skill::at_rate(p.rating, self.speed_played(p)),
+                        parts: super::results::accuracy_in_parts(&p.events, self.last_time),
+                    }),
                     skill: None,
                     skill_note: None,
                     taught: false,
@@ -1398,7 +1402,7 @@ impl GameplayScreen {
                 .nonstop
                 .as_ref()
                 .is_none_or(|n| n.rested(k, now - seconds));
-            if p.abandoned() || p.mods.changes_difficulty() || !rested {
+            if p.preset.guest() || p.abandoned() || p.mods.changes_difficulty() || !rested {
                 continue;
             }
             let play = self.skill_play(
@@ -1491,6 +1495,10 @@ impl GameplayScreen {
             let day = crate::localtime::play_day();
             let mut sessions = Vec::with_capacity(players.len());
             for (r, p) in players.iter_mut().zip(&self.players) {
+                if p.preset.guest() {
+                    sessions.push(0);
+                    continue;
+                }
                 match ctx.store.record_player_play(&p.preset.name, &day, p.steps) {
                     Ok(t) => {
                         r.steps_today = t.steps_today;
@@ -1513,8 +1521,10 @@ impl GameplayScreen {
             // mods and abandoned songs (accuracy up to the fail point on a
             // fail). Abandoned ones are stored as discarded, so they can
             // still be kept by hand (MCP `skill_verdict`).
+            // A Guest could be anybody: nothing is learned or saved (Lee, Dec
+            // 26, 2026), only the play log has the song.
             for (k, (r, p)) in players.iter_mut().zip(&self.players).enumerate() {
-                if p.mods.changes_difficulty() {
+                if p.mods.changes_difficulty() || p.preset.guest() {
                     continue;
                 }
                 // What was changed on the way, if anything: then only the
@@ -1616,6 +1626,10 @@ impl GameplayScreen {
                 );
             }
             for (r, p) in players.iter_mut().zip(&self.players) {
+                if p.preset.guest() {
+                    r.unsaved = true;
+                    continue;
+                }
                 if p.mods.changes_difficulty() || !p.changes.is_empty() {
                     log::info!(
                         "{}: chart-changing mods or a change of level, score not saved",

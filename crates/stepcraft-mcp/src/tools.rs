@@ -275,11 +275,11 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "launcher_update",
         "Update launcher preset",
-        "Change fields of a preset. Change min, nominal and max together to move a range. The 1X preset's name, speed mod and 3/4/5 range are locked.",
+        "Change fields of a preset. Change min, nominal and max together to move a range. Guest can't be changed: every run of the game starts it at C150 with all songs.",
         WRITE_IDEM,
         launcher_update_schema,
     ),
-    tool("launcher_delete", "Delete launcher preset", "Delete a preset (built-ins included). The last remaining preset can't be deleted.", DESTRUCTIVE, name_only),
+    tool("launcher_delete", "Delete launcher preset", "Delete a preset (built-ins included, but not Guest: hide that one with settings.launcher.show_guest). The last one besides Guest can't be deleted.", DESTRUCTIVE, name_only),
     tool(
         "launcher_duplicate",
         "Duplicate launcher preset",

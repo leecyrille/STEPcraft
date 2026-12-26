@@ -152,7 +152,8 @@ Launcher PactoTech note (Lee, Dec 20): the right end of the launcher's footer sh
 "Brought to you by" and the PactoTech logo (`brand/out/pactotech-logo.png`, a trademark
 used with permission, not MIT). The README carries a line about its hardware under the
 tagline.
-Defaults: C450 = 7/9/11, 1X = 3/4/5, "Guest - Beginner" (C150) = 1/2/3, the preset for anyone who walks up to the machine. Once profiles land it is the Guest profile: it learns during a session and resets afterwards.
+Defaults: C450 = 7/9/11, 1X = 3/4/5, plus Guest, which comes with the game ("Guest" under
+Launchers).
 Groups in order: ALL, FAVORITES, MOST PLAYED (top N, default 30), RECENTLY PLAYED
 (last N, default 30), user collections, then every song pack (folder) A-Z. The N lists
 count only songs inside MIN..MAX.
@@ -1395,8 +1396,7 @@ fail, difficulty Fixed / Adaptive, plays with Dance pad / Keyboard, background b
 
 ### Profiles and the learned skill
 A preset is a player's profile (the launcher asks "Who's playing?"). It shows the
-name, a tag (FIXED; ADAPTIVE; ADAPTIVE · LEARNING n/5 for its first 5 songs; ADAPTIVE ·
-SINGLE SESSION for Guest - Beginner), the speed and the LEARNED SKILL: FITNESS (white on the launcher, pink elsewhere)
+name, a tag (FIXED; ADAPTIVE; ADAPTIVE · LEARNING n/5 for its first 5 songs; PARTY for Guest), the speed and the LEARNED SKILL: FITNESS (white on the launcher, pink elsewhere)
 and TECHNICAL (yellow on the launcher, cyan elsewhere) on the ITG 1-20 scale ("—" for Fitness when the last song was
 played on a keyboard).
 - Every song that isn't autoplay and doesn't use chart-changing mods (Remove,
@@ -1487,12 +1487,42 @@ played on a keyboard).
   `skill_plays` / `skill_verdict` keep or discard a play by hand.
 - Adaptive profiles past LEARNING play the range round(Overall)-1 to +2 with nominal
   round(Overall) (the launcher, wheel and Up Next all use it); Fixed profiles keep
-  their range. Guest - Beginner is adaptive for one session: only plays since the last
-  2 h gap count.
+  their range. A preset with `session_only` learns from the plays since the last 2 h gap
+  only. Guest has no learned skill at all ("Guest" below).
 - Results' profile panel shows the expected % against the actual, the verdict band, and
   OVERALL / TECHNICAL / FITNESS for this song and the profile with ▲ / ▼ changes, plus
   the last 15 Overall values. The profile's numbers are the ones for the input the song
   was played on.
+### Guest
+Party mode (Lee, Dec 26: "just show all songs, not have a player score or learning, and
+only show analysis on a per song basis ... random people jumping on in a jumbled order, at
+mixed difficulties. Default to C150 each time the program restarts, but people can change
+it"; "a system profile you don't delete. You can hide it in the options").
+- Guest comes with the game. It isn't in `launchers.toml` and
+  can't be edited, renamed or deleted (the config API and MCP answer that it is
+  protected). Settings > Game menus > "Guest profile" (`launcher.show_guest`, default on)
+  hides it from the launcher. It doesn't count as one of the player's own presets, of
+  which the last can't be deleted.
+- An old saved "Guest - Beginner" preset is dropped from `launchers.toml` on the first
+  start; that name still finds Guest (`--profile`, `default_launcher`). A player's own
+  preset called Guest becomes "Guest 2". Old plays and scores stay in `profile.toml`.
+- It starts at C150 with normal modifiers each time the game starts. What a Guest changes
+  on the Modifiers screen is kept per player slot until the game closes, never saved.
+- With a Guest in play the wheel shows every song, whatever the other players' ranges, and
+  the filter and range controls are gone. A Guest starts on the easiest chart; after
+  someone picks another level, later songs start near that one for the rest of the session.
+- Nothing about a Guest is a skill: no Fitness / Technical, fit faces, expected score,
+  best, fatigue, profile screen or steps today. Its scores aren't saved and can't be
+  records. Other players' records still show. Song play counts and the play log are
+  written as for anyone.
+- Results show a Guest's score as usual; the profile panel becomes "THIS SONG": how hard
+  the chart was (Overall, Technical, Fitness), accuracy by quarter of the song, steps hit
+  and timing. With 3 or 4 players only the parts about the profile are left out.
+- Others playing next to a Guest keep their learning, bests, records and suggestions; Up
+  Next aims at them. When everyone is a Guest there are no suggested songs, Up Next songs
+  or Nonstop runs. In a Nonstop run a Guest never leads the choice of songs.
+- Training works for a Guest but isn't remembered.
+
 ### Nonstop
 Opening CRUISE, REDLINE or INTERVALS on the wheel's group list (or inside a group with
 subgroups, or from the Nonstop rows at the top of any song list) starts a run of songs

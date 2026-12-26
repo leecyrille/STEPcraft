@@ -506,7 +506,7 @@ impl WheelScreen {
             .presets
             .iter()
             .map(|p| {
-                if session.traditional {
+                if session.traditional || p.guest() {
                     return None;
                 }
                 let base = ctx
@@ -530,7 +530,7 @@ impl WheelScreen {
             .wheel_memory
             .range
             .filter(|_| !adaptive)
-            .unwrap_or_else(|| preset_range(&session.presets[session.lowest()]));
+            .unwrap_or_else(|| session.wheel_range());
         let g = &ctx.store.settings().gameplay;
         let cfg = WheelConfig {
             most_played: g.most_played_n as usize,
@@ -546,7 +546,12 @@ impl WheelScreen {
             .library
             .wheel_library(ctx.store.profile(), ctx.song_speed);
         let mut wheel = Wheel::new(lib, style, range, cfg);
-        wheel.set_show_all(ctx.wheel_memory.show_all);
+        if session.all_guests() {
+            // Nonstop picks songs by a level that isn't known.
+            wheel = wheel.without_nonstop();
+        }
+        // Guest: charts without a sensible level too.
+        wheel.set_show_all(ctx.wheel_memory.show_all || session.has_guest());
         let mut folders = Some(Folder::Group(0));
         if let Some(g) = &ctx.wheel_memory.group {
             if let Some(i) = wheel.groups().iter().position(|x| x == g) {
@@ -627,7 +632,7 @@ impl WheelScreen {
         let aims: Vec<super::upnext::Aim> = (0..n)
             .map(|p| {
                 let skill = self.skills.get(p).and_then(|s| s.as_ref()).map(|s| &s.0);
-                super::upnext::Aim::new(skill, preset_range(&self.session.presets[p]), shift)
+                super::upnext::Aim::of(&self.session.presets[p], skill, shift)
             })
             .collect();
         let skip: std::collections::HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
@@ -651,10 +656,11 @@ impl WheelScreen {
         self.wheel.set_suggestions(rows);
     }
 
-    /// Traditional menu: player `p`'s chart for the selected song becomes
-    /// their preferred meter, so later songs start near it.
+    /// Traditional menu and Guest: player `p`'s chart for the selected song
+    /// becomes their preferred meter, so later songs start near it.
     fn note_nominal(&mut self, p: usize) {
-        if !self.session.traditional {
+        let guest = self.session.presets.get(p).is_some_and(Launcher::guest);
+        if !self.session.traditional && !guest {
             return;
         }
         let Some(song) = self.selected_song() else {
@@ -676,17 +682,21 @@ impl WheelScreen {
         };
         preset.nominal = meter.clamp(1, 99) as u8;
         let s = &self.session;
-        self.wheel.set_range(preset_range(&s.presets[s.lowest()]));
+        self.wheel.set_range(s.wheel_range());
         self.nominal_changed = true;
     }
 
-    /// Traditional menu: copy the players' meters to the session and their
-    /// options for this run.
+    /// Traditional menu and Guest: copy the players' meters to the session
+    /// (traditional: and their options for this run).
     fn save_nominals(&mut self, ctx: &mut Ctx) {
         if !std::mem::take(&mut self.nominal_changed) {
             return;
         }
+        let traditional = self.session.traditional;
         for (p, l) in self.session.presets.iter().enumerate().take(4) {
+            if !traditional {
+                break;
+            }
             ctx.player_options[p].nominal = Some(l.nominal);
         }
         ctx.session = Some(self.session.clone());
@@ -783,14 +793,31 @@ impl WheelScreen {
     }
 
     /// How chart `c` fits player `p` (from STEPcraft's rating, else the
-    /// pack meter, against their learned Overall).
-    fn fit(&self, p: usize, c: &stepcraft_gameplay::ChartSummary) -> Fit {
+    /// pack meter, against their learned Overall). Nobody knows for Guest.
+    fn fit(&self, p: usize, c: &stepcraft_gameplay::ChartSummary) -> Option<Fit> {
+        if self.is_guest(p) {
+            return None;
+        }
         let skill = self
             .skill_levels
             .get(p)
             .copied()
             .unwrap_or_else(|| f64::from(c.meter));
-        Fit::of(c.level() - skill)
+        Some(Fit::of(c.level() - skill))
+    }
+
+    /// Whether player `p` (0-based) plays as Guest.
+    fn is_guest(&self, p: usize) -> bool {
+        self.session.presets.get(p).is_some_and(Launcher::guest)
+    }
+
+    /// The Nonstop modes to list: none when everyone is a Guest.
+    fn nonstop_rows(&self) -> std::ops::Range<usize> {
+        0..if self.session.all_guests() {
+            0
+        } else {
+            NONSTOP.len()
+        }
     }
 
     /// Player `p`'s chart for library song `song`: their Up/Down choice,
@@ -909,7 +936,7 @@ impl WheelScreen {
         let has = |g: usize| counts.get(g).copied().unwrap_or(0) > 0;
         if let Some(p) = self.folder_parent {
             let mut v = vec![Folder::Group(p)];
-            v.extend((0..NONSTOP.len()).map(Folder::Nonstop));
+            v.extend(self.nonstop_rows().map(Folder::Nonstop));
             v.extend(
                 self.wheel
                     .subgroups(p)
@@ -920,7 +947,7 @@ impl WheelScreen {
             return v;
         }
         let mut v = vec![Folder::Group(0), Folder::Training];
-        v.extend((0..NONSTOP.len()).map(Folder::Nonstop));
+        v.extend(self.nonstop_rows().map(Folder::Nonstop));
         v.extend(
             (1..self.wheel.groups().len())
                 .filter(|&g| has(g) && self.wheel.parent_of(g).is_none())
@@ -1394,7 +1421,7 @@ impl WheelScreen {
             if let Some(s) = &ctx.session {
                 if *s != self.session {
                     self.session = s.clone();
-                    self.wheel.set_range(preset_range(&s.presets[s.lowest()]));
+                    self.wheel.set_range(s.wheel_range());
                     self.refresh_suggestions(ctx);
                 }
             }
@@ -2128,19 +2155,20 @@ impl WheelScreen {
         let r = self.wheel.range();
         let shown = self.wheel.song_count();
         let all = self.wheel.show_all();
+        let guest = self.session.has_guest();
         let label = if self.search.is_some() {
             "FOUND".to_string()
+        } else if guest || (self.session.traditional && !all) {
+            "ALL SONGS".to_string()
         } else if all {
             "SHOWING ALL".to_string()
-        } else if self.session.traditional {
-            "ALL SONGS".to_string()
         } else {
             format!("FILTERED {}-{}", r.min(), r.max())
         };
         let total = self.group_total();
         let count = if self.search.is_some() {
             format!("{shown} song{}", if shown == 1 { "" } else { "s" })
-        } else if all {
+        } else if all || guest {
             format!("{total} song{}", if total == 1 { "" } else { "s" })
         } else {
             let mut c = format!("{shown} of {total}");
@@ -2155,9 +2183,11 @@ impl WheelScreen {
         let lw = ui::spaced_width(frame, f.xbold, &label, 19.0, 2.0);
         let cw = frame.measure_text(f.body, &count, 19.0)[0];
         let kw = frame.measure_text(f.xbold, "L3", 15.0)[0] + 20.0;
-        let pw = 22.0 + lw + 14.0 + cw + 14.0 + kw + 22.0;
+        // Nothing to switch with a Guest in play, so no key either.
+        let key_w = if guest { 0.0 } else { 14.0 + kw };
+        let pw = 22.0 + lw + 14.0 + cw + key_w + 22.0;
         let pill = Rect::new(W - 64.0 - pw, cy - 25.0, pw, 50.0);
-        let hot = hit(ptr, pill);
+        let hot = !guest && hit(ptr, pill);
         let accent = if all { pal().text } else { pal().accent };
         frame.round_rect(
             pill,
@@ -2179,20 +2209,22 @@ impl WheelScreen {
         );
         px += lw + 14.0;
         ui::label(frame, f.body, &count, px, cy, 19.0, pal().text, Align::Left);
-        px += cw + 14.0;
-        let kr = Rect::new(px, cy - 15.0, kw, 30.0);
-        frame.round_border(kr, 8.0, 2.0, pal().keycap);
-        ui::label(
-            frame,
-            f.xbold,
-            "L3",
-            kr.x + kw * 0.5,
-            cy,
-            15.0,
-            pal().label,
-            Align::Center,
-        );
-        hits.filter = Some(pill);
+        if !guest {
+            px += cw + 14.0;
+            let kr = Rect::new(px, cy - 15.0, kw, 30.0);
+            frame.round_border(kr, 8.0, 2.0, pal().keycap);
+            ui::label(
+                frame,
+                f.xbold,
+                "L3",
+                kr.x + kw * 0.5,
+                cy,
+                15.0,
+                pal().label,
+                Align::Center,
+            );
+            hits.filter = Some(pill);
+        }
         if self.search.is_some() {
             self.draw_search_box(ctx, frame, hits, pill.x - 24.0);
             return;
@@ -2632,7 +2664,7 @@ impl WheelScreen {
     fn draw_profile_strip(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
         const STRIP_H: f32 = 30.0;
         let y = 101.0;
-        if self.skills.iter().all(Option::is_none) {
+        if self.session.traditional {
             return;
         }
         let f = &ctx.fonts;
@@ -2641,13 +2673,43 @@ impl WheelScreen {
         let cw = (PANEL_W - gap * (n as f32 - 1.0)) / n as f32;
         let cy = y + STRIP_H * 0.5;
         for (p, s) in self.skills.iter().enumerate() {
-            let Some((sk, keyboard)) = s else { continue };
             let r = Rect::new(PANEL_X + p as f32 * (cw + gap), y, cw, STRIP_H);
             let pc = player_color(p + 1);
             frame.round_rect(r, 9.0, pal().tile.with_alpha(0.85));
             frame.round_border(r, 9.0, 1.5, pc.with_alpha(0.7));
             let right = r.x + r.w - 12.0;
             let mut x = r.x + 12.0;
+            let Some((sk, keyboard)) = s else {
+                // Guest: who and how fast.
+                let l = &self.session.presets[p];
+                let speed = l.speed_mod.to_string();
+                let name = l.name.to_uppercase();
+                ui::spaced(frame, f.xbold, &name, x, cy, 14.0, 2.0, pc, Align::Left);
+                ui::label(
+                    frame,
+                    f.xbold,
+                    &speed,
+                    right,
+                    cy,
+                    18.0,
+                    pal().text,
+                    Align::Right,
+                );
+                x = right - frame.measure_text(f.xbold, &speed, 18.0)[0] - 8.0;
+                let label = pal().label;
+                ui::spaced(
+                    frame,
+                    f.bold,
+                    "SPEED",
+                    x,
+                    cy,
+                    12.0,
+                    2.0,
+                    label,
+                    Align::Right,
+                );
+                continue;
+            };
             let fit = |v: f64| format!("{v:.1}");
             let songs = if sk.learning() {
                 format!("LEARNING {}/{}", sk.songs, skill::LEARNING_SONGS)
@@ -2826,15 +2888,17 @@ impl WheelScreen {
                 meter_color,
                 Align::Center,
             );
-            ui::fit_face(
-                frame,
-                &ctx.fit_faces,
-                self.fit(0, c),
-                level_r - 76.0,
-                cy,
-                30.0,
-                if on { 1.0 } else { 0.55 },
-            );
+            if let Some(fit) = self.fit(0, c) {
+                ui::fit_face(
+                    frame,
+                    &ctx.fit_faces,
+                    fit,
+                    level_r - 76.0,
+                    cy,
+                    30.0,
+                    if on { 1.0 } else { 0.55 },
+                );
+            }
             for (p, pick) in picks.iter().enumerate() {
                 if *pick != Some(c.index) {
                     continue;
@@ -2898,7 +2962,10 @@ impl WheelScreen {
         // 1P shows its three speed-tier bests side by side (label over
         // value); 2-4P, with less room, only their own tier's on one line.
         let tiers_row = n == 1;
-        let best_h = if tiers_row {
+        // A Guest has no bests; the room goes when nobody has any.
+        let best_h = if self.session.all_guests() {
+            0.0
+        } else if tiers_row {
             ls * 0.8 * 1.3 + vs * 1.15 + ls * 1.2 + 6.0
         } else {
             vs * 1.25
@@ -2972,7 +3039,9 @@ impl WheelScreen {
             let top = rule_y + 8.0;
             let colw = (cr.w - 36.0) / 3.0;
             let lpx = ls * 0.8;
-            let shown: Vec<SpeedTier> = if tiers_row {
+            let shown: Vec<SpeedTier> = if self.is_guest(p) {
+                Vec::new()
+            } else if tiers_row {
                 SpeedTier::ALL.to_vec()
             } else {
                 vec![mine]
@@ -3419,8 +3488,15 @@ impl WheelScreen {
         } else {
             (inner * 0.52).min(30.0 + 8.0 * s)
         };
-        let face_w = if face > 0.0 { face + 12.0 } else { 0.0 };
         let n = self.session.players();
+        // No face, and no room for one, for a Guest.
+        let face_w = |p: usize| {
+            if face > 0.0 && !self.is_guest(p) {
+                face + 12.0
+            } else {
+                0.0
+            }
+        };
         let both = n <= 2;
         let (cfs, calc_w) = if both {
             (28.0 + 6.0 * s, 76.0 + 14.0 * s)
@@ -3428,8 +3504,8 @@ impl WheelScreen {
             (24.0 + 6.0 * s, 62.0 + 14.0 * s)
         };
         let pack_w = if both { 34.0 + 6.0 * s } else { 0.0 };
-        let cw = face_w + calc_w + pack_w;
-        let chips_x = right - banner_w - cw * n as f32;
+        let chip_w = |p: usize| face_w(p) + calc_w + pack_w;
+        let chips_x = right - banner_w - (0..n).map(chip_w).sum::<f32>();
         // A suggestion shows the charts it was picked for, not each
         // player's usual one (highlighted, `player_chart` knows them).
         let suggested = slot
@@ -3449,9 +3525,11 @@ impl WheelScreen {
                 continue;
             };
             let pc = player_color(p + 1);
-            let cr = Rect::new(chips_x + p as f32 * cw, r.y + bw, cw, inner);
+            let left = chips_x + (0..p).map(chip_w).sum::<f32>();
+            let cr = Rect::new(left, r.y + bw, chip_w(p), inner);
+            let face_w = face_w(p);
             frame.rect(cr, pc.with_alpha(al));
-            if face > 0.0 {
+            if let Some(fit) = self.fit(p, chart).filter(|_| face > 0.0) {
                 frame.rect(
                     Rect::new(cr.x, cr.y, face_w, cr.h),
                     Color::BLACK.with_alpha(0.55 * al),
@@ -3459,7 +3537,7 @@ impl WheelScreen {
                 ui::fit_face(
                     frame,
                     &ctx.fit_faces,
-                    self.fit(p, chart),
+                    fit,
                     cr.x + face_w * 0.5,
                     r.y + r.h * 0.5,
                     face,

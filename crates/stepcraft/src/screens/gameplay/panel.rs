@@ -779,7 +779,7 @@ impl GameplayScreen {
         let c = sc.counts();
         let best = pl.best.map_or("\u{2014}".into(), |b| format!("{b:.2}%"));
         let holds = c.held + c.let_go + c.missed_hold;
-        let cells = [
+        let mut cells = vec![
             ("YOUR BEST", best, 190.0),
             (
                 "STRICT SCORE (EX)",
@@ -790,6 +790,13 @@ impl GameplayScreen {
             ("HOLDS", format!("{}/{holds}", c.held), 170.0),
             ("SCORE", money(sc.percent()), 310.0),
         ];
+        if pl.preset.guest() {
+            // Nothing is saved, so there is no best: the others get its room.
+            let (_, _, room) = cells.remove(0);
+            for c in &mut cells {
+                c.2 += room / 4.0;
+            }
+        }
         let last = cells.len() - 1;
         let mut x = X0;
         for (k, (label, value, w)) in cells.iter().enumerate() {

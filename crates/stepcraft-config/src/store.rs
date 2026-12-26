@@ -179,9 +179,17 @@ impl ConfigStore {
         &self.launchers
     }
 
-    /// Presets easiest first (the main-menu launcher shows them bottom-up).
+    /// Presets easiest first (the main-menu launcher shows them bottom-up),
+    /// without Guest where it is hidden.
     pub fn launchers_sorted(&self) -> Vec<&Launcher> {
-        self.launchers.sorted()
+        let mut v = self.launchers.sorted();
+        v.retain(|l| self.offered(l));
+        v
+    }
+
+    /// Whether the menus show this preset: all but a hidden Guest.
+    fn offered(&self, l: &Launcher) -> bool {
+        self.settings.launcher.show_guest || !l.guest()
     }
 
     /// The preset the main menu starts on: `settings.launcher.default_preset`
@@ -192,8 +200,9 @@ impl ConfigStore {
             .default_preset
             .as_deref()
             .and_then(|n| self.launchers.get(n))
+            .filter(|l| self.offered(l))
             .or_else(|| self.launchers.get(FALLBACK_LAUNCHER))
-            .or_else(|| self.launchers.launchers.first())
+            .or_else(|| self.launchers.own().next())
             .expect("there is always at least one preset")
     }
 
@@ -276,7 +285,8 @@ impl ConfigStore {
             ConfigFile::Launchers => {
                 let mut l: Launchers = parse_toml(&text).map_err(parse_err)?;
                 l.validate().map_err(parse_err)?;
-                dirty = l.ensure_not_empty();
+                dirty = l.add_guest();
+                dirty |= l.ensure_not_empty();
                 self.launchers = l;
             }
             ConfigFile::Bindings => {
@@ -313,7 +323,7 @@ impl ConfigStore {
     pub fn to_toml(&self, file: ConfigFile) -> Result<String> {
         let r = match file {
             ConfigFile::Settings => toml::to_string_pretty(&self.settings),
-            ConfigFile::Launchers => toml::to_string_pretty(&self.launchers),
+            ConfigFile::Launchers => toml::to_string_pretty(&self.launchers.saved()),
             ConfigFile::Bindings => {
                 toml::to_string_pretty(&self.bindings).map(|t| crate::bindings::file_header() + &t)
             }
@@ -598,7 +608,7 @@ impl ConfigStore {
                 ));
             }
         }
-        for l in &self.launchers.launchers {
+        for l in self.launchers.own() {
             let lv = launcher_view(l);
             for d in catalog::LAUNCHER {
                 out.push(info(
@@ -639,7 +649,7 @@ impl ConfigStore {
         }
         let mut new = self.launchers.clone();
         let path = format!("launchers.{}", launcher.name);
-        new.launchers.push(launcher);
+        new.add(launcher);
         self.save_launchers(new, Some(path))
     }
 
@@ -650,6 +660,9 @@ impl ConfigStore {
             .launchers
             .index_of(name)
             .ok_or_else(|| ConfigError::NotFound(format!("launcher {name:?}")))?;
+        if self.launchers.launchers[idx].guest() {
+            return Err(guest_protected());
+        }
         let mut v = to_json(&self.launchers.launchers[idx]);
         let obj = v.as_object_mut().expect("launcher serializes to an object");
         for (field, value) in patch {
@@ -691,14 +704,17 @@ impl ConfigStore {
         Ok(updated)
     }
 
-    /// Delete a preset (any of them, built-ins included). The last
-    /// remaining preset can't be deleted: the main menu needs one.
+    /// Delete a preset (any of them but Guest). The last one besides Guest
+    /// can't be deleted: the main menu needs one.
     pub fn launcher_delete(&mut self, name: &str) -> Result<Launcher> {
         let idx = self
             .launchers
             .index_of(name)
             .ok_or_else(|| ConfigError::NotFound(format!("launcher {name:?}")))?;
-        if self.launchers.launchers.len() <= 1 {
+        if self.launchers.launchers[idx].guest() {
+            return Err(guest_protected());
+        }
+        if self.launchers.own().count() <= 1 {
             return Err(ConfigError::Protected(
                 "the last preset can't be deleted: add another first".into(),
             ));
@@ -1006,6 +1022,7 @@ impl ConfigStore {
             .map_err(|m| ConfigError::invalid("launchers", m))?;
         self.settings = settings;
         self.launchers = launchers;
+        self.launchers.add_guest();
         self.launchers.ensure_not_empty();
         self.bindings = bindings;
         self.profile = profile;
@@ -1165,4 +1182,12 @@ fn set_at(root: &mut Value, pointer: &[String], value: Value) -> std::result::Re
         obj.insert(last.clone(), value);
     }
     Ok(())
+}
+
+/// Why Guest can't be changed or deleted.
+fn guest_protected() -> ConfigError {
+    ConfigError::Protected(
+        "Guest comes with the game: it can't be edited or deleted, only hidden (settings.launcher.show_guest)"
+            .into(),
+    )
 }

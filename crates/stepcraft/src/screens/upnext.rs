@@ -21,6 +21,8 @@
 
 use std::collections::HashSet;
 
+use super::wheel::preset_range;
+use stepcraft_config::Launcher;
 use stepcraft_gameplay::skill::Skill;
 use stepcraft_gameplay::{
     charts_by_meter, nearest_chart, pick_chart, ChartStyle, ChartSummary, DifficultyRange,
@@ -94,6 +96,8 @@ pub struct Aim {
     pub x10: i32,
     /// The levels that suit them when the song is picked for someone else.
     pub range: DifficultyRange,
+    /// A Guest: songs are picked for the others.
+    pub guest: bool,
 }
 
 impl From<DifficultyRange> for Aim {
@@ -101,11 +105,20 @@ impl From<DifficultyRange> for Aim {
         Aim {
             x10: range.nominal() * 10,
             range,
+            guest: false,
         }
     }
 }
 
 impl Aim {
+    /// For a player on preset `l`; see [`Aim::new`].
+    pub fn of(l: &Launcher, skill: Option<&Skill>, shift: i32) -> Self {
+        Aim {
+            guest: l.guest(),
+            ..Aim::new(skill, preset_range(l), shift)
+        }
+    }
+
     /// From the learned skill once it knows the player, else their preset's
     /// range; `shift` levels up (the wheel's range shift).
     pub fn new(skill: Option<&Skill>, preset: DifficultyRange, shift: i32) -> Self {
@@ -114,20 +127,30 @@ impl Aim {
             Some(Aim {
                 x10: (s.overall * 10.0).round() as i32,
                 range: DifficultyRange::new(min, nominal, max).ok()?,
+                guest: false,
             })
         });
         let aim = learned.unwrap_or_else(|| preset.into());
         Aim {
             x10: aim.x10 + shift * 10,
             range: aim.range.shifted(shift),
+            guest: false,
         }
     }
 }
 
-/// The player Up Next aims at: the highest rating, then the highest max.
+/// The player Up Next aims at: the highest rating, then the highest max,
+/// Guests last.
 pub fn most_advanced(aims: &[Aim]) -> usize {
     (0..aims.len())
-        .max_by_key(|&p| (aims[p].x10, aims[p].range.max(), std::cmp::Reverse(p)))
+        .max_by_key(|&p| {
+            (
+                !aims[p].guest,
+                aims[p].x10,
+                aims[p].range.max(),
+                std::cmp::Reverse(p),
+            )
+        })
         .unwrap_or(0)
 }
 
@@ -230,7 +253,8 @@ pub fn recommend<'a, I>(
 where
     I: IntoIterator<Item = &'a SongSummary> + Clone,
 {
-    if aims.is_empty() {
+    // Only Guests: nobody's level is known, so they pick for themselves.
+    if aims.iter().all(|a| a.guest) {
         return Vec::new();
     }
     let top = most_advanced(aims);
@@ -261,7 +285,8 @@ where
                             // Never a Long Shot for anyone (Lee, Dec 20);
                             // Spicy is fine.
                             let other = s.charts.iter().find(|x| x.index == c)?.pick_x10();
-                            if is_long_shot(other, a.x10) {
+                            // A Guest's level isn't known.
+                            if !a.guest && is_long_shot(other, a.x10) {
                                 return None;
                             }
                             fits_all &= ok;
