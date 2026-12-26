@@ -27,6 +27,8 @@ use stepcraft_render::{
 mod panel;
 pub(super) use panel::{ComboRun, Graphs, Plot};
 mod pause;
+mod practice;
+pub use practice::PracticeRequest;
 mod rewind;
 mod tempo;
 mod versus;
@@ -375,6 +377,10 @@ pub struct GameplayScreen {
     rewind: Option<f64>,
     /// Changes of the song's speed, on their way and done.
     tempo: tempo::Tempo,
+    /// A section of the song on a loop instead of all of it.
+    practice: Option<practice::Practice>,
+    /// The pause card offers to practice.
+    can_practice: bool,
     /// Beside the pause card while its Song speed row is used.
     busiest: Busiest,
     /// Song background image (tone-mapped), when the setting allows images.
@@ -739,6 +745,30 @@ pub fn speed_mod(l: &Launcher) -> SpeedMod {
 
 impl GameplayScreen {
     pub fn new(ctx: &mut Ctx, renderer: &mut Renderer, request: PlayRequest) -> Result<Self> {
+        let speed = ctx.song_speed;
+        Self::build(ctx, renderer, request, speed, true)
+    }
+
+    /// A section of the song on a loop (docs/SPEC.md "Practice a section").
+    pub fn practice(
+        ctx: &mut Ctx,
+        renderer: &mut Renderer,
+        request: PracticeRequest,
+    ) -> Result<Self> {
+        let (speed, upto) = (request.speed, request.upto);
+        // No video: it would have to start over with every pass.
+        Self::build(ctx, renderer, request.play, speed, false)?
+            .into_practice(ctx, upto)
+            .context("this chart has no steps to practice")
+    }
+
+    fn build(
+        ctx: &mut Ctx,
+        renderer: &mut Renderer,
+        request: PlayRequest,
+        music_rate: f64,
+        allow_video: bool,
+    ) -> Result<Self> {
         let meta = ctx
             .library
             .songs
@@ -771,9 +801,8 @@ impl GameplayScreen {
         let style = ChartStyle::for_mode(mode);
         let profile = ctx.store.profile();
         let autoplay = ctx.args.autoplay;
-        // Song speed: one for everyone. The song is time-stretched with its pitch kept;
-        // song time runs this many times as fast as the wall clock.
-        let music_rate = ctx.song_speed;
+        // `music_rate`, the song speed: one for everyone. The song is time-stretched with
+        // its pitch kept; song time runs this many times as fast as the wall clock.
         let mut players = Vec::with_capacity(fields);
         for f in 0..fields {
             let preset = session.presets[f].clone();
@@ -883,8 +912,9 @@ impl GameplayScreen {
         // else the animated line stand-in; see crate::visualizer). Low tier
         // never plays video. A video that can't start or decode falls back.
         let quality = ctx.store.machine().video.quality;
-        let use_video =
-            s.video.song_background != SongBackground::VisualizerOnly && quality == Quality::High;
+        let use_video = allow_video
+            && s.video.song_background != SongBackground::VisualizerOnly
+            && quality == Quality::High;
         let video_source = use_video
             .then(|| crate::video::find_video(&meta.dir, &song, &song.timing))
             .flatten();
@@ -972,6 +1002,8 @@ impl GameplayScreen {
             song_fix_ms,
             pressed_on: Default::default(),
             tempo: tempo::Tempo::new(music_rate),
+            practice: None,
+            can_practice: ctx.nonstop.is_none(),
             busiest: Default::default(),
             idle_pause: false,
             rewind: None,
@@ -1014,6 +1046,12 @@ impl GameplayScreen {
             .or(self.players[fi].preset.noteskin.as_deref())
             .unwrap_or_else(|| set.noteskin_for(fi as u8 + 1))
             .to_string()
+    }
+
+    /// Song time the graphs of the song start at: the section's when one is
+    /// practiced.
+    fn graphs_from(&self) -> f64 {
+        self.practice.as_ref().map_or(0.0, |p| p.from())
     }
 
     fn start_time(&self) -> f64 {
@@ -2072,6 +2110,9 @@ impl GameplayScreen {
                     }
                 }
                 self.state = State::Playing;
+                if self.practice.is_some() {
+                    self.open_practice(ctx);
+                }
                 self.song_started = true;
                 let m = &self.meta.summary;
                 let bpm = self.song_bpm().unwrap_or(0.0);
@@ -2084,6 +2125,7 @@ impl GameplayScreen {
             self.song_time = ctx.audio.song_time();
             self.update_rewind();
             self.update_tempo(ctx);
+            self.repeat_arrow(ctx.now);
             self.update_busiest(ctx);
         }
         self.update_video(r);
@@ -2124,8 +2166,12 @@ impl GameplayScreen {
                 self.command(ctx, FlowCommand::Unpause);
                 continue;
             }
-            if i.pressed && matches!(self.state, State::Paused) {
-                self.pause_arrow(usize::from(i.player).wrapping_sub(1), i.action, ctx.now);
+            if matches!(self.state, State::Paused) {
+                let p = usize::from(i.player).wrapping_sub(1);
+                if i.pressed {
+                    self.pause_arrow(p, i.action, ctx.now);
+                }
+                self.hold_arrow(p, i.action, i.pressed.then_some(ctx.now));
                 continue;
             }
             if loading || !matches!(self.state, State::Playing) || self.autoplay {
@@ -2213,9 +2259,10 @@ impl GameplayScreen {
         }
 
         // Life graph samples (from the first beat on).
-        if matches!(self.state, State::Playing) && self.song_time >= 0.0 {
+        let origin = self.graphs_from();
+        if matches!(self.state, State::Playing) && self.song_time >= origin {
             for pl in &mut self.players {
-                let due = (self.song_time / LIFE_SAMPLE) as usize + 1;
+                let due = ((self.song_time - origin) / LIFE_SAMPLE) as usize + 1;
                 while pl.life_trace.len() < due {
                     pl.life_trace.push(pl.session.life.life() as f32);
                 }
@@ -2298,6 +2345,8 @@ impl GameplayScreen {
             }
         }
 
+        self.update_practice(ctx);
+
         // End of song.
         match self.state {
             State::Playing => {
@@ -2341,8 +2390,13 @@ impl GameplayScreen {
             FlowCommand::Unpause => {
                 // A pad still works out of focus: stay paused until the
                 // window is back.
-                if matches!(self.state, State::Paused) && !ctx.unfocused && self.speed_ready(ctx) {
-                    self.resume(ctx);
+                if matches!(self.state, State::Paused) && !ctx.unfocused {
+                    if let Some(req) = self.practice_picked() {
+                        return Next::Practice(req);
+                    }
+                    if self.speed_ready(ctx) {
+                        self.resume(ctx);
+                    }
                 }
                 Next::Stay
             }
@@ -2722,7 +2776,14 @@ impl GameplayScreen {
             );
             y += logo_room;
         }
-        let title = if paused { "PAUSED" } else { "EXIT SONG?" };
+        let practicing = self.practice.is_some();
+        let title = if !paused {
+            "EXIT SONG?"
+        } else if practicing {
+            "PRACTICE"
+        } else {
+            "PAUSED"
+        };
         ui::spaced(
             frame,
             f.heavy,
@@ -2763,7 +2824,11 @@ impl GameplayScreen {
             ui::label(frame, f.semi, post, x, cy, px, pal().text, Align::Left);
         };
         if paused && !idle {
-            let post = if !change {
+            let post = if practicing {
+                "to play your section on a loop"
+            } else if self.practice_picked().is_some() {
+                "to practice this part"
+            } else if !change {
                 "to resume"
             } else {
                 "to change and resume"
@@ -2771,7 +2836,16 @@ impl GameplayScreen {
             line(frame, y, "Tap", post);
             y += 29.0 + 18.0;
         }
-        line(frame, y, "Hold", "to exit song");
+        line(
+            frame,
+            y,
+            "Hold",
+            if practicing {
+                "to leave"
+            } else {
+                "to exit song"
+            },
+        );
         y += 29.0 + 18.0;
         if idle {
             ui::label(
@@ -2814,6 +2888,8 @@ impl GameplayScreen {
             "Changing the song's speed\u{2026}"
         } else if rows > 0.0 && self.picks_unsave() {
             unsaved.as_str()
+        } else if practicing {
+            "Practice saves no scores"
         } else if paused {
             "Back also exits"
         } else {
@@ -2838,16 +2914,20 @@ impl GameplayScreen {
         let f = &ctx.fonts;
         frame.rect(Rect::new(0.0, 0.0, W, BAR), Color::rgba(0.0, 0.0, 0.0, 0.6));
         let end = self.last_time.max(0.001);
-        let p = (self.song_time / end).clamp(0.0, 1.0) as f32;
+        // Real time left (song seconds go by faster at a music rate).
+        let (p, left) = self.pass_progress().unwrap_or_else(|| {
+            let left = (self.last_time - self.song_time.max(0.0)).max(0.0);
+            let p = (self.song_time / end).clamp(0.0, 1.0) as f32;
+            (p, left / self.music_rate)
+        });
         let stops = [
             (0.0, pal().accent),
             (0.6, pal().highlight_mid),
             (1.0, pal().highlight_end),
         ];
         gradient_fill(frame, Rect::new(0.0, 0.0, W * p, BAR), &stops, W);
-        // Real time left (song seconds go by faster at a music rate).
-        let left =
-            ((self.last_time - self.song_time.max(0.0)).max(0.0) / self.music_rate).ceil() as u64;
+        self.draw_practice_tag(ctx, frame, BAR * 0.5);
+        let left = left.ceil() as u64;
         let text = format!("{}:{:02}", left / 60, left % 60);
         ui::outlined(
             frame,
@@ -3121,7 +3201,9 @@ impl GameplayScreen {
         let (jpx, cpx) = word_sizes(big);
         let top = 440.0;
         // On the way back to a pause the countdown is in their place.
-        let blind = pl.mods.hide.contains(&Hide::Blind) || self.draw_rewind_message(ctx, frame, fi);
+        let blind = pl.mods.hide.contains(&Hide::Blind)
+            || self.draw_rewind_message(ctx, frame, fi)
+            || self.draw_practice_message(ctx, frame, fi);
         if let Some((j, at, late)) = pl.judgment.filter(|_| !blind) {
             let age = t - at;
             if (0.0..JUDGMENT_SECONDS).contains(&age) {

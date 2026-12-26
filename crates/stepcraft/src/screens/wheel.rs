@@ -56,7 +56,7 @@ use stepcraft_render::{
     srgb_to_linear, Align, Color, Frame, Rect, Renderer, Sprite, TextureId, ToneMap, UvRect,
 };
 
-use super::{Next, PlayRequest};
+use super::{Next, PlayRequest, PracticeRequest};
 use crate::app::{Ctx, Input, Session, TextKey};
 use crate::images::{Decode, ImageLoader, Job, TextureCache};
 use crate::library::SongMeta;
@@ -1290,6 +1290,18 @@ impl WheelScreen {
                 Next::Play(req)
             }
             None => Next::Stay, // nothing to play
+        }
+    }
+
+    /// The selected song, a section of it on a loop.
+    fn practice(&mut self, ctx: &mut Ctx) -> Next {
+        match self.play(ctx) {
+            Next::Play(play) => Next::Practice(PracticeRequest {
+                play,
+                upto: None,
+                speed: ctx.song_speed,
+            }),
+            other => other,
         }
     }
 

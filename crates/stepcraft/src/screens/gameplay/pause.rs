@@ -5,6 +5,10 @@
 //! Down moves onto the rows and down them, Up back up and off them,
 //! Left/Right change the row's value; nothing changes until the song is
 //! resumed. Down first, so stepping off the pad can't change anything.
+//!
+//! A last row leaves the song to practice the part it was paused in. The
+//! same card, with other rows, is where a practice is set up
+//! ([`super::practice`]).
 
 use serde_json::{json, Map};
 use stepcraft_config::bindings::Action;
@@ -14,7 +18,11 @@ use stepcraft_gameplay::wheel::charts_by_meter;
 use stepcraft_gameplay::{ChartStyle, JudgmentCounts};
 use stepcraft_render::{Align, Color, Frame, Rect};
 
-use super::{fail_mode, shuffle_seed, speed_mod, GameplayScreen, Player, ReadyChart, State};
+use super::practice::MAP_H;
+use super::{
+    fail_mode, shuffle_seed, speed_mod, GameplayScreen, PlayRequest, Player, PracticeRequest,
+    ReadyChart, State,
+};
 use crate::app::Ctx;
 use crate::busiest;
 use crate::speed;
@@ -34,6 +42,12 @@ enum Row {
     /// Shared by everyone.
     Speed,
     Fail,
+    /// Leaves the song to practice this part of it (Start).
+    Practice,
+    /// Practicing: where the section is, its length, and claps.
+    Section,
+    Length,
+    Clap,
 }
 
 /// One player's place and picks on the pause card.
@@ -114,6 +128,9 @@ impl GameplayScreen {
     /// Alone they are stacked; with more players each has a line of their
     /// own and the shared speed comes last.
     fn rows_of(&self, p: usize, levels: &[usize]) -> Vec<Row> {
+        if self.practice.is_some() {
+            return vec![Row::Section, Row::Length, Row::Speed, Row::Clap];
+        }
         if self.players[p].session.is_stopped() {
             return Vec::new();
         }
@@ -125,6 +142,9 @@ impl GameplayScreen {
         if self.level_of(p, levels).is_none() {
             rows.remove(0);
         }
+        if self.can_practice {
+            rows.push(Row::Practice);
+        }
         rows
     }
 
@@ -134,7 +154,7 @@ impl GameplayScreen {
     }
 
     /// The song's speed as picked, or as it is.
-    fn speed_pick(&self) -> f64 {
+    pub(super) fn speed_pick(&self) -> f64 {
         self.tempo.picked.map_or(self.music_rate, |(r, _)| r)
     }
 
@@ -143,7 +163,28 @@ impl GameplayScreen {
         self.tempo.picked = None;
         for pl in &mut self.players {
             pl.pick = Picks::default();
+            // Nothing to spoil in a practice: straight on the first row.
+            pl.pick.cursor = self.practice.is_some().then_some(0);
         }
+    }
+
+    /// Start leaves the song to practice the part it was paused in: someone
+    /// is on that row.
+    pub(super) fn practice_picked(&self) -> Option<PracticeRequest> {
+        let levels = self.levels();
+        let mut all = 0..self.players.len();
+        if !all.any(|p| self.row_at(p, &levels) == Some(Row::Practice)) {
+            return None;
+        }
+        let chart = |p: usize| self.picked_level(p).unwrap_or(self.players[p].chart_index);
+        Some(PracticeRequest {
+            play: PlayRequest {
+                song: self.request.song,
+                charts: (0..self.players.len()).map(chart).collect(),
+            },
+            upto: Some(self.reached()),
+            speed: self.speed_pick(),
+        })
     }
 
     /// An arrow pressed by player `p` (0-based) on the pause card.
@@ -157,7 +198,11 @@ impl GameplayScreen {
             Action::Right => 1,
             _ => {
                 let n = self.rows_of(p, &levels).len();
-                self.players[p].pick.walk(a, n);
+                let pick = &mut self.players[p].pick;
+                pick.walk(a, n);
+                if self.practice.is_some() {
+                    pick.cursor.get_or_insert(0);
+                }
                 return;
             }
         };
@@ -173,6 +218,16 @@ impl GameplayScreen {
             Some(Row::Fail) => {
                 let current = self.players[p].preset.fail;
                 self.players[p].pick.step_fail(dir, current);
+            }
+            Some(row) => {
+                if let Some(practice) = &mut self.practice {
+                    match row {
+                        Row::Section => practice.shift(dir),
+                        Row::Length => practice.resize(dir),
+                        Row::Clap => practice.flip_clap(),
+                        _ => {}
+                    }
+                }
             }
             None => {}
         }
@@ -259,6 +314,10 @@ impl GameplayScreen {
     /// The song's busiest part loops beside the card, at the speed picked,
     /// while someone is on the Song speed row.
     pub(super) fn update_busiest(&mut self, ctx: &Ctx) {
+        if self.practice.is_some() {
+            self.update_section_preview(ctx);
+            return;
+        }
         let levels = self.levels();
         let on = matches!(self.state, State::Paused)
             && !self.tempo.waiting()
@@ -269,22 +328,14 @@ impl GameplayScreen {
         }
         let lanes = (0..self.players.len())
             .filter(|p| !self.players[*p].session.is_stopped())
-            .map(|p| {
-                let pl = &self.players[p];
-                busiest::Lane {
-                    player: p + 1,
-                    chart: self.picked_level(p).unwrap_or(pl.chart_index),
-                    speed: speed_mod(&pl.preset),
-                    mods: pl.mods.clone(),
-                    skin: self.skin_name(ctx, p),
-                }
-            })
+            .map(|p| self.preview_lane(ctx, p))
             .collect();
         let shown = busiest::Shown {
             lanes,
             columns: self.columns,
             rate: self.speed_pick(),
             music: self.meta.music.clone(),
+            part: None,
         };
         let (players, song, columns) = (&self.players, &self.simfile, self.columns);
         self.busiest.show(ctx, shown, |l| {
@@ -298,6 +349,18 @@ impl GameplayScreen {
             Some((notes, chart.timing(song).clone()))
         });
         self.busiest.update(ctx);
+    }
+
+    /// Player `p`'s steps beside the card, of the level picked.
+    pub(super) fn preview_lane(&self, ctx: &Ctx, p: usize) -> busiest::Lane {
+        let pl = &self.players[p];
+        busiest::Lane {
+            player: p + 1,
+            chart: self.picked_level(p).unwrap_or(pl.chart_index),
+            speed: speed_mod(&pl.preset),
+            mods: pl.mods.clone(),
+            skin: self.skin_name(ctx, p),
+        }
     }
 
     /// The busiest part beside the card `r`: on the right for one player,
@@ -336,6 +399,15 @@ impl GameplayScreen {
         let h = ROW - 10.0;
         let mut out = Vec::new();
         let mut y = y;
+        if self.practice.is_some() {
+            y += MAP_H + 14.0;
+            for row in self.rows_of(0, &levels) {
+                let owner = (self.players.len() == 1).then_some(0);
+                out.push((owner, row, Rect::new(x, y, w, h)));
+                y += ROW;
+            }
+            return (out, y);
+        }
         if self.players.len() == 1 {
             for row in self.rows_of(0, &levels) {
                 out.push((Some(0), row, Rect::new(x, y, w, h)));
@@ -346,7 +418,10 @@ impl GameplayScreen {
         let mut any = false;
         for p in 0..self.players.len() {
             let rows = self.rows_of(p, &levels);
-            let own: Vec<Row> = rows.into_iter().filter(|r| *r != Row::Speed).collect();
+            let own: Vec<Row> = rows
+                .into_iter()
+                .filter(|r| !matches!(r, Row::Speed | Row::Practice))
+                .collect();
             if own.is_empty() {
                 continue;
             }
@@ -362,6 +437,10 @@ impl GameplayScreen {
         if any {
             out.push((None, Row::Speed, Rect::new(x, y, w, h)));
             y += ROW;
+            if self.can_practice {
+                out.push((None, Row::Practice, Rect::new(x, y, w, h)));
+                y += ROW;
+            }
         }
         (out, y)
     }
@@ -380,6 +459,7 @@ impl GameplayScreen {
         let levels = self.levels();
         let alone = self.players.len() == 1;
         let (rows, bottom) = self.pause_layout(x, y, w);
+        self.draw_practice_map(frame, Rect::new(x, y, w, MAP_H));
         let mut tagged = None;
         for (owner, row, r) in rows {
             // Who is on this row (the first, on the shared one).
@@ -411,8 +491,12 @@ impl GameplayScreen {
                     self.draw_speed(ctx, frame, r, &on)
                 }
                 Row::Fail => self.draw_fail(ctx, frame, owner.unwrap_or(0), r),
+                Row::Practice | Row::Section | Row::Length | Row::Clap => {
+                    self.draw_practice_row(ctx, frame, row, r)
+                }
             };
-            if on.is_some() {
+            // Start is what works on the practice row.
+            if on.is_some() && row != Row::Practice {
                 for (dir, cx, more) in [
                     (Dir::Left, r.x + 26.0, more[0]),
                     (Dir::Right, r.x + r.w - 26.0, more[1]),
@@ -423,7 +507,8 @@ impl GameplayScreen {
             }
         }
         let open = self.players.iter().any(|p| p.pick.cursor.is_some());
-        self.draw_pause_hint(ctx, frame, bottom + 14.0, open);
+        let start = self.practice_picked().is_some();
+        self.draw_pause_hint(ctx, frame, bottom + 14.0, open, start);
     }
 
     /// A row's name on the left.
@@ -512,6 +597,49 @@ impl GameplayScreen {
         [speed::step(s, -1) < s, speed::step(s, 1) > s]
     }
 
+    /// The rows about practicing.
+    fn draw_practice_row(&self, ctx: &Ctx, frame: &mut Frame<'_>, row: Row, r: Rect) -> [bool; 2] {
+        let f = &ctx.fonts;
+        let (name, value, note, more) = match (&self.practice, row) {
+            (Some(p), Row::Section) => {
+                let (text, more) = p.section_label();
+                ("SECTION", text, String::new(), more)
+            }
+            (Some(p), Row::Length) => {
+                let (text, secs, more) = p.length_label(self.speed_pick());
+                ("LENGTH", text, secs, more)
+            }
+            (Some(p), _) => {
+                let text = if p.claps() { "ON" } else { "OFF" };
+                ("CLAP ON ARROWS", text.into(), String::new(), [true; 2])
+            }
+            (None, _) => (
+                "PRACTICE THIS PART",
+                String::new(),
+                "on a loop".into(),
+                [false; 2],
+            ),
+        };
+        Self::row_name(ctx, frame, r, name, pal().text);
+        let (mut rx, cy) = (r.x + r.w - 52.0, r.y + r.h * 0.5);
+        ui::label(
+            frame,
+            f.heavy,
+            &value,
+            rx,
+            cy,
+            26.0,
+            pal().text,
+            Align::Right,
+        );
+        if !value.is_empty() {
+            rx -= frame.measure_text(f.heavy, &value, 26.0)[0] + 16.0;
+        }
+        let dim = pal().text_dim;
+        ui::label(frame, f.semi, &note, rx, cy, 20.0, dim, Align::Right);
+        more
+    }
+
     /// Player `p`'s "When you fail".
     fn draw_fail(&self, ctx: &Ctx, frame: &mut Frame<'_>, p: usize, r: Rect) -> [bool; 2] {
         let pl = &self.players[p];
@@ -537,15 +665,24 @@ impl GameplayScreen {
     }
 
     /// The arrows that work now.
-    fn draw_pause_hint(&self, ctx: &Ctx, frame: &mut Frame<'_>, cy: f32, open: bool) {
+    fn draw_pause_hint(&self, ctx: &Ctx, frame: &mut Frame<'_>, cy: f32, open: bool, start: bool) {
         let f = &ctx.fonts;
-        let parts: &[(&[Dir], &str)] = if open {
+        let parts: &[(&[Dir], &str)] = if start {
+            &[(&[Dir::Up, Dir::Down], "move")]
+        } else if open {
             &[
                 (&[Dir::Left, Dir::Right], "change"),
                 (&[Dir::Up, Dir::Down], "move"),
             ]
+        } else if self.levels().len() > 1 && self.can_practice {
+            &[(
+                &[Dir::Down],
+                "change difficulty, speed or fail, or practice",
+            )]
         } else if self.levels().len() > 1 {
             &[(&[Dir::Down], "change difficulty, speed or fail")]
+        } else if self.can_practice {
+            &[(&[Dir::Down], "change speed or fail, or practice")]
         } else {
             &[(&[Dir::Down], "change speed or fail")]
         };

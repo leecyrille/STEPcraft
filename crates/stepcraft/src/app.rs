@@ -415,6 +415,9 @@ pub struct Ctx {
     /// the pause card, the same for everyone. Never saved: back to normal
     /// when players are picked again or the game restarts (Lee, Dec 25).
     pub song_speed: f64,
+    /// Practice claps on every arrow (its card's row). Off when the game
+    /// starts, then as last set.
+    pub practice_clap: bool,
     /// Traditional menu: each player slot's options for this run.
     pub player_options: [PlayerOptions; 4],
     /// Song pack optimizer jobs (Settings > Optimize packs), running on a
@@ -502,6 +505,7 @@ impl Ctx {
             broken_audio: Default::default(),
             ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
             song_speed,
+            practice_clap: false,
             player_options: Default::default(),
             optimizer: stepcraft_pack_optimizer::job::Manager::new(),
             timing,

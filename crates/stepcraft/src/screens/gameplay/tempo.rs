@@ -91,6 +91,11 @@ impl Tempo {
         self.resume
     }
 
+    /// The song at `rate`, once it is made.
+    pub fn sound_at(&self, rate: f64) -> Option<&Arc<Sound>> {
+        self.ready(rate)?.sound.as_ref()
+    }
+
     /// The version at `rate`, if it is ready.
     fn ready(&self, rate: f64) -> Option<&Version> {
         self.next
@@ -191,6 +196,19 @@ impl GameplayScreen {
     pub(super) fn resume(&mut self, ctx: &mut Ctx) {
         self.tempo.resume = false;
         self.busiest.hide(ctx);
+        if self.practice.is_some() {
+            self.begin_practice(ctx);
+        } else {
+            self.resume_song(ctx);
+        }
+        self.pick_from_now();
+        ctx.audio.resume();
+        self.state = State::Playing;
+        self.idle_pause = false;
+        self.idle.reset();
+    }
+
+    fn resume_song(&mut self, ctx: &mut Ctx) {
         let at = self.reached();
         self.song_time = at;
         self.change_levels(ctx);
@@ -203,16 +221,11 @@ impl GameplayScreen {
                 ctx.song_speed = self.music_rate;
             }
         }
-        self.pick_from_now();
         self.rewind_to_resume(ctx, at);
-        ctx.audio.resume();
-        self.state = State::Playing;
-        self.idle_pause = false;
-        self.idle.reset();
     }
 
     /// Plays on at `rate` from here. `slowed`: by the "Slow down" option.
-    fn change_speed(&mut self, ctx: &Ctx, rate: f64, slowed: bool) {
+    pub(super) fn change_speed(&mut self, ctx: &Ctx, rate: f64, slowed: bool) {
         let Some(sound) = self
             .tempo
             .next

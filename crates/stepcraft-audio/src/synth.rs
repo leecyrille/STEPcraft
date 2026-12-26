@@ -27,6 +27,42 @@ pub fn tick(sample_rate: u32, freq: f64) -> Sound {
     Sound::from_stereo(samples, sample_rate)
 }
 
+/// Length of a hand clap in seconds.
+const CLAP_SECONDS: f64 = 0.09;
+
+/// A hand clap: a burst of noise around 1.5 kHz, loudest within its first
+/// 2 ms so it marks the moment it starts.
+pub fn clap(sample_rate: u32) -> Sound {
+    let rate = f64::from(sample_rate);
+    let frames = (CLAP_SECONDS * rate).ceil() as usize;
+    // A band-pass filter (Audio EQ Cookbook, constant peak gain).
+    let w = std::f64::consts::TAU * 1500.0 / rate;
+    let alpha = w.sin() / (2.0 * 0.9);
+    let (b0, a0, a1, a2) = (alpha, 1.0 + alpha, -2.0 * w.cos(), 1.0 - alpha);
+    let (mut x, mut y) = ([0.0; 2], [0.0; 2]);
+    let mut seed = 0x2545_F491u32;
+    let mono: Vec<f64> = (0..frames)
+        .map(|i| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let t = i as f64 / rate;
+            let env = (t / 0.0005).min(1.0) * (-t / 0.014).exp();
+            let noise = (f64::from(seed) / f64::from(u32::MAX) * 2.0 - 1.0) * env;
+            let out = (b0 * (noise - x[1]) - a1 * y[0] - a2 * y[1]) / a0;
+            x = [noise, x[0]];
+            y = [out, y[0]];
+            out
+        })
+        .collect();
+    let peak = mono.iter().fold(1e-9f64, |p, s| p.max(s.abs()));
+    let samples = mono
+        .iter()
+        .flat_map(|s| [(s / peak * 0.9) as f32; 2])
+        .collect();
+    Sound::from_stereo(samples, sample_rate)
+}
+
 /// Metronome settings for the offset tester.
 ///
 /// Clicks fall exactly on song-time multiples of the beat (`first_beat + k * 60 / bpm`),
@@ -81,6 +117,22 @@ impl Metronome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clap_starts_at_once_and_dies_away() {
+        for rate in [44_100, 48_000] {
+            let s = clap(rate);
+            let at = |t: f64| (t * f64::from(rate)) as i64;
+            let peak = |a: f64, b: f64| {
+                (at(a)..at(b))
+                    .map(|i| s.frame(i).0.abs())
+                    .fold(0.0f32, f32::max)
+            };
+            assert!(peak(0.0, 0.002) > 0.3, "{}", peak(0.0, 0.002));
+            assert!(peak(0.0, 0.09) <= 0.9001);
+            assert!(peak(0.08, 0.09) < 0.02);
+        }
+    }
 
     #[test]
     fn metronome_clicks_on_the_beat() {

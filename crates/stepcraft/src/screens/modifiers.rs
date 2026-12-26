@@ -1204,6 +1204,7 @@ impl ModifiersScreen {
             lanes,
             columns,
             rate: self.song_speed,
+            part: None,
             music: meta.and_then(|m| m.music.clone()),
         };
         self.busiest.show(ctx, shown, |l| {
