@@ -54,4 +54,5 @@ jobs:
             target/x86_64-pc-windows-gnu/release/stepcraft.exe
             target/x86_64-pc-windows-gnu/release/stepcraft-pack-optimizer.exe
             target/x86_64-pc-windows-gnu/release/stepcraft-visualizer.exe
+            target/x86_64-pc-windows-gnu/release/stepcraft-launcher.exe
           retention-days: 7
