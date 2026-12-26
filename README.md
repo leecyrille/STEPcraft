@@ -39,14 +39,16 @@ https://github.com/user-attachments/assets/777e310e-2f03-48c7-8af4-66986d71416b
 <p align="center"><sub>The 90-second trailer, with sound: song ratings, your challenge level, the visualizer, up to four players, Nonstop and the results analysis. Also <a href="https://youtu.be/5TUd6mi16Gw">on YouTube</a>.</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/home/song-wheel.jpg" alt="The song wheel over a projectM visualizer" width="100%">
+  <img src="docs/screenshots/song-wheel.jpg" alt="The song wheel: every song with its rating, how well it fits you, and your scores" width="100%">
 </p>
 
-| Pick how many are playing, then who | Play (1 player, Cyber note skin) | Up to 4 players on one screen |
+| Pick how many are playing | One player | Up to four |
 |:---:|:---:|:---:|
-| ![How many players?](docs/screenshots/home/launcher.jpg) | ![Gameplay](docs/screenshots/home/gameplay.jpg) | ![Two players](docs/screenshots/home/gameplay-2p.jpg) |
-| **Results** | **Every chart at a glance** | **The visualizer follows the music** |
-| ![Results](docs/screenshots/home/results.jpg) | ![Song wheel](docs/screenshots/home/song-wheel-2.jpg) | ![Gameplay with the visualizer](docs/screenshots/home/gameplay-visualizer.jpg) |
+| ![How many players?](docs/screenshots/launcher.jpg) | ![One player in a song, with live stats](docs/screenshots/gameplay.jpg) | ![Four players in a song](docs/screenshots/gameplay-4p.jpg) |
+| **Results** | **Your skill, song by song** | **Two players** |
+| ![Results after a song](docs/screenshots/results.jpg) | ![A player's skill, scores and speed limits](docs/screenshots/player-profile.jpg) | ![Two players in a song](docs/screenshots/gameplay-2p.jpg) |
+| **Training mode** | **Learn from the first step** | **Modifiers with live previews** |
+| ![The training city, with a tower for each skill](docs/screenshots/training.jpg) | ![The first lesson, with a pair of feet showing the move](docs/screenshots/training-intro.jpg) | ![The Modifiers screen](docs/screenshots/modifiers.jpg) |
 
 <sub>Songs shown are from the free STEPcraft Starter pack (OutFox Serenity songs, see [Credits](#credits-and-thanks)). Backgrounds are projectM running MilkDrop presets.</sub>
 
@@ -74,7 +76,7 @@ aiming at your display's refresh rate. And the release includes **StepStream Vis
 same projectM visualizer on its own, full screen, reacting to whatever your PC is playing or hearing.
 
 <p align="center">
-  <img src="docs/screenshots/home/visualizer.jpg" alt="projectM visualizer on the song wheel, in a 2-player song, on the results screen and in a 1-player song" width="100%">
+  <img src="docs/screenshots/visualizer.jpg" alt="projectM visualizer on the song wheel, in a 2-player song, on the results screen and in a 1-player song" width="100%">
 </p>
 
 ## Download and play (Windows)
@@ -376,32 +378,28 @@ are not covered by the MIT licence.
 |---|---|---|
 | ![launcher-locked](docs/screenshots/launcher-locked.jpg) | ![launcher-unlocked](docs/screenshots/launcher-unlocked.jpg) | ![new-preset](docs/screenshots/new-preset.png) |
 
-| Settings | Controls (with the XInput note) | Settings: display |
+| 2 players pick at the same time | 4 players pick at the same time | Song wheel: groups |
 |---|---|---|
-| ![settings](docs/screenshots/settings.png) | ![controls](docs/screenshots/controls.png) | ![settings-display](docs/screenshots/settings-display.png) |
+| ![launcher-2p](docs/screenshots/launcher-2p.jpg) | ![launcher-4p](docs/screenshots/launcher-4p.jpg) | ![wheel](docs/screenshots/wheel.jpg) |
 
-| 2 players pick at the same time | 4 players pick at the same time | |
+| Song wheel, 2 players | Gameplay, 3 players | Paused |
 |---|---|---|
-| ![launcher-2p](docs/screenshots/launcher-2p.jpg) | ![launcher-4p](docs/screenshots/launcher-4p.jpg) | |
+| ![wheel-2p](docs/screenshots/wheel-2p.jpg) | ![gameplay-3p](docs/screenshots/gameplay-3p.jpg) | ![pause](docs/screenshots/pause.jpg) |
 
-| Song wheel: groups | Song wheel, 2 players (P2 picked HARD with Down) | |
+| Settings: controls | Settings: display | Settings: game and menus |
 |---|---|---|
-| ![wheel](docs/screenshots/wheel.jpg) | ![wheel-2p](docs/screenshots/wheel-2p.jpg) | |
+| ![controls](docs/screenshots/controls.png) | ![settings-display](docs/screenshots/settings-display.png) | ![settings](docs/screenshots/settings.png) |
 
-| Gameplay, 1 player (Cyber) | Gameplay, 2 players | Gameplay, 3 players |
+| Settings: theme and colours | Settings: lights | Note skins (cyber, flat, classic; every quantization) |
 |---|---|---|
-| ![gameplay-1p](docs/screenshots/gameplay-1p.jpg) | ![gameplay-2p](docs/screenshots/gameplay-2p.jpg) | ![gameplay-3p](docs/screenshots/gameplay-3p.jpg) |
+| ![settings-theme](docs/screenshots/settings-theme.png) | ![settings-lights](docs/screenshots/settings-lights.png) | ![noteskin](docs/screenshots/noteskin.png) |
 
-| Gameplay, 4 players | Note skins (cyber, flat, classic; every quantization) | Settings: theme & colours |
+| Results, 2 players | | |
 |---|---|---|
-| ![gameplay-4p](docs/screenshots/gameplay-4p.jpg) | ![noteskin](docs/screenshots/noteskin.png) | ![settings-theme](docs/screenshots/settings-theme.png) |
+| ![results-2p](docs/screenshots/results-2p.jpg) | | |
 
-| Results | Results, 2 players | Settings: lights |
-|---|---|---|
-| ![results](docs/screenshots/results.jpg) | ![results-2p](docs/screenshots/results-2p.jpg) | ![settings-lights](docs/screenshots/settings-lights.png) |
-
-(Captured on the free Starter songs with `--autoplay` and the hidden `--inject` /
-`--pointer` input scripts; the note skin sheet is drawn by the `noteskin_sheet` example.)
+These are free to reuse. How they are taken, and how to see older versions:
+[docs/screenshots](docs/screenshots/README.md).
 
 </details>
 

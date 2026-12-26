@@ -1300,6 +1300,11 @@ a player's (scores, skill, play log, the Results analysis) and the AUTOPLAY tag 
 hidden. The hidden `--record PATH` writes the window at 30 fps with the game's own
 sound (the mix before the master volume, delayed by the output latency) muxed in.
 
+`scripts/screenshots.py` retakes the pictures in `docs/screenshots` (the README's, and for use elsewhere):
+one scripted run of the real game per picture, always the same scene, with made-up players in a
+throwaway config and the Starter songs. A change to a screen retakes its pictures; how is in
+`docs/screenshots/README.md`.
+
 ## Song folder layout
 Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,
 audio, banner, background and video side by side, so packs move between those games
