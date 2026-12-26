@@ -1,0 +1,8 @@
+[package]
+name = "stepcraft-songs"
+description = "The StepStream Song Pack: ten original songs, written as notes and rendered to audio files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false

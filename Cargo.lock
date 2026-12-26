@@ -2720,6 +2720,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "stepcraft-songs"
+version = "20261225.2320.0"
+
+[[package]]
 name = "stepcraft-sync"
 version = "20261225.2320.0"
 dependencies = [
