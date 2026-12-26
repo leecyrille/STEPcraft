@@ -12,7 +12,7 @@ use crate::error::{RenderError, Result};
 use crate::math::{Letterbox, Rect, UvRect};
 use crate::notefield::{build_notefield, NotefieldView};
 use crate::shapes::{build_shapes, Image, Shape, ShapeTable};
-use crate::sprite::{BatchKind, Blend, DrawList, Instance, Sprite, TextureId};
+use crate::sprite::{BatchKind, Blend, DrawList, Instance, Shader, Sprite, TextureId};
 use crate::text::{self, FontId, TextStyle, TextSystem};
 use crate::tonemap::ToneMap;
 
@@ -152,14 +152,26 @@ struct SceneGpu {
 /// The sprite pipelines for one target format.
 struct SpritePipelines {
     format: wgpu::TextureFormat,
-    /// Everything: shapes from geometry, grey pictures, textures.
     full: wgpu::RenderPipeline,
-    /// Textured quads only ([`crate::sprite::Batch::plain`]).
+    boxes: wgpu::RenderPipeline,
     plain: wgpu::RenderPipeline,
+}
+
+impl SpritePipelines {
+    fn get(&self, shader: Shader) -> &wgpu::RenderPipeline {
+        match shader {
+            Shader::Plain => &self.plain,
+            Shader::Box => &self.boxes,
+            Shader::Full => &self.full,
+        }
+    }
 }
 
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const ATLAS_PADDING: u32 = 2;
+/// Rounded boxes of this many canvas pixels and up are drawn in pieces (see
+/// [`Frame::split_round_rect`]).
+const SPLIT_AREA: f32 = 10_000.0;
 
 /// Size of mip level `level` of a texture `size` big (each level halves,
 /// rounding down, never below 1).
@@ -945,6 +957,7 @@ impl Renderer {
         let pipelines = SpritePipelines {
             format,
             full: build(["vs_main", "fs_main"]),
+            boxes: build(["vs_main", "fs_box"]),
             plain: build(["vs_plain", "fs_plain"]),
         };
         self.pipelines.push(pipelines);
@@ -1255,7 +1268,7 @@ impl Renderer {
             viewport.h as u32,
         );
         let sprites = &self.pipelines[pipeline];
-        // The pipeline bound: Some(plain), None for another one.
+        // The sprite shader bound; None: another pipeline.
         let mut bound = None;
         pass.set_bind_group(0, &self.globals_bg, &[]);
         pass.set_vertex_buffer(0, self.instance_buf.slice(..));
@@ -1327,13 +1340,9 @@ impl Renderer {
             let Some(Some(tex)) = self.textures.get(b.texture.0 as usize) else {
                 continue;
             };
-            if bound != Some(b.plain) {
-                pass.set_pipeline(if b.plain {
-                    &sprites.plain
-                } else {
-                    &sprites.full
-                });
-                bound = Some(b.plain);
+            if bound != Some(b.shader) {
+                pass.set_pipeline(sprites.get(b.shader));
+                bound = Some(b.shader);
             }
             pass.set_bind_group(1, &tex.bind_group, &[]);
             pass.draw(0..4, b.start..b.end);
@@ -1687,11 +1696,52 @@ impl Frame<'_> {
         if r < 0.5 {
             return self.rect(rect, color);
         }
+        if rect.w * rect.h >= SPLIT_AREA && self.r.screen_scale() >= 0.5 {
+            return self.split_round_rect(rect, r, color);
+        }
         let size = [rect.w, rect.h];
         self.r.draw.push(
             TextureId::ATLAS,
             Instance::smooth_box(rect.center(), size, 0.0, r, color, Blend::Alpha),
         );
+    }
+
+    /// [`Frame::round_rect`] in pieces that never overlap: the smooth edge
+    /// costs a weak GPU several times a plain fill, and a big card is nearly
+    /// all middle.
+    fn split_round_rect(&mut self, rect: Rect, r: f32, color: Color) {
+        let (e, x1, y1) = (crate::sprite::EDGE, rect.x + rect.w, rect.y + rect.h);
+        let cx = r.max(e).min(rect.w * 0.5);
+        let cy = r.max(e).min(rect.h * 0.5);
+        let xs = [rect.x - e, rect.x + cx, x1 - cx, x1 + e];
+        let ys = [rect.y - e, rect.y + cy, y1 - cy, y1 + e];
+        let area = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+        };
+        let edges = [
+            area(xs[0], ys[0], xs[1], ys[1]),
+            area(xs[2], ys[0], xs[3], ys[1]),
+            area(xs[0], ys[2], xs[1], ys[3]),
+            area(xs[2], ys[2], xs[3], ys[3]),
+            area(xs[1], ys[0], xs[2], rect.y + e),
+            area(xs[1], y1 - e, xs[2], ys[3]),
+            area(xs[0], ys[1], rect.x + e, ys[2]),
+            area(x1 - e, ys[1], xs[3], ys[2]),
+        ];
+        for quad in edges.into_iter().flatten() {
+            self.r.draw.push(
+                TextureId::ATLAS,
+                Instance::rounded(quad, rect, r, None, color, Blend::Alpha),
+            );
+        }
+        let middle = [
+            area(xs[1], rect.y + e, xs[2], y1 - e),
+            area(rect.x + e, ys[1], xs[1], ys[2]),
+            area(xs[2], ys[1], x1 - e, ys[2]),
+        ];
+        for quad in middle.into_iter().flatten() {
+            self.rect(quad, color);
+        }
     }
 
     /// A soft glow (CSS box-shadow): full `color` inside `rect`, fading
@@ -1867,6 +1917,28 @@ impl Frame<'_> {
         if self.r.tone.is_identity() && tint == Color::WHITE && zoom == 1.0 {
             // Nothing to do to it: no layer needed.
             return self.r.draw.flatten_layer();
+        }
+        if zoom == 1.0 {
+            // Only lines and boxes, each of one colour (the built-in
+            // backdrop): the colours can go through the tone map here
+            // instead of every pixel of the screen.
+            let [w, h] = self.r.canvas_size();
+            let tone = self.r.tone;
+            let white = self.r.shapes.uv(Shape::White);
+            // The logo's colours change across the screen: only for pieces
+            // too small to show it.
+            let most = if tone.logo.is_some() {
+                64.0
+            } else {
+                f32::INFINITY
+            };
+            if let Some(shapes) = self.r.draw.solid_layer(white, most) {
+                for i in shapes {
+                    let at = [i.pos[0] / w, i.pos[1] / h];
+                    i.color = tone.apply_premultiplied(i.color, at, tint);
+                }
+                return self.r.draw.flatten_layer();
+            }
         }
         let canvas = self.r.canvas_size();
         let quad = Instance::new(

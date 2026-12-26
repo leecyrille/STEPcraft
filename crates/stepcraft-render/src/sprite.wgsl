@@ -76,6 +76,18 @@ fn box_distance(p: vec2<f32>, h: vec2<f32>, r: f32) -> f32 {
     return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
+// fs_main for filled boxes and outlines only.
+@fragment
+fn fs_box(in: VsOut) -> @location(0) vec4<f32> {
+    let scale = 1.0 / max(length(vec2<f32>(dpdx(in.local.x), dpdy(in.local.x))), 1e-6);
+    let d = box_distance(in.local - in.dims.xy, in.dims.zw, in.shape.y);
+    var cover = clamp(0.5 - d * scale, 0.0, 1.0);
+    if (in.shape.x > 1.5) {
+        cover -= clamp(0.5 - (d + in.shape.z) * scale, 0.0, 1.0);
+    }
+    return in.color * cover;
+}
+
 // Signed distance to the line a -> b (positive on one side).
 fn line_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     let e = b - a;

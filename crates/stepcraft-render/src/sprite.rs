@@ -188,10 +188,20 @@ impl Instance {
         i
     }
 
-    /// A textured quad in its own colours: the cheap shader can draw it.
+    /// The cheapest shader that can draw it.
     #[inline]
-    fn plain(&self) -> bool {
-        self.shape[0] == 0.0 && self.shape[1] == 0.0
+    fn shader(&self) -> Shader {
+        match self.shape {
+            [k, grey, ..] if k == 0.0 && grey == 0.0 => Shader::Plain,
+            [k, ..] if k == KIND_BOX || k == KIND_RING => Shader::Box,
+            _ => Shader::Full,
+        }
+    }
+
+    /// Of one colour: drawn from its geometry, or from the texture's plain
+    /// white patch at `white`.
+    fn solid(&self, white: UvRect) -> bool {
+        self.shape[0] != 0.0 || self.uv == [white.u0, white.v0, white.u1, white.v1]
     }
 
     /// The four corners in canvas space (for tests and hit-testing).
@@ -220,12 +230,24 @@ pub struct Batch {
     pub end: u32,
     /// Where the run is drawn.
     pub kind: BatchKind,
-    /// Only textured quads in their own colours, for the cheap shader
-    /// (a weak GPU pays for every branch of the full one on every pixel).
-    pub plain: bool,
+    /// What draws the run.
+    pub shader: Shader,
     /// Scissor rectangle in canvas pixels `[x, y, w, h]` (`None` = the
     /// whole canvas). See [`DrawList::set_clip`].
     pub clip: Option<[i32; 4]>,
+}
+
+/// The fragment shaders, cheapest first. A weak GPU pays for every branch of
+/// [`Shader::Full`] on every pixel, so most of the screen avoids it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Shader {
+    /// Textured quads in their own colours.
+    #[default]
+    Plain,
+    /// Filled boxes and box outlines, with rounded corners.
+    Box,
+    /// Everything: also triangles, leaning boxes and grey pictures.
+    Full,
 }
 
 /// Where a [`Batch`] is drawn.
@@ -294,13 +316,13 @@ impl DrawList {
         } else {
             BatchKind::Main
         };
-        let plain = inst.plain();
+        let shader = inst.shader();
         match self.batches.last_mut() {
             Some(b)
                 if b.texture == texture
                     && b.end == i
                     && b.kind == kind
-                    && b.plain == plain
+                    && b.shader == shader
                     && b.clip == self.clip =>
             {
                 b.end = i + 1
@@ -310,7 +332,7 @@ impl DrawList {
                 start: i,
                 end: i + 1,
                 kind,
-                plain,
+                shader,
                 clip: self.clip,
             }),
         }
@@ -334,7 +356,7 @@ impl DrawList {
             start: i,
             end: i + 1,
             kind: BatchKind::Composite,
-            plain: false,
+            shader: Shader::Full,
             clip: None,
         });
     }
@@ -353,6 +375,25 @@ impl DrawList {
         }
     }
 
+    /// Every instance in the layer, if they are all single-colour shapes with
+    /// normal blending; else `None`. `white`: [`crate::Shape::White`]'s place;
+    /// `most`: how big they may be, in canvas pixels.
+    pub(crate) fn solid_layer(&mut self, white: UvRect, most: f32) -> Option<Vec<&mut Instance>> {
+        if !self.in_layer {
+            return None;
+        }
+        let first = self
+            .batches
+            .iter()
+            .find(|b| b.kind == BatchKind::Layer)
+            .map_or(self.instances.len(), |b| b.start as usize);
+        let layer = &mut self.instances[first..];
+        // Alpha 0 with colour is additive light.
+        let solid =
+            |i: &Instance| i.solid(white) && i.color[3] > 0.0 && i.size[0].max(i.size[1]) <= most;
+        layer.iter().all(solid).then(|| layer.iter_mut().collect())
+    }
+
     /// A picture of [`crate::Scene`] filling `quad`. Nothing inside the tone
     /// layer.
     pub fn scene(&mut self, quad: Instance) {
@@ -366,7 +407,7 @@ impl DrawList {
             start: i,
             end: i + 1,
             kind: BatchKind::Scene,
-            plain: false,
+            shader: Shader::Full,
             clip: self.clip,
         });
     }
@@ -436,7 +477,7 @@ mod tests {
                 start: 0,
                 end: 100,
                 kind: BatchKind::Main,
-                plain: true,
+                shader: Shader::Plain,
                 clip: None,
             }
         );
@@ -447,7 +488,7 @@ mod tests {
                 start: 101,
                 end: 102,
                 kind: BatchKind::Main,
-                plain: true,
+                shader: Shader::Plain,
                 clip: None,
             }
         );
@@ -489,21 +530,33 @@ mod tests {
     }
 
     #[test]
-    fn shapes_and_grey_quads_leave_the_cheap_shader() {
+    fn runs_take_the_cheapest_shader() {
         let mut dl = DrawList::default();
         let a = TextureId::ATLAS;
         let r = crate::Rect::new(0.0, 0.0, 10.0, 10.0);
         dl.push(a, Instance::default());
         dl.push(a, Instance::default().greyed(false));
+        dl.push(
+            a,
+            Instance::smooth_box([5.0; 2], [9.0; 2], 0.0, 2.0, Color::WHITE, Blend::Alpha),
+        );
         dl.push(a, Instance::slant(r, 0.2, Color::WHITE));
         dl.push(a, Instance::default().greyed(true));
         dl.push(a, Instance::default());
         let runs: Vec<_> = dl
             .batches
             .iter()
-            .map(|b| (b.plain, b.end - b.start))
+            .map(|b| (b.shader, b.end - b.start))
             .collect();
-        assert_eq!(runs, vec![(true, 2), (false, 2), (true, 1)]);
+        assert_eq!(
+            runs,
+            vec![
+                (Shader::Plain, 2),
+                (Shader::Box, 1),
+                (Shader::Full, 2),
+                (Shader::Plain, 1)
+            ]
+        );
     }
 
     #[test]

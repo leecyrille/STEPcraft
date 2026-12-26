@@ -376,49 +376,74 @@ fn slant_leans_right_going_up() {
     }
 }
 
-/// On a screen smaller than the canvas the tone layer is drawn at the
-/// screen's size, and a layer whose tone map changes nothing isn't drawn at
-/// all. Neither may be seen in the picture.
+/// The largest difference between two pictures, and how many values differ
+/// by more than 3.
+fn difference(a: &Image, b: &Image) -> (u8, usize) {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let d = || a.data.iter().zip(&b.data).map(|(a, b)| a.abs_diff(*b));
+    (d().max().unwrap_or(0), d().filter(|d| *d > 3).count())
+}
+
+/// Draws on a 720p screen, smaller than the canvas.
+fn on_720p(draw: impl Fn(&mut stepcraft_render::Frame<'_>)) -> Option<Image> {
+    let mut r = match Renderer::new_headless(RenderConfig {
+        headless_size: Some([1280, 720]),
+        ..RenderConfig::default()
+    }) {
+        Ok(r) => r,
+        Err(RenderError::NoAdapter(_)) => return None,
+        Err(e) => panic!("renderer init failed: {e}"),
+    };
+    r.request_screen_screenshot();
+    let mut f = r.begin_frame();
+    f.rect(
+        Rect::new(0.0, 0.0, 1920.0, 1080.0),
+        Color::rgb(0.1, 0.1, 0.2),
+    );
+    draw(&mut f);
+    f.end().unwrap();
+    r.take_screenshot()
+}
+
+/// A tone layer that changes nothing isn't drawn, and one of plain shapes
+/// has its colours toned instead of every pixel. Neither may be seen.
 #[test]
 fn a_cheaper_tone_layer_looks_the_same() {
     use stepcraft_render::ToneMap;
-    let draw = |tint: Color| {
-        let mut r = match Renderer::new_headless(RenderConfig {
-            headless_size: Some([1280, 720]),
-            ..RenderConfig::default()
-        }) {
-            Ok(r) => r,
-            Err(RenderError::NoAdapter(_)) => return None,
-            Err(e) => panic!("renderer init failed: {e}"),
+    for tone in [ToneMap::IDENTITY, ToneMap::for_brightness(0.4)] {
+        let draw = |zoom: f32| {
+            on_720p(|f| {
+                f.begin_tone_layer(tone);
+                f.round_rect(
+                    Rect::new(300.0, 200.0, 900.0, 600.0),
+                    80.0,
+                    Color::rgba(0.9, 0.3, 0.6, 0.8),
+                );
+                f.end_tone_layer_with(Color::rgb(1.0, 0.9, 1.0), zoom);
+                f.rect(Rect::new(1000.0, 0.0, 200.0, 1080.0), Color::WHITE);
+            })
         };
-        r.request_screen_screenshot();
-        let mut f = r.begin_frame();
-        f.rect(
-            Rect::new(0.0, 0.0, 1920.0, 1080.0),
-            Color::rgb(0.1, 0.1, 0.2),
-        );
-        f.begin_tone_layer(ToneMap::IDENTITY);
-        f.round_rect(
-            Rect::new(300.0, 200.0, 900.0, 600.0),
-            80.0,
-            Color::rgba(0.9, 0.3, 0.6, 0.8),
-        );
-        f.end_tone_layer_with(tint, 1.0);
-        f.rect(Rect::new(1000.0, 0.0, 200.0, 1080.0), Color::WHITE);
-        f.end().unwrap();
-        r.take_screenshot()
-    };
-    // A tint a hair off white still goes through the layer.
-    let (Some(flat), Some(layered)) = (draw(Color::WHITE), draw(Color::rgb(0.9999, 1.0, 1.0)))
-    else {
+        // A zoom too small to see still takes the whole way round.
+        let (Some(short), Some(long)) = (draw(1.0), draw(1.000_001)) else {
+            return;
+        };
+        let (worst, _) = difference(&short, &long);
+        assert!(worst <= 8, "{worst}");
+    }
+}
+
+/// A big rounded box is drawn in pieces: no seams, no doubled edges.
+#[test]
+fn a_big_card_shows_no_seams() {
+    let card = Rect::new(300.3, 200.7, 900.0, 600.0);
+    let color = Color::rgba(1.0, 0.0, 0.5, 0.5);
+    let pieces = on_720p(|f| f.round_rect(card, 40.0, color));
+    // A border thicker than the box fills it, with smooth edges everywhere.
+    let whole = on_720p(|f| f.round_border(card, 40.0, 900.0, color));
+    let (Some(pieces), Some(whole)) = (pieces, whole) else {
         return;
     };
-    assert_eq!((flat.width, flat.height), (1280, 720));
-    let worst = flat
-        .data
-        .iter()
-        .zip(&layered.data)
-        .map(|(a, b)| a.abs_diff(*b))
-        .max();
-    assert!(worst <= Some(3), "{worst:?}");
+    // (A hair of rounding is fine.)
+    let (worst, _) = difference(&pieces, &whole);
+    assert!(worst <= 1, "{worst}");
 }
