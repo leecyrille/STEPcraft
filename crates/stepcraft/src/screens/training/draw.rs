@@ -10,6 +10,7 @@ use stepcraft_render::{
     ScenePart,
 };
 
+use super::backdrop::Kind;
 use super::city::{City, Look};
 use super::{After, Course};
 use super::{At, Live, Pause, Playing, Summary, TrainingScreen, Way, AFTER, PAUSES, WAYS};
@@ -391,22 +392,40 @@ impl TrainingScreen {
         let beat = run.beat(t);
         let s = self.run_scene(ctx, p, live, t, beat);
         frame.set_scene(&s);
-        frame.scene(ScenePart::Stage, Rect::new(0.0, 0.0, W, H), 1.0);
-        self.city.draw(
+        let kind = p.backdrop.kind(ctx.visualizer.texture(ctx.now));
+        let brightness = self.preset.background_brightness;
+        p.backdrop.draw(
             frame,
-            f,
-            Look {
-                x: SIDE_X,
-                size: 0.5,
-                alpha: 0.8,
-                beat: beat as f32,
-                energy: self.energy,
-                time: s.time,
-                names: false,
-                focus: live.phrase.lesson,
+            kind,
+            brightness,
+            &self.colors,
+            beat,
+            ctx.now,
+            |frame, r, a| {
+                frame.scene(ScenePart::Stage, r, a);
             },
         );
+        if kind == Kind::Stage {
+            self.city.draw(
+                frame,
+                f,
+                Look {
+                    x: SIDE_X,
+                    size: 0.5,
+                    alpha: 0.8,
+                    beat: beat as f32,
+                    energy: self.energy,
+                    time: s.time,
+                    names: false,
+                    focus: live.phrase.lesson,
+                },
+            );
+        }
         frame.scene(ScenePart::Pad, PAD, 1.0);
+        // Dark behind the words, soft at the edges: patterns can be bright.
+        let tall = live.phrase.kind == PhraseKind::Show || run.wanted().is_some();
+        let words = Rect::new(SIDE_X - 400.0, 0.0, 800.0, if tall { 250.0 } else { 150.0 });
+        ui::glow(frame, words, 60.0, [0.0; 2], 170.0, look::NEAR_BLACK, 0.62);
         self.field(ctx, frame, p, t, beat);
         self.titles(ctx, frame, p, live, t, beat);
         self.pace(ctx, frame, p, live);
@@ -428,6 +447,7 @@ impl TrainingScreen {
     fn run_scene(&self, ctx: &Ctx, p: &Playing, live: &Live, t: f64, beat: f64) -> Scene {
         let run = &p.run;
         let mut s = self.stage(ctx);
+        s.roll += p.backdrop.lean();
         s.beat = beat.max(0.0) as f32;
         let gains = run.music.layer_gains();
         let gain = |l: Layer| {

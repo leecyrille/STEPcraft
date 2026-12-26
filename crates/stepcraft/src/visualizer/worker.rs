@@ -23,7 +23,7 @@ use stepcraft_audio::PcmTap;
 use stepcraft_config::VisualizerPresets;
 use stepcraft_render::FrameStream;
 
-use super::presets::{self, Rotation};
+use super::presets::{self, Energy, Picks, Rotation};
 use super::projectm::{self, Api};
 use super::quality::{self, CostModel, Measured, Plan, Res, Treatment};
 use super::tint::{Sampler, Tint};
@@ -79,6 +79,8 @@ pub struct Config {
     /// Show only this preset (path below the preset folder), no rotation
     /// (the standalone visualizer's preset menu).
     pub lock: Option<String>,
+    /// Show these instead, changing only when told to ([`Msg::NextOf`]).
+    pub picks: Option<Arc<Picks>>,
     /// Share of the frame period projectM may use (see `quality`).
     pub budget_share: f32,
 }
@@ -208,6 +210,8 @@ pub enum Msg {
     Audio(PcmTap),
     /// Switch to the next preset now (a combo milestone).
     Next,
+    /// The same, to a preset picked for this much going on.
+    NextOf(Energy),
 }
 
 /// Shared between the threads.
@@ -412,7 +416,15 @@ fn run_inner(
     );
 
     let mut readback = Readback::new(&gl, size)?;
+    let mut installed: Vec<presets::Preset> = Vec::new();
     let mut list: Vec<presets::Preset> = Vec::new();
+    // Each preset's energy, when `list` is a screen's picks.
+    let mut energies: Vec<Energy> = Vec::new();
+    let mut energy = Energy::Calm;
+    // The list has to be made again, from the same files.
+    let mut relist = false;
+    // A preset has been loaded, so the next one can blend in.
+    let mut showing = false;
     let mut rotation = Rotation::new(0, true, 1);
     let mut current: Option<usize> = None;
     let mut next_switch = Instant::now();
@@ -446,10 +458,18 @@ fn run_inner(
                         next_switch = Instant::now()
                             + Duration::from_secs(u64::from(c.preset_seconds.max(1)));
                     }
+                    if c.picks != config.picks {
+                        relist = true;
+                        energy = Energy::Calm;
+                    }
                     config = c;
                 }
                 Msg::Audio(t) => tap = t,
                 Msg::Next => skip_now = true,
+                Msg::NextOf(e) => {
+                    energy = e;
+                    skip_now = true;
+                }
             }
         }
         let active = shared.active.load(Ordering::Acquire);
@@ -466,19 +486,37 @@ fn run_inner(
         }
         if rescan {
             rescan = false;
-            list = presets::scan(&config.dirs, config.mode);
+            relist = true;
+            installed = presets::installed(&config.dirs);
+            pm.set_texture_paths(&presets::texture_dirs(&config.dirs));
+        }
+        if relist {
+            relist = false;
+            (list, energies) = presets::line_up(
+                &installed,
+                &config.dirs,
+                config.mode,
+                config.picks.as_deref(),
+            );
             let seed = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(7, |d| d.as_nanos() as u64)
                 ^ (u64::from(std::process::id()) << 20);
-            rotation = Rotation::new(list.len(), config.shuffle, seed);
-            pm.set_texture_paths(&presets::texture_dirs(&config.dirs));
+            let shuffle = match config.picks.as_deref() {
+                Some(p) if !energies.is_empty() => p.shuffle,
+                _ => config.shuffle,
+            };
+            rotation = Rotation::new(list.len(), shuffle, seed);
             current = None;
             plan_inputs = None; // plan again for the new list
             log::info!(
-                "visualizer: {} presets ({:?}) in {}",
+                "visualizer: {} presets ({}) in {}",
                 list.len(),
-                config.mode,
+                if energies.is_empty() {
+                    format!("{:?}", config.mode)
+                } else {
+                    "picked for this screen".into()
+                },
                 config
                     .dirs
                     .iter()
@@ -570,8 +608,9 @@ fn run_inner(
             if current.map(|i| list[i].rel.as_str()) != Some(want) {
                 if let Some(i) = list.iter().position(|p| p.rel == want) {
                     sampling = Sampling::default();
-                    pm.load_preset(&list[i].path, current.is_some() && was_active);
+                    pm.load_preset(&list[i].path, showing && was_active);
                     current = Some(i);
+                    showing = true;
                     if let Ok(mut c) = shared.current.lock() {
                         c.clone_from(&list[i].rel);
                     }
@@ -583,7 +622,12 @@ fn run_inner(
         // A locked preset never skips.
         let skip = std::mem::take(&mut skip_now) && config.lock.is_none();
         if !list.is_empty() && (current.is_none() || started >= next_switch || skip) {
-            match rotation.next_preset() {
+            let next = if energies.is_empty() {
+                rotation.next_preset()
+            } else {
+                rotation.next_where(|i| energies.get(i) == Some(&energy))
+            };
+            match next {
                 Some(i) => {
                     log::debug!("visualizer: preset {}", list[i].rel);
                     // What the last one cost here, for next time.
@@ -594,13 +638,19 @@ fn run_inner(
                         }
                     }
                     sampling = Sampling::default();
-                    pm.load_preset(&list[i].path, current.is_some() && was_active);
+                    pm.load_preset(&list[i].path, showing && was_active);
                     current = Some(i);
+                    showing = true;
                     if let Ok(mut c) = shared.current.lock() {
                         c.clone_from(&list[i].rel);
                     }
-                    next_switch =
-                        started + Duration::from_secs(u64::from(config.preset_seconds.max(1)));
+                    // Picks wait for the screen to ask for the next one.
+                    let stays = if energies.is_empty() {
+                        u64::from(config.preset_seconds.max(1))
+                    } else {
+                        24 * 3600
+                    };
+                    next_switch = started + Duration::from_secs(stays);
                     shared.set_status(Status::Running);
                 }
                 None => {

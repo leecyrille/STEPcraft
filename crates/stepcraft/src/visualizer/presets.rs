@@ -103,14 +103,24 @@ fn matches_curated(p: &Preset, names: &[String]) -> bool {
     })
 }
 
-/// Finds the presets to rotate through, sorted by path below their folder.
-pub fn scan(dirs: &[PathBuf], mode: VisualizerPresets) -> Vec<Preset> {
+/// Every preset installed, sorted by path below their folder.
+pub fn installed(dirs: &[PathBuf]) -> Vec<Preset> {
     let mut all = Vec::new();
     for d in dirs {
         walk(d, d, 0, &mut all);
     }
     all.sort_by_key(|p| p.rel.to_lowercase());
     all.dedup_by(|a, b| a.path == b.path);
+    all
+}
+
+/// Finds the presets to rotate through, sorted by path below their folder.
+pub fn scan(dirs: &[PathBuf], mode: VisualizerPresets) -> Vec<Preset> {
+    choose(installed(dirs), dirs, mode)
+}
+
+/// Those of `all` that `mode` rotates through.
+pub fn choose(all: Vec<Preset>, dirs: &[PathBuf], mode: VisualizerPresets) -> Vec<Preset> {
     if mode == VisualizerPresets::All || all.len() <= 1 {
         return all;
     }
@@ -134,6 +144,88 @@ pub fn scan(dirs: &[PathBuf], mode: VisualizerPresets) -> Vec<Preset> {
         .filter(|(i, _)| keep.contains(i))
         .map(|(_, p)| p)
         .collect()
+}
+
+/// How much is going on in a picked preset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Energy {
+    /// While something is explained or shown.
+    Calm,
+    Steady,
+    /// Songs and last tests.
+    Big,
+}
+
+/// Presets picked by hand for a screen that says itself when the next one
+/// comes ([`super::Visualizer::next_of`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Picks {
+    /// As a line in curated.txt names them.
+    pub names: Vec<(String, Energy)>,
+    /// Else in the order listed.
+    pub shuffle: bool,
+}
+
+/// The lessons' picks: `lessons.txt` in a preset folder (the player's own),
+/// else the one shipped with the game.
+pub const LESSONS_FILE: &str = "lessons.txt";
+
+impl Picks {
+    /// `[calm]`, `[steady]` and `[big]` head the lists; `#` starts a comment.
+    pub fn parse(text: &str) -> Vec<(String, Energy)> {
+        let mut energy = Energy::Steady;
+        let mut out = Vec::new();
+        for line in text.lines().map(str::trim) {
+            match line.to_lowercase().as_str() {
+                "[calm]" => energy = Energy::Calm,
+                "[steady]" => energy = Energy::Steady,
+                "[big]" => energy = Energy::Big,
+                l if l.is_empty() || l.starts_with('#') => {}
+                l => out.push((l.replace('\\', "/"), energy)),
+            }
+        }
+        out
+    }
+
+    pub fn lessons(preset_dirs: &[PathBuf]) -> Vec<(String, Energy)> {
+        let own = preset_dirs.iter().map(|d| d.join(LESSONS_FILE));
+        let shipped = crate::assets::asset_dirs()
+            .into_iter()
+            .map(|d| d.join("visualizer").join(LESSONS_FILE));
+        own.chain(shipped)
+            .find_map(|p| std::fs::read_to_string(p).ok())
+            .map(|t| Self::parse(&t))
+            .unwrap_or_default()
+    }
+
+    /// The installed ones, in the order listed.
+    fn of(&self, all: &[Preset]) -> Vec<(Preset, Energy)> {
+        let mut out: Vec<(Preset, Energy)> = Vec::new();
+        for (name, energy) in &self.names {
+            let name = std::slice::from_ref(name);
+            for p in all.iter().filter(|p| matches_curated(p, name)) {
+                if !out.iter().any(|(o, _)| o.path == p.path) {
+                    out.push((p.clone(), *energy));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The presets to show: the installed picks with their energy, or without
+/// any of those the usual rotation (no energies).
+pub fn line_up(
+    all: &[Preset],
+    dirs: &[PathBuf],
+    mode: VisualizerPresets,
+    picks: Option<&Picks>,
+) -> (Vec<Preset>, Vec<Energy>) {
+    let picked = picks.map(|p| p.of(all)).unwrap_or_default();
+    if picked.is_empty() {
+        return (choose(all.to_vec(), dirs, mode), Vec::new());
+    }
+    picked.into_iter().unzip()
 }
 
 /// Image files projectM loads as textures.
@@ -250,6 +342,40 @@ impl Rotation {
         }
     }
 
+    /// The next preset `fits` takes, before any other of this round; just the
+    /// next one if no usable preset fits.
+    pub fn next_where(&mut self, fits: impl Fn(usize) -> bool) -> Option<usize> {
+        let good = |r: &Self, i: usize| fits(i) && !r.bad.contains(&i);
+        if !(0..self.len).any(|i| good(self, i)) {
+            return self.next_preset();
+        }
+        let find = |r: &Self| {
+            let mut at = (r.pos..r.order.len()).filter(|&k| good(r, r.order[k]));
+            let first = at.next()?;
+            // Not the one showing, if there is another.
+            if Some(r.order[first]) == r.last {
+                return at.next().or(Some(first));
+            }
+            Some(first)
+        };
+        let at = match find(self) {
+            Some(k) => k,
+            None => {
+                // The rest of this round stays for later.
+                let rest = self.order.split_off(self.pos);
+                self.refill();
+                self.order.retain(|i| !rest.contains(i));
+                self.order.splice(0..0, rest);
+                find(self)?
+            }
+        };
+        let i = self.order.remove(at);
+        self.order.insert(self.pos, i);
+        self.pos += 1;
+        self.last = Some(i);
+        Some(i)
+    }
+
     /// Never pick preset `i` again (it failed to load).
     pub fn mark_bad(&mut self, i: usize) {
         if i < self.len {
@@ -353,6 +479,62 @@ mod tests {
             round.sort();
             assert_eq!(round, vec![0, 1, 2, 3, 4], "each preset once per round");
         }
+    }
+
+    #[test]
+    fn lessons_list_and_line_up() {
+        let names = Picks::parse("# mine\nFirst\n[calm]\nA\\Two.milk\n\n[BIG]\nthree\n");
+        assert_eq!(
+            names,
+            vec![
+                ("first".to_string(), Energy::Steady),
+                ("a/two.milk".to_string(), Energy::Calm),
+                ("three".to_string(), Energy::Big),
+            ]
+        );
+        let preset = |rel: &str| Preset {
+            path: PathBuf::from(rel),
+            rel: rel.into(),
+            size: 1,
+        };
+        let all = [
+            preset("A/Two.milk"),
+            preset("B/other.milk"),
+            preset("Three.milk"),
+        ];
+        let picks = Picks {
+            names,
+            shuffle: false,
+        };
+        let (list, energy) = line_up(&all, &[], VisualizerPresets::All, Some(&picks));
+        assert_eq!(list, vec![all[0].clone(), all[2].clone()]);
+        assert_eq!(energy, vec![Energy::Calm, Energy::Big]);
+        // None installed, or none asked for: the usual ones.
+        for (all, picks) in [(&all[1..2], Some(&picks)), (&all[..], None)] {
+            let (list, energy) = line_up(all, &[], VisualizerPresets::All, picks);
+            assert_eq!((list.len(), energy.len()), (all.len(), 0));
+        }
+    }
+
+    #[test]
+    fn rotation_by_kind_uses_all_of_a_kind_before_repeating() {
+        for shuffle in [false, true] {
+            let mut r = Rotation::new(9, shuffle, 5);
+            let odd = |i: usize| i % 2 == 1;
+            let mut got: Vec<_> = (0..4).map(|_| r.next_where(odd).unwrap()).collect();
+            got.sort();
+            assert_eq!(got, vec![1, 3, 5, 7]);
+            // The next one is odd again, and the even ones are still to come.
+            assert!(odd(r.next_where(odd).unwrap()));
+            let mut even: Vec<_> = (0..5).map(|_| r.next_where(|i| !odd(i)).unwrap()).collect();
+            even.sort();
+            assert_eq!(even, vec![0, 2, 4, 6, 8]);
+        }
+        let mut r = Rotation::new(2, false, 5);
+        r.mark_bad(1);
+        assert_eq!(r.next_where(|i| i == 1), Some(0), "nothing fits: any");
+        r.mark_bad(0);
+        assert_eq!(r.next_where(|_| true), None);
     }
 
     #[test]

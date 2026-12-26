@@ -859,7 +859,8 @@ coach's moments and the lesson list are in [TRAINING.md](TRAINING.md); in short:
   the next time a skill it is built on, each over another music track; then it goes back. Getting
   past it, or beating the record, sets off the music's breakthrough. At most twice a lesson.
 - **The stage** (`stepcraft-render`, `scene.wgsl`) is drawn by one shader: sun, hills, grid
-  and lights move with the music's layers. A dance pad with a pair of feet acts out what is
+  and lights move with the music's layers. It is behind the hub and the summary, where the city
+  stands; a run has the visualizer instead ("Behind the lessons"). In a run, a dance pad with a pair of feet acts out what is
   taught; on a keyboard it shows the arrow keys instead, except in the Intro.
 - **Intro on a keyboard or gamepad** (Lee, Dec 26): everyone is taught the pad. Someone who isn't on
   one also sees YOUR KEYS or YOUR BUTTONS, their own bindings laid out like the pad, and hears once
@@ -886,7 +887,32 @@ coach's moments and the lesson list are in [TRAINING.md](TRAINING.md); in short:
   Full, Less (teaching and results only) or Off (captions only).
 - **Pictures** without a window or sound: `stepcraft training-film --out DIR --course intro
   --shots 5,60 [--from 20 --seconds 15] [--limit 4]` (hidden command; a simulated player who can
-  do `--limit` steps a second).
+  do `--limit` steps a second). `--visualizer` puts projectM behind it where it is installed: that
+  needs a desktop, and a computer that keeps up, since projectM runs on its own clock.
+
+### Behind the lessons
+Lee, Dec 26: "your synthwave background in the lessons get's old. We should use the normal
+visualizer", and "switch colors patterns or brightness based on the events, intensity or step
+changes". Code: `screens/training/backdrop.rs`.
+
+- **Brightness follows the lesson**: dim while the coach talks or shows something, brighter while
+  the player steps and the better it goes, brightest for the last test and the song. It eases over
+  about a second. The profile's background brightness scales all of it.
+- **Every hit pushes the picture** the way its arrow points: left and right turn the colours,
+  up and down zoom a little, with a small pulse of light (16% at most, so fast steps glow and never
+  strobe). Streaks and breakthroughs add a short gold light.
+- **A new part brings other colours and another pattern**. So do a change of exercise, a
+  breakthrough and streaks of 50 and more. A pattern stays 8 s at least; after 40 s the next phrase
+  changes it. The lane, the pad and the light bars take the same colours, one of eight sets.
+- **Misses do nothing**: no flash, no red. The light settles back.
+- **Handpicked presets** (`assets/visualizer/lessons.txt`, names only): `[calm]` ones for talking
+  and trying out, `[steady]` for practice, `[big]` for the last test, the song and drops. The Intro
+  shows them in the order listed, best first; lessons shuffle. A `lessons.txt` in a preset folder
+  replaces the list. Without any of them installed, the presets of the settings play.
+- **Without projectM** (not installed, no presets, a lower tier such as on a Pi) the synthwave stage
+  and the line backdrop take turns, with the same light, colours and pushes.
+- A soft dark patch behind the title and the instruction keeps them readable; the steps have
+  their dark lane.
 
 ## Training music
 The training mode's soundtrack is original music written as note data
@@ -1393,7 +1419,8 @@ uses one (0.6 s each with 9,795 presets in the way).
 per line: a file name with or without `.milk`, a path below the folder, or
 `Folder/` for a whole folder; `#` lines are comments), or without one the lighter
 half (smallest files: fewer custom shapes, waves and shaders, so cheaper to
-render). The projectM "Cream of the Crop" pack drops straight in. Settings (Settings
+render). The projectM "Cream of the Crop" pack drops straight in. Training runs have a list of
+their own ("Behind the lessons"). Settings (Settings
 > Display, and MCP via the config API):
 - `settings.video.visualizer`: `projectm` (default) or `built_in`.
 - `settings.video.visualizer_presets`: `curated` (default) or `all`.

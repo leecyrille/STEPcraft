@@ -4117,7 +4117,7 @@ fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32, look: &BgLook) {
 }
 
 /// A gold wash added over the background (a combo milestone).
-fn gold_glow(frame: &mut Frame<'_>, strength: f32) {
+pub(super) fn gold_glow(frame: &mut Frame<'_>, strength: f32) {
     if strength <= 0.001 {
         return;
     }

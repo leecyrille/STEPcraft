@@ -1,0 +1,51 @@
+# MilkDrop presets behind the training lessons (docs/SPEC.md "Behind the
+# lessons"), picked by eye from the projectM team's Cream of the Crop pack:
+# good looking, easy to read arrows over, no hard flashing, cheap to draw.
+# Only names: presets are not shipped with the game. One a line, as a path
+# below the preset folder, or a file name on its own to find it anywhere.
+#
+# The Intro shows each kind in this order, so the best come first; lessons
+# shuffle. To use your own, put a lessons.txt like this in your Visualizer
+# folder.
+
+# While the coach talks, and trying things out.
+[calm]
+cream-of-the-crop/Sparkle/Mass Stars/suksma - ed geining hateops - Informal Martini Exit.milk
+cream-of-the-crop/Dancer/Infect/LuxXx - Sup-R-Nova (paint a picture).milk
+cream-of-the-crop/Drawing/Liquid/flx kohear shf esr bum garner.milk
+cream-of-the-crop/Waveform/Wire Flat/224.milk
+cream-of-the-crop/Reaction/Viscera/martin - deep blue.milk
+cream-of-the-crop/Geometric/Wire Sphere/EoS - magnetosphere 05.milk
+cream-of-the-crop/Geometric/Wire Circles/328.milk
+cream-of-the-crop/Supernova/Gas/$$$ Royal - Mashup (176).milk
+cream-of-the-crop/Geometric/Wire Trace/54.milk
+cream-of-the-crop/Waveform/Wire Flat Double/Stahlregen - Downpour x Spectre PS2 (Contact Mix).milk
+
+# While practising.
+[steady]
+cream-of-the-crop/Geometric/Tunnel Morph/fishbrain and flexi - box of tricks 19 [bipolar transformation + polar iteration] --- Isosceles edit.milk
+cream-of-the-crop/Supernova/Shimmer/EoS - starburst 04 double charge.milk
+cream-of-the-crop/Geometric/Wire Trace/154.milk
+cream-of-the-crop/Dancer/Comet Mirror/EoS + Phat - chasers 14 sentinel 616_Update_Beta6_Checker_Board_Keyboard_Command.milk
+cream-of-the-crop/Geometric/Wire Parallel/Zylot and idiot - Force Feild Generator v2-0.milk
+cream-of-the-crop/Fractal/Core Mirror/AdamFX 2 Geiss - Mash-Up - Angelic  Staine Glass Chapters 6_1.milk
+cream-of-the-crop/Geometric/Wire Orbits/Krash & yin + Phat - Electric universe (uncertainty principle)_unknown_mix.milk
+cream-of-the-crop/Geometric/Sphere Array/amandio c - moving ripple - reproducing the end feeling of doing anything in the mind.milk
+cream-of-the-crop/Supernova/Lasers/GreatWho - Lasershow.milk
+cream-of-the-crop/Supernova/Orbits/EVET - Proteus Core element 5.milk
+cream-of-the-crop/Drawing/Lasers/236.milk
+cream-of-the-crop/Drawing/Glimmer Mirror/Serge + Jc - Neon Star Formation007.milk
+cream-of-the-crop/Geometric/Cathedral/martin - cope - laser dome.milk
+cream-of-the-crop/Sparkle/Squares/martin - shiny tunnel.milk
+cream-of-the-crop/Dancer/Infect Mirror/LuxXx - squdgesquid ii.milk
+
+# The boss, the song at the end, and the loudest parts of the music.
+[big]
+cream-of-the-crop/Geometric/City/martin - city lights v2.milk
+cream-of-the-crop/Particles/Spaz/Martin - Pixies Party (Hakan mash-up) 6-13.milk
+cream-of-the-crop/Fractal/Nested Dancer/Adam Favorite Milkdrop Master Mashup FX 2 martin - disco mix + Lodus + Geiss + Ludicrous speed + Eos Ft .milk
+cream-of-the-crop/Dancer/Spinner Mirror/ORB - Chop chop.milk
+cream-of-the-crop/Fractal/Core Mirror/LuxXx - Hollowed Out Godwheel I.milk
+cream-of-the-crop/Geometric/City/martin - city lights v2 c.milk
+cream-of-the-crop/Sparkle/Mass Squares/Stahlregen - Dots (Pixels - Blocky).milk
+cream-of-the-crop/Supernova/Lasers/ORB - Waaa (Jelly 5-55).milk

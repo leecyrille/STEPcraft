@@ -694,7 +694,8 @@ separate download: put `projectM-4.dll` next to `stepcraft.exe`
 (Linux: `libprojectM-4.so` next to the binary, or set `STEPCRAFT_PROJECTM`), and
 `.milk` presets (e.g. projectM's "Cream of the Crop" pack) in
 `<config>/Visualizer/`. A `curated.txt` there picks which presets play; without
-one the lighter half is used. Settings > Display: Visualizer, Visualizer presets
+one the lighter half is used. Lessons have their own handpicked list; a `lessons.txt`
+there replaces it. Settings > Display: Visualizer, Visualizer presets
 (curated / all), Shuffle presets, Preset length. Both the visualizer and song
 backgrounds are darkened by a tone map driven by the preset's background
 brightness. Details: docs/SPEC.md "Backgrounds and visualizer".
