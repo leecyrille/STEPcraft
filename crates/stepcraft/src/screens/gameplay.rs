@@ -1546,7 +1546,8 @@ impl GameplayScreen {
                 .collect();
             let real = |t| crate::moments::real_time(rates, t);
             let fingers = crate::pressed::only_fingers(&p.replay.presses, &holds, real);
-            p.pressed_on.side(now, fingers, answers)
+            let chosen = ctx.chosen_sides.contains(&p.preset.name);
+            p.pressed_on.side(now, chosen, fingers, answers)
         };
         self.players.iter().map(of).collect()
     }

@@ -1713,8 +1713,10 @@ played on), `screens/results/side.rs` (the question).
   the speed and mods it was started with.
 - **The question**: Results asks "Saved to your keyboard side: That's right / It was a dance
   pad" when a keyboard or controller result went to another side than the one in use, or when
-  that device was said to be a dance pad before. How long the arrows are held is never a reason
-  to ask: many people hold the keys down between steps. Whoever
+  that device was said to be a dance pad before. After "That's right" the game doesn't ask about
+  that device again, except when the dance pad side was picked by hand (the icon in the picker)
+  for that song: that is the way back after a wrong answer. How long the arrows are held is never
+  a reason to ask: many people hold the keys down between steps. Whoever
   doesn't answer agrees; in Nonstop the countdown goes on. Moving a result moves its
   bests and what the skill learned from it, and gives the side it leaves its earlier bests
   back. The plays log keeps the side it was first saved to.
