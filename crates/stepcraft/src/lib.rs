@@ -22,6 +22,7 @@
 //!   PNG and autoplay MP4 per preset).
 //! - [`console`]: the log file and, on Windows, the console window.
 //! - [`scan`]: song scanning in the background at start-up.
+//! - [`report`]: "Report a problem", a text to read and paste into an issue.
 //! - [`shortcuts`]: `stepcraft shortcuts` (Locked / Unlocked launchers).
 //! - [`update`]: automatic updates from the GitHub releases.
 //! - [`ui`]: shared drawing helpers (cards, buttons, keycaps, difficulty strips).
@@ -49,6 +50,7 @@ pub mod playlog;
 pub mod pressed;
 pub mod preview;
 pub mod record;
+pub mod report;
 pub mod rescore;
 pub mod scan;
 pub mod screens;
