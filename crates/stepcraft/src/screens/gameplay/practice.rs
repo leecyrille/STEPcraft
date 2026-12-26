@@ -342,7 +342,7 @@ impl GameplayScreen {
         };
         let rate = self.music_rate;
         let config = GameplayConfig {
-            windows: windows_from(&ctx.store.settings().gameplay.judge_windows).scaled(rate),
+            windows: windows_from(&ctx.store.settings().gameplay).scaled(rate),
             fail: FailMode::Never,
             ..GameplayConfig::default()
         };

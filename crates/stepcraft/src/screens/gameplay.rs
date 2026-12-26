@@ -1883,7 +1883,7 @@ impl GameplayScreen {
                         song_fix_ms: self.song_fix_ms,
                         audio_device: ctx.audio.device_name().to_string(),
                         audio_latency_ms: r2(ctx.audio.output_latency() * 1000.0),
-                        windows: windows_from(&settings.judge_windows),
+                        windows: windows_from(settings),
                         debounce_ms: settings.debounce_release_ms,
                         noteskin: self.skin_name(ctx, i),
                         background_brightness: p.preset.background_brightness,
