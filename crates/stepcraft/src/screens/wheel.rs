@@ -272,6 +272,11 @@ impl PackArt {
 /// Songs in a pack collage.
 const COLLAGE: usize = 4;
 
+/// Smallest library with suggestions, and smallest group: with four songs or
+/// fewer they would only repeat the list.
+const SUGGEST_LIBRARY: usize = 8;
+const SUGGEST_GROUP: usize = 5;
+
 /// [`WheelScreen::pack_art`] key of a folder of packs (kept apart from a
 /// pack of the same name).
 fn parent_art_key(name: &str) -> String {
@@ -440,6 +445,8 @@ pub struct WheelScreen {
     /// Spicy), and the seed that shuffles equal fits for this visit.
     suggest: Vec<super::upnext::Pick>,
     suggest_seed: u64,
+    /// The group they were picked from.
+    suggest_group: usize,
     /// Visual scroll offset in rows, eases to 0.
     anim: f32,
     /// Its speed in rows per second (see [`WheelScreen::ease_anim`]).
@@ -663,6 +670,7 @@ impl WheelScreen {
             typing: false,
             suggest: Vec::new(),
             suggest_seed: ctx.random(),
+            suggest_group: 0,
             anim: 0.0,
             anim_v: 0.0,
             loader: ImageLoader::new(2),
@@ -693,7 +701,8 @@ impl WheelScreen {
 
     /// Picks the songs listed above RANDOM like Results' Up Next: Comfy,
     /// Solid, Solid and Spicy for the most advanced player, never a song
-    /// played this session (Lee, Dec 20).
+    /// played this session (Lee, Dec 20), out of the open group's songs
+    /// (Lee, Dec 26).
     fn refresh_suggestions(&mut self, ctx: &Ctx) {
         let n = self.session.players();
         let shift = self.range_shift();
@@ -705,11 +714,17 @@ impl WheelScreen {
             .collect();
         let skip: std::collections::HashSet<&str> = ctx.played.iter().map(String::as_str).collect();
         let lib = self.wheel.library();
-        let picks = if self.session.traditional || lib.songs.len() < 8 {
+        self.suggest_group = self.wheel.group_index();
+        let from = self.wheel.group_songs(self.suggest_group);
+        let picks = if self.session.traditional
+            || lib.songs.len() < SUGGEST_LIBRARY
+            || from.len() < SUGGEST_GROUP
+        {
             Vec::new()
         } else {
-            super::upnext::recommend(
-                lib.songs.iter(),
+            super::upnext::recommend_from(
+                &lib.songs,
+                &from,
                 self.style,
                 &aims,
                 &skip,
@@ -722,6 +737,13 @@ impl WheelScreen {
             .collect();
         self.suggest = picks;
         self.wheel.set_suggestions(rows);
+    }
+
+    /// Picks again when another group has been opened.
+    fn follow_group(&mut self, ctx: &Ctx) {
+        if self.wheel.group_index() != self.suggest_group {
+            self.refresh_suggestions(ctx);
+        }
     }
 
     /// Traditional menu and Guest: player `p`'s chart for the selected song
@@ -1559,6 +1581,7 @@ impl WheelScreen {
         self.update_search_text(ctx);
         let multi = self.multi();
         for i in inputs {
+            self.follow_group(ctx);
             if self.menu.is_some() || self.keys.is_some() {
                 let n = if self.menu.is_some() {
                     self.menu_input(ctx, i)
@@ -1673,6 +1696,7 @@ impl WheelScreen {
         if !matches!(n, Next::Stay) {
             return n;
         }
+        self.follow_group(ctx);
         if let Some(r) = self.repeat {
             if ctx.now >= r.next {
                 let d = if matches!(r.action, Action::Up | Action::Left) {

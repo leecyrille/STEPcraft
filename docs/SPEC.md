@@ -229,9 +229,13 @@ the most advanced player (by learned skill), each player on their own closest ch
 this session, shuffled per wheel visit. The wheel still opens on the first song, so the
 suggestions show just above it; Left (up the list) reaches them. Each row carries a
 "SUGGESTED · SOLID" tag in the fit's colour, and Start plays it with every player's
-picked chart. They refresh when the library, players or range change, are hidden while
+picked chart. They refresh when the group, library, players or range change, are hidden while
 searching, never come up for RANDOM, don't count in the song totals, and are left out
-of the traditional menu and libraries under 8 songs.
+of the traditional menu, libraries under 8 songs and groups under 5.
+
+Lee (Dec 26): inside a song pack they come from that pack. The same goes for every group
+(Favorites, a collection, a folder of packs); ALL picks from the whole library. A pack with too
+few songs near the player's level lists fewer than four, never songs from elsewhere.
 
 ### Search
 Lee (Dec 20): the wheel can search. Keyboard `/` (the `search` action, rebindable in
