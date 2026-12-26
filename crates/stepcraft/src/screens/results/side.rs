@@ -1,6 +1,8 @@
-//! "Saved to your keyboard side": the question whether a result went to the
-//! right side of the profile ([`crate::pressed::PressedOn::side`]), and moving
-//! it to the other one. Whoever doesn't answer agrees.
+//! "Saved to your keyboard side": the question after a song played on the
+//! other side of the profile than the one picked
+//! ([`crate::pressed::PressedOn::side`]): switch to that side, or stay. And
+//! moving a result to the other side, for a dance pad the game took for a
+//! keyboard. Whoever doesn't answer stays.
 
 use stepcraft_config::bindings::Action;
 use stepcraft_config::{PlayStyle, Profile, ScoreOutcome, SpeedTier};
@@ -67,13 +69,54 @@ impl PlayerResult {
     }
 }
 
+/// What can be answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// It is the right side: nothing changes.
+    Right,
+    /// Go on with the side the song was played on.
+    Switch,
+    /// Go on with the side picked before.
+    StayOn,
+    /// The keyboard or controller is a dance pad.
+    WasPad,
+}
+
+impl Ask {
+    /// The answers, the usual one first.
+    fn answers(&self) -> &'static [Answer] {
+        match (self.side == self.picked, self.side) {
+            (true, _) => &[Answer::Right, Answer::WasPad],
+            (false, PlayStyle::Pad) => &[Answer::Switch, Answer::StayOn],
+            (false, PlayStyle::Keyboard) => &[Answer::Switch, Answer::StayOn, Answer::WasPad],
+        }
+    }
+
+    fn label(&self, a: Answer) -> String {
+        match a {
+            Answer::Right => "That\u{2019}s right".into(),
+            Answer::Switch => format!("Switch to {}", side_name(self.side)),
+            Answer::StayOn => format!("Stay on {}", side_name(self.picked)),
+            Answer::WasPad => "It was a dance pad".into(),
+        }
+    }
+}
+
 fn body(ask: &Ask) -> String {
     let on = match ask.kind.as_str() {
+        "pad" => "You played this song on a dance pad",
         "keyboard" => "You played this song on a keyboard",
         "encoder" => "You played this song through an arcade encoder, which counts as a keyboard",
         _ => "You played this song on a controller, which counts as a keyboard",
     };
-    format!("{on}. That side has its own skill, bests, speed and levels.")
+    if ask.side == ask.picked {
+        return format!("{on}.");
+    }
+    let (side, picked) = (side_name(ask.side), side_name(ask.picked));
+    format!(
+        "{on}, but you picked the {picked} side. \
+         Switch to use your {side} speed and levels for the next songs."
+    )
 }
 
 impl ResultsScreen {
@@ -87,37 +130,73 @@ impl ResultsScreen {
         if i.player != 1 && usize::from(i.player) != p + 1 {
             return Next::Stay;
         }
+        let Some(ask) = &self.data.players[p].ask else {
+            return Next::Stay;
+        };
+        let all = ask.answers();
         if i.action == Action::Back {
-            return self.answer(ctx, p, false);
+            let keep = [Answer::Right, Answer::StayOn];
+            let a = all.iter().find(|a| keep.contains(a));
+            return a.map_or(Next::Stay, |a| self.answer(ctx, p, *a));
         }
-        match question::pressed(&mut self.ask_focus, 2, i.action) {
-            Some(k) => self.answer(ctx, p, k == 1),
+        match question::pressed(&mut self.ask_focus, all.len(), i.action) {
+            Some(k) => self.answer(ctx, p, all[k]),
             None => Next::Stay,
         }
     }
 
     pub(super) fn ask_mouse(&mut self, ctx: &mut Ctx, p: usize) -> Next {
         ctx.pointer.take_right_click();
-        match question::clicked(ctx, 2) {
-            Some(k) => self.answer(ctx, p, k == 1),
+        let Some(ask) = &self.data.players[p].ask else {
+            return Next::Stay;
+        };
+        let all = ask.answers();
+        match question::clicked(ctx, all.len()) {
+            Some(k) => self.answer(ctx, p, all[k]),
             None => Next::Stay,
         }
     }
 
-    /// `other`: the result belongs to the other side.
-    fn answer(&mut self, ctx: &mut Ctx, p: usize, other: bool) -> Next {
+    fn answer(&mut self, ctx: &mut Ctx, p: usize, a: Answer) -> Next {
         self.ask_focus = 0;
-        let r = &mut self.data.players[p];
-        let Some(ask) = r.ask.take() else {
+        let Some(ask) = self.data.players[p].ask.take() else {
             return Next::Stay;
         };
-        let side = if other { ask.side.other() } else { ask.side };
-        if let Err(e) = ctx.store.answer_sides(|a| a.told(&ask.device, side)) {
-            log::warn!("answer about {}: {e}", ask.device);
+        if ask.kind != "pad" {
+            let side = if a == Answer::WasPad {
+                PlayStyle::Pad
+            } else {
+                PlayStyle::Keyboard
+            };
+            if let Err(e) = ctx.store.answer_sides(|all| all.told(&ask.device, side)) {
+                log::warn!("answer about {}: {e}", ask.device);
+            }
         }
-        if !other {
+        match a {
+            Answer::Right => return Next::Stay,
+            Answer::StayOn => {
+                if let Some(s) = ctx.stays.get_mut(p) {
+                    *s = true;
+                }
+                return Next::Stay;
+            }
+            Answer::Switch => ctx.use_side(p, ask.side),
+            Answer::WasPad => {
+                if !self.move_result(ctx, p, PlayStyle::Pad) {
+                    return Next::Stay;
+                }
+            }
+        }
+        if self.nonstop {
             return Next::Stay;
         }
+        // Up Next again, for the side that is in use now.
+        Next::Results(Box::new(self.data.clone()))
+    }
+
+    /// Moves player `p`'s result to `side`, and them with it.
+    fn move_result(&mut self, ctx: &mut Ctx, p: usize, side: PlayStyle) -> bool {
+        let r = &mut self.data.players[p];
         log::info!("{}: moved to the {} side", r.preset, side.key());
         let name = r.preset.clone();
         let of = |ctx: &Ctx| {
@@ -133,7 +212,7 @@ impl ResultsScreen {
             Ok(tiers) => r.show_outcome(&tiers),
             Err(e) => {
                 log::warn!("{}: couldn't move the result: {e}", r.preset);
-                return Next::Stay;
+                return false;
             }
         }
         if let Some(id) = r.online.as_deref().filter(|_| side.is_keyboard()) {
@@ -153,11 +232,7 @@ impl ResultsScreen {
         if let Err(e) = ctx.store.drop_unplayed_side(&name) {
             log::warn!("{name}: {e}");
         }
-        if self.nonstop {
-            return Next::Stay;
-        }
-        // Up Next again, for the side that is in use now.
-        Next::Results(Box::new(self.data.clone()))
+        true
     }
 
     pub(super) fn draw_ask(&self, ctx: &Ctx, frame: &mut Frame<'_>, p: usize) {
@@ -169,12 +244,13 @@ impl ResultsScreen {
         } else {
             format!("Saved to your {side} side")
         };
-        let other = format!("It was a {}", side_name(ask.side.other()));
+        let labels: Vec<String> = ask.answers().iter().map(|a| ask.label(*a)).collect();
+        let buttons: Vec<&str> = labels.iter().map(String::as_str).collect();
         let card = question::Card {
             sides: &[ask.side],
             title: &title,
             text: &body(ask),
-            buttons: &["That\u{2019}s right", &other],
+            buttons: &buttons,
             focus: self.ask_focus,
             color: player_color(p + 1),
         };

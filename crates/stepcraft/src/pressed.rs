@@ -82,42 +82,39 @@ impl PressedOn {
     }
 
     /// The side a song belongs to, and what to ask the player about it.
-    /// `now` is the side the profile was on, `chosen` whether it was picked by
-    /// hand for this song, `fingers` whether the presses can only be fingers
+    /// `now` is the side they had picked, `stays` whether they said that they
+    /// want to stay on it, `fingers` whether the presses can only be fingers
     /// ([`only_fingers`]).
     ///
     /// A dance pad is one. Anything else counts as a keyboard (Lee, Dec 26,
     /// 2026: "xbox controllers and gamepads like that fall into keyboard
     /// results"), however long its arrows are held, unless this device was
     /// said to be a dance pad again and again: a pad's encoder can pose as a
-    /// controller or a keyboard. Then the side the profile is on stays, except
+    /// controller or a keyboard. Then it is the side they had picked, except
     /// where the presses can only be fingers.
-    ///
-    /// A change of side is asked about until someone said that this device is
-    /// a keyboard, and after that only when they had chosen the other side.
     pub fn side(
         &self,
         now: PlayStyle,
-        chosen: bool,
+        stays: bool,
         fingers: bool,
         answers: &SideAnswers,
     ) -> (PlayStyle, Option<Ask>) {
         let Some(main) = self.main() else {
             return (now, None);
         };
-        if main.kind == "pad" {
-            return (PlayStyle::Pad, None);
-        }
         let device = device_id(&main.kind, &main.id, &main.name);
-        let side = if answers.may_be_pad(&device) && !fingers {
+        let pad = main.kind == "pad";
+        let side = if pad {
+            PlayStyle::Pad
+        } else if answers.may_be_pad(&device) && !fingers {
             now
         } else {
             PlayStyle::Keyboard
         };
         let unsure = side == PlayStyle::Keyboard && answers.pads.contains_key(&device);
-        let known = answers.keyboards.contains(&device) && !chosen;
-        let ask = (side != now && !known || unsure).then(|| Ask {
+        let ask = (side != now && !stays || unsure).then(|| Ask {
             side,
+            picked: now,
             device,
             kind: main.kind.clone(),
         });
@@ -130,9 +127,11 @@ impl PressedOn {
 pub struct Ask {
     /// The side it was saved to.
     pub side: PlayStyle,
+    /// The side they had picked, and stay on without an answer.
+    pub picked: PlayStyle,
     /// The device, as [`SideAnswers`] knows it.
     pub device: String,
-    /// `keyboard`, `gamepad` or `encoder`.
+    /// `pad`, `keyboard`, `gamepad` or `encoder`.
     pub kind: String,
 }
 
@@ -268,23 +267,29 @@ mod tests {
     #[test]
     fn the_device_says_which_side() {
         let none = SideAnswers::default();
-        // Nothing pressed: as the profile is.
+        // Nothing pressed: as picked.
         assert_eq!(
             PressedOn::default().side(Pad, false, false, &none),
             (Pad, None)
         );
         for fingers in [false, true] {
-            // A dance pad is never asked about.
-            for now in [Pad, Keyboard] {
-                assert_eq!(on("pad", 9).side(now, false, fingers, &none), (Pad, None));
-            }
-            // The rest is a keyboard, also with the keys held between steps:
-            // only a change of side is asked about.
-            for kind in ["keyboard", "gamepad", "encoder"] {
-                let (side, ask) = on(kind, 9).side(Pad, false, fingers, &none);
-                assert_eq!((side, ask.unwrap().side), (Keyboard, Keyboard));
-                let stays = on(kind, 9).side(Keyboard, false, fingers, &none);
-                assert_eq!(stays, (Keyboard, None));
+            // The rest is a keyboard, also with the keys held between steps.
+            for (kind, side) in [
+                ("pad", Pad),
+                ("keyboard", Keyboard),
+                ("gamepad", Keyboard),
+                ("encoder", Keyboard),
+            ] {
+                // On the side they picked: nothing to ask.
+                let same = on(kind, 9).side(side, false, fingers, &none);
+                assert_eq!(same, (side, None));
+                // On the other one: saved there, with the offer to switch.
+                let (saved, ask) = on(kind, 9).side(side.other(), false, fingers, &none);
+                let ask = ask.unwrap();
+                assert_eq!((saved, ask.side, ask.picked), (side, side, side.other()));
+                // Until they said they want to stay.
+                let stays = on(kind, 9).side(side.other(), true, fingers, &none);
+                assert_eq!(stays, (side, None));
             }
         }
         // Another device's stray presses don't matter.
@@ -319,23 +324,6 @@ mod tests {
             on("gamepad", 9).side(Keyboard, false, false, &a),
             (Keyboard, None)
         );
-    }
-
-    #[test]
-    fn a_confirmed_keyboard_is_not_asked_about_again() {
-        let mut a = SideAnswers::default();
-        assert!(on("keyboard", 9).side(Pad, false, false, &a).1.is_some());
-        a.told("keyboard", Keyboard);
-        assert_eq!(
-            on("keyboard", 9).side(Pad, false, false, &a),
-            (Keyboard, None)
-        );
-        // Unless they had just picked the dance pad side by hand.
-        assert!(on("keyboard", 9).side(Pad, true, false, &a).1.is_some());
-        // Each device has to be confirmed.
-        assert!(on("gamepad", 9).side(Pad, false, false, &a).1.is_some());
-        a.told("keyboard", Pad);
-        assert!(on("keyboard", 9).side(Pad, false, false, &a).1.is_some());
     }
 
     #[test]

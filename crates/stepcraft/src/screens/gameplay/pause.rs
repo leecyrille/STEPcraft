@@ -321,7 +321,11 @@ impl GameplayScreen {
             preset.fail = fail;
             let traditional = session.traditional;
             if !traditional && !ctx.keep_guest(p) {
-                let patch = Map::from_iter([("fail".to_string(), json!(fail.key()))]);
+                let side = json!(pl.preset.play_style.key());
+                let patch = Map::from_iter([
+                    ("play_style".to_string(), side),
+                    ("fail".to_string(), json!(fail.key())),
+                ]);
                 let name = &pl.preset.name;
                 match ctx.store.launcher_update(name, &patch) {
                     Ok(_) => ctx.launchers_changed = true,
@@ -355,7 +359,11 @@ impl GameplayScreen {
             preset.fast_slow = own;
             let traditional = session.traditional;
             if !traditional && !ctx.keep_guest(p) {
-                let patch = Map::from_iter([("fast_slow".to_string(), json!(own))]);
+                let side = json!(pl.preset.play_style.key());
+                let patch = Map::from_iter([
+                    ("play_style".to_string(), side),
+                    ("fast_slow".to_string(), json!(own)),
+                ]);
                 let name = &pl.preset.name;
                 match ctx.store.launcher_update(name, &patch) {
                     Ok(_) => ctx.launchers_changed = true,

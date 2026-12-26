@@ -214,16 +214,16 @@ impl Versus {
     }
 }
 
-/// Starting picks for `n` players out of `presets` profiles: `last` (the
-/// players' last ones) as far as it goes, then ones nobody has yet.
-fn starting_picks(n: usize, presets: usize, last: &[Option<usize>], first: usize) -> Vec<usize> {
+/// Starting picks for `n` players out of a list with these `names`: `last`
+/// (the players' last ones) as far as it goes, then people nobody has yet.
+fn starting_picks(n: usize, names: &[&str], last: &[Option<usize>], first: usize) -> Vec<usize> {
+    let len = names.len();
     let mut out: Vec<usize> = Vec::with_capacity(n);
     for p in 0..n {
-        let known = last.get(p).copied().flatten().filter(|&i| i < presets);
+        let known = last.get(p).copied().flatten().filter(|&i| i < len);
         let pick = known.unwrap_or_else(|| {
-            (0..presets)
-                .map(|k| (first + k) % presets)
-                .find(|i| !out.contains(i))
+            let mut free = (0..len).map(|k| (first + k) % len);
+            free.find(|&i| !out.iter().any(|&o| names[o] == names[i]))
                 .unwrap_or(first)
         });
         out.push(pick);
@@ -248,7 +248,8 @@ fn approach(v: f32, to: f32, dt: f64, rate: f32) -> f32 {
 }
 
 pub struct MenuScreen {
-    /// Profiles easiest first. Adaptive ones carry the range their learned
+    /// The player list: the profiles easiest first, one with two sides once for
+    /// each of them. Adaptive ones carry the range their learned
     /// skill gives them.
     presets: Vec<Launcher>,
     /// Each profile's learned skill (same order), and whether it is its
@@ -274,11 +275,6 @@ pub struct MenuScreen {
     confirm: Option<Confirm>,
     /// "Is this the same person?" is on screen.
     join: Option<join::Offer>,
-    /// What the profiles in the one-player row are shown for.
-    hand: Option<PlayStyle>,
-    /// Where the icons of the chosen profiles were drawn: a click there
-    /// switches the profile's side.
-    icons: std::cell::RefCell<Vec<(Rect, usize)>>,
     toast: Option<(String, f64)>,
     now: f64,
     music: music::Music,
@@ -305,8 +301,6 @@ impl MenuScreen {
             flow: FlowController::default(),
             confirm: None,
             join: None,
-            hand: None,
-            icons: Default::default(),
             toast: None,
             now: ctx.now,
             music: music::Music::default(),
@@ -337,7 +331,8 @@ impl MenuScreen {
             Some(sess) => sess.p1().name.clone(),
             None => ctx.store.default_launcher().name.clone(),
         });
-        if let Some(i) = s.presets.iter().position(|l| l.name == name) {
+        let side = ctx.store.launchers().get(&name).map(|l| l.play_style);
+        if let Some(i) = s.entry(&name, side.unwrap_or_default()) {
             s.pos = i as i32;
         }
         s.reel = s.pos as f32;
@@ -360,15 +355,11 @@ impl MenuScreen {
     }
 
     fn reload(&mut self, ctx: &Ctx) {
-        let old: Vec<String> = self.presets.iter().map(|l| l.name.clone()).collect();
+        let of = |l: &Launcher| (l.name.clone(), l.play_style);
+        let old: Vec<(String, PlayStyle)> = self.presets.iter().map(of).collect();
         let item = self.item();
-        self.presets = ctx.store.launchers_sorted().into_iter().cloned().collect();
-        self.hand = ctx.hands[0];
-        if self.versus.is_none() {
-            for l in &mut self.presets {
-                *l = l.on(ctx.side_for(0, l));
-            }
-        }
+        let saved = ctx.store.launchers_sorted();
+        self.presets = saved.into_iter().flat_map(Launcher::entries).collect();
         let profile = ctx.store.profile();
         self.skills = self
             .presets
@@ -387,19 +378,20 @@ impl MenuScreen {
         let n = self.presets.len();
         let find = |i: usize| {
             old.get(i)
-                .and_then(|name| self.presets.iter().position(|l| l.name == *name))
+                .and_then(|(name, side)| self.entry(name, *side))
                 .unwrap_or(i.min(n.saturating_sub(1)))
         };
-        self.pos = match item {
+        let pos = match item {
             Some(Item::Preset(i)) => find(i) as i32,
             Some(Item::New) => n as i32,
             None => 0,
         };
-        self.reel = self.pos as f32;
+        let seats = self.versus.iter().flat_map(|v| &v.cursors);
+        let cursors: Vec<usize> = seats.map(|c| find(*c)).collect();
+        self.pos = pos;
+        self.reel = pos as f32;
         if let Some(v) = &mut self.versus {
-            for c in &mut v.cursors {
-                *c = find(*c);
-            }
+            v.cursors = cursors;
         }
         // Modes hidden or shown in the settings.
         let visible = ctx.play_modes();
@@ -419,6 +411,27 @@ impl MenuScreen {
             self.open = (0..self.columns.len())
                 .map(|i| if i == self.column { 1.0 } else { 0.0 })
                 .collect();
+        }
+    }
+
+    /// Where a profile is in the player list, on `side` if it has it.
+    fn entry(&self, name: &str, side: PlayStyle) -> Option<usize> {
+        let named = |l: &&Launcher| l.name == name;
+        let all = self.presets.iter();
+        all.clone()
+            .position(|l| named(&l) && l.play_style == side)
+            .or_else(|| self.presets.iter().position(|l| named(&l)))
+    }
+
+    /// Remembers the side of the `i`th in the list as the one in use, for the
+    /// screens that open on it.
+    fn remember_side(&self, ctx: &mut Ctx, i: usize) {
+        let l = &self.presets[i];
+        if l.other_side.is_none() {
+            return;
+        }
+        if let Err(e) = ctx.store.use_side(&l.name, l.play_style) {
+            log::warn!("{}: can't save the side: {e}", l.name);
         }
     }
 
@@ -479,13 +492,14 @@ impl MenuScreen {
                 .session
                 .iter()
                 .flat_map(|s| &s.presets)
-                .map(|pl| self.presets.iter().position(|l| l.name == pl.name))
+                .map(|pl| self.entry(&pl.name, pl.play_style))
                 .collect();
             let first = match self.item() {
                 Some(Item::Preset(i)) => i,
                 _ => 0,
             };
-            Versus::new(starting_picks(n, self.presets.len(), &last, first))
+            let names: Vec<&str> = self.presets.iter().map(|l| l.name.as_str()).collect();
+            Versus::new(starting_picks(n, &names, &last, first))
         });
         // Only the one-player row edits by holding Start.
         self.flow = FlowController::new(FlowConfig {
@@ -552,8 +566,12 @@ impl MenuScreen {
             .enumerate()
             .filter_map(|(p, &i)| Some(self.preset(ctx, i, p)?.clone()))
             .collect();
-        let each = presets.iter().enumerate();
-        let presets = each.map(|(p, l)| ctx.start_on(p, l)).collect();
+        // Next time the list opens on them. Player 1's side counts where two
+        // play the two sides of one profile.
+        for &i in picks.iter().rev() {
+            self.remember_side(ctx, i);
+        }
+        ctx.stays = [false; 4];
         let session = Session::new(self.mode(), presets);
         if ctx.session.as_ref() != Some(&session) {
             ctx.wheel_memory.range = None;
@@ -612,7 +630,7 @@ impl MenuScreen {
     }
 
     fn ask_delete(&mut self, name: &str) {
-        if self.presets.iter().filter(|l| !l.guest()).count() <= 1 {
+        if self.presets.iter().all(|l| l.guest() || l.name == name) {
             self.toast("The last profile can't be deleted: add another first");
         } else {
             self.confirm = Some(Confirm {
@@ -627,8 +645,7 @@ impl MenuScreen {
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], renderer: &mut Renderer) -> Next {
         self.now = ctx.now;
-        let solo = self.versus.is_none() && self.hand != ctx.hands[0];
-        if ctx.launchers_changed || solo {
+        if ctx.launchers_changed {
             self.reload(ctx);
         }
         self.music.update(ctx);
@@ -676,6 +693,7 @@ impl MenuScreen {
                     return Next::Stay;
                 }
                 if let (true, Some(Item::Preset(i))) = (edit, self.item()) {
+                    self.remember_side(ctx, i);
                     return Next::EditPreset(Some(self.presets[i].name.clone()));
                 }
                 return self.activate(ctx);
@@ -738,6 +756,7 @@ impl MenuScreen {
                     // Down: the profile in detail.
                     let details = i.action == Action::Down && !self.on_settings && !self.on_guest();
                     if let (true, Some(Item::Preset(k))) = (details, self.item()) {
+                        self.remember_side(ctx, k);
                         return Next::Profile(self.presets[k].name.clone(), From::Launcher);
                     }
                     self.solo_input(i.action);
@@ -873,9 +892,6 @@ impl MenuScreen {
             self.open_modes();
             return Next::Stay;
         }
-        if self.step == Step::Profile && self.icon_click(ctx, click) {
-            return Next::Stay;
-        }
         match (self.step, self.versus.is_some()) {
             (Step::Mode, _) => self.mode_click(ctx, click),
             (Step::Profile, false) => self.solo_click(ctx, click),
@@ -929,19 +945,6 @@ impl MenuScreen {
         Next::Stay
     }
 
-    /// A click on the icon of a chosen profile: its other side, from here on.
-    fn icon_click(&mut self, ctx: &mut Ctx, click: [f32; 2]) -> bool {
-        let icons = self.icons.borrow();
-        let Some(&(_, i)) = icons.iter().find(|(r, _)| r.contains(click)) else {
-            return false;
-        };
-        drop(icons);
-        let l = self.presets[i].clone();
-        ctx.choose_side(&l.name, l.play_style.other());
-        self.reload(ctx);
-        true
-    }
-
     fn solo_click(&mut self, ctx: &mut Ctx, click: [f32; 2]) -> Next {
         let Some((d, _)) = self.row().into_iter().find(|(_, s)| s.contains(click)) else {
             return Next::Stay;
@@ -961,12 +964,14 @@ impl MenuScreen {
         }
         let own = !self.on_guest();
         if let (true, Some(Item::Preset(i))) = (own && draw::details_area().contains(click), item) {
+            self.remember_side(ctx, i);
             return Next::Profile(self.presets[i].name.clone(), From::Launcher);
         }
         if let (true, Some(Item::Preset(i))) = (own && self.unlocked, item) {
             let name = self.presets[i].name.clone();
             let [edit, del] = draw::edit_buttons();
             if edit.contains(click) {
+                self.remember_side(ctx, i);
                 return Next::EditPreset(Some(name));
             }
             if del.contains(click) {
@@ -1077,11 +1082,18 @@ mod tests {
 
     #[test]
     fn starting_picks_differ() {
-        assert_eq!(starting_picks(4, 5, &[], 2), [2, 3, 4, 0]);
+        let names = ["a", "b", "c", "d", "e"];
+        assert_eq!(starting_picks(4, &names, &[], 2), [2, 3, 4, 0]);
         // Last session's picks stay, newcomers get somebody else.
-        assert_eq!(starting_picks(3, 5, &[Some(1), Some(1)], 1), [1, 1, 2]);
-        assert_eq!(starting_picks(3, 2, &[None, Some(0)], 0), [0, 0, 1]);
-        assert_eq!(starting_picks(4, 1, &[], 0), [0, 0, 0, 0]);
+        let last = [Some(1), Some(1)];
+        assert_eq!(starting_picks(3, &names, &last, 1), [1, 1, 2]);
+        assert_eq!(
+            starting_picks(3, &names[..2], &[None, Some(0)], 0),
+            [0, 0, 1]
+        );
+        assert_eq!(starting_picks(4, &names[..1], &[], 0), [0, 0, 0, 0]);
+        // Somebody else, not the other side of the same person.
+        assert_eq!(starting_picks(2, &["a", "sam", "sam", "b"], &[], 1), [1, 3]);
     }
 
     #[test]

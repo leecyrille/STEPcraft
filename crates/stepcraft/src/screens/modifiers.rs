@@ -865,20 +865,23 @@ impl ModifiersScreen {
         let Some(session) = ctx.session.clone() else {
             return;
         };
-        let mut done: Vec<&str> = Vec::new();
+        let mut done: Vec<(&str, stepcraft_config::PlayStyle)> = Vec::new();
         for (p, pk) in self.picks.iter().enumerate() {
             let Some(l) = session.presets.get(p) else {
                 continue;
             };
             // Kept by `apply`, until the game closes.
-            if l.guest() || done.contains(&l.name.as_str()) {
+            let who = (l.name.as_str(), l.play_style);
+            if l.guest() || done.contains(&who) {
                 continue;
             }
-            done.push(&l.name);
+            done.push(who);
             if &self.original[p] == pk {
                 continue;
             }
             let mut patch = Map::new();
+            // Saved to the side they play on.
+            patch.insert("play_style".into(), json!(l.play_style.key()));
             patch.insert("speed_mod".into(), json!(pk.speed.to_string()));
             patch.insert("fail".into(), json!(pk.fail.key()));
             let usual = ctx.store.settings().video.fast_slow;

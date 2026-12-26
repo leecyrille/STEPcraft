@@ -547,8 +547,8 @@ impl ResultsScreen {
         let aims: Vec<_> = presets
             .iter()
             .map(|p| {
-                let base = ctx.store.launchers().get(&p.name).unwrap_or(p);
-                let skill = crate::skill::skill_of(ctx.store.profile(), base);
+                let base = ctx.store.saved(p).unwrap_or_else(|| p.clone());
+                let skill = crate::skill::skill_of(ctx.store.profile(), &base);
                 upnext::Aim::of(p, (!traditional).then_some(&skill), 0)
             })
             .collect();

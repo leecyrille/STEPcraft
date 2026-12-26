@@ -428,8 +428,9 @@ pub struct Ctx {
     pub raw: Vec<RawPress>,
     /// The side each player's last press spoke for ([`crate::sides`]).
     pub hands: [Option<stepcraft_config::PlayStyle>; 4],
-    /// Profiles whose side was chosen by hand: it stays until their next song.
-    pub chosen_sides: std::collections::HashSet<String>,
+    /// Players who chose to stay on their side though they play on the other
+    /// one: not asked again until the next players are picked.
+    pub stays: [bool; 4],
     /// Connected button devices (keyboard, pads, gamepads).
     pub devices: Vec<DeviceInfo>,
     /// Connected mice with VID/PID.
@@ -549,7 +550,7 @@ impl Ctx {
             text_active: false,
             raw: Vec::new(),
             hands: [None; 4],
-            chosen_sides: Default::default(),
+            stays: [false; 4],
             devices: Vec::new(),
             mice: Vec::new(),
             mouse_activity: Vec::new(),
@@ -923,9 +924,9 @@ impl Ctx {
         let Some(s) = &mut self.session else { return };
         let mut changed = false;
         for p in s.presets.iter_mut().filter(|p| !p.guest()) {
-            if let Some(newer) = self.store.launchers().get(&p.name) {
-                if newer != p {
-                    *p = newer.clone();
+            if let Some(newer) = self.store.saved(p) {
+                if newer != *p {
+                    *p = newer;
                     changed = true;
                 }
             }
@@ -2129,13 +2130,6 @@ pub fn run(args: PlayArgs) -> Result<()> {
         } else {
             &inputs
         };
-        // The wheel opens again on the side a player steps on.
-        if matches!(screen, Screen::Wheel(_)) && !ctx.text_active && ctx.follow_presses() {
-            screen.leave(&mut ctx, &mut renderer);
-            // On that side's levels.
-            ctx.wheel_memory.range = None;
-            screen = Screen::enter(Next::Wheel, &mut ctx, &mut renderer);
-        }
         let next = screen.update(&mut ctx, shown, &mut renderer);
         ctx.visualizer.after_frame();
         // In a kiosk nothing the players press closes the game: it starts

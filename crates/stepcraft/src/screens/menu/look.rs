@@ -558,6 +558,14 @@ const KEYBOARD_W: f32 = 1.525;
 const GAMEPAD_W: f32 = 46.0 / 32.0;
 const ICON_GAP: f32 = 0.2;
 
+/// A side of a profile, in words.
+pub fn side_name(side: PlayStyle) -> &'static str {
+    match side {
+        PlayStyle::Pad => "Dance pad",
+        PlayStyle::Keyboard => "Keyboard",
+    }
+}
+
 /// What a profile plays on. Guest is for whoever walks up, on either.
 pub fn plays_on(l: &Launcher) -> &'static [PlayStyle] {
     match l.play_style {

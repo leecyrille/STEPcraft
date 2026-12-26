@@ -778,11 +778,7 @@ pub(crate) fn windows_from(g: &GameplaySettings) -> TimingWindows {
 /// A preset as saved (the one in play may be an adaptive one with its range
 /// set from the skill).
 fn saved_preset(ctx: &Ctx, played: &Launcher) -> Launcher {
-    ctx.store
-        .launchers()
-        .get(&played.name)
-        .cloned()
-        .unwrap_or_else(|| played.clone())
+    ctx.store.saved(played).unwrap_or_else(|| played.clone())
 }
 
 /// How the life bar treats a fail setting ("Drop level" and "Slow down" act
@@ -1540,7 +1536,7 @@ impl GameplayScreen {
     fn sides(&self, ctx: &Ctx, rates: &[(f64, f64)]) -> Vec<(PlayStyle, Option<Ask>)> {
         use stepcraft_chart::NoteKind;
         let answers = &ctx.store.profile().sides;
-        let of = |p: &Player| {
+        let of = |(k, p): (usize, &Player)| {
             let now = p.preset.play_style;
             if p.preset.guest() {
                 return (now, None);
@@ -1553,10 +1549,10 @@ impl GameplayScreen {
                 .collect();
             let real = |t| crate::moments::real_time(rates, t);
             let fingers = crate::pressed::only_fingers(&p.replay.presses, &holds, real);
-            let chosen = ctx.chosen_sides.contains(&p.preset.name);
-            p.pressed_on.side(now, chosen, fingers, answers)
+            let stays = ctx.stays.get(k).is_some_and(|s| *s);
+            p.pressed_on.side(now, stays, fingers, answers)
         };
-        self.players.iter().map(of).collect()
+        self.players.iter().enumerate().map(of).collect()
     }
 
     /// Player `p`'s play for the skill history: `accuracy` on a chart rated
@@ -1623,7 +1619,7 @@ impl GameplayScreen {
             match ctx.store.record_skill_play(&p.preset.name, play) {
                 Ok(()) => {
                     r.taught = true;
-                    ctx.use_side(k, sides[k].0);
+                    ctx.add_side(k, sides[k].0);
                 }
                 Err(e) => log::warn!("skill play: {e}"),
             }
@@ -1900,8 +1896,7 @@ impl GameplayScreen {
             self.write_play_log(ctx, &players, &day, (&sessions, &filed), None);
             for (k, side) in filed.iter().enumerate() {
                 if !self.players[k].preset.guest() {
-                    ctx.use_side(k, *side);
-                    ctx.chosen_sides.remove(&self.players[k].preset.name);
+                    ctx.add_side(k, *side);
                 }
             }
             let sent = self.send_online(ctx, &players);
