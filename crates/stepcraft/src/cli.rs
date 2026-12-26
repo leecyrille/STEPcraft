@@ -228,6 +228,10 @@ pub enum Command {
         /// On a keyboard instead of a pad.
         #[arg(long)]
         keys: bool,
+        /// With projectM behind it, where it is installed. Runs in real
+        /// time, so the computer has to keep up. Needs a desktop.
+        #[arg(long)]
+        visualizer: bool,
     },
     /// Record a clip of one song from any point, offline on autoplay:
     /// any play mode, per-player speed mods, one chart for everyone, with or
@@ -583,6 +587,7 @@ pub fn run() -> Result<()> {
             seconds,
             limit,
             keys,
+            visualizer,
         }) => {
             let store = open_store(cli.play.config_dir.as_ref())?;
             crate::coinops::training_film(
@@ -595,6 +600,7 @@ pub fn run() -> Result<()> {
                     seconds,
                     limit,
                     keys,
+                    visualizer,
                 },
             )
         }

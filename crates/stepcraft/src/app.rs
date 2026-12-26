@@ -589,6 +589,18 @@ impl Ctx {
             .update(&want, renderer, &self.audio.pcm_tap(), self.now);
     }
 
+    /// The same with presets picked for the screen, which says when the next
+    /// one comes ([`crate::visualizer::Visualizer::next_of`]).
+    pub fn update_visualizer_picked(
+        &mut self,
+        renderer: &mut Renderer,
+        picks: std::sync::Arc<crate::visualizer::presets::Picks>,
+    ) {
+        let want = crate::visualizer::Want::from_store(&self.store).picked(picks);
+        self.visualizer
+            .update(&want, renderer, &self.audio.pcm_tap(), self.now);
+    }
+
     /// Starts the visualizer benchmark (projectM in the game pauses until
     /// it's done, so the two don't share the GPU).
     pub fn start_vis_bench(&mut self, renderer: &mut Renderer) {

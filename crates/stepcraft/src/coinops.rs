@@ -605,6 +605,9 @@ pub struct TrainingFilm {
     /// The player's speed limit, steps a second.
     pub limit: Option<f64>,
     pub keys: bool,
+    /// projectM behind the run: it has a clock of its own, so this goes no
+    /// faster than real time.
+    pub visualizer: bool,
 }
 
 /// Plays training offline: `<out>/<course>-<seconds>.png` and
@@ -622,6 +625,11 @@ pub fn training_film(store: ConfigStore, o: &TrainingFilm) -> Result<()> {
         PlayMode::Solo,
         vec![ctx.store.default_launcher().clone()],
     ));
+    // Kept until the end: projectM's window belongs to it.
+    let sdl = o.visualizer.then(sdl3::init).transpose()?;
+    if let Some(sdl) = &sdl {
+        ctx.visualizer = crate::visualizer::Visualizer::new(Some(sdl.video()?));
+    }
     let mut screen = crate::screens::TrainingScreen::new(ctx);
     screen.rehearse(ctx, &o.course, o.keys, o.limit)?;
     let end = o
@@ -657,6 +665,10 @@ pub fn training_film(store: ConfigStore, o: &TrainingFilm) -> Result<()> {
     }
     let mut shots = o.shots.clone();
     shots.sort_by(f64::total_cmp);
+    // Real time starts a little before the first picture, once a preset shows.
+    let first = shots.first().copied().into_iter().chain(o.from);
+    let paced_from = first.fold(f64::INFINITY, f64::min) - 8.0;
+    let mut paced: Option<(Instant, f64)> = None;
     let mut shots = shots.into_iter().peekable();
     for i in 0..=(end * f64::from(FPS)).ceil() as u64 {
         let t = i as f64 * dt;
@@ -666,11 +678,18 @@ pub fn training_film(store: ConfigStore, o: &TrainingFilm) -> Result<()> {
         if let Some(s) = screen.take_kept() {
             stream = Some(s);
         }
+        if sdl.is_some() && t >= paced_from {
+            let (start, at) = *paced.get_or_insert_with(|| (Instant::now(), t));
+            let due = Duration::from_secs_f64(t - at);
+            std::thread::sleep(due.saturating_sub(start.elapsed()));
+            screen.show_visualizer(ctx, r);
+        }
         let filmed = film.is_some_and(|(a, b)| (a..b).contains(&t));
         if let Some(s) = &mut stream {
             let mut buf = vec![0.0; (RATE / FPS) as usize * 2];
             let pos = (ctx.audio.song_time() * f64::from(RATE)).round() as i64;
             s.render(pos, &mut buf);
+            ctx.audio.feed_pcm(&buf);
             if filmed {
                 pcm.extend_from_slice(&buf);
             }
