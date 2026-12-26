@@ -572,6 +572,13 @@ for one player, One pad each / Two pads each (2P DOUBLE) for two. Start continue
 on `launcher.default_mode`, or where the player left it. With one visible mode the screen is
 left out.
 
+**What a profile plays on** (Lee, Dec 26): a small dance pad or keyboard icon, from the
+profile's "Plays with" setting (not from what was pressed last). Guest shows both, since
+anybody can walk up to it on either. With one player it sits on top of a closed slab and
+moves beside the tags as the slab opens; with two it is beside the tags and in the list's
+rows (the P1..P4 mark of a locked-in profile takes its place); with three and four it is
+beside the speed. The profile screen's DANCE PAD / KEYBOARD boxes have the same icons.
+
 **Who's playing?, one player** (SOLO and DOUBLES): a row of slabs, one per profile, easiest
 on the left, that Left/Right turn (wrapping; LB / RB jump to the easiest / hardest). The
 chosen one is open in the middle: name, tag, speed, levels with the usual one in yellow,

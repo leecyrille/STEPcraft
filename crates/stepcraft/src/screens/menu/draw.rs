@@ -118,6 +118,14 @@ pub fn row_slab(d: f32) -> Slab {
 /// Width for the name and the speed on the open slab.
 const OPEN_ROOM: f32 = 590.0;
 
+/// The icons beside a "P1" tag.
+const TAG_ICON: f32 = 58.0;
+
+/// From a "P1" tag's left edge to the icons after it and the profile's tag.
+fn tags_w(frame: &Frame<'_>, f: &theme::Fonts, seat: &str, tag: &str) -> f32 {
+    look::tag_w(frame, f, seat, 48.0) + 14.0 + look::tag_w(frame, f, tag, 34.0) + 20.0
+}
+
 /// The chosen profile's name: as big as it fits, long ones over two lines.
 fn open_name(dx: f32) -> Open<'static> {
     Open {
@@ -784,12 +792,27 @@ impl MenuScreen {
         if let Some(Item::Preset(i)) = item {
             let up = Upright {
                 x,
-                cy: 432.0,
+                cy: 470.0,
                 sizes: &[160.0, 140.0, 118.0, 96.0, 78.0],
-                length: 600.0,
+                length: 530.0,
             };
             let t = turn::progress(d);
-            let name = &self.presets[i].name;
+            let l = &self.presets[i];
+            // What it plays on: over the name, and beside the tags once open.
+            let on = look::plays_on(l);
+            let h = if on.len() > 1 { 52.0 } else { 72.0 };
+            let closed = lean_x(x, 160.0) - look::play_icons_w(on, h) * 0.5;
+            let tag = look::profile_tag(l, &self.skills[i].0);
+            let open = 536.0 + dx + tags_w(frame, f, "P1", &tag);
+            look::play_icons(
+                frame,
+                on,
+                closed + (open - closed) * t,
+                160.0 + 7.0 * t,
+                h + (TAG_ICON - h) * t,
+                shade.ink,
+            );
+            let name = &l.name;
             turn::name(frame, f, name, &up, &open_name(dx), t, shade.ink);
         }
     }
@@ -954,6 +977,9 @@ impl MenuScreen {
                 c.dark,
                 Color::WHITE,
             );
+            let seat = format!("P{}", p + 1);
+            let ix = tx + tags_w(frame, f, &seat, &look::profile_tag(l, skill));
+            look::play_icons(frame, look::plays_on(l), ix, 167.0, TAG_ICON, c.ink);
             look::name(
                 frame,
                 f,
@@ -1059,6 +1085,12 @@ impl MenuScreen {
                     q.ink,
                 );
                 room -= tw + 6.0;
+            } else {
+                let kinds = look::plays_on(&self.presets[i]);
+                let h = if kinds.len() > 1 { 28.0 } else { 38.0 };
+                let iw = look::play_icons_w(kinds, h);
+                look::play_icons(frame, kinds, cx + w * 0.5 - 20.0 - iw, cy, h, ink);
+                room -= iw + 14.0;
             }
             look::name(
                 frame,
@@ -1177,16 +1209,13 @@ impl MenuScreen {
                 band_ink,
                 Align::Center,
             );
-            text(
-                frame,
-                f,
-                &l.speed_mod.to_string(),
-                lean_x(x, 632.0),
-                634.0,
-                92.0,
-                c.ink,
-                Align::Center,
-            );
+            // What it plays on, and the speed.
+            let speed = l.speed_mod.to_string();
+            let on = look::plays_on(l);
+            let iw = look::play_icons_w(on, TAG_ICON) + 22.0;
+            let sx = lean_x(x, 632.0) - (iw + look::text_w(frame, f, &speed, 92.0)) * 0.5;
+            look::play_icons(frame, on, sx, 634.0, TAG_ICON, c.ink);
+            text(frame, f, &speed, sx + iw, 634.0, 92.0, c.ink, Align::Left);
             look::levels(
                 frame,
                 f,

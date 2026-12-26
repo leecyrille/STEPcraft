@@ -9,7 +9,7 @@
 //! on both. Nothing here changes anything.
 
 use stepcraft_config::bindings::Action;
-use stepcraft_config::{Launcher, Moment};
+use stepcraft_config::{Launcher, Moment, PlayStyle};
 use stepcraft_gameplay::abilities::{self, Known, Reading};
 use stepcraft_gameplay::flow::FlowConfig;
 use stepcraft_gameplay::skill::{Fit, Skill, Verdict, LEARNING_SONGS};
@@ -327,16 +327,25 @@ impl ProfileScreen {
                 (WHITE.with_alpha(0.12), WHITE.with_alpha(0.7))
             };
             frame.rect(Rect::new(bx, r.y, w, r.h), bg);
+            let (label, kind) = if keyboard {
+                ("KEYBOARD", PlayStyle::Keyboard)
+            } else {
+                ("DANCE PAD", PlayStyle::Pad)
+            };
+            let iw = look::play_icons_w(&[kind], 26.0) + 11.0;
+            let tw = ui::spaced_width(frame, f.xbold, label, 16.0, 1.5);
+            let (ix, cy) = (bx + (w - iw - tw) * 0.5, r.y + r.h * 0.5);
+            look::play_icons(frame, &[kind], ix, cy, 26.0, ink);
             ui::spaced(
                 frame,
                 f.xbold,
-                if keyboard { "KEYBOARD" } else { "DANCE PAD" },
-                bx + w * 0.5,
-                r.y + r.h * 0.5,
-                18.0,
-                2.0,
+                label,
+                ix + iw,
+                cy,
+                16.0,
+                1.5,
                 ink,
-                Align::Center,
+                Align::Left,
             );
         }
     }
