@@ -108,6 +108,16 @@ pub fn find_noteskin(name: &str) -> Option<PathBuf> {
         .find(|p| p.join("metrics.ini").is_file())
 }
 
+/// The songs that came with the game: `Songs` beside the program, in the
+/// downloads that have them (docs/SPEC.md "Songs in the download").
+pub fn included_songs() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(|d| d.join("Songs"))
+        .filter(|d| d.is_dir())
+}
+
 /// First existing `name` in [`image_dirs`].
 pub fn find_image(name: &str) -> Option<PathBuf> {
     image_dirs()

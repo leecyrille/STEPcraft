@@ -1,7 +1,7 @@
 //! The running game: SDL3 window and input, wgpu renderer, audio engine,
 //! config hot-reload and the screen state machine.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context, Result};
@@ -1345,10 +1345,25 @@ fn scan_options(store: &ConfigStore) -> ScanOptions {
     }
 }
 
-/// Song roots: configured ones then `--songs`.
+/// Song roots: configured ones, then `--songs`, then the songs that came with
+/// the game. Those are last so that a player's own copy of a song wins.
 fn song_roots(store: &ConfigStore, extra: &[PathBuf]) -> Vec<PathBuf> {
-    let mut roots = store.song_roots();
+    with_included(
+        store.song_roots(),
+        extra,
+        crate::assets::included_songs().as_deref(),
+    )
+}
+
+fn with_included(
+    mut roots: Vec<PathBuf>,
+    extra: &[PathBuf],
+    included: Option<&Path>,
+) -> Vec<PathBuf> {
     roots.extend(extra.iter().cloned());
+    if let Some(dir) = included.filter(|d| !roots.iter().any(|r| r == d)) {
+        roots.push(dir.to_path_buf());
+    }
     roots
 }
 
@@ -2340,4 +2355,20 @@ pub fn run(args: PlayArgs) -> Result<()> {
     drop(renderer);
     drop(window);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The game's own songs come after every other folder, once.
+    #[test]
+    fn included_songs_are_the_last_root() {
+        let p = |s: &str| PathBuf::from(s);
+        let got = with_included(vec![p("mine")], &[p("extra")], Some(Path::new("game")));
+        assert_eq!(got, [p("mine"), p("extra"), p("game")]);
+        let got = with_included(vec![p("game")], &[], Some(Path::new("game")));
+        assert_eq!(got, [p("game")]);
+        assert_eq!(with_included(vec![p("mine")], &[], None), [p("mine")]);
+    }
 }

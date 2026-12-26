@@ -5,7 +5,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/leecyrille/StepStream/main/packaging/batocera/install.sh | bash
 #
 # Options (after "bash -s --" when piped, e.g. "| bash -s -- --no-presets"):
-#   --no-songs      skip the 16 free starter songs
+#   --no-songs      skip the 16 free starter songs (the game's own songs come with it)
 #   --no-presets    skip the MilkDrop presets for the visualizer (about 10,000 files)
 #   --version TAG   install a given release (e.g. 20270105_0907 or v0.3.0) instead of the latest
 #

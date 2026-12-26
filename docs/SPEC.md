@@ -1315,6 +1315,30 @@ and StepStream unchanged. StepStream never writes into song folders except via t
 optimizer (its copy in `.stepcraft-optimizer`, and `.stepcraft-originals` when a copy
 replaces a pack); its own data (cache, scores) lives in the config dir.
 
+### Songs in the download
+Lee, Dec 26: "let's include our songs we did in the main download".
+- `StepStream-<os>-<arch>.zip` is the game with the StepStream Song Pack in `STEPcraft/Songs/`; it is the file
+  people are sent to. `STEPcraft-<os>-<arch>.zip` is the same without the songs, and is what
+  the updater fetches (older versions look for that name too), so an update doesn't download 32 MB of songs
+  each time. The updater leaves files alone that a new version doesn't have, so the songs stay; deleting the `Songs`
+  folder removes them for good. Someone who updates an older install doesn't get the songs by updating.
+  The Batocera zips have the songs too.
+- The game reads `Songs` beside the program after every other song folder (`assets::included_songs`), so a
+  player's own copy of a song wins and the other is hidden as a duplicate. Settings > Songs lists it as "Songs that came with
+  StepStream", without buttons. The optimizer only offers the player's own folders.
+- The songs come with the release download, not as a separate release (Lee, Dec 26: "include the songs with the
+  release download, not separate"). They live in their own public repository, `leecyrille/stepstream-songs`, which
+  `release.yml` checks out; it stops if a song is incomplete. The `Songs` workflow checks the same without a release. A
+  release takes the newest songs there, so changed steps or a new song only need a push to that repository. Keep the
+  song folders' names: scores go by them.
+- They have their own repository because the music isn't MIT, and to keep this one small. The README links to it, says
+  the songs were made with Suno and that people are welcome to use them (Lee, Dec 26).
+- The steps are MIT; the music and pictures aren't, because Suno's terms still apply to them. People may share and
+  edit them, use them in videos and their own games, and sell them, all without asking (Lee, Dec 26), with the credit
+  "PactoTech. Made with Suno." AI training isn't allowed, because of Suno's terms. Both licences are in `StepStream Song Pack/LICENSE.txt` in the songs' repository.
+- Settings > Songs > "Find more songs" opens `docs/SONGS.md`, a list of places with song packs. Links only:
+  StepStream doesn't ship those packs or claim any connection. An empty song list says where to add songs.
+
 ## Interface resolution
 Screens are laid out on a 1920x1080 canvas, but everything on them is drawn at the
 display's own resolution (Lee, Dec 2026: "keep everything crisp"):
@@ -1549,8 +1573,9 @@ The game was called STEPcraft before December 2026. People see StepStream everyw
 these keep the old name, because installs, scores, links or older versions depend on it:
 - The data folder: `%APPDATA%\STEPcraft`, `~/.config/stepcraft`, and on Batocera
   `system/configs/stepcraft`, `roms/stepcraft` and `roms/ports/.data/STEPcraft`.
-- Release files (`STEPcraft-<os>-<arch>.zip`, `STEPcraft-batocera-<arch>.zip`) and the
-  `STEPcraft/` folder inside them: older versions look for exactly these to update.
+- The release files the updater and the Batocera installer fetch (`STEPcraft-<os>-<arch>.zip`,
+  `STEPcraft-batocera-<arch>.zip`) and the `STEPcraft/` folder inside every zip: older versions look for
+  exactly these to update.
 - `stepcraft.exe` / `stepcraft` and its companion programs: shortcuts and front ends
   start them by name. Also the crates, `STEPCRAFT_*` variables, `.stepcraft` bundles,
   `stepcraft-mcp`, the shortcut file names on Linux and the sACN source name `STEPcraft`.
@@ -2283,7 +2308,7 @@ push the tag `scripts/version.sh tag` prints. `.github/workflows/release.yml` ch
 version (else the updated game would think it is still old and update forever),
 builds the three updater zips (`scripts/package.sh`; Windows is cross-built with
 mingw-w64; projectM comes from `packaging/projectm/build.sh`, for Windows in a job of its
-own on a Windows runner) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
+own on a Windows runner) and the two Batocera zips, and the zips with the songs ("Songs in the download"), writes `SHA256SUMS.txt` over all of them and
 publishes them, with `docs/releases/<label>.md` as the notes when it exists. Other
 assets (starter songs, videos) are added to the release by hand.
 `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux and the Windows

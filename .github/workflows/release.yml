@@ -103,6 +103,17 @@ jobs:
         with:
           name: projectm-windows
           path: pm-out
+      # The songs have a repository of their own (docs/SPEC.md "Songs in the download").
+      - name: Song pack
+        uses: actions/checkout@v4
+        with:
+          repository: leecyrille/stepstream-songs
+          path: songs-repo
+          persist-credentials: false
+      - name: Songs
+        run: |
+          scripts/songs.sh songs-repo "$RUNNER_TEMP/songs"
+          echo "SONGS_DIR=$RUNNER_TEMP/songs" >> "$GITHUB_ENV"
       - run: scripts/package.sh ${{ matrix.platform }} target/${{ matrix.target }}/release "$PWD/pm-out"
       - name: Batocera zip
         if: startsWith(matrix.platform, 'linux-')

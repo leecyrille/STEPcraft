@@ -1,0 +1,33 @@
+# Where to find songs
+
+StepStream comes with eight songs, and it plays song packs made for StepMania, ITGmania and
+Project OutFox (`.sm` and `.ssc` files).
+
+## Places with song packs
+
+| Place | What you find there |
+|---|---|
+| [StepMania Online](https://stepmaniaonline.net/) | A big searchable collection of StepMania packs. Search by song, artist or pack, and download whole packs. |
+| [StepMania forums: Songs](https://www.stepmania.com/forums/songs/) | Songs and packs shared on StepMania's own site. Many posts are years old, so some links no longer work. |
+| [OutFox Serenity](https://projectoutfox.com/outfox-serenity) | Project OutFox's free pack, made to be safe to stream. It has songs for many kinds of games. StepStream plays the ones with dance steps. |
+| [Club Fantastic](https://wiki.clubfantastic.dance/) | Free original songs, with steps from beginner to expert. The packs can be downloaded on their own. |
+| [ITG Packs](https://itgpacks.com/) | A long list of packs for ITG players, mostly hard ones. |
+
+These sites have nothing to do with StepStream, and we don't check their packs. Some packs use
+music without the artist's permission. If you stream or post videos, check the songs first.
+
+The first StepStream release also has the
+[Starter Songs](https://github.com/leecyrille/StepStream/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip):
+16 songs from OutFox Serenity under free licences.
+
+## Add a pack
+
+1. Download the pack and unzip it. You should have one folder with a folder for each song inside.
+2. Move that folder into your songs folder:
+   - Windows: `%APPDATA%\STEPcraft\config\Songs`
+   - Linux: `~/.config/stepcraft/Songs`
+   - Batocera: `/userdata/roms/stepcraft`
+3. Start StepStream. If it is already open, choose Settings > Songs > Rescan now in StepStream Unlocked.
+
+Do you already have StepMania, ITGmania or OutFox? In StepStream Unlocked, open Settings > Songs and
+add its `Songs` folder. Nothing is copied.
