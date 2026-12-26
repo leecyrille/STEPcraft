@@ -102,6 +102,49 @@ pub struct ConfigStore {
     senders: Vec<mpsc::Sender<ConfigChange>>,
 }
 
+/// Preset fields that don't follow a player: what it is and was called here,
+/// and which side is in use (one PC may have the dance pad, the other only a
+/// keyboard).
+const PRESET_STAYS: &[&str] = &["name", "session_only", "joined", "play_style", "other_side"];
+/// Gameplay settings about the pad, not the player.
+const GAMEPLAY_STAYS: &[&str] = &["debounce_release_ms"];
+
+/// `mine` with the fields of `other` that fit it, but for those in `stays`.
+fn merged<T: Clone + serde::Serialize + serde::de::DeserializeOwned>(
+    mine: &T,
+    other: &Value,
+    stays: &[&str],
+) -> T {
+    let mut out = mine.clone();
+    for (k, v) in other.as_object().into_iter().flatten() {
+        if stays.contains(&k.as_str()) {
+            continue;
+        }
+        let mut with = to_json(&out);
+        if let Some(o) = with.as_object_mut() {
+            o.insert(k.clone(), v.clone());
+        }
+        if let Ok(t) = serde_json::from_value(with) {
+            out = t;
+        }
+    }
+    out
+}
+
+/// `3.0` as `3`: a level is a whole number, and JSON from elsewhere may not
+/// say so.
+fn whole(v: &Value) -> Value {
+    match v {
+        Value::Number(n) => match n.as_f64() {
+            Some(f) if n.is_f64() && f.fract() == 0.0 && f.abs() < 1e15 => (f as i64).into(),
+            _ => v.clone(),
+        },
+        Value::Array(a) => a.iter().map(whole).collect(),
+        Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), whole(v))).collect(),
+        v => v.clone(),
+    }
+}
+
 impl std::fmt::Debug for ConfigStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConfigStore")
@@ -1041,6 +1084,90 @@ impl ConfigStore {
         f(&mut new);
         self.profile.timed = new.timed;
         self.profile.timed.save(&self.dir)
+    }
+
+    /// Changes anything about the players' results and saves all of it:
+    /// `profile.toml` and the files beside it.
+    pub fn update_results<R>(&mut self, f: impl FnOnce(&mut Profile) -> R) -> Result<R> {
+        let r = self.update_profile("profile", f)?;
+        crate::moments::save(&self.dir, &self.profile)?;
+        self.profile.timed.save(&self.dir)?;
+        self.profile.training.save(&self.dir)?;
+        Ok(r)
+    }
+
+    // ----- what follows a player to another PC ----------------------------------
+
+    /// The choices of preset `name` and of this PC that follow a player:
+    /// speed, levels and modifiers, the gameplay settings, the theme,
+    /// favorites and collections. Not in it, because they belong to the PC:
+    /// graphics, sound, offsets, pads and keys, song folders.
+    pub fn followed(&self, name: &str) -> Option<Value> {
+        let l = &self.launchers.launchers[self.launchers.index_of(name)?];
+        let mut launcher = to_json(l);
+        let o = launcher.as_object_mut()?;
+        for k in PRESET_STAYS {
+            o.remove(*k);
+        }
+        // The settings of a side go under that side, in use or not.
+        if let Some(side) = to_json(&l.sides()[&l.play_style]).as_object() {
+            o.retain(|k, _| !side.contains_key(k));
+        }
+        o.insert("sides".into(), to_json(&l.sides()));
+        let mut gameplay = to_json(&self.settings.gameplay);
+        if let Some(o) = gameplay.as_object_mut() {
+            for k in GAMEPLAY_STAYS {
+                o.remove(*k);
+            }
+            for k in ["noteskin_p2", "noteskin_p3", "noteskin_p4"] {
+                o.entry(k).or_insert(Value::Null);
+            }
+        }
+        Some(serde_json::json!({
+            "preset": launcher,
+            "gameplay": gameplay,
+            "accuracy_position": to_json(&self.settings.video.accuracy_position),
+            "theme": to_json(&self.settings.theme),
+            "favorites": to_json(&self.profile.favorites),
+            "collections": to_json(&self.profile.collections),
+        }))
+    }
+
+    /// Takes over what [`followed`](Self::followed) gave on another PC.
+    /// Anything this version doesn't know or that isn't valid is left as it
+    /// is here.
+    pub fn apply_followed(&mut self, name: &str, v: &Value) -> Result<()> {
+        let v = &whole(v);
+        if let Some(idx) = self.launchers.index_of(name) {
+            let mut new = self.launchers.clone();
+            let mut l = merged(&new.launchers[idx], &v["preset"], PRESET_STAYS);
+            l.take_sides(&v["preset"]["sides"]);
+            if l.validate().is_ok() {
+                new.launchers[idx] = l;
+                self.save_launchers(new, Some(format!("launchers.{name}")))?;
+            }
+        }
+        let mut new = self.settings.clone();
+        new.gameplay = merged(&new.gameplay, &v["gameplay"], GAMEPLAY_STAYS);
+        new.theme = merged(&new.theme, &v["theme"], &[]);
+        if let Ok(p) = serde_json::from_value(v["accuracy_position"].clone()) {
+            new.video.accuracy_position = p;
+        }
+        let old = std::mem::replace(&mut self.settings, new);
+        if let Err(e) = self.save(ConfigFile::Settings) {
+            self.settings = old;
+            return Err(e);
+        }
+        self.profile.timing = self.settings.gameplay.timing;
+        self.notify(ConfigFile::Settings, None);
+        self.update_profile("profile", |p| {
+            if let Ok(f) = serde_json::from_value(v["favorites"].clone()) {
+                p.favorites = f;
+            }
+            if let Ok(c) = serde_json::from_value(v["collections"].clone()) {
+                p.collections = c;
+            }
+        })
     }
 
     // ----- schema --------------------------------------------------------------

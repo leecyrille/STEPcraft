@@ -95,11 +95,13 @@ pub enum Tab {
     Timing,
     /// Automatic updates.
     Updates,
+    /// Where everything is saved, and how to back it up.
+    Data,
     /// "Report a problem": a report to read, then GitHub's form.
     Report,
 }
 
-const TABS: [Tab; 13] = [
+const TABS: [Tab; 14] = [
     Tab::Controls,
     Tab::Offset,
     Tab::Video,
@@ -112,6 +114,7 @@ const TABS: [Tab; 13] = [
     Tab::Lights,
     Tab::Mice,
     Tab::Updates,
+    Tab::Data,
     Tab::Report,
 ];
 
@@ -130,6 +133,7 @@ impl Tab {
             Tab::Optimize => "Optimize packs",
             Tab::Timing => "Song timing",
             Tab::Updates => "Updates",
+            Tab::Data => "Your data",
             Tab::Report => "Report a problem",
         }
     }
@@ -248,6 +252,8 @@ enum RowId {
     TimingStop,
     TimingFix,
     TimingUndo,
+    /// Your data: open the folder.
+    DataFolder,
     /// Report a problem: open the form, the ideas form, the log in or out,
     /// the page of the report shown.
     ReportSend,
@@ -1286,6 +1292,24 @@ impl SettingsScreen {
                         },
                     ),
                 ]
+            }
+            Tab::Data => {
+                let info = |value: String| row(RowId::Info, "", Kind::Info { value });
+                let mut rows = vec![
+                    row(
+                        RowId::DataFolder,
+                        &ctx.store.dir().display().to_string(),
+                        Kind::Button {
+                            label: "Open the folder".into(),
+                        },
+                    ),
+                    info("This folder has all your data: profiles, scores, settings, and the songs you put in its Songs folder. You don't need an account.".into()),
+                    info("To back it up, close the game and copy the folder. To use the copy on another PC, put it in the same place there.".into()),
+                ];
+                if ctx.online.on() {
+                    rows.push(info("You can also sign in to back up your scores and settings online. When choosing a song, hold Start and pick Online leaderboards.".into()));
+                }
+                rows
             }
             Tab::Report => self.report_rows(),
             Tab::Offset => vec![row(
@@ -2563,6 +2587,16 @@ impl SettingsScreen {
                 }
             }
             (RowId::CoinOps, _) => self.start_coinops(ctx),
+            (RowId::DataFolder, _) => {
+                let dir = ctx.store.dir();
+                match crate::report::open_folder(dir) {
+                    Ok(()) => self.say("Opened in your file manager", false),
+                    Err(e) => {
+                        log::warn!("file manager: {e}");
+                        self.say(format!("No file manager here: {}", dir.display()), true);
+                    }
+                }
+            }
             (RowId::ReportSend, _) => self.report_open(ctx, crate::report::Form::Problem),
             (RowId::ReportIdea, _) => self.report_open(ctx, crate::report::Form::Idea),
             (RowId::UpdateNow, _) => {

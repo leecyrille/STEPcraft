@@ -26,6 +26,7 @@ use stepcraft_render::{
 
 mod fastslow;
 mod full_combo;
+mod online;
 mod panel;
 pub(super) use panel::{ComboRun, Graphs, Plot};
 mod pause;
@@ -1516,6 +1517,7 @@ impl GameplayScreen {
                     skill: None,
                     skill_note: None,
                     taught: false,
+                    online: None,
                     filed: stepcraft_config::Filed {
                         player: p.preset.name.clone(),
                         ..Default::default()
@@ -1901,6 +1903,10 @@ impl GameplayScreen {
                     ctx.use_side(k, *side);
                     ctx.chosen_sides.remove(&self.players[k].preset.name);
                 }
+            }
+            let sent = self.send_online(ctx, &players);
+            for (r, id) in players.iter_mut().zip(sent) {
+                r.online = id;
             }
         }
         Next::Results(Box::new(ResultsData {

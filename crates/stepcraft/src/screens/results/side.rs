@@ -78,7 +78,7 @@ fn body(ask: &Ask) -> String {
 
 impl ResultsScreen {
     /// The player (0-based) being asked.
-    pub(super) fn asking(&self) -> Option<usize> {
+    pub(crate) fn asking(&self) -> Option<usize> {
         self.data.players.iter().position(|p| p.ask.is_some())
     }
 
@@ -135,6 +135,9 @@ impl ResultsScreen {
                 log::warn!("{}: couldn't move the result: {e}", r.preset);
                 return Next::Stay;
             }
+        }
+        if let Some(id) = r.online.as_deref().filter(|_| side.is_keyboard()) {
+            ctx.online.played_on_keyboard(id);
         }
         let (l, now) = of(ctx);
         if r.taught {

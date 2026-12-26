@@ -32,6 +32,8 @@ stepcraft-lights.workspace = true
 # separate process, never linked.
 stepcraft-pack-optimizer.workspace = true
 stepcraft-sync.workspace = true
+stepcraft-online.workspace = true
+qrcodegen.workspace = true
 fontdue.workspace = true
 sdl3 = { workspace = true, features = ["raw-window-handle"] }
 anyhow.workspace = true

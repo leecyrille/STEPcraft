@@ -56,6 +56,44 @@ pub struct Trained {
 }
 
 impl Trained {
+    /// Takes in the same profile's training from another PC: the newer
+    /// measurements and the better medals and speeds.
+    pub fn merge(&mut self, other: &Trained) {
+        for (id, l) in &other.limits {
+            if self.limits.get(id).is_none_or(|mine| mine.at < l.at) {
+                self.limits.insert(id.clone(), *l);
+            }
+        }
+        for (id, m) in &other.medals {
+            let mine = self.medals.entry(id.clone()).or_default();
+            *mine = (*mine).max(*m);
+        }
+        for (id, b) in &other.best {
+            let mine = self.best.entry(id.clone()).or_default();
+            *mine = mine.max(*b);
+        }
+        if other.level_at > self.level_at {
+            self.level = other.level;
+            self.level_at = other.level_at;
+        }
+        // Days compare as text (YYYY-MM-DD).
+        if other.day > self.day {
+            self.day = other.day.clone();
+            self.days = other.days;
+            self.recent = other.recent.clone();
+            self.spread_ms = other.spread_ms.or(self.spread_ms);
+        } else if other.day == self.day {
+            self.days = self.days.max(other.days);
+        }
+        self.intro |= other.intro;
+        self.assessed = self.assessed.max(other.assessed);
+        self.runs = self.runs.max(other.runs);
+        self.steps = self.steps.max(other.steps);
+        self.best_combo = self.best_combo.max(other.best_combo);
+    }
+}
+
+impl Trained {
     /// Nothing was trained yet.
     pub fn is_new(&self) -> bool {
         self.runs == 0

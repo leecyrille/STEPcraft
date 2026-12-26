@@ -224,6 +224,9 @@ profiling 1.0.18  (MIT OR Apache-2.0)
     By Philip Degarmo. No licence file in the crate.
 pxfm 0.2.2  (BSD-3-Clause OR Apache-2.0)
     https://github.com/awxkee/pxfm
+qrcodegen 1.8.0  (MIT)
+    https://github.com/nayuki/QR-Code-generator
+    By Project Nayuki. No licence file in the crate.
 quick-error 2.0.1  (MIT/Apache-2.0)
     http://github.com/tailhook/quick-error
 quote 1.0.47  (MIT OR Apache-2.0)

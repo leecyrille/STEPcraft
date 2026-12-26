@@ -402,6 +402,22 @@ fn os_name() -> String {
         .unwrap_or_else(|| std::env::consts::OS.into())
 }
 
+/// Shows `dir` in the system's file manager.
+pub fn open_folder(dir: &std::path::Path) -> std::io::Result<()> {
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let dir = std::path::absolute(dir)?;
+    let mut child = std::process::Command::new(program).arg(dir).spawn()?;
+    // Picks up its exit without waiting for it here.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

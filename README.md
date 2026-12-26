@@ -140,6 +140,22 @@ to the start for the next players (Settings > Game menus changes the time).
    [docs/BATOCERA.md](docs/BATOCERA.md#kiosk-for-a-public-cabinet).
 3. To get out: Alt + F4 on a keyboard.
 
+## Your data, and going online (optional)
+
+**No account needed.** Every part of the game works offline. All your data is saved on your PC in
+`%APPDATA%\STEPcraft\config` (Linux: `~/.config/stepcraft`, Batocera:
+`/userdata/system/configs/stepcraft`). To back it up, close the game and copy that folder. To find
+it in the game, go to Settings and then **Your data**.
+
+You can't sign in yet. When it opens, you can sign in if you want to:
+- **Compete on the leaderboards.** Other players see your name and scores.
+- **Keep your scores and settings in sync** between PCs.
+- **Back up your data.** On a new PC you get back your best scores, totals, skill level, training
+  progress, settings and favorites. Your songs, the full record of every play, and your graphics,
+  sound and control settings are not backed up online. Copy the folder to keep those.
+
+Each profile on your PC has its own switch for this.
+
 ## Download and play (Batocera and Linux)
 
 **Batocera:** on the Batocera machine (over SSH: `ssh root@batocera.local`, password `linux`) run
@@ -431,6 +447,7 @@ in the `CREDITS.md` inside that zip.
 - Song speed: the pitch-keeping stretch follows ["Phase Vocoder Done Right"](https://arxiv.org/abs/2202.07382) by Zdeněk Průša and Nicki Holighaus, and runs on [RustFFT](https://github.com/ejmahler/RustFFT) by Allen Welkie and Elliott Mahler (MIT or Apache 2.0).
 - Sound: [Symphonia](https://github.com/pdeljanov/Symphonia) by Philip Deljanov (MPL 2.0) and [libopus](https://opus-codec.org) (BSD) decode the songs, and [cpal](https://github.com/RustAudio/cpal) (Apache 2.0) plays them.
 - Graphics: [wgpu](https://wgpu.rs) and [glow](https://github.com/grovesNL/glow) draw on the graphics card, [tiny-skia](https://github.com/linebender/tiny-skia) (BSD) and [fontdue](https://github.com/mooman219/fontdue) draw shapes and text, and [image](https://github.com/image-rs/image) loads the art.
+- Codes to scan with a phone: [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) by Project Nayuki (MIT).
 - Pads, controllers and lights: [SDL 3](https://libsdl.org) (zlib) through [sdl3-rs](https://github.com/vhspace/sdl3-rs) (MIT), and [serialport](https://github.com/serialport/serialport-rs) (MPL 2.0).
 - [FFmpeg](https://ffmpeg.org) for song videos, recording and the pack optimizer. It is a separate program you add yourself, not part of the download.
 - Every other library built into the game is listed with its licence in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt), which also comes with the downloads.
@@ -782,7 +799,7 @@ WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is t
 `opus` feature, so `--no-default-features --features bundled` builds without it.
 
 ## Layout
-- `crates/` Rust workspace (chart, gameplay, config, input, audio, render, mcp, lights, game)
+- `crates/` Rust workspace (chart, gameplay, config, input, audio, render, mcp, lights, online rules, game)
 - `brand/` the StepStream logo: `StepStream-logo.designcraft` (DesignCraft source) and
   its export `out/StepStream-logo.png`, which the game loads at runtime (found like the
   fonts: next to the executable in `images/` or `brand/out/`, else the repo) for the

@@ -27,7 +27,8 @@ Must have (v1, Windows):
 - Play modes: SOLO, DOUBLES, 2P, 3P, 4P, 2P DOUBLE (see "Play modes").
 - Pause/exit rules (below). Background brightness setting.
 - Modifiers (StepMania 5's set, see "Modifiers"), saved per preset.
-Not doing: online, song editor, Roku.
+- Online leaderboards, and scores and settings on every PC (optional; docs/ONLINE.md).
+Not doing: song editor, Roku.
 
 ## Stack
 Rust workspace. wgpu (DX12/Vulkan/GL ES) rendering, SDL3 window + input
@@ -54,6 +55,7 @@ Pi 4, and at High with 1920x1080 elsewhere; saved settings are never changed.
 | stepcraft-render | wgpu renderer: notefield, wheel, text, logo; batched sprites |
 | stepcraft-mcp | MCP server (stdio, optional localhost HTTP) over the config API |
 | stepcraft-sync | song timing check: finds steps that are early or late against the audio, corrections, results file |
+| stepcraft-online | the online rankings' rules: judges a play from its presses, in the game and (as WebAssembly) on the server |
 | stepcraft-lights | cabinet / pad lights: one light state, SextetStream (file, pipe, serial), WLED UDP, E1.31 / sACN and Pacto Game Signals outputs |
 | stepcraft | the game binary: screens/flow, wiring |
 
@@ -199,7 +201,8 @@ menu; Up/Down choose, Start does it and closes, Back closes. Rows: Add to / Remo
 favorites, Modifiers, Practice a section (these three only on a song; see "Practice a
 section"), Show all songs / only songs in my range,
 Difficulty range (Left/Right shift it by one, the list follows), Search, Random song (not
-on the group list), Player profiles (see "Player profile screen"). Filter and range are left out while searching and in the traditional
+on the group list), Player profiles (see "Player profile screen"), Online leaderboards (only with a server, see
+docs/ONLINE.md). Filter and range are left out while searching and in the traditional
 menu. Each row names its keyboard and XInput shortcut from the live bindings. A "KEEP
 HOLDING FOR THE MENU" bar shows after 0.2 s; a shorter press still plays (Start acts on
 release). Player 1 only in multiplayer. Mouse: click the HOLD START hint, then a row.
@@ -1147,6 +1150,11 @@ the key. The FAVORITE tile in the Up Next row does the same with START (Lee, Dec
 star and ADD, or a filled one and ADDED. It leaves you on Results.
 Favourites are gold stars everywhere (`ui::star`): here, on the Favorites group card, and
 right after the title of every favourited song on the wheel.
+
+### Online tag
+A connected profile's play shows its place beside the score's tags (`ONLINE #2 OF 41`, with 1
+or 2 players also what is missing to the next place), or SENDING, SENT LATER (no connection)
+or NOT RANKED. See docs/ONLINE.md.
 
 ### Up Next
 Tiles left to right: up to four songs (Comfy, Solid, Solid, Spicy), Browse (the song
@@ -2303,6 +2311,15 @@ stored by VID/PID and XInput slot, never OS paths. Unknown devices are kept and
 reactivate when seen. Per-machine values (audio offset, resolution, quality tier)
 are stored per platform and not overwritten on import unless asked. Song paths are
 relative to the library root. Import: GUI, `stepcraft import file.stepcraft`, or MCP.
+
+## Online leaderboard
+See [ONLINE.md](ONLINE.md): rankings, accounts, what is sent, results and settings on every
+PC, and privacy. The server and the website are in a private repository. It is optional: the whole game works without it, and nobody
+who stays offline is asked about it.
+
+### Your data
+Settings > Your data (Unlocked) shows the config folder, opens it in the file manager, and says that
+copying it is a full backup. What an account brings back is in ONLINE.md "Optional, and a backup".
 
 ## Updates
 The game keeps itself up to date from the GitHub releases of `leecyrille/StepStream`

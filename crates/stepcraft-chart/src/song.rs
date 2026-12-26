@@ -495,6 +495,25 @@ fn build_chart(p: PendingChart, notes: &str, timing: Option<TimingData>, ssc: bo
 /// What identifies each chart's steps, in the order of [`Song::charts`]. See
 /// [`ChartHashes`].
 pub fn chart_hashes(text: &str, format: SimfileFormat) -> Result<Vec<ChartHashes>, ChartError> {
+    of_charts(text, format, |chart, data, segments| {
+        ChartHashes::new(&chart.steps_type, &chart.notes, data, segments)
+    })
+}
+
+/// Each chart's steps text ([`crate::steps_text`]), which its steps hash is
+/// the hash of.
+pub fn chart_texts(text: &str, format: SimfileFormat) -> Result<Vec<String>, ChartError> {
+    of_charts(text, format, |chart, _, segments| {
+        crate::steps_text(&chart.steps_type, &chart.notes, segments)
+    })
+}
+
+/// `f` of every chart, its note grid as written and its timing.
+fn of_charts<T>(
+    text: &str,
+    format: SimfileFormat,
+    f: impl Fn(&Chart, &str, &TimingSegments) -> T,
+) -> Result<Vec<T>, ChartError> {
     let (values, is_ssc) = read_values(text, format)?;
     let (_, timing, charts) = read(&values, is_ssc);
     Ok(charts
@@ -506,8 +525,7 @@ pub fn chart_hashes(text: &str, format: SimfileFormat) -> Result<Vec<ChartHashes
             } else {
                 timing.clone()
             };
-            let chart = build_chart(p, &data, None, is_ssc);
-            ChartHashes::new(&chart.steps_type, &chart.notes, &data, &segments)
+            f(&build_chart(p, &data, None, is_ssc), &data, &segments)
         })
         .collect())
 }

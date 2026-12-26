@@ -382,7 +382,12 @@ impl PresetScreen {
                     "background_brightness".into(),
                     json!((f64::from(l.background_brightness) * 100.0).round() / 100.0),
                 );
-                hidden.and_then(|()| ctx.store.launcher_update(orig, &patch).map(|_| ()))
+                let done =
+                    hidden.and_then(|()| ctx.store.launcher_update(orig, &patch).map(|_| ()));
+                if done.is_ok() {
+                    ctx.online.renamed(orig, &self.draft.name);
+                }
+                done
             }
         };
         match res {

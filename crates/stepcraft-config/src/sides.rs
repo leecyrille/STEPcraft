@@ -166,6 +166,38 @@ impl Launcher {
         l
     }
 
+    /// The settings of each side it has.
+    pub fn sides(&self) -> BTreeMap<PlayStyle, SideSettings> {
+        let other = self
+            .other_side
+            .clone()
+            .map(|s| (self.play_style.other(), s));
+        let mut all = BTreeMap::from([(self.play_style, self.side_settings())]);
+        all.extend(other);
+        all
+    }
+
+    /// Takes over what [`sides`](Self::sides) gave on another PC. The side in
+    /// use stays in use, unless it is the only one here and the other PC
+    /// hasn't got it: then it was never set up.
+    pub fn take_sides(&mut self, v: &serde_json::Value) {
+        let of = |side: PlayStyle| serde_json::from_value(v[side.key()].clone()).ok();
+        let here: Option<SideSettings> = of(self.play_style);
+        let other: Option<SideSettings> = of(self.play_style.other());
+        match (here, other) {
+            (None, Some(s)) if self.other_side.is_none() => {
+                self.play_style = self.play_style.other();
+                self.put_side(s);
+            }
+            (here, other) => {
+                if let Some(s) = here {
+                    self.put_side(s);
+                }
+                self.other_side = other.or_else(|| self.other_side.take());
+            }
+        }
+    }
+
     /// Whether it has this side already.
     pub fn has_side(&self, side: PlayStyle) -> bool {
         self.play_style == side || self.other_side.is_some()

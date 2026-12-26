@@ -38,6 +38,8 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 fontdue = "0.9"
 png = "0.18"
 winit = "0.30"
+# the code a phone scans to connect a profile
+qrcodegen = "1.8"
 stepcraft-chart = { path = "crates/stepcraft-chart" }
 stepcraft-gameplay = { path = "crates/stepcraft-gameplay" }
 stepcraft-config = { path = "crates/stepcraft-config" }
@@ -49,6 +51,7 @@ stepcraft-mcp = { path = "crates/stepcraft-mcp" }
 stepcraft-lights = { path = "crates/stepcraft-lights" }
 stepcraft-pack-optimizer = { path = "crates/stepcraft-pack-optimizer" }
 stepcraft-sync = { path = "crates/stepcraft-sync" }
+stepcraft-online = { path = "crates/stepcraft-online" }
 
 [profile.release]
 lto = "thin"

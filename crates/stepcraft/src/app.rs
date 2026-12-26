@@ -478,6 +478,8 @@ pub struct Ctx {
     pub visualizer: crate::visualizer::Visualizer,
     /// Automatic updates (checks and downloads in the background).
     pub updater: crate::update::Updater,
+    /// Online rankings, and results and settings on the player's other PCs.
+    pub online: crate::online::Online,
     /// The last update status seen, to say once when a download is ready.
     update_seen: crate::update::Status,
     seed: u64,
@@ -567,6 +569,7 @@ impl Ctx {
             timing,
             visualizer: crate::visualizer::Visualizer::new(None),
             updater: crate::update::Updater::disabled(),
+            online: crate::online::Online::disabled(),
             update_seen: crate::update::Status::Idle,
             skins: crate::skins::Skins::default(),
             lights: stepcraft_lights::Lights::new(),
@@ -1585,6 +1588,10 @@ pub fn run(args: PlayArgs) -> Result<()> {
         }
         ctx.updater = crate::update::Updater::start(config, ctx.store.settings().update.mode);
     }
+    // Scripted runs stay offline, but for tests that name their own server.
+    if !no_offer || std::env::var_os(crate::online::SERVER_ENV).is_some() {
+        ctx.online = crate::online::Online::start(ctx.store.dir());
+    }
     update_display(&window, &mut ctx);
     startup_mark("menu sounds and visualizer");
 
@@ -2052,6 +2059,17 @@ pub fn run(args: PlayArgs) -> Result<()> {
             }
         }
 
+        // ---- online --------------------------------------------------------------
+        // Not while a result may still move to the profile's other side.
+        let wait = playing || matches!(&screen, Screen::Results(r) if r.asking().is_some());
+        ctx.online.update(&mut ctx.store, ctx.now, wait);
+        if ctx.online.changed {
+            // Settings or results from the player's other PC.
+            ctx.refresh_preset();
+            ctx.launchers_changed = true;
+            crate::theme::apply(&ctx.store.settings().theme);
+        }
+
         // ---- kiosk: is anybody there? -------------------------------------------
         if ctx.kiosk {
             let p = &ctx.pointer;
@@ -2363,6 +2381,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
     ctx.timing.cancel();
     drop(renderer);
     drop(window);
+    // The window is gone: nobody waits for this.
+    ctx.online.finish(&ctx.store);
     Ok(())
 }
 
