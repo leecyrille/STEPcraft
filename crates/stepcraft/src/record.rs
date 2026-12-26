@@ -1,8 +1,8 @@
-//! `--record PATH` (hidden): the game window to an H.264 video at 30 fps,
-//! for showcase captures. Frames are read back from the renderer and piped
-//! to FFmpeg (a separate program, found like the pack optimizer finds it).
-//! A frame that takes longer than 1/30 s is repeated, so the video keeps
-//! real time.
+//! `--record PATH` (hidden): the game window to an H.264 video at 30 fps
+//! (or `--record-fps 60`), for showcase captures. Frames are read back from
+//! the renderer and piped to FFmpeg (a separate program, found like the pack
+//! optimizer finds it). A frame that takes longer than one video frame is
+//! repeated, so the video keeps real time.
 //!
 //! The game's own sound (the mix before the master volume: songs, wheel
 //! previews, menu sounds) is written to a WAV beside the video from the
@@ -32,10 +32,9 @@ struct AudioWriter {
     path: PathBuf,
 }
 
-const FPS: f64 = 30.0;
-
 pub struct Recorder {
     path: PathBuf,
+    fps: u32,
     child: Option<(Child, ChildStdin)>,
     start: Option<f64>,
     size: [u32; 2],
@@ -46,9 +45,10 @@ pub struct Recorder {
 }
 
 impl Recorder {
-    pub fn new(path: PathBuf, audio: Option<AudioSource>) -> Self {
+    pub fn new(path: PathBuf, fps: u32, audio: Option<AudioSource>) -> Self {
         Recorder {
             path,
+            fps,
             child: None,
             start: None,
             size: [0, 0],
@@ -86,8 +86,9 @@ impl Recorder {
 
     /// Frames the video needs by `now` (the first frame counts as 1).
     fn due(&self, now: f64) -> u64 {
-        self.start
-            .map_or(1, |s| ((now - s).max(0.0) * FPS).floor() as u64 + 1)
+        self.start.map_or(1, |s| {
+            ((now - s).max(0.0) * f64::from(self.fps)).floor() as u64 + 1
+        })
     }
 
     /// Whether this frame should be read back for the video.
@@ -146,7 +147,7 @@ impl Recorder {
                 "rgba",
             ])
             .args(["-s", &format!("{}x{}", size[0], size[1])])
-            .args(["-framerate", "30", "-i", "-", "-an"])
+            .args(["-framerate", &self.fps.to_string(), "-i", "-", "-an"])
             .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"])
             .args(["-pix_fmt", "yuv420p"])
             .arg(&self.path)
