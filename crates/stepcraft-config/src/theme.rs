@@ -245,8 +245,10 @@ impl PlayerColors {
     /// blue, green, amber) get today's. Colours somebody picked stay.
     /// Returns whether anything changed.
     pub fn update_old_stock(&mut self) -> bool {
-        let old = [0xEC008C, 0x3FA9FF, 0x2ED18A, 0xFFB21A].map(Rgb);
-        let stock = self.all() == old;
+        // Player 4 was yellow in the first builds, then amber.
+        let stock = [0xFFD21A, 0xFFB21A]
+            .into_iter()
+            .any(|p4| self.all() == [0xEC008C, 0x3FA9FF, 0x2ED18A, p4].map(Rgb));
         if stock {
             *self = PlayerColors::default();
         }

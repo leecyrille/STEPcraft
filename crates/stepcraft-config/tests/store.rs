@@ -819,6 +819,9 @@ fn old_stock_player_colors_are_updated() {
     let stock = [0xEC008C, 0x3BC6F3, 0xA6E64A, 0xFFB547];
     assert_eq!(players(&open(dir.path())), stock);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), new);
+    // Player 4's yellow from the first builds.
+    std::fs::write(&path, old.replace("#FFB21A", "#FFD21A")).unwrap();
+    assert_eq!(players(&open(dir.path())), stock);
     // One changed colour means somebody picked them: all four stay.
     std::fs::write(&path, old.replace("#2ED18A", "#FFFFFF")).unwrap();
     assert_eq!(
