@@ -10,10 +10,25 @@ Reads from GitHub with `gh api`; changes nothing there.
 """
 
 import json
+import re
 import subprocess
 import sys
+from pathlib import Path
 
-REPO = "leecyrille/StepStream"
+
+
+def repo_name():
+    """The repository as this checkout calls it. A cloud thread attached before the
+    rename from STEPcraft may only use the old name, and GitHub accepts both."""
+    url = subprocess.run(
+        ["git", "-C", str(Path(__file__).parent), "remote", "get-url", "origin"],
+        capture_output=True, text=True, check=False,
+    ).stdout.strip()
+    match = re.search(r"/(leecyrille/(?:stepcraft|stepstream))(?:\.git)?/?$", url, re.IGNORECASE)
+    return match.group(1) if match else "leecyrille/StepStream"
+
+
+REPO = repo_name()
 PRIORITIES = {"P0", "P1", "P2", "P3"}
 WAITING = "needs info"
 TEXT_MAX = 8000  # characters of a report or comment kept
