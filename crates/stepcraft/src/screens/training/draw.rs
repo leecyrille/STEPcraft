@@ -594,6 +594,12 @@ impl TrainingScreen {
             accent: player_color(1),
             hold_path: &[],
         });
+        let rewinding = run.back_to.is_some();
+        if let Some(u) = p.uncounted {
+            // Below the words of the rewind, which say it doesn't count.
+            let y = if rewinding { 720.0 } else { 470.0 };
+            u.draw(frame, f.heavy, [FIELD_X, y], 56.0, !rewinding, ctx.now);
+        }
         if let Some(at) = run.back_to {
             let left = (at - run.time).ceil().clamp(1.0, 3.0);
             for (s, y, px) in [
@@ -605,7 +611,7 @@ impl TrainingScreen {
             }
             return;
         }
-        if let Some((j, at)) = p.judgment {
+        if let Some((j, at)) = p.judgment.filter(|_| p.uncounted.is_none()) {
             let age = ctx.now - at;
             if (0.0..JUDGMENT_SECONDS).contains(&age) {
                 let a = ((JUDGMENT_SECONDS - age) / 0.2).clamp(0.0, 1.0) as f32;

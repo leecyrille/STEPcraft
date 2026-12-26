@@ -28,6 +28,7 @@ use stepcraft_music::{SectionKind, Session as Music, Stream, Track};
 use stepcraft_render::{Color, Explosion, Frame};
 
 use super::gameplay::{judgment_tier, RECEPTOR_HELD_GLOW};
+use super::uncounted::{self, Uncounted};
 use super::Next;
 use crate::app::{Ctx, Input};
 use crate::theme::judgment_color;
@@ -77,6 +78,8 @@ struct Playing {
     /// Light on the pad's arrows left from a hit.
     burst: [f32; 4],
     judgment: Option<(TapJudgment, f64)>,
+    /// The last press that came while there was nothing to hit.
+    uncounted: Option<Uncounted>,
     hold: Option<(bool, f64)>,
     paused: Option<Pause>,
     idle: bool,
@@ -353,6 +356,7 @@ impl TrainingScreen {
             lanes: Default::default(),
             burst: [0.0; 4],
             judgment: None,
+            uncounted: None,
             hold: None,
             paused: None,
             idle: false,
@@ -649,6 +653,7 @@ impl TrainingScreen {
                     ctx.audio.seek(from - ctx.audio.global_offset());
                     self.song_time = ctx.audio.song_time();
                     p.judgment = None;
+                    p.uncounted = None;
                     p.hold = None;
                 }
                 ctx.audio.resume();
@@ -751,7 +756,11 @@ impl TrainingScreen {
             }
             p.robot = Some(r);
         }
+        let rewinding = p.run.back_to.is_some();
         p.run.update(now);
+        if rewinding && p.run.back_to.is_none() {
+            p.uncounted = None;
+        }
         p.progress = p.progress.max(p.run.progress());
         for cue in std::mem::take(&mut p.run.cues) {
             p.react(ctx, &mut self.coach, cue);
@@ -993,6 +1002,7 @@ impl Playing {
             Cue::Say(m) => coach.say(&m, now),
             Cue::Row(j, columns) => {
                 self.judgment = Some((j, now));
+                self.uncounted = None;
                 if matches!(j, TapJudgment::Miss) {
                     return;
                 }
@@ -1004,6 +1014,7 @@ impl Playing {
                         tier: judgment_tier(j),
                         age: 0.0,
                         bright: self.run.combo >= 100,
+                        grey: false,
                     });
                     self.burst[c] = if j.at_least(TapJudgment::Great) {
                         1.0
@@ -1017,6 +1028,14 @@ impl Playing {
                 if kept {
                     self.burst[usize::from(c)] = 1.0;
                 }
+            }
+            Cue::Uncounted(c, off) => {
+                let u = Uncounted::new(off, &TimingWindows::ITG, now);
+                let l = &mut self.lanes[usize::from(c)];
+                l.flash = 1.0;
+                l.color = uncounted::GREY;
+                l.explosion = Some(u.explosion());
+                self.uncounted = Some(u);
             }
             Cue::Bomb(_) => ctx.ui_sounds.play(&ctx.audio, UiSound::Mine, 100, now),
             Cue::Found(c) => {

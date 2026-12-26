@@ -37,6 +37,7 @@ mod tempo;
 mod versus;
 
 use super::results::{PlayerResult, ResultsData};
+use super::uncounted::{self, Uncounted};
 use super::wheel::style_name;
 use super::Next;
 use crate::app::{Ctx, Input};
@@ -137,6 +138,8 @@ struct Player {
     lanes: Vec<LaneView>,
     /// Last row judgment, when (song time) and whether its last step was late.
     judgment: Option<(TapJudgment, f64, bool)>,
+    /// The last press that hit nothing while nothing could be hit yet.
+    uncounted: Option<Uncounted>,
     /// How early or late it was, for FAST / SLOW (`None`: a miss).
     off: Option<fastslow::Off>,
     /// Offset of the last judged step (negative = early).
@@ -339,6 +342,67 @@ impl Player {
     fn step_glow(&mut self, column: u8) {
         if let Some(l) = self.lanes.get_mut(usize::from(column)) {
             l.glow = 1.0;
+        }
+    }
+
+    /// The press on `column` at song time `t` gave `events`. When it hit
+    /// nothing while nothing can be hit yet (before the first step, or on
+    /// the way back to a pause), it is shown in grey. Only shown: neither the
+    /// score nor the play log hears of it.
+    fn show_uncounted(
+        &mut self,
+        column: u8,
+        t: f64,
+        events: &[JudgeEvent],
+        rewinding: bool,
+        now: f64,
+    ) {
+        if self.session.is_stopped() || uncounted::counted(events, column) {
+            return;
+        }
+        let w = self.session.judge.windows();
+        let window = w.boo_window();
+        let steps = self.notes.iter().filter(|n| n.kind.is_scored_step());
+        let first = steps.clone().map(|n| n.time).next();
+        let off = if rewinding {
+            let lane = steps.filter(|n| n.column == column).map(|n| n.time);
+            uncounted::nearest(lane, t, window)
+        } else if first.is_some_and(|f| t < f - window) {
+            // The music's beats, once it has begun.
+            let beat = self.timing.beat_at_time(t).round();
+            let beat = (beat >= 0.0).then(|| self.timing.time_at_beat(beat));
+            uncounted::nearest(beat.into_iter(), t, window)
+        } else {
+            return;
+        };
+        let u = Uncounted::new(off, w, now);
+        if let Some(l) = self.lanes.get_mut(usize::from(column)) {
+            l.flash = 1.0;
+            l.flash_color = uncounted::GREY;
+            l.explosion = Some(u.explosion());
+        }
+        self.uncounted = Some(u);
+    }
+
+    /// Receptor flashes and explosions fade.
+    fn fade_lanes(&mut self, dt: f64) {
+        let decay = (dt * 4.0) as f32;
+        for (c, lane) in self.lanes.iter_mut().enumerate() {
+            lane.flash = (lane.flash - decay).max(0.0);
+            if let Some(e) = &mut lane.explosion {
+                e.age += dt as f32;
+                if e.age > 1.0 {
+                    lane.explosion = None;
+                }
+            }
+            // A quick flash on each step (set on the press), settling to a
+            // faint glow while the panel stays down.
+            let floor = if self.session.judge.is_held(c as u8) {
+                RECEPTOR_HELD_GLOW
+            } else {
+                0.0
+            };
+            lane.glow = (lane.glow - decay * 1.5).max(floor);
         }
     }
 
@@ -889,6 +953,7 @@ impl GameplayScreen {
                 }),
                 lanes: hud.lanes(f),
                 judgment: None,
+                uncounted: None,
                 off: None,
                 last_offset: 0.0,
                 offsets_ms: Vec::new(),
@@ -1185,6 +1250,7 @@ impl GameplayScreen {
                                 tier: judgment_tier(judgment),
                                 age: 0.0,
                                 bright,
+                                grey: false,
                             });
                         }
                     }
@@ -1197,6 +1263,7 @@ impl GameplayScreen {
                 } => {
                     pl.running = panel::count_row(&mut pl.runs, pl.running, time, judgment, notes);
                     pl.judgment = Some((judgment, time, pl.last_offset > 0.0));
+                    pl.uncounted = None;
                     // The row's judgment is its latest step's, the newest hit.
                     let w = pl.session.judge.windows();
                     pl.off = (judgment != TapJudgment::Miss).then_some(fastslow::Off {
@@ -2280,7 +2347,7 @@ impl GameplayScreen {
                 self.hold_arrow(p, i.action, i.pressed.then_some(ctx.now));
                 continue;
             }
-            if loading || !matches!(self.state, State::Playing) || self.autoplay {
+            if !(loading || matches!(self.state, State::Playing)) || self.autoplay {
                 continue;
             }
             let Some(col) = column(i.action, i.side) else {
@@ -2290,13 +2357,23 @@ impl GameplayScreen {
             if p >= self.players.len() || col >= self.columns {
                 continue;
             }
+            // Nothing to time it by, but the arrows answer.
+            if loading {
+                if i.pressed {
+                    self.players[p].step_glow(col);
+                }
+                continue;
+            }
             // `age` is wall-clock seconds.
             let t = self.song_time - i.age * self.music_rate;
             let ev = if i.pressed {
                 self.idle.reset();
                 self.players[p].away.press();
                 self.players[p].step_glow(col);
-                self.players[p].session.press(col, t)
+                let ev = self.players[p].session.press(col, t);
+                let rewinding = self.rewind.is_some();
+                self.players[p].show_uncounted(col, t, &ev, rewinding, ctx.now);
+                ev
             } else {
                 self.players[p].session.release(col, t)
             };
@@ -2310,6 +2387,9 @@ impl GameplayScreen {
             }
         }
         if loading {
+            for pl in &mut self.players {
+                pl.fade_lanes(ctx.dt);
+            }
             return Next::Stay;
         }
         // Out of focus: pause (also a song that starts meanwhile, as in
@@ -2435,25 +2515,8 @@ impl GameplayScreen {
         }
 
         // Lane glow and flash decay.
-        let decay = (ctx.dt * 4.0) as f32;
         for pl in &mut self.players {
-            for (c, lane) in pl.lanes.iter_mut().enumerate() {
-                lane.flash = (lane.flash - decay).max(0.0);
-                if let Some(e) = &mut lane.explosion {
-                    e.age += ctx.dt as f32;
-                    if e.age > 1.0 {
-                        lane.explosion = None;
-                    }
-                }
-                // A quick flash on each step (set on the press), settling
-                // to a faint glow while the panel stays down.
-                let floor = if pl.session.judge.is_held(c as u8) {
-                    RECEPTOR_HELD_GLOW
-                } else {
-                    0.0
-                };
-                lane.glow = (lane.glow - decay * 1.5).max(floor);
-            }
+            pl.fade_lanes(ctx.dt);
         }
 
         self.update_practice(ctx);
@@ -3234,6 +3297,15 @@ impl GameplayScreen {
         );
     }
 
+    /// `offset` song seconds off, as FAST / SLOW shows it.
+    fn off_beat(&self, pl: &Player, offset: f64) -> fastslow::Off {
+        let w = pl.session.judge.windows();
+        fastslow::Off {
+            ms: (offset * 1000.0 / self.music_rate) as f32,
+            edge_ms: ((w.marvelous + w.add) * 1000.0 / self.music_rate) as f32,
+        }
+    }
+
     fn draw_field_hud(
         &self,
         ctx: &Ctx,
@@ -3308,13 +3380,50 @@ impl GameplayScreen {
         let (jpx, cpx) = word_sizes(big);
         let top = 440.0;
         // On the way back to a pause the countdown is in their place.
-        let blind = pl.mods.hide.contains(&Hide::Blind)
+        let hidden = pl.mods.hide.contains(&Hide::Blind);
+        let blind = hidden
             || self.draw_rewind_message(ctx, frame, fi)
             || self.draw_practice_message(ctx, frame, fi);
         // A full combo's words take the judgment's place (Blind or not: the
         // steps are over).
         let celebrating = pl.full_combo_fx.filter(|fc| fc.showing(ctx.now));
         self.draw_full_combo(frame, f.heavy, cx, pl, ctx.now);
+        let video = &ctx.store.settings().video;
+        let show_off = pl.preset.fast_slow.unwrap_or(video.fast_slow) && !self.fail_band(pl);
+        // FAST / SLOW stands between the receptors and the judgment.
+        let draw_off = |frame: &mut Frame<'_>, off, grey, a| {
+            let fx = pl.fx.borrow();
+            let up = (0..usize::from(hud.columns)).all(|c| fx.reversed(c));
+            let span = if up {
+                // Past the combo, to the row at the bottom.
+                [
+                    hud.geom(fi).reverse_y - hud.lane * 0.5,
+                    top + jpx + cpx + 26.0,
+                ]
+            } else {
+                [hud.receptor_y + hud.lane * 0.5, top]
+            };
+            let look = fastslow::Look::new(video, big);
+            fastslow::draw(frame, f.heavy, off, grey, cx, span, hud.lane, look, a);
+        };
+        if let Some(u) = pl.uncounted.filter(|_| !hidden && celebrating.is_none()) {
+            // Below the words of the rewind and between practice passes.
+            let low = self.rewind.is_some() || self.practice.is_some();
+            let k = if big { 1.0 } else { 0.75 };
+            let y = if low {
+                540.0 + 180.0 * k
+            } else {
+                top + jpx * 0.5
+            };
+            // The rewind says so itself.
+            let message = self.rewind.is_none();
+            u.draw(frame, f.heavy, [cx, y], jpx, message, ctx.now);
+            let off = u.off.zip(u.alpha(ctx.now)).filter(|_| show_off && !low);
+            if let Some((off, a)) = off {
+                let off = self.off_beat(pl, off);
+                draw_off(frame, off, Some(uncounted::GREY), a);
+            }
+        }
         if let Some((j, at, late)) = pl.judgment.filter(|_| !blind && celebrating.is_none()) {
             let age = t - at;
             if (0.0..JUDGMENT_SECONDS).contains(&age) {
@@ -3331,22 +3440,8 @@ impl GameplayScreen {
                     let word = j.label().to_uppercase();
                     style.draw(frame, f.heavy, &word, [cx, top + jpx * 0.5]);
                 }
-                let video = &ctx.store.settings().video;
-                let show = pl.preset.fast_slow.unwrap_or(video.fast_slow) && !self.fail_band(pl);
-                if let Some(off) = pl.off.filter(|_| show) {
-                    let fx = pl.fx.borrow();
-                    let up = (0..usize::from(hud.columns)).all(|c| fx.reversed(c));
-                    let (from, to) = if up {
-                        // Past the combo, to the row at the bottom.
-                        (
-                            hud.geom(fi).reverse_y - hud.lane * 0.5,
-                            top + jpx + cpx + 26.0,
-                        )
-                    } else {
-                        (hud.receptor_y + hud.lane * 0.5, top)
-                    };
-                    let look = fastslow::Look::new(video, big);
-                    fastslow::draw(frame, f.heavy, off, cx, [from, to], hud.lane, look, a);
+                if let Some(off) = pl.off.filter(|_| show_off) {
+                    draw_off(frame, off, None, a);
                 }
             }
         }
