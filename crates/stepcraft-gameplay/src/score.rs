@@ -214,6 +214,21 @@ impl JudgmentCounts {
             && self.let_go == 0
             && self.missed_hold == 0
     }
+
+    /// The worst judgment of a full combo (Marvelous, Perfect or Great);
+    /// `None` when a step or hold broke it or there were no steps.
+    pub fn full_combo(&self) -> Option<TapJudgment> {
+        if self.marvelous + self.perfect + self.great == 0 {
+            return None;
+        }
+        [
+            TapJudgment::Marvelous,
+            TapJudgment::Perfect,
+            TapJudgment::Great,
+        ]
+        .into_iter()
+        .find(|&j| self.full_combo_of(j))
+    }
 }
 
 /// Keeps score for one player. Feed it every [`JudgeEvent`].
@@ -516,6 +531,21 @@ mod tests {
         let mut k = keeper(1, 0);
         k.apply(&row(TapJudgment::Marvelous, 1));
         assert_eq!(k.percent(), 1.0);
+    }
+
+    #[test]
+    fn full_combo_names_the_worst_judgment() {
+        let mut c = JudgmentCounts::default();
+        assert_eq!(c.full_combo(), None, "no steps");
+        c.marvelous = 5;
+        assert_eq!(c.full_combo(), Some(TapJudgment::Marvelous));
+        c.great = 1;
+        assert_eq!(c.full_combo(), Some(TapJudgment::Great));
+        c.let_go = 1;
+        assert_eq!(c.full_combo(), None, "a dropped hold");
+        c.let_go = 0;
+        c.good = 1;
+        assert_eq!(c.full_combo(), None);
     }
 
     #[test]
