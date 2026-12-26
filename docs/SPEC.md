@@ -1354,6 +1354,14 @@ Packages:
   Windows-made zips (backslash paths) extract correctly.
 User steps: docs/BATOCERA.md. aarch64 is untested on hardware.
 
+**Tested in VMs** (Dec 2026, VirtualBox, x86_64, a simulated Xbox 360 pad): Batocera 43.1 and an
+Ubuntu 26.04 desktop (GNOME on Wayland). What was covered is listed in the README. A virtual
+machine says nothing about frame rates, audio latency, real pads or real graphics drivers.
+Tips for doing it again: a VirtualBox sound card on the null driver never moves its clock, which
+hangs EmulationStation (load `snd-aloop` in the guest instead); the guest's `vmwgfx` driver
+crashed in the kernel once in several runs, freezing the picture; Ubuntu only got past its boot
+screen with 3D acceleration off.
+
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
 - **STEPcraft Locked** (kiosk): picking the play mode and profiles only. No new preset,
@@ -1729,7 +1737,7 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
   (`--autoplay`, `--inject`, `--pointer`, `--record`, `--screenshot-after`,
   `--quit-after`) and `STEPCRAFT_NO_UPDATE=1` never check or install.
 - Downloads use the system's `curl` (Windows 10 1803+ and 11 have it built in; no
-  console window), HTTPS only. The release must have this platform's zip
+  console window), or `wget` where there is no curl (a fresh Ubuntu desktop), HTTPS only. The release must have this platform's zip
   (`STEPcraft-<os>-<arch>.zip`) and `SHA256SUMS.txt`; a zip whose SHA-256 doesn't
   match is thrown away. A good one is unpacked into `<config>/updates/<version>`
   (the zip's top `STEPcraft/` folder dropped, Unix permissions kept). The install
