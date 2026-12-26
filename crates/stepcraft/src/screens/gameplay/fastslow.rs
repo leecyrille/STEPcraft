@@ -1,166 +1,116 @@
-//! FAST / SLOW over the judgment word (docs/SPEC.md "In-game HUD"): which
-//! way a step missed its moment. A lean that every step shares is left out:
-//! it nearly always comes from the screen's or the sound's delay, and being
-//! told SLOW on every step for it helps nobody. The 1P panel's average still
-//! shows it.
+//! FAST / SLOW between the receptors and the judgment (docs/SPEC.md "In-game
+//! HUD"): which way a step missed the beat, and by where the word stands, how
+//! far. Off unless the player turns it on.
 
-use stepcraft_config::FastSlow;
-use stepcraft_gameplay::TapJudgment;
+use stepcraft_config::VideoSettings;
 use stepcraft_render::{Color, FontId, Frame};
 
 use super::word_neon;
-use crate::moments::{STEADY_MAX_MS, STEADY_MIN_HITS};
+use crate::theme::pal;
 
-/// The lean is the median of this many of the latest hits.
-const RECENT: usize = 40;
-/// A smaller lean than this (ms) is taken as none.
-const LEAN_MIN_MS: f32 = 10.0;
-/// It is only steady when this share of those hits is on its side. Scattered
-/// steps drift past the minimum by chance, but not nearly all to one side.
-const LEAN_SHARE: f32 = 0.75;
-/// Lit apart from each other for colour-blind eyes too.
-const FAST: Color = Color::rgb(0.25, 0.62, 1.0);
-const SLOW: Color = Color::rgb(1.0, 0.55, 0.12);
+/// This close to the beat (real ms) is ON TIME, in the middle.
+const ON_TIME_MS: f32 = 8.0;
+/// Lee's colours (Dec 26).
+const FAST: Color = Color::rgb(1.0, 0.16, 0.16);
+const SLOW: Color = Color::rgb(0.1, 0.9, 0.3);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Side {
-    Fast,
-    Slow,
+/// How a step landed, in real milliseconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Off {
+    /// Negative = early.
+    pub ms: f32,
+    /// The edge of Marvelous, where the word has gone all the way out.
+    pub edge_ms: f32,
 }
 
-/// How far off all the recent hits are together (ms, negative = early); 0
-/// when that is little, they are scattered or there are too few to tell.
-fn lean(offsets: &[f32]) -> f32 {
-    if offsets.len() < STEADY_MIN_HITS {
-        return 0.0;
+impl Off {
+    fn word(self) -> &'static str {
+        if self.ms.abs() <= ON_TIME_MS {
+            "ON TIME"
+        } else if self.ms < 0.0 {
+            "FAST"
+        } else {
+            "SLOW"
+        }
     }
-    let mut recent = offsets[offsets.len().saturating_sub(RECENT)..].to_vec();
-    recent.sort_by(f32::total_cmp);
-    let mid = recent[recent.len() / 2];
-    let with = recent.iter().filter(|o| **o * mid > 0.0).count();
-    if mid.abs() < LEAN_MIN_MS || (with as f32) < LEAN_SHARE * recent.len() as f32 {
-        return 0.0;
-    }
-    let most = STEADY_MAX_MS as f32;
-    mid.clamp(-most, most)
-}
 
-/// The side the newest of `offsets` (real ms, negative = early) fell on.
-/// `None` within `marvelous` ms of the beat, or of where the player's steps
-/// have been landing.
-pub(super) fn side(offsets: &[f32], marvelous: f32) -> Option<Side> {
-    let last = *offsets.last()?;
-    let own = last - lean(offsets);
-    if last > marvelous && own > marvelous {
-        Some(Side::Slow)
-    } else if last < -marvelous && own < -marvelous {
-        Some(Side::Fast)
-    } else {
-        None
+    /// Where the word stands, -1 (left: late) to 1 (right: early).
+    fn place(self) -> f32 {
+        if self.ms.abs() <= ON_TIME_MS {
+            return 0.0;
+        }
+        (-self.ms / self.edge_ms.max(ON_TIME_MS)).clamp(-1.0, 1.0)
     }
 }
 
-/// Whether the setting wants a side shown with this judgment.
-pub(super) fn wanted(setting: FastSlow, j: TapJudgment) -> bool {
-    match setting {
-        FastSlow::Perfect => !matches!(j, TapJudgment::Marvelous | TapJudgment::Miss),
-        FastSlow::Great => !matches!(j, TapJudgment::Miss) && !j.at_least(TapJudgment::Perfect),
-        FastSlow::Hidden => false,
+/// Size and place, from the settings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Look {
+    px: f32,
+    /// How far from the receptors (0) to the judgment (1).
+    height: f32,
+    /// Lanes from the middle at the edge of Marvelous.
+    spread: f32,
+}
+
+impl Look {
+    pub fn new(v: &VideoSettings, big: bool) -> Self {
+        let px = if big { 44.0 } else { 34.0 };
+        Look {
+            px: px * v.fast_slow_size as f32 / 100.0,
+            height: v.fast_slow_height as f32 / 100.0,
+            spread: v.fast_slow_spread as f32 / 100.0,
+        }
     }
 }
 
-fn px(big: bool) -> f32 {
-    if big {
-        24.0
-    } else {
-        20.0
-    }
-}
-
-/// Draws the word over a judgment word whose line starts at `top`: FAST left
-/// of the middle, SLOW right of it, so the place alone tells them apart.
+/// Draws the word between the receptors' edge and the judgment's (`span`,
+/// in that order), SLOW left of the middle and FAST right of it (Lee, Dec 26).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     frame: &mut Frame<'_>,
     font: FontId,
-    side: Side,
-    [cx, top]: [f32; 2],
-    big: bool,
+    off: Off,
+    cx: f32,
+    span: [f32; 2],
+    lane: f32,
+    look: Look,
     alpha: f32,
 ) {
-    let px = px(big);
-    let (word, light, x) = match side {
-        Side::Fast => ("FAST", FAST, cx - px * 3.2),
-        Side::Slow => ("SLOW", SLOW, cx + px * 3.2),
+    let word = off.word();
+    let light = match word {
+        "FAST" => FAST,
+        "SLOW" => SLOW,
+        _ => pal().judgment_marvelous,
     };
-    word_neon(px, 2.0, light, alpha).draw(frame, font, word, [x, top - 10.0]);
+    let at = [
+        cx + off.place() * look.spread * lane,
+        span[0] + (span[1] - span[0]) * look.height,
+    ];
+    word_neon(look.px, 2.0, light, alpha).draw(frame, font, word, at);
 }
 
 /// Get the letters ready while the song loads.
-pub(super) fn warm(frame: &mut Frame<'_>, font: FontId, big: bool) {
-    word_neon(px(big), 0.0, Color::WHITE, 1.0).warm(frame, font, "FASTLOW");
+pub(super) fn warm(frame: &mut Frame<'_>, font: FontId, look: Look) {
+    word_neon(look.px, 0.0, Color::WHITE, 1.0).warm(frame, font, "FASTLOWNIME");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const M: f32 = 24.0;
-
-    /// `n` hits around `mid`, then `last`.
-    fn hits(n: usize, mid: f32, last: f32) -> Vec<f32> {
-        let mut v: Vec<f32> = (0..n).map(|i| mid + (i % 5) as f32 * 4.0 - 8.0).collect();
-        v.push(last);
-        v
-    }
-
     #[test]
-    fn a_step_off_the_beat_has_a_side() {
-        assert_eq!(side(&[], M), None);
-        assert_eq!(side(&[10.0], M), None);
-        assert_eq!(side(&[30.0], M), Some(Side::Slow));
-        assert_eq!(side(&[-30.0], M), Some(Side::Fast));
-        // A small lean changes nothing.
-        assert_eq!(side(&hits(40, 6.0, 26.0), M), Some(Side::Slow));
-    }
-
-    #[test]
-    fn a_steady_lean_is_not_called_out() {
-        // Everything lands 35 ms late: the usual step says nothing.
-        assert_eq!(side(&hits(40, 35.0, 38.0), M), None);
-        assert_eq!(side(&hits(40, -35.0, -30.0), M), None);
-        // Later than usual still does, and so does early.
-        assert_eq!(side(&hits(40, 35.0, 70.0), M), Some(Side::Slow));
-        assert_eq!(side(&hits(40, 35.0, -30.0), M), Some(Side::Fast));
-        // Early for them but late on the beat: neither.
-        assert_eq!(side(&hits(40, 50.0, 25.0), M), None);
-        // Scattered steps that happen to average late aren't steady.
-        let mut v: Vec<f32> = (0..40)
-            .map(|i| if i % 5 < 2 { -40.0 } else { 15.0 })
-            .collect();
-        v.push(30.0);
-        assert_eq!(side(&v, M), Some(Side::Slow));
-        // Too few hits to call it steady.
-        assert_eq!(side(&hits(10, 35.0, 38.0), M), Some(Side::Slow));
-        // Only so much is forgiven.
-        assert_eq!(side(&hits(40, 100.0, 100.0), M), Some(Side::Slow));
-        // The lean follows the latest hits.
-        let mut v = hits(100, 35.0, 35.0);
-        v.extend(hits(40, 0.0, 30.0));
-        assert_eq!(side(&v, M), Some(Side::Slow));
-    }
-
-    #[test]
-    fn which_judgments_say_it() {
-        use TapJudgment::*;
-        let shown = |s| [Marvelous, Perfect, Great, Good, Boo, Miss].map(|j| wanted(s, j));
-        assert_eq!(
-            shown(FastSlow::Perfect),
-            [false, true, true, true, true, false]
-        );
-        assert_eq!(
-            shown(FastSlow::Great),
-            [false, false, true, true, true, false]
-        );
-        assert_eq!(shown(FastSlow::Hidden), [false; 6]);
+    fn the_word_slides_with_the_timing() {
+        let at = |ms: f32| {
+            let o = Off { ms, edge_ms: 24.0 };
+            (o.word(), (o.place() * 100.0).round() as i32)
+        };
+        assert_eq!(at(0.0), ("ON TIME", 0));
+        assert_eq!(at(-8.0), ("ON TIME", 0));
+        assert_eq!(at(12.0), ("SLOW", -50));
+        assert_eq!(at(-12.0), ("FAST", 50));
+        // All the way out from the edge of Marvelous on.
+        assert_eq!(at(24.0), ("SLOW", -100));
+        assert_eq!(at(-90.0), ("FAST", 100));
     }
 }

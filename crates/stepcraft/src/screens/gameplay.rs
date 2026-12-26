@@ -25,6 +25,7 @@ use stepcraft_render::{
 };
 
 mod fastslow;
+mod full_combo;
 mod panel;
 pub(super) use panel::{ComboRun, Graphs, Plot};
 mod pause;
@@ -131,8 +132,8 @@ struct Player {
     lanes: Vec<LaneView>,
     /// Last row judgment, when (song time) and whether its last step was late.
     judgment: Option<(TapJudgment, f64, bool)>,
-    /// FAST or SLOW with it.
-    side: Option<fastslow::Side>,
+    /// How early or late it was, for FAST / SLOW (`None`: a miss).
+    off: Option<fastslow::Off>,
     /// Offset of the last judged step (negative = early).
     last_offset: f64,
     /// Last OK/NG and when.
@@ -197,6 +198,8 @@ struct Player {
     last_combo: u32,
     /// Last combo milestone and when it was reached (its field effect).
     milestone: Option<(u32, f64)>,
+    /// The full combo kept to the last step, once it is.
+    full_combo_fx: Option<full_combo::FullCombo>,
     /// Last combo lost over [`BREAK_MIN_COMBO`] and when.
     broke: Option<(u32, f64)>,
     /// Every combo so far, for the 1P panel, and whether the last one is
@@ -832,7 +835,7 @@ impl GameplayScreen {
                 }),
                 lanes: hud.lanes(f),
                 judgment: None,
-                side: None,
+                off: None,
                 last_offset: 0.0,
                 offsets_ms: Vec::new(),
                 steps: 0,
@@ -856,6 +859,7 @@ impl GameplayScreen {
                 speed_note: None,
                 last_combo: 0,
                 milestone: None,
+                full_combo_fx: None,
                 broke: None,
                 runs: Vec::new(),
                 running: false,
@@ -1127,9 +1131,10 @@ impl GameplayScreen {
                     pl.judgment = Some((judgment, time, pl.last_offset > 0.0));
                     // The row's judgment is its latest step's, the newest hit.
                     let w = pl.session.judge.windows();
-                    let marvelous = ((w.marvelous + w.add) * 1000.0 / rate) as f32;
-                    pl.side = fastslow::side(&pl.offsets_ms, marvelous)
-                        .filter(|_| judgment != TapJudgment::Miss);
+                    pl.off = (judgment != TapJudgment::Miss).then_some(fastslow::Off {
+                        ms: (pl.last_offset * 1000.0 / rate) as f32,
+                        edge_ms: ((w.marvelous + w.add) * 1000.0 / rate) as f32,
+                    });
                     pl.away.row(time, judgment == TapJudgment::Miss, rate);
                     if judgment == TapJudgment::Miss {
                         self.idle.miss(time, rate);
@@ -1895,19 +1900,11 @@ impl GameplayScreen {
             return;
         }
         for (i, p) in self.players.iter().enumerate() {
-            let c = p.session.score.counts();
-            let steps = c.marvelous + c.perfect + c.great + c.good + c.boo + c.miss;
-            if steps == 0 || p.session.life.is_failed() {
-                continue;
-            }
-            let kind = if c.full_combo_of(TapJudgment::Marvelous) {
-                pgs::FullComboKind::W1
-            } else if c.full_combo_of(TapJudgment::Perfect) {
-                pgs::FullComboKind::W2
-            } else if c.full_combo_of(TapJudgment::Great) {
-                pgs::FullComboKind::W3
-            } else {
-                continue;
+            let kind = match p.full_combo() {
+                Some(TapJudgment::Marvelous) => pgs::FullComboKind::W1,
+                Some(TapJudgment::Perfect) => pgs::FullComboKind::W2,
+                Some(_) => pgs::FullComboKind::W3,
+                None => continue,
             };
             self.signals.push(Signal::FullCombo {
                 player: i as u8 + 1,
@@ -2284,6 +2281,9 @@ impl GameplayScreen {
             }
             pl.last_combo = c;
         }
+        if matches!(self.state, State::Playing) && self.rewind.is_none() {
+            self.celebrate_full_combos(ctx.now);
+        }
 
         // Lane glow and flash decay.
         let decay = (ctx.dt * 4.0) as f32;
@@ -2317,9 +2317,14 @@ impl GameplayScreen {
                 // A long outro in the music doesn't make people wait more than 8 s.
                 let over = all_done && ((past_last > 0.5 && music_over) || past_last > 8.0);
                 if all_stopped || over {
-                    self.state = State::Ending {
-                        at: ctx.now + OUTRO,
-                    };
+                    // A full combo is seen to its end.
+                    let left = self
+                        .players
+                        .iter()
+                        .filter_map(|p| p.full_combo_fx)
+                        .map(|fc| fc.left(ctx.now))
+                        .fold(OUTRO, f64::max);
+                    self.state = State::Ending { at: ctx.now + left };
                 }
             }
             State::Ending { at } if ctx.now >= at => {
@@ -2489,9 +2494,7 @@ impl GameplayScreen {
         let (burst, burst_at) = self.burst;
         let mut light = burst.at(ctx.now - burst_at);
         for (fi, pl) in self.players.iter().enumerate() {
-            if !pl.mods.hide.contains(&Hide::Blind) {
-                light = light.max(self.draw_combo_burst(ctx.now, frame, fi, pl));
-            }
+            light = light.max(self.draw_combo_burst(ctx.now, frame, fi, pl));
         }
         for (fi, pl) in self.players.iter().enumerate() {
             let scroll = Scroll {
@@ -2636,7 +2639,8 @@ impl GameplayScreen {
 
         match self.state {
             State::Loading(_) => {
-                warm_hud_text(frame, f.heavy, hud.big);
+                warm_hud_text(frame, f.heavy, hud.big, &ctx.store.settings().video);
+                full_combo::warm(frame, f.heavy, hud.big);
                 if hud.solo_panel {
                     panel::warm(frame, f.heavy);
                 }
@@ -2698,7 +2702,7 @@ impl GameplayScreen {
             0.0
         };
         let logo_room = if logo_h > 0.0 { logo_h + 20.0 } else { 0.0 };
-        // The rows (difficulty, speed, fail), except on the card for nobody stepping
+        // The rows (difficulty, speed and so on), except on the card for nobody stepping
         // (any arrow continues there).
         let rows = if screen == FlowScreen::Paused {
             self.pause_rows_height()
@@ -2942,6 +2946,13 @@ impl GameplayScreen {
         ui::gradient_border(frame, r, 6.0, 1.5, &ui::ring_quiet());
     }
 
+    /// The big FAILED / SLOWING DOWN band is on this player's field.
+    fn fail_band(&self, pl: &Player) -> bool {
+        let fresh = |at: f64| (0.0..DROP_BAND).contains(&(self.song_time - at));
+        matches!(pl.fail_note, Some((FailNote::Dropped { .. }, at)) if fresh(at))
+            || matches!(pl.speed_note, Some(SpeedNote { slowed: true, at, .. }) if fresh(at))
+    }
+
     /// Accuracy %, judgment, combo, OK/NG and (multiplayer) the bottom bar.
     /// The "Drop level" notices on a player's field: a big FAILED band for
     /// a moment after the switch, then a small pill under the accuracy.
@@ -3131,7 +3142,11 @@ impl GameplayScreen {
         let top = 440.0;
         // On the way back to a pause the countdown is in their place.
         let blind = pl.mods.hide.contains(&Hide::Blind) || self.draw_rewind_message(ctx, frame, fi);
-        if let Some((j, at, late)) = pl.judgment.filter(|_| !blind) {
+        // A full combo's words take the judgment's place (Blind or not: the
+        // steps are over).
+        let celebrating = pl.full_combo_fx.filter(|fc| fc.showing(ctx.now));
+        self.draw_full_combo(frame, f.heavy, cx, pl, ctx.now);
+        if let Some((j, at, late)) = pl.judgment.filter(|_| !blind && celebrating.is_none()) {
             let age = t - at;
             if (0.0..JUDGMENT_SECONDS).contains(&age) {
                 // Solid, then a quick fade at the end.
@@ -3147,11 +3162,22 @@ impl GameplayScreen {
                     let word = j.label().to_uppercase();
                     style.draw(frame, f.heavy, &word, [cx, top + jpx * 0.5]);
                 }
-                // A sheet with a late column says it in its own way.
-                let own = self.judge_sheet.as_ref().is_some_and(|s| s.cols > 1);
-                let setting = ctx.store.settings().video.fast_slow;
-                if let Some(side) = pl.side.filter(|_| !own && fastslow::wanted(setting, j)) {
-                    fastslow::draw(frame, f.heavy, side, [cx, top], big, a);
+                let video = &ctx.store.settings().video;
+                let show = pl.preset.fast_slow.unwrap_or(video.fast_slow) && !self.fail_band(pl);
+                if let Some(off) = pl.off.filter(|_| show) {
+                    let fx = pl.fx.borrow();
+                    let up = (0..usize::from(hud.columns)).all(|c| fx.reversed(c));
+                    let (from, to) = if up {
+                        // Past the combo, to the row at the bottom.
+                        (
+                            hud.geom(fi).reverse_y - hud.lane * 0.5,
+                            top + jpx + cpx + 26.0,
+                        )
+                    } else {
+                        (hud.receptor_y + hud.lane * 0.5, top)
+                    };
+                    let look = fastslow::Look::new(video, big);
+                    fastslow::draw(frame, f.heavy, off, cx, [from, to], hud.lane, look, a);
                 }
             }
         }
@@ -3164,6 +3190,7 @@ impl GameplayScreen {
                 let (strength, seconds) = field_burst(m);
                 strength * field_envelope(ctx.now - at, seconds)
             });
+            let e = celebrating.map_or(e, |fc| fc.light(ctx.now).0);
             let grow = 0.7 * e;
             let ink = pal().text.lerp(GOLD, 0.75 * e);
             let light = pal().text.lerp(GOLD, e);
@@ -3193,7 +3220,7 @@ impl GameplayScreen {
                 fallen_number(frame, f.heavy, lost, c, cpx, k);
             }
         }
-        if let Some((ok, at)) = pl.hold.filter(|_| !blind) {
+        if let Some((ok, at)) = pl.hold.filter(|_| !blind && celebrating.is_none()) {
             if (0.0..0.5).contains(&(t - at)) {
                 let (txt, col) = if ok {
                     ("OK", pal().hold_ok)
@@ -3211,23 +3238,33 @@ impl GameplayScreen {
         }
     }
 
-    /// A combo milestone around this player's field: gold light down both
+    /// A combo milestone (hidden by Blind) or a full combo around this
+    /// player's field: gold light down both
     /// sides, rings and sparks bursting out past them. Drawn before the lanes
     /// darken ([`burst_lane_dim`]), so the arrows stay on black. Returns how
     /// strong it is now (0-1).
     fn draw_combo_burst(&self, now: f64, frame: &mut Frame<'_>, fi: usize, pl: &Player) -> f32 {
         let hud = &self.hud;
         let (x0, w, cx) = (hud.x0(fi), hud.field_w(), hud.centers[fi]);
-        let Some((m, at)) = pl.milestone else {
+        // Strength now, how far through, rings and sparks.
+        let (e, k, rings, sparks) = if let Some(fc) = pl.full_combo_fx {
+            let (e, k) = fc.light(now);
+            (e, k, 4, 48)
+        } else if let Some((m, at)) = pl
+            .milestone
+            .filter(|_| !pl.mods.hide.contains(&Hide::Blind))
+        {
+            let (strength, seconds) = field_burst(m);
+            let t = now - at;
+            let e = strength * field_envelope(t, seconds);
+            let (rings, sparks) = if m < 100 { (1, 14) } else { (3, 32) };
+            (e, (t / seconds) as f32, rings, sparks)
+        } else {
             return 0.0;
         };
-        let (strength, seconds) = field_burst(m);
-        let t = now - at;
-        let e = strength * field_envelope(t, seconds);
         if e <= 0.001 {
             return 0.0;
         }
-        let k = (t / seconds) as f32;
         let additive = stepcraft_render::Blend::Additive;
         // Just outside the 12 px the lane dim reaches past the field.
         let blur = if hud.big { 56.0 } else { 36.0 };
@@ -3239,12 +3276,10 @@ impl GameplayScreen {
         let (jpx, cpx) = word_sizes(hud.big);
         let c = [cx, 440.0 + jpx + 4.0 + cpx * 0.5];
         let out = 1.0 - (1.0 - k) * (1.0 - k);
-        let rings = if m < 100 { 1 } else { 3 };
         for i in 0..rings {
             let r = w * (0.5 + (0.6 - 0.15 * i as f32) * out);
             ring(frame, c, r, 7.0, 1.0, GOLD.with_alpha(0.7 * e), additive);
         }
-        let sparks = if m < 100 { 14 } else { 32 };
         for i in 0..sparks {
             // Golden-angle spread, three speeds: even, but not a pattern.
             let a = i as f32 * 2.399_963;
@@ -3674,7 +3709,12 @@ const JUDGMENT_LETTERS: &str = "MARVELOUSPFCTGDBI";
 
 /// Get every letter the field HUD draws in neon ready while the song loads,
 /// so the first MARVELOUS doesn't cost a frame.
-fn warm_hud_text(frame: &mut Frame<'_>, font: stepcraft_render::FontId, big: bool) {
+fn warm_hud_text(
+    frame: &mut Frame<'_>,
+    font: stepcraft_render::FontId,
+    big: bool,
+    video: &stepcraft_config::VideoSettings,
+) {
     let white = Color::WHITE;
     let (jpx, cpx) = word_sizes(big);
     ui::Neon::new(accuracy_px(big), white, white).warm(frame, font, "0123456789.%");
@@ -3683,7 +3723,7 @@ fn warm_hud_text(frame: &mut Frame<'_>, font: stepcraft_render::FontId, big: boo
     word_neon(cpx, 0.0, white, 1.0).warm(frame, font, "0123456789");
     word_neon(18.0, 0.0, white, 1.0).warm(frame, font, "COMB");
     word_neon(34.0, 0.0, white, 1.0).warm(frame, font, "OKNG");
-    fastslow::warm(frame, font, big);
+    fastslow::warm(frame, font, fastslow::Look::new(video, big));
 }
 
 /// A stable pick from `list` for `name` (the same song always gets the

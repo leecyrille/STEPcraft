@@ -287,6 +287,15 @@ The player's own field celebrates too, where they are looking (0.9 s at 50, 1.5 
 rings and sparks (more from 100) burst out past them. Blind hides it. The lanes themselves
 go nearly black (94%) for as long as the gold lasts, for every player, so the flash is
 bright everywhere except behind the arrows (Lee, Dec 24: "too intense").
+Full combo (Lee, Dec 26: a real on-screen payoff): when a player's last step, hold or mine
+is behind them, not failed, with every step Great or better and no hold dropped (the same
+rule as the lights' `full_combo` event), FULL COMBO lands where their judgment was, in white with
+gold light, over the combo's number in gold. MARVELOUS or PERFECT stands above it when every
+step was at least that. Around the field it is the biggest milestone effect (2.2 s, gold on
+the visualizer too, lanes 94% black for everyone, as others may still be playing), with no
+new visualizer preset. The words stay 2.8 s and Results waits for them, so a song that ends
+on its last step ends up to 1 s later. Each player gets it on their own last step. Blind
+doesn't hide it: the steps are over. Code: `screens/gameplay/full_combo.rs`.
 Combo break on the field (Lee, Dec 23: "a small effect for breaking a combo"): losing a
 combo of 10 or more makes its digits turn grey, tumble apart and fall away over 0.7 s, and
 the lanes dim for 0.35 s.
@@ -302,12 +311,13 @@ the lanes dim for 0.35 s.
 | Back + Start | Quit game | Quit game | Quit game |
 
 #### Pause card
-"Tap START to resume" and "Hold START to exit song" with a fill bar, and three choices: the
+"Tap START to resume" and "Hold START to exit song" with a fill bar, and four choices: the
 difficulty (Lee, Dec 24: "Make pause have option to change difficulty mid song"), the song
-speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
+speed, "When you fail" (Lee, Dec 25) and FAST / SLOW (Lee, Dec 26). Code: `screens/gameplay/pause.rs`.
 - Down moves onto the rows and down them, Up back up and off them, Left/Right change the
   row. Down comes first so that stepping off a pad can't change anything. One player has the
-  rows stacked; with 2-4 each player has a line (level, fail) and shares the speed row, where
+  rows stacked; with 2-4 each player has a line (level, fail) and a place on the FAST / SLOW
+  line, and all share the speed row, where
   P chips show who is on it (as on the Modifiers screen).
 - Level: difficulty, STEPcraft rating (at the song speed), pack level; any level the song has
   in this style. No row when the song has one level, or for a player whose song is over
@@ -316,7 +326,7 @@ speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
   Modifiers row (see "Song speed"). While someone is on this row the song's busiest part
   loops beside the card (see "Busiest part preview"). The new version is made once a speed stays put for
   0.35 s; if Start comes before it is ready, the song resumes by itself when it is.
-- When you fail: saved to the player's preset, as from the Modifiers screen.
+- When you fail and FAST / SLOW: saved to the player's preset, as from the Modifiers screen.
 - Nothing changes until Start resumes the song. Then the new chart's arrows (same mods) come
   from the pause on (the rewind gives time to read them); score, combo and life carry on.
 - Before a player's first step it is as if the new chart had been picked on the wheel:
@@ -387,18 +397,20 @@ accident; on the launcher a tap shows "Hold BACK to quit".
     neither is known. After a "Drop level" it still compares with the chart picked.
 - Judgment, combo and OK / NG: the same neon look (white letters lit in the judgment's
   colour), no plate, mid-field. The letters are blurred once, while the song loads.
-- FAST / SLOW (Lee, Dec 26: each step says whether it was early or late; code in
-  `screens/gameplay/fastslow.rs`): a small word just over the judgment, FAST lit blue and
-  left of the middle, SLOW lit orange and right of it, coming and going with the judgment.
-  `video.fast_slow` = `perfect` (default: Perfect and below) / `great` (Great and below) /
-  `hidden`. Never on Marvelous or Miss; a jump goes by its latest step, as its judgment
-  does. Not shown with Blind, or with a judgment sheet that has a late column of its own.
-  - A lean that all the steps share isn't called out, because it nearly always is screen or
-    sound delay: once there are 20 hits, a step within the Marvelous window of the median
-    of the last 40 says nothing. That needs a median of at least 10 ms with three in four
-    of those hits on its side (scattered steps aren't a lean), and at most 50 ms is
-    forgiven. The judgment itself doesn't change, and the 1P timing verdict still shows
-    the lean.
+- FAST / SLOW (Lee, Dec 26; code in `screens/gameplay/fastslow.rs`), off by default: a word
+  halfway between the receptors and the judgment for every step hit, coming and going with
+  the judgment. SLOW (late) is lit green and goes left, FAST (early) is lit red and goes
+  right, further out the further off the beat: a lane out at the edge of Marvelous, and no
+  further past it. Within 8 ms it says ON TIME in the middle (not PERFECT, which is the
+  second-best judgment here). A jump goes by its latest step, as its judgment does.
+  - Turned on per player: the FAST / SLOW row on the Modifiers screen or the pause card,
+    saved to the preset (`fast_slow`), or for everyone in Settings > Display
+    (`video.fast_slow`). A preset only keeps a choice that differs from Settings.
+  - `video.fast_slow_size` (40-250%), `video.fast_slow_height` (0 = receptors, 50 = halfway,
+    100 = judgment, up to 200) and `video.fast_slow_spread` (percent of a lane) size and
+    move it, from Settings > Display or MCP, for all players.
+  - With every column in reverse it is halfway from the combo down to the receptors. The
+    FAILED band and Blind hide it.
 - Life bars are vertical: on the outside edge of each field in 2P, on the left of each
   field in 3P / 4P (and 1P).
 - 3P / 4P (and 2P doubles): a bottom bar per player: P tag in the player colour, small
@@ -967,6 +979,12 @@ still fits. With 3-4 players the banner and a full chart list are lower so both 
 boxes stay above the footer, and a song with more charts than the list holds always shows
 every player's pick. A BEST too long for its space is drawn smaller, never cut. MCP `scores_get`
 filters by song / style / difficulty / profile and returns `scores` and `records`.
+
+The song rows show the grade too (Lee, Dec 26), quietly: small letters along the foot of
+each player's level chip, for the chart the chip shows, once that player has cleared it, with
+a gold FC when that best was a full combo. No grade means not cleared yet (a failed best
+shows only in the stats box). It is the ANY best at normal song speed. The level doesn't
+move for it, so the rows stay lined up, and the title loses no room.
 
 ## Results
 Built from the final Results board (Lee approved it Dec 20). Code: `screens/results.rs`,
@@ -1628,7 +1646,7 @@ StepMania 5 (`NoteDataUtil.cpp`, `ArrowEffects.cpp`, the notefield camera in
 ### Modifiers screen
 START twice on a song (within `settings.gameplay.double_tap_ms`, 300 ms) opens it;
 one START plays the song once that time is up. One player gets COMMON (Song speed,
-Speed, When you fail, Remove), an Advanced modifiers row that opens the other 12
+Speed, When you fail, FAST / SLOW, Remove), an Advanced modifiers row that opens the other 12
 (Accel, Effect, Mini, Appearance, Hide, Turn, Insert, Holds, Scroll, Perspective,
 Noteskin, Lane dim), then OK. Pick-one rows are buttons, stackable rows checkboxes
 tagged STACKS, numbers ◀ value ▶ steppers. The focused row shows a card for every
