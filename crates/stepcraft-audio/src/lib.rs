@@ -36,4 +36,4 @@ pub use pcm::PcmTap;
 pub use pcm::PCM_RING;
 pub use preview::{PreviewLoad, PreviewStatus, QUICK_CLIP};
 pub use sound::{load_async, load_async_at_rate, load_clip, stretch_async, LoadHandle, Sound};
-pub use synth::{click_sample, tick, Metronome, CLICK_SECONDS};
+pub use synth::{clap, click_sample, tick, Metronome, CLICK_SECONDS};

@@ -26,6 +26,8 @@ pub(super) enum Item {
     /// Star the selected song, or take the star away.
     Favorite,
     Modifiers,
+    /// A section of the song on a loop.
+    Practice,
     /// Every song, or only those in the difficulty range.
     ShowAll,
     /// Shift the difficulty range (Left/Right).
@@ -54,7 +56,7 @@ pub(super) struct Scene {
 pub(super) fn items(s: Scene) -> Vec<Item> {
     let mut v = Vec::new();
     if s.song {
-        v.extend([Item::Favorite, Item::Modifiers]);
+        v.extend([Item::Favorite, Item::Modifiers, Item::Practice]);
     }
     // A search ignores the range and its filter.
     if !s.searching && !s.traditional && !s.guest {
@@ -238,6 +240,7 @@ impl WheelScreen {
         match item {
             Item::Favorite => self.toggle_favorite(ctx),
             Item::Modifiers => return self.options(ctx),
+            Item::Practice => return self.practice(ctx),
             Item::ShowAll => self.toggle_show_all(),
             Item::Range => {}
             Item::Search => {
@@ -534,6 +537,7 @@ impl WheelScreen {
                 Item::Favorite if fav => ("Remove from favorites", &[Action::Favorite]),
                 Item::Favorite => ("Add to favorites", &[Action::Favorite]),
                 Item::Modifiers => ("Modifiers", &[]),
+                Item::Practice => ("Practice a section", &[]),
                 Item::ShowAll if self.wheel.show_all() => {
                     ("Show only songs in my range", &[Action::ToggleFilter])
                 }
@@ -668,6 +672,7 @@ mod tests {
             [
                 Item::Favorite,
                 Item::Modifiers,
+                Item::Practice,
                 Item::ShowAll,
                 Item::Range,
                 Item::Search,

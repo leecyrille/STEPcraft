@@ -10,7 +10,7 @@ use crate::backend::{AudioBackend, NullBackend};
 use crate::clock::{RawPosition, SongClock};
 use crate::cpal_backend::{AudioConfig, CpalBackend};
 use crate::error::Result;
-use crate::mixer::{Command, Mixer, PreviewConfig, Shared, StreamSource, Volumes};
+use crate::mixer::{Claps, Command, Mixer, PreviewConfig, Shared, StreamSource, Volumes};
 use crate::pcm::PcmTap;
 use crate::preview::PreviewLoad;
 use crate::sound::{load_async, LoadHandle, Sound};
@@ -401,6 +401,24 @@ impl AudioEngine {
     /// Turn the metronome on (clicks on the transport's song-time grid) or off.
     pub fn set_metronome(&self, metronome: Option<Metronome>) {
         self.send(Command::Metronome(metronome));
+    }
+
+    /// Play `sound` at each of these song times (in order) whenever the song
+    /// gets there, on the very sample; until [`stop`](Self::stop). The times
+    /// are the music's own, without the global offset, and for the speed it
+    /// has now: set them again after [`switch_rate`](Self::switch_rate).
+    pub fn set_claps(&self, sound: &Arc<Sound>, times: &[f64], volume: f32) {
+        let scale = f64::from(self.sample_rate) / *self.rate.lock().unwrap();
+        self.send(Command::Claps(Some(Claps {
+            sound: Arc::clone(sound),
+            at: times.iter().map(|t| (t * scale).round() as i64).collect(),
+            volume,
+        })));
+    }
+
+    /// No more claps.
+    pub fn clear_claps(&self) {
+        self.send(Command::Claps(None));
     }
 
     /// Start a song-wheel preview, replacing any current one.

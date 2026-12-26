@@ -193,7 +193,8 @@ and name). No folder icons.
 Start menu (Lee, Dec 24: "possible to do everything with the dance pad controls (arrows +
 back + start, that is it)"): holding Start 0.5 s on a song list or the group list opens a
 menu; Up/Down choose, Start does it and closes, Back closes. Rows: Add to / Remove from
-favorites, Modifiers (both only on a song), Show all songs / only songs in my range,
+favorites, Modifiers, Practice a section (these three only on a song; see "Practice a
+section"), Show all songs / only songs in my range,
 Difficulty range (Left/Right shift it by one, the list follows), Search, Random song (not
 on the group list), Player profiles (see "Player profile screen"). Filter and range are left out while searching and in the traditional
 menu. Each row names its keyboard and XInput shortcut from the live bindings. A "KEEP
@@ -338,6 +339,8 @@ speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
   9 → 5". Steps today and the play log count as always; the log's `level_changes` has the
   song time, chart index and meter of each change.
 - "Drop level" still works afterwards, from the new level, if it hasn't been used.
+- Practice this part, the last row: Start on it leaves the song to practice the part it was
+  paused in (see "Practice a section"). The song counts as left early. Not in Nonstop.
 - Not on the "nobody stepping" card, where any arrow resumes.
 
 #### Coming back from a pause
@@ -1410,7 +1413,8 @@ all settings screens are mouse-friendly. The scroll wheel rips through the song 
 (accelerating with scroll speed). A specific mouse/trackball can be mapped by VID/PID
 (raw HID) to song-wheel spin, with an adjustable speed, so a trackball spins the wheel
 like an arcade spinner. Other mice keep normal behaviour. In Locked mode the mouse can
-still pick presets and songs but can't reach settings.
+still pick presets and songs but can't reach settings. In a song the mouse does nothing,
+except in a practice (see "Practice a section").
 Click and hold (Lee, Dec 20) repeats like a held key: after 0.4 s every 0.15 s,
 speeding up to every 0.03 s. Only things that step take repeats: ◀ ▶ steppers in
 Modifiers, the preset editor and Settings (where long holds jump in bigger steps), the
@@ -1759,6 +1763,49 @@ speed you have set ... restart each time you change the speed". Code: `busiest.r
   steps restart at once on any change, the music joins them where they are 0.15 s after the
   last one, corrected for the output latency and the audio and visual offsets.
 - Below it: the song speed (one player) or whose it is, and steps per second at that speed.
+
+### Practice a section
+A few measures of a real song's chart on a loop, such as its hard 20 seconds. Opened from the
+wheel's Start menu ("Practice a section") or the pause card ("Practice this part"). Any
+number of players, each on their own chart, share one section. Code:
+`screens/gameplay/practice.rs`; it is the gameplay screen with the chart cut to the section.
+- It opens on a screen of its own (`screens/gameplay/practice/setup.rs`; Lee, Dec 26: "Just
+  make sure the interface kicks ass. Try to make it workable with pad only, but awesome if you
+  have a mouse available").
+- Across the whole screen is a time bar of the song: how busy each moment is, the section
+  marked on it with its times over it, a grip at each end, and a line where the loop is now.
+  The section's steps and music loop on the right at the speed picked.
+- Everything is reachable from the pad: Up/Down move between the rows, Left/Right change one
+  (held, they repeat, ever faster), Start plays, Back or holding Start leaves to the wheel.
+  Rows:
+  - Section: moves by one measure (4 beats).
+  - Length: 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48 or 64 measures, or the whole song.
+  - Song speed, as on the pause card, but only for this practice: it starts at the session's
+    speed and doesn't change it. (A new speed is stretched first, 1-3 s.)
+  - Clap on arrows: a hand clap on every step (a jump is one, mines none). Off when the game
+    starts, then as last set.
+- With a mouse, on the time bar: drag the section to move it, drag an end to stretch it (to
+  any whole number of measures), drag over empty song to mark a new section, click there to
+  move the section there, scroll to make it longer or shorter. Pointing shows the time.
+  The rows' arrows (held, they repeat) and the Play and Leave buttons can be clicked, and
+  scrolling over a row changes it. Right click leaves. While a section plays, a click
+  brings the setup back. The mouse's tips only show while it is in use.
+- The setup shows each player's best pass, as long as the section and speed are the same.
+- It starts on the busiest part from the wheel, and on the part leading up to the pause from
+  the pause card; the length nearest 15 s.
+- A pass is at least 2 s of music with no steps (GET READY), the section, then back. Every
+  pass starts with a fresh score, combo and life. The next lead-in says how the last pass went
+  and the best one; the pace's + / - and YOUR BEST are against the best pass. A new section or
+  speed starts the count over.
+- Passes begin and end on a beat, and the jump back keeps the time already gone past the end,
+  so the beat carries on through it. The sound fades over in 30 ms.
+- Start while playing brings the setup back; the next Start begins a new pass.
+- Life can't fail, drop the level or slow the song. Nothing is saved: no scores, skill, steps
+  today or play log. SKILL and EXPECTED are hidden, as they are about whole songs, and a clean pass isn't
+  celebrated as a full combo. The song's
+  background video isn't played (it would restart with every pass).
+- Claps are mixed on the exact sample of the music's own beat (`AudioEngine::set_claps`), so
+  the audio offset doesn't move them.
 
 ## Traditional menu
 Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between

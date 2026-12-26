@@ -438,6 +438,9 @@ pub struct Ctx {
     /// the pause card, the same for everyone. Never saved: back to normal
     /// when players are picked again or the game restarts (Lee, Dec 25).
     pub song_speed: f64,
+    /// Practice claps on every arrow (its card's row). Off when the game
+    /// starts, then as last set.
+    pub practice_clap: bool,
     /// Traditional menu: each player slot's options for this run.
     pub player_options: [PlayerOptions; 4],
     /// Guest as each player (P1 first) last set it, for as long as the game
@@ -528,6 +531,7 @@ impl Ctx {
             broken_audio: Default::default(),
             ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
             song_speed,
+            practice_clap: false,
             player_options: Default::default(),
             guests: std::array::from_fn(|_| Launcher::guest_default()),
             optimizer: stepcraft_pack_optimizer::job::Manager::new(),
@@ -846,12 +850,15 @@ impl Ctx {
 }
 
 /// One synthetic pointer or keyboard step from `--pointer` (captures and
-/// tests): `SECS:move:X:Y`, `SECS:click:X:Y`, `SECS:right`, `SECS:wheel:N`,
+/// tests): `SECS:move:X:Y`, `SECS:click:X:Y`, `SECS:down:X:Y` and
+/// `SECS:up:X:Y` (a drag, with moves between), `SECS:right`, `SECS:wheel:N`,
 /// `SECS:hwheel:N`, `SECS:spin:N`, `SECS:type:TEXT`, `SECS:key:enter|backspace|escape`.
 #[derive(Debug, Clone, PartialEq)]
 enum PointerOp {
     Move([f32; 2]),
     Click([f32; 2]),
+    Down([f32; 2]),
+    Up([f32; 2]),
     Right,
     Wheel(i32),
     HWheel(i32),
@@ -870,6 +877,8 @@ impl PointerOp {
         let op = match parts.get(1).copied().unwrap_or("") {
             "move" => PointerOp::Move([num(2)?, num(3)?]),
             "click" => PointerOp::Click([num(2)?, num(3)?]),
+            "down" => PointerOp::Down([num(2)?, num(3)?]),
+            "up" => PointerOp::Up([num(2)?, num(3)?]),
             "right" => PointerOp::Right,
             "wheel" => PointerOp::Wheel(num(2)? as i32),
             "hwheel" => PointerOp::HWheel(num(2)? as i32),
@@ -900,6 +909,17 @@ impl PointerOp {
                 p.moved = true;
                 p.click = Some(*at);
                 p.release = Some(*at);
+            }
+            PointerOp::Down(at) => {
+                *pos = Some(*at);
+                p.pos = Some(*at);
+                p.click = Some(*at);
+                p.down = true;
+            }
+            PointerOp::Up(at) => {
+                *pos = Some(*at);
+                p.release = Some(*at);
+                p.down = false;
             }
             PointerOp::Right => p.right_click = true,
             PointerOp::Wheel(n) => p.wheel_rows += n,
@@ -1662,6 +1682,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         while pointer_script.first().is_some_and(|(t, _)| elapsed >= *t) {
             let (_, op) = pointer_script.remove(0);
             op.apply(&mut ptr, &mut ctx.text, &mut mouse.canvas_pos);
+            mouse.left_down = ptr.down;
             mouse.last_motion = frame_start;
         }
         let playing = matches!(screen, Screen::Gameplay(_));
@@ -1671,13 +1692,15 @@ pub fn run(args: PlayArgs) -> Result<()> {
         } else {
             ctx.fps.reset();
         }
-        let show = !playing && frame_start - mouse.last_motion < CURSOR_IDLE_HIDE;
+        // In a song there is no mouse, but setting up a practice has one.
+        let no_mouse = matches!(&screen, Screen::Gameplay(g) if !g.takes_mouse());
+        let show = !no_mouse && frame_start - mouse.last_motion < CURSOR_IDLE_HIDE;
         if show != mouse.cursor_shown {
             mouse_util.show_cursor(show);
             mouse.cursor_shown = show;
         }
         ptr.pos = if show { mouse.canvas_pos } else { None };
-        if playing {
+        if no_mouse {
             ptr.click = None;
             ptr.repeat = None;
             ptr.right_click = false;

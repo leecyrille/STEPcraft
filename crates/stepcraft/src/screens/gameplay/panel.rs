@@ -82,6 +82,20 @@ pub(super) fn count_row(
     true
 }
 
+/// Steps and runs with song time `from` as their 0.
+fn moved(events: &[StepLog], runs: &[ComboRun], from: f64) -> (Vec<StepLog>, Vec<ComboRun>) {
+    let mut events = events.to_vec();
+    for e in &mut events {
+        e.t -= from as f32;
+    }
+    let runs = runs.iter().map(|r| ComboRun {
+        start: r.start - from,
+        end: r.end - from,
+        ..*r
+    });
+    (events, runs.collect())
+}
+
 /// What happened in one slice of the song.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Slice {
@@ -746,16 +760,25 @@ impl GameplayScreen {
             .enumerate()
             .map(|(k, v)| (k as f64 * LIFE_SAMPLE, *v))
             .collect();
-        let now = self.reached();
+        // A practiced section has the whole width.
+        let from = self.graphs_from();
+        let (events, runs);
+        let (events, runs) = if from == 0.0 {
+            (&pl.events, &pl.runs)
+        } else {
+            (events, runs) = moved(&pl.events, &pl.runs, from);
+            (&events, &runs)
+        };
+        let now = self.reached() - from;
         if now > 0.0 {
             life.retain(|p| p.0 < now);
             life.push((now, pl.session.life.life() as f32));
         }
         let graphs = Graphs {
-            events: &pl.events,
-            runs: &pl.runs,
+            events,
+            runs,
             life: &life,
-            end: self.last_time,
+            end: self.last_time - from,
             edges: window_edges(&windows),
             fail: None,
             color: player_color(1),
