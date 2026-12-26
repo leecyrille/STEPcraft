@@ -30,8 +30,7 @@ struct VsOut {
     @location(4) @interpolate(flat) shape: vec4<f32>,
 };
 
-@vertex
-fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
+fn place(vi: u32, inst: Instance) -> VsOut {
     let corner = vec2<f32>(f32(vi & 1u), f32((vi >> 1u) & 1u));
     let local = (corner - vec2<f32>(0.5, 0.5)) * inst.size;
     let c = inst.rot.x;
@@ -45,6 +44,30 @@ fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
     out.dims = inst.uv;
     out.shape = inst.shape;
     return out;
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
+    return place(vi, inst);
+}
+
+// Textured quads in their own colours (most of the screen): nothing else to
+// work out, which on a Raspberry Pi 4 costs a fraction of fs_main.
+struct PlainOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+};
+
+@vertex
+fn vs_plain(@builtin(vertex_index) vi: u32, inst: Instance) -> PlainOut {
+    let v = place(vi, inst);
+    return PlainOut(v.clip, v.uv, v.color);
+}
+
+@fragment
+fn fs_plain(in: PlainOut) -> @location(0) vec4<f32> {
+    return textureSample(tex, samp, in.uv) * in.color;
 }
 
 // Signed distance to a box (half size `h`) with corners of radius `r`.

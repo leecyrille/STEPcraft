@@ -188,6 +188,12 @@ impl Instance {
         i
     }
 
+    /// A textured quad in its own colours: the cheap shader can draw it.
+    #[inline]
+    fn plain(&self) -> bool {
+        self.shape[0] == 0.0 && self.shape[1] == 0.0
+    }
+
     /// The four corners in canvas space (for tests and hit-testing).
     pub fn corners(&self) -> [[f32; 2]; 4] {
         let [c, s] = self.rot;
@@ -214,6 +220,9 @@ pub struct Batch {
     pub end: u32,
     /// Where the run is drawn.
     pub kind: BatchKind,
+    /// Only textured quads in their own colours, for the cheap shader
+    /// (a weak GPU pays for every branch of the full one on every pixel).
+    pub plain: bool,
     /// Scissor rectangle in canvas pixels `[x, y, w, h]` (`None` = the
     /// whole canvas). See [`DrawList::set_clip`].
     pub clip: Option<[i32; 4]>,
@@ -285,9 +294,14 @@ impl DrawList {
         } else {
             BatchKind::Main
         };
+        let plain = inst.plain();
         match self.batches.last_mut() {
             Some(b)
-                if b.texture == texture && b.end == i && b.kind == kind && b.clip == self.clip =>
+                if b.texture == texture
+                    && b.end == i
+                    && b.kind == kind
+                    && b.plain == plain
+                    && b.clip == self.clip =>
             {
                 b.end = i + 1
             }
@@ -296,6 +310,7 @@ impl DrawList {
                 start: i,
                 end: i + 1,
                 kind,
+                plain,
                 clip: self.clip,
             }),
         }
@@ -319,8 +334,23 @@ impl DrawList {
             start: i,
             end: i + 1,
             kind: BatchKind::Composite,
+            plain: false,
             clip: None,
         });
+    }
+
+    /// Back to the frame without compositing: what went into the layer is
+    /// drawn straight onto the frame instead. The same picture, for a layer
+    /// whose tone map changes nothing.
+    pub fn flatten_layer(&mut self) {
+        if !std::mem::take(&mut self.in_layer) {
+            return;
+        }
+        for b in &mut self.batches {
+            if b.kind == BatchKind::Layer {
+                b.kind = BatchKind::Main;
+            }
+        }
     }
 
     /// A picture of [`crate::Scene`] filling `quad`. Nothing inside the tone
@@ -336,6 +366,7 @@ impl DrawList {
             start: i,
             end: i + 1,
             kind: BatchKind::Scene,
+            plain: false,
             clip: self.clip,
         });
     }
@@ -405,6 +436,7 @@ mod tests {
                 start: 0,
                 end: 100,
                 kind: BatchKind::Main,
+                plain: true,
                 clip: None,
             }
         );
@@ -415,6 +447,7 @@ mod tests {
                 start: 101,
                 end: 102,
                 kind: BatchKind::Main,
+                plain: true,
                 clip: None,
             }
         );
@@ -453,6 +486,35 @@ mod tests {
         dl.begin_layer();
         dl.clear();
         assert!(!dl.in_layer());
+    }
+
+    #[test]
+    fn shapes_and_grey_quads_leave_the_cheap_shader() {
+        let mut dl = DrawList::default();
+        let a = TextureId::ATLAS;
+        let r = crate::Rect::new(0.0, 0.0, 10.0, 10.0);
+        dl.push(a, Instance::default());
+        dl.push(a, Instance::default().greyed(false));
+        dl.push(a, Instance::slant(r, 0.2, Color::WHITE));
+        dl.push(a, Instance::default().greyed(true));
+        dl.push(a, Instance::default());
+        let runs: Vec<_> = dl
+            .batches
+            .iter()
+            .map(|b| (b.plain, b.end - b.start))
+            .collect();
+        assert_eq!(runs, vec![(true, 2), (false, 2), (true, 1)]);
+    }
+
+    #[test]
+    fn a_flattened_layer_is_drawn_on_the_frame() {
+        let mut dl = DrawList::default();
+        dl.begin_layer();
+        dl.push(TextureId::ATLAS, Instance::default());
+        dl.flatten_layer();
+        assert!(!dl.in_layer());
+        assert_eq!(dl.batches.len(), 1);
+        assert_eq!(dl.batches[0].kind, BatchKind::Main);
     }
 
     #[test]

@@ -96,6 +96,9 @@ pub struct VideoSettings {
     /// A small warning in the corner during a song when the frame rate
     /// drops below the target.
     pub fps_warning: bool,
+    /// Lower the song's background by itself when the frame rate can't be
+    /// held.
+    pub auto_detail: bool,
 }
 
 impl Default for VideoSettings {
@@ -117,6 +120,7 @@ impl Default for VideoSettings {
             visualizer_resolution: VisualizerResolution::Auto,
             visualizer_heavy: HeavyPresets::Auto,
             fps_warning: true,
+            auto_detail: true,
         }
     }
 }
@@ -195,6 +199,8 @@ pub enum TargetFps {
     Display,
     #[serde(rename = "60")]
     Fps60,
+    #[serde(rename = "75")]
+    Fps75,
     #[serde(rename = "90")]
     Fps90,
     #[serde(rename = "120")]
@@ -210,6 +216,7 @@ impl TargetFps {
         match self {
             TargetFps::Display => display_hz.filter(|h| *h >= 30.0).unwrap_or(60.0),
             TargetFps::Fps60 => 60.0,
+            TargetFps::Fps75 => 75.0,
             TargetFps::Fps90 => 90.0,
             TargetFps::Fps120 => 120.0,
             TargetFps::Fps144 => 144.0,
@@ -876,6 +883,11 @@ fn board_model() -> Option<&'static str> {
             Some(s.trim_end_matches('\0').trim().to_string())
         })
         .as_deref()
+}
+
+/// This machine is a [`small_board`].
+pub fn on_small_board() -> bool {
+    board_model().is_some_and(small_board)
 }
 
 /// Boards whose GPU can't hold 60 fps at 1080p: the Raspberry Pi 4 family and

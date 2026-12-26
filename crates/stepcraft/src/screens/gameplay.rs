@@ -1013,7 +1013,7 @@ impl GameplayScreen {
         // the setting) its image or the visualizer (projectM where installed,
         // else the animated line stand-in; see crate::visualizer). Low tier
         // never plays video. A video that can't start or decode falls back.
-        let quality = ctx.store.machine().video.quality;
+        let quality = ctx.quality();
         let use_video = allow_video
             && s.video.song_background != SongBackground::VisualizerOnly
             && quality == Quality::High;
@@ -2217,8 +2217,14 @@ impl GameplayScreen {
     }
 
     /// The background video's frame for the song clock.
-    fn update_video(&mut self, r: &mut Renderer) {
+    fn update_video(&mut self, detail: crate::pace::Detail, r: &mut Renderer) {
         let t = self.song_time - self.visual_offset;
+        if detail == crate::pace::Detail::Still {
+            // Too much for this machine.
+            if let Some(v) = self.video.take() {
+                v.stop(r);
+            }
+        }
         if let Some(v) = &mut self.video {
             v.update(t, r);
             if v.failed() {
@@ -2293,7 +2299,7 @@ impl GameplayScreen {
             self.repeat_arrow(ctx.now);
             self.update_busiest(ctx);
         }
-        self.update_video(r);
+        self.update_video(ctx.pace.detail(), r);
         if matches!(self.state, State::Playing) {
             self.beat_signals();
         }
@@ -2677,6 +2683,11 @@ impl GameplayScreen {
         let (burst, bat) = self.burst;
         let b = burst.at(now - bat);
         bg_look(self.danger, s * drain_envelope(t), t as f32, b, burst.zoom)
+    }
+
+    /// The song runs (not loading, paused or over).
+    pub fn moving(&self) -> bool {
+        matches!(self.state, State::Playing)
     }
 
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {

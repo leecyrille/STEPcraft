@@ -138,7 +138,8 @@ So far only in virtual machines, on x86_64, with a simulated Xbox controller (De
 | Updating itself | 0.3.0 to 20261225_1552 | failed: needed `curl`, which Ubuntu doesn't come with. The next release also works with `wget`; until then, `sudo apt install curl` |
 | projectM visualizer | no Vulkan in the VM, so the built-in one ran | yes |
 
-On a real **Raspberry Pi 4** (4 GB, overclocked, Batocera 43.1): installing, menus, songs, sound,
+On a real **Raspberry Pi 4** (4 GB, Batocera 43.1, overclocked to 2.1 GHz with the GPU at 750 MHz, passively
+cooled in a FLIRC case): installing, menus, songs, sound,
 a simulated dance pad and updating itself work, at 60 fps at 1280x720.
 
 Not tested yet: other real Linux and Batocera machines, real dance pads and arcade encoders on

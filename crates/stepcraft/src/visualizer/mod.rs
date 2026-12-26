@@ -33,6 +33,7 @@ use stepcraft_render::{
     Color, Frame, FrameStream, LogoTint, Renderer, Sprite, TextureId, ToneMap, UvRect,
 };
 
+use crate::pace::Detail;
 use worker::{Config, GlTarget, Msg, Shared, Status};
 
 /// Frames older than this count as stale (the visualizer was paused).
@@ -100,6 +101,15 @@ impl Want {
                 budget_share: quality::BUDGET_SHARE,
             },
         }
+    }
+
+    /// Less of it, where the machine can't hold the frame rate.
+    pub fn at(mut self, detail: Detail) -> Self {
+        if detail == Detail::Still {
+            self.quality = Quality::Low;
+        }
+        self.config.budget_share *= detail.budget();
+        self
     }
 
     /// projectM is asked for (High tier, "projectm").

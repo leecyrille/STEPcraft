@@ -1552,7 +1552,7 @@ Packages:
 User steps: docs/BATOCERA.md.
 
 **Tested on a Raspberry Pi 4** (4 GB, Batocera 43.1, Dec 2026, release 20261225_2320; CPU
-overclocked to 2.1 GHz and GPU to 750 MHz, so a stock Pi is slower). No monitor was
+overclocked to 2.1 GHz and GPU to 750 MHz, so a stock Pi is slower; passively cooled in a FLIRC case). No monitor was
 attached: the kernel was given a stand-in 1080p60 display, so the frames went through
 the real display output. The renderer uses Vulkan (V3DV).
 

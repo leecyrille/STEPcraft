@@ -149,6 +149,15 @@ struct SceneGpu {
     pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
 }
 
+/// The sprite pipelines for one target format.
+struct SpritePipelines {
+    format: wgpu::TextureFormat,
+    /// Everything: shapes from geometry, grey pictures, textures.
+    full: wgpu::RenderPipeline,
+    /// Textured quads only ([`crate::sprite::Batch::plain`]).
+    plain: wgpu::RenderPipeline,
+}
+
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const ATLAS_PADDING: u32 = 2;
 
@@ -173,7 +182,7 @@ pub struct Renderer {
     surface: Option<SurfaceState>,
     window_size: [u32; 2],
     config: RenderConfig,
-    pipelines: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    pipelines: Vec<SpritePipelines>,
     pipeline_layout: wgpu::PipelineLayout,
     shader: wgpu::ShaderModule,
     globals_buf: wgpu::Buffer,
@@ -188,6 +197,7 @@ pub struct Renderer {
     tone_bg: wgpu::BindGroup,
     tone: ToneMap,
     layer: Option<LayerTarget>,
+    layer_detail: f32,
     /// Training's pictures ([`crate::Scene`]), made on first use.
     scene_gpu: Option<SceneGpu>,
     scene: crate::Scene,
@@ -426,6 +436,7 @@ impl Renderer {
             tone_bg,
             tone: ToneMap::IDENTITY,
             layer: None,
+            layer_detail: 1.0,
             scene_gpu: None,
             scene: crate::Scene::default(),
             sampler,
@@ -927,16 +938,16 @@ impl Renderer {
     }
 
     fn pipeline(&mut self, format: wgpu::TextureFormat) -> usize {
-        if let Some(i) = self.pipelines.iter().position(|(f, _)| *f == format) {
+        if let Some(i) = self.pipelines.iter().position(|p| p.format == format) {
             return i;
         }
-        let pipeline = self.build_pipeline(
+        let build = |entry| self.build_pipeline(format, &self.pipeline_layout, &self.shader, entry);
+        let pipelines = SpritePipelines {
             format,
-            &self.pipeline_layout,
-            &self.shader,
-            ["vs_main", "fs_main"],
-        );
-        self.pipelines.push((format, pipeline));
+            full: build(["vs_main", "fs_main"]),
+            plain: build(["vs_plain", "fs_plain"]),
+        };
+        self.pipelines.push(pipelines);
         self.pipelines.len() - 1
     }
 
@@ -1065,10 +1076,23 @@ impl Renderer {
             })
     }
 
-    /// The size to draw the tone layer at: the canvas size, or up to the
-    /// screen's when a picture in it (a sharp visualizer frame) has more
-    /// detail than the canvas would keep.
+    /// How sharp the tone layer is drawn: 1 for full, 0.5 for half the
+    /// width and height (a quarter of the work) on a GPU that needs it.
+    pub fn set_layer_detail(&mut self, detail: f32) {
+        self.layer_detail = detail.clamp(0.25, 1.0);
+    }
+
+    /// The size to draw the tone layer at (see [`Self::full_layer_size`]), less
+    /// by the layer detail.
     fn layer_size(&self) -> [u32; 2] {
+        let full = self.full_layer_size();
+        full.map(|v| ((v as f32 * self.layer_detail) as u32).max(1))
+    }
+
+    /// The canvas size; up to the screen's when a picture in it (a sharp
+    /// visualizer frame) has more detail than the canvas would keep; the
+    /// screen's when that is smaller, as nobody would see the rest.
+    fn full_layer_size(&self) -> [u32; 2] {
         let canvas = self.config.canvas;
         let widest = self
             .draw
@@ -1080,6 +1104,14 @@ impl Renderer {
             .max()
             .unwrap_or(0);
         let screen = self.letterbox().viewport;
+        // A recording is made at the canvas size whatever the window's.
+        if self.screenshot_requested != Some(Capture::Canvas)
+            && screen.w >= 1.0
+            && screen.h >= 1.0
+            && screen.w < canvas[0] as f32
+        {
+            return [screen.w.ceil() as u32, screen.h.ceil() as u32];
+        }
         if widest <= canvas[0] || screen.w as u32 <= canvas[0] {
             return canvas;
         }
@@ -1222,7 +1254,9 @@ impl Renderer {
             viewport.w as u32,
             viewport.h as u32,
         );
-        pass.set_pipeline(&self.pipelines[pipeline].1);
+        let sprites = &self.pipelines[pipeline];
+        // The pipeline bound: Some(plain), None for another one.
+        let mut bound = None;
         pass.set_bind_group(0, &self.globals_bg, &[]);
         pass.set_vertex_buffer(0, self.instance_buf.slice(..));
         let mut calls = 0;
@@ -1268,7 +1302,7 @@ impl Renderer {
                 pass.set_bind_group(1, &layer.bind_group, &[]);
                 pass.set_bind_group(2, &self.tone_bg, &[]);
                 pass.draw(0..4, b.start..b.end);
-                pass.set_pipeline(&self.pipelines[pipeline].1);
+                bound = None;
                 calls += 1;
                 continue;
             }
@@ -1276,14 +1310,14 @@ impl Renderer {
                 let Some(g) = self.scene_gpu.as_ref() else {
                     continue;
                 };
-                let format = self.pipelines[pipeline].0;
+                let format = sprites.format;
                 let Some((_, p)) = g.pipelines.iter().find(|(f, _)| *f == format) else {
                     continue;
                 };
                 pass.set_pipeline(p);
                 pass.set_bind_group(1, &g.bind_group, &[]);
                 pass.draw(0..4, b.start..b.end);
-                pass.set_pipeline(&self.pipelines[pipeline].1);
+                bound = None;
                 calls += 1;
                 continue;
             }
@@ -1293,6 +1327,14 @@ impl Renderer {
             let Some(Some(tex)) = self.textures.get(b.texture.0 as usize) else {
                 continue;
             };
+            if bound != Some(b.plain) {
+                pass.set_pipeline(if b.plain {
+                    &sprites.plain
+                } else {
+                    &sprites.full
+                });
+                bound = Some(b.plain);
+            }
             pass.set_bind_group(1, &tex.bind_group, &[]);
             pass.draw(0..4, b.start..b.end);
             calls += 1;
@@ -1822,6 +1864,10 @@ impl Frame<'_> {
     /// [`Frame::end_tone_layer_tinted`], composited `zoom` times the
     /// canvas size about its centre (keep it >= 1 so no edge shows).
     pub fn end_tone_layer_with(&mut self, tint: Color, zoom: f32) {
+        if self.r.tone.is_identity() && tint == Color::WHITE && zoom == 1.0 {
+            // Nothing to do to it: no layer needed.
+            return self.r.draw.flatten_layer();
+        }
         let canvas = self.r.canvas_size();
         let quad = Instance::new(
             [canvas[0] * 0.5, canvas[1] * 0.5],

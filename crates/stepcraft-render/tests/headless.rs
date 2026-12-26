@@ -375,3 +375,50 @@ fn slant_leans_right_going_up() {
         assert_eq!(p[0] > 128, lit, "at {x}, {y}: {p:?}");
     }
 }
+
+/// On a screen smaller than the canvas the tone layer is drawn at the
+/// screen's size, and a layer whose tone map changes nothing isn't drawn at
+/// all. Neither may be seen in the picture.
+#[test]
+fn a_cheaper_tone_layer_looks_the_same() {
+    use stepcraft_render::ToneMap;
+    let draw = |tint: Color| {
+        let mut r = match Renderer::new_headless(RenderConfig {
+            headless_size: Some([1280, 720]),
+            ..RenderConfig::default()
+        }) {
+            Ok(r) => r,
+            Err(RenderError::NoAdapter(_)) => return None,
+            Err(e) => panic!("renderer init failed: {e}"),
+        };
+        r.request_screen_screenshot();
+        let mut f = r.begin_frame();
+        f.rect(
+            Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            Color::rgb(0.1, 0.1, 0.2),
+        );
+        f.begin_tone_layer(ToneMap::IDENTITY);
+        f.round_rect(
+            Rect::new(300.0, 200.0, 900.0, 600.0),
+            80.0,
+            Color::rgba(0.9, 0.3, 0.6, 0.8),
+        );
+        f.end_tone_layer_with(tint, 1.0);
+        f.rect(Rect::new(1000.0, 0.0, 200.0, 1080.0), Color::WHITE);
+        f.end().unwrap();
+        r.take_screenshot()
+    };
+    // A tint a hair off white still goes through the layer.
+    let (Some(flat), Some(layered)) = (draw(Color::WHITE), draw(Color::rgb(0.9999, 1.0, 1.0)))
+    else {
+        return;
+    };
+    assert_eq!((flat.width, flat.height), (1280, 720));
+    let worst = flat
+        .data
+        .iter()
+        .zip(&layered.data)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max();
+    assert!(worst <= Some(3), "{worst:?}");
+}

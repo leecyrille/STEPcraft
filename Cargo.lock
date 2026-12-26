@@ -2573,6 +2573,7 @@ dependencies = [
  "fontdue",
  "glow",
  "image",
+ "libc",
  "libloading",
  "log",
  "sdl3",
