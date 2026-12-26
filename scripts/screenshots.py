@@ -40,7 +40,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / "docs" / "screenshots"
 CACHE = Path.home() / ".cache" / "stepcraft-screenshots"
-SONGS_URL = "https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip"
+SONGS_URL = "https://github.com/leecyrille/StepStream/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip"
 PRESETS_URL = "https://github.com/projectM-visualizer/presets-cream-of-the-crop/archive/refs/heads/master.zip"
 
 

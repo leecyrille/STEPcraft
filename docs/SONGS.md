@@ -17,7 +17,7 @@ These sites have nothing to do with StepStream, and we don't check their packs. 
 music without the artist's permission. If you stream or post videos, check the songs first.
 
 The first StepStream release also has the
-[Starter Songs](https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip):
+[Starter Songs](https://github.com/leecyrille/StepStream/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip):
 16 songs from OutFox Serenity under free licences.
 
 ## Add a pack

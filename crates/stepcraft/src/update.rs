@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 use stepcraft_config::{version_label, UpdateMode, Version};
 
 /// The GitHub repository releases come from.
-pub const REPO: &str = "leecyrille/STEPcraft";
+pub const REPO: &str = "leecyrille/StepStream";
 /// The release asset listing every other asset's SHA-256 (`sha256sum` format).
 pub const SUMS_ASSET: &str = "SHA256SUMS.txt";
 /// Seconds between checks while the game runs (and the least time between

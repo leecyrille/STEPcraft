@@ -4,8 +4,9 @@ StepStream (called STEPcraft before December 2026) is developed almost entirely 
 [docs/SPEC.md](docs/SPEC.md): it is the source of truth for how everything is
 meant to work, and it should be updated in the same change as the code.
 
-Write StepStream in anything people read. Crates, programs, the data folder, release files and
-the repository keep the old name on purpose: see "Names" in the spec.
+Write StepStream in anything people read. Crates, programs, the data folder and release files
+keep the old name on purpose: see "Names" in the spec. Never create a GitHub repository with the
+old name (`leecyrille/STEPcraft`): older versions update through its redirect.
 
 ## Checks before every commit
 

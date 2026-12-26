@@ -4,7 +4,7 @@ One set, for the project's README and anywhere else that needs a picture of the 
 a store page, a post). Each file always shows the same screen, song and players, so:
 
 - **Borrow by name.** File names don't change. Take the newest from `main`, or link
-  `https://raw.githubusercontent.com/leecyrille/STEPcraft/main/docs/screenshots/song-wheel.jpg`.
+  `https://raw.githubusercontent.com/leecyrille/StepStream/main/docs/screenshots/song-wheel.jpg`.
 - **Old versions stay.** Open a picture on GitHub and choose History to see how that screen changed.
 
 Nothing personal is in them. The players and scores are made up, and the songs are the free

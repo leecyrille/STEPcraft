@@ -4,7 +4,7 @@ description = "Re-encodes StepMania-style song packs into smaller formats (Opus,
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/leecyrille/STEPcraft"
+repository = "https://github.com/leecyrille/StepStream"
 rust-version = "1.87"
 
 [[bin]]

@@ -80,7 +80,7 @@ $file: projectM $VERSION (LGPL-2.1, LICENSE-projectM.txt), an unmodified
 development version of projectM 4.2, built from
 https://github.com/projectM-visualizer/projectm commit
 $COMMIT by packaging/projectm/build.sh in
-https://github.com/leecyrille/STEPcraft. StepStream loads it at run time and
+https://github.com/leecyrille/StepStream. StepStream loads it at run time and
 never links it; replace it with your own projectM 4 build (same file name) if
 you like. Source: the commit above, or projectm-$VERSION-src.tar.gz
 beside this StepStream release on GitHub.
