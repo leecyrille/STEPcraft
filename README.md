@@ -598,9 +598,9 @@ fast_slow_spread = 100                    # left / right of the middle, percent 
 
 [theme.players]
 p1 = "#EC008C"            # pink
-p2 = "#3FA9FF"            # blue
-p3 = "#2ED18A"            # green
-p4 = "#FFB21A"            # amber
+p2 = "#3BC6F3"            # cyan
+p3 = "#A6E64A"            # lime
+p4 = "#FFB547"            # amber
 
 [theme.colors]
 background = "#07070B"

@@ -580,11 +580,12 @@ pick theirs at the same time. Code: `crates/stepcraft/src/screens/menu.rs` and `
 The look: slabs leaning 10 degrees in the player colours, turning darker near the bottom,
 in Barlow Condensed ExtraBold Italic. The visualizer runs behind them and shows through
 every slab that isn't chosen; the header and footer are nearly black. The four stock player
-colours have hand-picked slab shades; another colour is darkened until white text reads on
-it (light warm ones get dark text).
+colours have hand-picked slab shades: white text on pink, dark text on cyan, lime and amber,
+white text on the darker band below. Another colour is darkened until white text reads on it
+(light ones get dark text).
 Every profile has a colour of its own and keeps it when it is chosen (Lee, Dec 26: they were
 all pink then). `Shade::profile` gives them out in list order: the four player colours,
-purple, orange and teal, then again from the start, never the same for two neighbours.
+purple, orange and blue, then again from the start, never the same for two neighbours.
 
 **How many players?** One slab per player count (1-4) that has a visible mode; the chosen
 one is wide. Left/Right pick it (wrapping). Up/Down pick between its modes: Solo / Doubles
@@ -659,11 +660,14 @@ Audio > Player select music): the last song played, from its preview part to its
 random songs. The visualizer follows it, so with the music off it idles.
 
 ## Player colours
-P1 pink `#EC008C`, P2 blue `#3FA9FF`, P3 green `#2ED18A`, P4 amber `#FFB21A`, used
+P1 pink `#EC008C`, P2 cyan `#3BC6F3`, P3 lime `#A6E64A`, P4 amber `#FFB547`, used
 everywhere a player is marked: launcher slabs and pad diagrams, wheel chart tags and
 step-count panels, notefield receptors of StepStream's own flat / classic skins
 (StepMania skins such as Cyber keep their own untinted receptors) and a colour bar on each multiplayer
 field, HUD labels and results. Configurable as `settings.theme.players.p1`..`p4`.
+The order is Lee's (Dec 26): the common arcade one, the same as PactoTech's. Settings that still
+hold the four stock colours from before (pink, blue, green, amber) get the new ones when they
+load (`PlayerColors::update_old_stock`); colours somebody picked stay.
 
 ## Theme colours
 Every major theme colour lives in `settings.toml` under `[theme.colors]` as a
