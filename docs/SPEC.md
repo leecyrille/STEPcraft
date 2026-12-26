@@ -1328,6 +1328,7 @@ Facts about a song that StepMania has no tag for go in the .ssc or .sm itself, s
 | Tag | Value | Meaning |
 |---|---|---|
 | `#STEPSTREAMLYRICS` | `YES` or `NO` | Whether the music has words in it, sung or spoken. Wordless voices don't count. Missing or anything else: unknown. |
+| `#STEPSTREAMPRESETS` | `beat=preset` entries with commas between | Visualizer presets to show from those beats on. An empty name goes back to the usual rotation. See "Presets a song asks for". |
 
 ### Lyrics and menu music
 Lee, Dec 26: "I should never have songs with lyrics in the menus." So when the game picks the music in a menu
@@ -1508,8 +1509,8 @@ between:
 
 - From that beat on the visualizer holds that preset, until the next entry. An empty name goes back to the usual
   rotation. Entries can be in any order. A preset name with a comma in it can't be used.
-- Names work like a line in `curated.txt` (a file name with or without `.milk`, or a path below the preset
-  folder). The player's own presets come first, then the ones that come with the game. A name nobody has changes
+- Names work like a line in `curated.txt` (a file name or a path below the preset folder, with or
+  without `.milk`). The player's own presets come first, then the ones that come with the game. A name nobody has changes
   nothing.
 - It follows the song's position, so practice loops, rewinds and song speed all land right. Blends take 1 s and
   start 0.5 s early, so the picture is half there on the beat.

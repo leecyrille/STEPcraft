@@ -96,9 +96,12 @@ fn matches_curated(p: &Preset, names: &[String]) -> bool {
         if let Some(folder) = n.strip_suffix('/') {
             rel.starts_with(&format!("{folder}/"))
         } else {
-            rel == *n
-                || file == n.as_str()
-                || (!n.ends_with(".milk") && file == format!("{n}.milk"))
+            let full = if n.ends_with(".milk") {
+                n.clone()
+            } else {
+                format!("{n}.milk")
+            };
+            rel == full || file == full
         }
     })
 }
