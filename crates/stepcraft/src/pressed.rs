@@ -82,18 +82,24 @@ impl PressedOn {
     }
 
     /// The side a song belongs to, and what to ask the player about it.
-    /// `now` is the side the profile was on, `looks` what the presses look
-    /// like ([`looks_like`]).
+    /// `now` is the side the profile was on, `chosen` whether it was picked by
+    /// hand for this song, `fingers` whether the presses can only be fingers
+    /// ([`only_fingers`]).
     ///
     /// A dance pad is one. Anything else counts as a keyboard (Lee, Dec 26,
     /// 2026: "xbox controllers and gamepads like that fall into keyboard
-    /// results"), unless this device was said to be a dance pad again and
-    /// again: a pad's encoder can pose as a controller or a keyboard. Then the
-    /// presses decide, or the side the profile is on where they don't tell.
+    /// results"), however long its arrows are held, unless this device was
+    /// said to be a dance pad again and again: a pad's encoder can pose as a
+    /// controller or a keyboard. Then the side the profile is on stays, except
+    /// where the presses can only be fingers.
+    ///
+    /// A change of side is asked about until someone said that this device is
+    /// a keyboard, and after that only when they had chosen the other side.
     pub fn side(
         &self,
         now: PlayStyle,
-        looks: Option<PlayStyle>,
+        chosen: bool,
+        fingers: bool,
         answers: &SideAnswers,
     ) -> (PlayStyle, Option<Ask>) {
         let Some(main) = self.main() else {
@@ -103,17 +109,17 @@ impl PressedOn {
             return (PlayStyle::Pad, None);
         }
         let device = device_id(&main.kind, &main.id, &main.name);
-        let (side, unsure) = if answers.may_be_pad(&device) {
-            (looks.unwrap_or(now), false)
+        let side = if answers.may_be_pad(&device) && !fingers {
+            now
         } else {
-            let doubt = looks == Some(PlayStyle::Pad) || answers.pads.contains_key(&device);
-            (PlayStyle::Keyboard, doubt)
+            PlayStyle::Keyboard
         };
-        let ask = (side != now || unsure).then(|| Ask {
+        let unsure = side == PlayStyle::Keyboard && answers.pads.contains_key(&device);
+        let known = answers.keyboards.contains(&device) && !chosen;
+        let ask = (side != now && !known || unsure).then(|| Ask {
             side,
             device,
             kind: main.kind.clone(),
-            looks,
         });
         (side, ask)
     }
@@ -128,7 +134,6 @@ pub struct Ask {
     pub device: String,
     /// `keyboard`, `gamepad` or `encoder`.
     pub kind: String,
-    pub looks: Option<PlayStyle>,
 }
 
 /// How [`SideAnswers`] knows a device. Keyboards can't be told apart.
@@ -141,34 +146,33 @@ pub fn device_id(kind: &str, id: &str, name: &str) -> String {
     parts.collect::<Vec<_>>().join(" ")
 }
 
-/// Presses needed to tell fingers from feet.
+/// Presses needed to say anything.
 const ENOUGH: usize = 40;
-/// A press says something about hands or feet only with this long (ms) until
-/// the next one: in fast steps feet are as short as fingers.
+/// A press says something only with this long (ms) until the next one: in fast
+/// steps feet are as short as fingers.
 const ROOM: f64 = 280.0;
-/// Fingers are off a key again within this long (ms, the median press) ...
+/// Fingers that tap are off a key again within this long (ms, the median
+/// press).
 const FINGERS: f64 = 110.0;
-/// ... and feet rest on a panel at least this long (the median, and a quarter
-/// of the presses may be shorter than the second one).
-const FEET: (f64, f64) = (180.0, 120.0);
 
-/// What the presses of a song look like: fingers or feet, by how long the
-/// arrows were held on steps with time to spare. `None` where it can't tell.
-/// `holds` are the holds' columns and times, `real` turns song time into real
-/// seconds.
+/// Whether a song was tapped the way only fingers do: arrows let go at once on
+/// steps with time to spare. Long presses say nothing: feet rest on a panel,
+/// but fingers also hold a key until the next step. `holds` are the holds'
+/// columns and times, `real` turns song time into real seconds.
 ///
-/// How far off the hits were says nothing: over 60 of Lee's plays, those on a
-/// keyboard and on a dance pad spread just as much.
+/// How far off the hits were says nothing either: over 60 of Lee's plays,
+/// those on a keyboard and on a dance pad spread just as much.
 ///
-/// An estimate by Claude Opus 5.6, Dec 26, 2026, made before any play on a
-/// dance pad had its presses logged (play log v9): the limits are set wide
-/// apart, and between them it says nothing. With some logged plays of both
-/// kinds, check them (`replay.presses` in the play log).
-pub fn looks_like(
+/// An estimate by Claude Opus 5.6, Dec 26, 2026. The first version also took a
+/// median of 180 ms or more for feet. The first two logged keyboard songs
+/// (Lee, the same day) had 225 and 218 ms, so that went. No play on a dance pad
+/// has its presses logged yet: check [`FINGERS`] against `replay.presses` in
+/// the play log once there are some.
+pub fn only_fingers(
     presses: &[PressLog],
     holds: &[(u8, f64, f64)],
     real: impl Fn(f64) -> f64,
-) -> Option<PlayStyle> {
+) -> bool {
     let on_hold = |c: u8, down: f64, up: f64| {
         let mut on = holds.iter().filter(|h| h.0 == c);
         on.any(|h| down <= h.2 && up >= h.1)
@@ -183,7 +187,7 @@ pub fn looks_like(
         let Some(up) = up.filter(|q| q.kind == PressKind::Up) else {
             continue;
         };
-        // The other foot of a jump lands with this one.
+        // The other arrow of a jump comes with this one.
         let next = after
             .iter()
             .filter(|q| q.kind == PressKind::Down)
@@ -195,17 +199,10 @@ pub fn looks_like(
         lengths.push((real(up.t) - real(p.t)) * 1000.0);
     }
     if lengths.len() < ENOUGH {
-        return None;
+        return false;
     }
     lengths.sort_by(f64::total_cmp);
-    let at = |share: f64| lengths[(lengths.len() as f64 * share) as usize];
-    if at(0.5) <= FINGERS {
-        Some(PlayStyle::Keyboard)
-    } else if at(0.5) >= FEET.0 && at(0.25) >= FEET.1 {
-        Some(PlayStyle::Pad)
-    } else {
-        None
-    }
+    lengths[lengths.len() / 2] <= FINGERS
 }
 
 #[cfg(test)]
@@ -272,45 +269,77 @@ mod tests {
     fn the_device_says_which_side() {
         let none = SideAnswers::default();
         // Nothing pressed: as the profile is.
-        assert_eq!(PressedOn::default().side(Pad, None, &none), (Pad, None));
-        // A dance pad is never asked about.
-        for now in [Pad, Keyboard] {
-            assert_eq!(on("pad", 9).side(now, None, &none), (Pad, None));
-        }
-        for kind in ["keyboard", "gamepad", "encoder"] {
-            let (side, ask) = on(kind, 9).side(Pad, None, &none);
-            assert_eq!((side, ask.unwrap().side), (Keyboard, Keyboard));
-            assert_eq!(on(kind, 9).side(Keyboard, None, &none), (Keyboard, None));
-            // Held like a dance pad's panels.
-            let (side, ask) = on(kind, 9).side(Keyboard, Some(Pad), &none);
-            assert!(side == Keyboard && ask.is_some());
+        assert_eq!(
+            PressedOn::default().side(Pad, false, false, &none),
+            (Pad, None)
+        );
+        for fingers in [false, true] {
+            // A dance pad is never asked about.
+            for now in [Pad, Keyboard] {
+                assert_eq!(on("pad", 9).side(now, false, fingers, &none), (Pad, None));
+            }
+            // The rest is a keyboard, also with the keys held between steps:
+            // only a change of side is asked about.
+            for kind in ["keyboard", "gamepad", "encoder"] {
+                let (side, ask) = on(kind, 9).side(Pad, false, fingers, &none);
+                assert_eq!((side, ask.unwrap().side), (Keyboard, Keyboard));
+                let stays = on(kind, 9).side(Keyboard, false, fingers, &none);
+                assert_eq!(stays, (Keyboard, None));
+            }
         }
         // Another device's stray presses don't matter.
         let mut both = on("pad", 300);
         both.devices.extend(on("keyboard", 2).devices);
-        assert_eq!(both.side(Pad, None, &none).0, Pad);
+        assert_eq!(both.side(Pad, false, false, &none).0, Pad);
     }
 
     #[test]
-    fn a_device_often_denied_goes_by_the_presses() {
+    fn a_device_often_denied_keeps_the_side() {
         let mut a = SideAnswers::default();
         a.told("gamepad", Pad);
         // Said once: asked again, also when nothing else is odd.
-        assert!(on("gamepad", 9).side(Keyboard, None, &a).1.is_some());
+        let (side, ask) = on("gamepad", 9).side(Pad, false, false, &a);
+        assert!(side == Keyboard && ask.is_some());
+        assert!(on("gamepad", 9)
+            .side(Keyboard, false, false, &a)
+            .1
+            .is_some());
         a.told("gamepad", Pad);
         a.told("gamepad", Pad);
-        let side = |now, looks| on("gamepad", 9).side(now, looks, &a);
-        assert_eq!(side(Pad, None), (Pad, None));
-        assert_eq!(side(Pad, Some(Pad)), (Pad, None));
-        assert_eq!(side(Keyboard, None), (Keyboard, None));
-        assert!(matches!(side(Pad, Some(Keyboard)), (Keyboard, Some(_))));
-        assert!(matches!(side(Keyboard, Some(Pad)), (Pad, Some(_))));
+        let side = |now, fingers| on("gamepad", 9).side(now, false, fingers, &a);
+        assert_eq!(side(Pad, false), (Pad, None));
+        assert!(matches!(side(Pad, true), (Keyboard, Some(_))));
+        // Back from the keyboard: only the player can say so.
+        assert!(matches!(side(Keyboard, false), (Keyboard, Some(_))));
         // Other devices aren't affected.
-        assert_eq!(on("keyboard", 9).side(Pad, None, &a).0, Keyboard);
+        assert_eq!(on("keyboard", 9).side(Pad, false, false, &a).0, Keyboard);
+        // One "it was a keyboard" and it is one again.
+        a.told("gamepad", Keyboard);
+        assert_eq!(
+            on("gamepad", 9).side(Keyboard, false, false, &a),
+            (Keyboard, None)
+        );
     }
 
     #[test]
-    fn fingers_and_feet() {
+    fn a_confirmed_keyboard_is_not_asked_about_again() {
+        let mut a = SideAnswers::default();
+        assert!(on("keyboard", 9).side(Pad, false, false, &a).1.is_some());
+        a.told("keyboard", Keyboard);
+        assert_eq!(
+            on("keyboard", 9).side(Pad, false, false, &a),
+            (Keyboard, None)
+        );
+        // Unless they had just picked the dance pad side by hand.
+        assert!(on("keyboard", 9).side(Pad, true, false, &a).1.is_some());
+        // Each device has to be confirmed.
+        assert!(on("gamepad", 9).side(Pad, false, false, &a).1.is_some());
+        a.told("keyboard", Pad);
+        assert!(on("keyboard", 9).side(Pad, false, false, &a).1.is_some());
+    }
+
+    #[test]
+    fn only_short_taps_are_fingers() {
         let song = |every: f64, held: f64| -> Vec<PressLog> {
             (0..60)
                 .flat_map(|i| {
@@ -323,19 +352,18 @@ mod tests {
                 })
                 .collect()
         };
-        let of = |p: &[PressLog]| looks_like(p, &[], |t| t);
-        assert_eq!(of(&song(0.4, 0.08)), Some(Keyboard));
-        assert_eq!(of(&song(0.4, 0.25)), Some(Pad));
-        assert_eq!(of(&song(0.4, 0.14)), None);
+        let of = |p: &[PressLog]| only_fingers(p, &[], |t| t);
+        assert!(of(&song(0.4, 0.08)));
+        // Held for a while, or until the next step: feet or fingers.
+        for held in [0.14, 0.22, 0.4, 0.45] {
+            assert!(!of(&song(0.4, held)));
+        }
         // Fast steps, too few of them, or only holds: it can't tell.
-        assert_eq!(of(&song(0.15, 0.08)), None);
-        assert_eq!(of(&song(0.4, 0.25)[..60]), None);
+        assert!(!of(&song(0.15, 0.08)));
+        assert!(!of(&song(0.4, 0.08)[..60]));
         let all: Vec<_> = (0..4).map(|c| (c, 0.0, 30.0)).collect();
-        assert_eq!(looks_like(&song(0.4, 0.25), &all, |t| t), None);
+        assert!(!only_fingers(&song(0.4, 0.08), &all, |t| t));
         // At double speed they are held half as long.
-        assert_eq!(
-            looks_like(&song(0.8, 0.16), &[], |t| t / 2.0),
-            Some(Keyboard)
-        );
+        assert!(only_fingers(&song(0.8, 0.16), &[], |t| t / 2.0));
     }
 }

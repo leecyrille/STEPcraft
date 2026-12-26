@@ -342,6 +342,8 @@ fn a_device_denied_three_times_may_be_a_pad() {
     assert!(!may(&s));
     s.answer_sides(|a| a.told(xbox, Pad)).unwrap();
     assert!(may(&open(dir.path())));
+    assert!(s.profile().sides.keyboards.is_empty());
     s.answer_sides(|a| a.told(xbox, Keyboard)).unwrap();
     assert!(!may(&s));
+    assert!(open(dir.path()).profile().sides.keyboards.contains(xbox));
 }

@@ -375,3 +375,99 @@ fn slant_leans_right_going_up() {
         assert_eq!(p[0] > 128, lit, "at {x}, {y}: {p:?}");
     }
 }
+
+/// The largest difference between two pictures, and how many values differ
+/// by more than 3.
+fn difference(a: &Image, b: &Image) -> (u8, usize) {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    let d = || a.data.iter().zip(&b.data).map(|(a, b)| a.abs_diff(*b));
+    (d().max().unwrap_or(0), d().filter(|d| *d > 3).count())
+}
+
+/// Draws on a 720p screen, smaller than the canvas.
+fn on_720p(draw: impl Fn(&mut stepcraft_render::Frame<'_>)) -> Option<Image> {
+    let mut r = match Renderer::new_headless(RenderConfig {
+        headless_size: Some([1280, 720]),
+        ..RenderConfig::default()
+    }) {
+        Ok(r) => r,
+        Err(RenderError::NoAdapter(_)) => return None,
+        Err(e) => panic!("renderer init failed: {e}"),
+    };
+    r.request_screen_screenshot();
+    let mut f = r.begin_frame();
+    f.rect(
+        Rect::new(0.0, 0.0, 1920.0, 1080.0),
+        Color::rgb(0.1, 0.1, 0.2),
+    );
+    draw(&mut f);
+    f.end().unwrap();
+    r.take_screenshot()
+}
+
+/// A tone layer that changes nothing isn't drawn, and one of plain shapes
+/// has its colours toned instead of every pixel. Neither may be seen.
+#[test]
+fn a_cheaper_tone_layer_looks_the_same() {
+    use stepcraft_render::ToneMap;
+    for tone in [ToneMap::IDENTITY, ToneMap::for_brightness(0.4)] {
+        let draw = |zoom: f32| {
+            on_720p(|f| {
+                f.begin_tone_layer(tone);
+                f.round_rect(
+                    Rect::new(300.0, 200.0, 900.0, 600.0),
+                    80.0,
+                    Color::rgba(0.9, 0.3, 0.6, 0.8),
+                );
+                f.end_tone_layer_with(Color::rgb(1.0, 0.9, 1.0), zoom);
+                f.rect(Rect::new(1000.0, 0.0, 200.0, 1080.0), Color::WHITE);
+            })
+        };
+        // A zoom too small to see still takes the whole way round.
+        let (Some(short), Some(long)) = (draw(1.0), draw(1.000_001)) else {
+            return;
+        };
+        let (worst, _) = difference(&short, &long);
+        assert!(worst <= 8, "{worst}");
+    }
+}
+
+/// A big rounded box is drawn in pieces: no seams, no doubled edges.
+#[test]
+fn a_big_card_shows_no_seams() {
+    let card = Rect::new(300.3, 200.7, 900.0, 600.0);
+    let color = Color::rgba(1.0, 0.0, 0.5, 0.5);
+    let pieces = on_720p(|f| f.round_rect(card, 40.0, color));
+    // A border thicker than the box fills it, with smooth edges everywhere.
+    let whole = on_720p(|f| f.round_border(card, 40.0, 900.0, color));
+    let (Some(pieces), Some(whole)) = (pieces, whole) else {
+        return;
+    };
+    // (A hair of rounding is fine.)
+    let (worst, _) = difference(&pieces, &whole);
+    assert!(worst <= 1, "{worst}");
+}
+
+/// A leaning panel is filled to its edges, which fade over one screen pixel.
+#[test]
+fn a_leaning_panel_has_smooth_edges() {
+    let (r, lean) = (Rect::new(500.3, 120.2, 420.0, 800.0), 0.2_f32);
+    let black = Color::rgb(0.0, 0.0, 0.0);
+    let Some(shot) = on_720p(|f| {
+        f.rect(Rect::new(0.0, 0.0, 1920.0, 1080.0), black);
+        f.slant(r, lean, Color::WHITE);
+    }) else {
+        return;
+    };
+    let [cx, cy] = r.center();
+    for y in 0..720 {
+        for x in 0..1280 {
+            let (px, py) = ((x as f32 + 0.5) * 1.5 - cx, (y as f32 + 0.5) * 1.5 - cy);
+            let side = ((px + py * lean).abs() - r.w * 0.5) / (1.0 + lean * lean).sqrt();
+            let d = side.max(py.abs() - r.h * 0.5) / 1.5;
+            let want = (0.5 - d).clamp(0.0, 1.0) * 255.0;
+            let got = f32::from(shot.pixel(x, y)[0]);
+            assert!((got - want).abs() <= 3.0, "at {x}, {y}: {got}, not {want}");
+        }
+    }
+}

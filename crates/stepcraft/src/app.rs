@@ -366,6 +366,8 @@ pub struct Ctx {
     pub display_hz: Option<f32>,
     /// Frame rate and the low frame rate warning.
     pub fps: crate::fps::FpsMeter,
+    /// What gives way to hold the frame rate.
+    pub pace: crate::pace::Pace,
     /// The visualizer benchmark running in a child process.
     pub vis_bench: Option<crate::visualizer::offer::Job>,
     /// The benchmark offer on screen (first run on a GPU / new size).
@@ -518,6 +520,7 @@ impl Ctx {
             vis_bench_for: None,
             vis_tag: None,
             fps: Default::default(),
+            pace: Default::default(),
             fonts,
             args,
             session,
@@ -584,7 +587,7 @@ impl Ctx {
     /// Keeps the visualizer running this frame and uploads its newest
     /// frame (screens that show it call this from their update).
     pub fn update_visualizer(&mut self, renderer: &mut Renderer) {
-        let want = crate::visualizer::Want::from_store(&self.store);
+        let want = crate::visualizer::Want::from_store(&self.store).at(self.pace.detail());
         self.visualizer
             .update(&want, renderer, &self.audio.pcm_tap(), self.now);
     }
@@ -728,6 +731,24 @@ impl Ctx {
     /// The frame rate the game aims for (Settings > Display).
     pub fn target_fps(&self) -> f32 {
         self.store.settings().video.target_fps.fps(self.display_hz)
+    }
+
+    /// The frame rate it can hold: with vsync never more than the display's.
+    fn paced_fps(&self) -> f32 {
+        let target = self.target_fps();
+        match self.display_hz {
+            Some(hz) if self.store.settings().video.vsync => target.min(hz),
+            _ => target,
+        }
+    }
+
+    /// The quality tier in effect: Low where the machine turned out too slow
+    /// for more (see [`crate::pace`]).
+    pub fn quality(&self) -> stepcraft_config::Quality {
+        match self.pace.detail() {
+            crate::pace::Detail::Still => stepcraft_config::Quality::Low,
+            _ => self.store.machine().video.quality,
+        }
     }
 
     /// Replaces the song library (screens rebuild from it next frame).
@@ -1234,6 +1255,10 @@ fn set_raw_hid(input: &mut SdlBackend, on: bool) {
     }
 }
 
+/// Seconds after the last press or mouse movement the menus still count as
+/// in use (the processor is kept awake for them).
+const IN_USE_S: f64 = 20.0;
+
 /// How long the pointer stays visible without moving.
 const CURSOR_IDLE_HIDE: f64 = 2.0;
 /// SDL motion this soon after spinner motion is taken to be the spinner
@@ -1356,6 +1381,58 @@ fn update_display(window: &sdl3::video::Window, ctx: &mut Ctx) {
     ctx.visualizer.set_display(hz, ph);
 }
 
+/// The size a full-screen window draws at. Normally the display's own. On
+/// Linux the Low tier and a Raspberry Pi 4 on any tier use the machine's resolution setting on
+/// a bigger display: SDL switches the display's mode, or on Wayland has the
+/// compositor stretch the picture. Takes effect the next time the window
+/// goes full screen, or at once if it is.
+fn set_fullscreen_size(
+    window: &mut sdl3::video::Window,
+    machine: &stepcraft_config::MachineSettings,
+) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let mode = low_tier_mode(window, machine);
+    if let Some(m) = &mode {
+        log::info!("full screen at {}x{}", m.w, m.h);
+    }
+    if let Err(e) = window.set_display_mode(mode) {
+        log::warn!("full-screen size: {e}");
+    }
+}
+
+/// The smaller display mode for [`set_fullscreen_size`]; `None`: the
+/// display's own size.
+fn low_tier_mode(
+    window: &sdl3::video::Window,
+    machine: &stepcraft_config::MachineSettings,
+) -> Option<sdl3::video::DisplayMode> {
+    if machine.video.quality != stepcraft_config::Quality::Low
+        && !stepcraft_config::on_small_board()
+    {
+        return None;
+    }
+    let display = window.get_display().ok()?;
+    let mut want = display.get_mode().ok()?;
+    let res = machine.video.resolution;
+    let (w, h) = (
+        i32::try_from(res.width).ok()?,
+        i32::try_from(res.height).ok()?,
+    );
+    if want.w <= w && want.h <= h {
+        return None;
+    }
+    (want.w, want.h) = (w, h);
+    match display.get_closest_display_mode(&want, false) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            log::warn!("no {w}x{h} display mode ({e}); using the display's own size");
+            None
+        }
+    }
+}
+
 /// Start-up timing in the log (debug level: `RUST_LOG=stepcraft::app=debug`).
 fn startup_mark(step: &str) {
     log::debug!(
@@ -1446,6 +1523,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     startup_mark("window");
     set_window_icon(&mut window);
     let logo_image = crate::logo::find();
+    set_fullscreen_size(&mut window, &machine);
     if fullscreen {
         if let Err(e) = window.set_fullscreen(true) {
             log::warn!("fullscreen: {e}");
@@ -1480,6 +1558,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     crate::theme::apply(&store.settings().theme);
     let mut ctx = Ctx::new(store, audio, library, fonts, args, session);
     ctx.scan = scan;
+    ctx.pace = crate::pace::Pace::new(ctx.store.dir(), stepcraft_config::on_small_board());
     ctx.ui_sounds.preload(&ctx.audio);
     ctx.footer = footer;
     ctx.visualizer = crate::visualizer::Visualizer::new(Some(video.clone()));
@@ -1585,6 +1664,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let mut actions: Vec<ActionEvent> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
     let mut fps_frames = 0u32;
+    let mut late = crate::pace::LateFrames::default();
+    let gpu = renderer.adapter_info().name;
+    let mut last_used = last_frame;
     let mut held = crate::lights::Held::default();
     let mut lights_cfg = crate::lights::Configured::default();
     let mut signals = crate::lights::Signals::default();
@@ -1796,6 +1878,21 @@ pub fn run(args: PlayArgs) -> Result<()> {
         } else {
             ctx.fps.reset();
         }
+        let paced = ctx.paced_fps();
+        late.frame(ctx.dt, paced);
+        let (pw, ph) = window.size_in_pixels();
+        ctx.pace.set_machine(&gpu, [pw, ph], paced);
+        ctx.pace.frame(crate::pace::Now {
+            time: frame_start,
+            in_song: playing,
+            playing: matches!(&screen, Screen::Gameplay(g) if g.moving()),
+            video: matches!(&screen, Screen::Gameplay(g) if g.plays_video()),
+            in_use: frame_start - last_used < IN_USE_S,
+            target: paced,
+            // A recording costs frames itself.
+            auto: ctx.store.settings().video.auto_detail && ctx.args.record.is_none(),
+        });
+        renderer.set_layer_detail(ctx.pace.detail().layer());
         // In a song there is no mouse, but setting up a practice has one.
         let no_mouse = matches!(&screen, Screen::Gameplay(g) if !g.takes_mouse());
         let show = !no_mouse && frame_start - mouse.last_motion < CURSOR_IDLE_HIDE;
@@ -1884,6 +1981,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
             }
         }));
 
+        if !inputs.is_empty() || mouse.last_motion > last_used {
+            last_used = frame_start;
+        }
         while injected.first().is_some_and(|(t, ..)| elapsed >= *t) {
             let (t, player, action, pressed) = injected.remove(0);
             inputs.push(Input {
@@ -2051,6 +2151,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 }
                 Request::Vsync(on) => renderer.set_vsync(on),
                 Request::Resolution(w, h) => {
+                    set_fullscreen_size(&mut window, &ctx.store.machine());
                     if matches!(window.fullscreen_state(), sdl3::video::FullscreenType::Off) {
                         if let Err(e) = window.set_size(w, h) {
                             log::warn!("resolution: {e}");
@@ -2230,8 +2331,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
 
         fps_frames += 1;
         if frame_start - fps_since >= 5.0 {
+            let (n_late, longest) = late.take();
             log::debug!(
-                "{:.1} fps",
+                "{:.1} fps, {n_late} late, longest {longest:.1} ms",
                 f64::from(fps_frames) / (frame_start - fps_since)
             );
             fps_frames = 0;

@@ -20,7 +20,7 @@ use crate::speed::SpeedMod;
 /// The whole `settings.toml` file.
 ///
 /// `Settings::default()` holds no per-machine blocks; [`crate::ConfigStore`]
-/// adds the current platform's block (with [`MachineSettings::default_for`]).
+/// adds the current platform's block (with [`MachineSettings::default_here`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -44,7 +44,7 @@ impl Settings {
     pub fn machine_mut(&mut self, platform: &str) -> &mut MachineSettings {
         self.machine
             .entry(platform.to_string())
-            .or_insert_with(|| MachineSettings::default_for(platform))
+            .or_insert_with(|| MachineSettings::default_here(platform))
     }
 
     /// This platform's per-machine settings, or the platform defaults.
@@ -52,7 +52,7 @@ impl Settings {
         self.machine
             .get(platform)
             .cloned()
-            .unwrap_or_else(|| MachineSettings::default_for(platform))
+            .unwrap_or_else(|| MachineSettings::default_here(platform))
     }
 }
 
@@ -96,6 +96,9 @@ pub struct VideoSettings {
     /// A small warning in the corner during a song when the frame rate
     /// drops below the target.
     pub fps_warning: bool,
+    /// Lower the song's background by itself when the frame rate can't be
+    /// held.
+    pub auto_detail: bool,
 }
 
 impl Default for VideoSettings {
@@ -117,6 +120,7 @@ impl Default for VideoSettings {
             visualizer_resolution: VisualizerResolution::Auto,
             visualizer_heavy: HeavyPresets::Auto,
             fps_warning: true,
+            auto_detail: true,
         }
     }
 }
@@ -195,6 +199,8 @@ pub enum TargetFps {
     Display,
     #[serde(rename = "60")]
     Fps60,
+    #[serde(rename = "75")]
+    Fps75,
     #[serde(rename = "90")]
     Fps90,
     #[serde(rename = "120")]
@@ -210,6 +216,7 @@ impl TargetFps {
         match self {
             TargetFps::Display => display_hz.filter(|h| *h >= 30.0).unwrap_or(60.0),
             TargetFps::Fps60 => 60.0,
+            TargetFps::Fps75 => 75.0,
             TargetFps::Fps90 => 90.0,
             TargetFps::Fps120 => 120.0,
             TargetFps::Fps144 => 144.0,
@@ -834,7 +841,23 @@ impl Default for MachineSettings {
 impl MachineSettings {
     /// Defaults for a platform: Android starts at 720p / Low, others 1080p / High.
     pub fn default_for(platform: &str) -> Self {
-        let video = if platform == "android" {
+        Self::defaults(platform == "android")
+    }
+
+    /// Defaults for the machine the game is running on, stored under
+    /// `platform`: like [`default_for`](Self::default_for), but a small board
+    /// (see [`small_board`]) also starts at 720p; one older than a Pi 4 at Low too.
+    pub fn default_here(platform: &str) -> Self {
+        let board = board_model().filter(|_| platform == crate::current_platform());
+        let mut s = Self::defaults(platform == "android" || board.is_some_and(small_board));
+        if board.is_some_and(pi_4) {
+            s.video.quality = Quality::High;
+        }
+        s
+    }
+
+    fn defaults(low: bool) -> Self {
+        let video = if low {
             MachineVideo {
                 resolution: Resolution {
                     width: 1280,
@@ -853,6 +876,38 @@ impl MachineSettings {
             visualizer_app: MachineVisualizerApp::default(),
         }
     }
+}
+
+/// The board's own name on ARM Linux, e.g. "Raspberry Pi 4 Model B Rev 1.4".
+fn board_model() -> Option<&'static str> {
+    static MODEL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    MODEL
+        .get_or_init(|| {
+            let s = std::fs::read_to_string("/proc/device-tree/model").ok()?;
+            Some(s.trim_end_matches('\0').trim().to_string())
+        })
+        .as_deref()
+}
+
+/// This machine is a [`small_board`].
+pub fn on_small_board() -> bool {
+    board_model().is_some_and(small_board)
+}
+
+/// Boards that start at 720p: the Raspberry Pi 4 family and older. Measured on
+/// an overclocked Pi 4 (Dec 2026): 1080p is close to its limit, 720p leaves room
+/// for a stock one and for 120 Hz displays. The Pi 5 and other boards are not
+/// measured and keep the normal defaults.
+fn small_board(model: &str) -> bool {
+    model.starts_with("Raspberry Pi")
+        && !model.starts_with("Raspberry Pi 5")
+        && !model.starts_with("Raspberry Pi 500")
+        && !model.starts_with("Raspberry Pi Compute Module 5")
+}
+
+/// The small boards measured to hold 120 fps with the built-in visualizer.
+fn pi_4(model: &str) -> bool {
+    model.starts_with("Raspberry Pi 4") || model.starts_with("Raspberry Pi Compute Module 4")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1037,6 +1092,25 @@ mod tests {
         assert_eq!(
             MachineSettings::default_for("android").video.quality,
             Quality::Low
+        );
+    }
+
+    #[test]
+    fn small_boards_are_the_pi_4_and_older() {
+        assert!(small_board("Raspberry Pi 4 Model B Rev 1.4"));
+        assert!(small_board("Raspberry Pi 400 Rev 1.0"));
+        assert!(small_board("Raspberry Pi Compute Module 4 Rev 1.0"));
+        assert!(small_board("Raspberry Pi 3 Model B Plus Rev 1.3"));
+        assert!(!small_board("Raspberry Pi 5 Model B Rev 1.0"));
+        assert!(!small_board("Raspberry Pi 500 Rev 1.0"));
+        assert!(!small_board("Raspberry Pi Compute Module 5 Rev 1.0"));
+        assert!(!small_board("Radxa ROCK 5B"));
+        assert!(pi_4("Raspberry Pi 400 Rev 1.0"));
+        assert!(!pi_4("Raspberry Pi 3 Model B Plus Rev 1.3"));
+        // Another platform's block never depends on this machine.
+        assert_eq!(
+            MachineSettings::default_here("other"),
+            MachineSettings::default_for("other")
         );
     }
 

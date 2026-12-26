@@ -37,7 +37,10 @@ Platform code sits behind small traits (input, audio, window).
 Timing: notes are positioned from the audio clock, not frame time; input events
 are timestamped at poll time. Global offset and visual offset are separate.
 Quality tiers: High (1080p, animated visualizer, projectM where installed, video
-backgrounds and effects), Low (720p, still backgrounds; never plays video).
+backgrounds and effects), Low (720p, still backgrounds; never plays video). New
+settings start at Low with a 1280x720 resolution on Android and on a Raspberry Pi 3 or
+older (by the board's name in `/proc/device-tree/model`), at High with 1280x720 on a Raspberry
+Pi 4, and at High with 1920x1080 elsewhere; saved settings are never changed.
 
 ## Crates
 | crate | role |
@@ -1346,6 +1349,9 @@ display's own resolution (Lee, Dec 2026: "keep everything crisp"):
   above 1.25x.
 - `--screenshot-path` pictures are what is on the screen, pixel for pixel. Recordings
   and clips stay 1920x1080.
+- Except on Linux on the Low tier, and on a Raspberry Pi 4 or older on any tier, full screen on a display bigger than
+  `settings.video.resolution`: the game draws at that resolution. SDL switches the
+  display's mode, or on Wayland has the compositor stretch the picture.
 - Song pictures are kept at up to 1920 px and background videos at 720p. The
   visualizer has a resolution of its own (see "Visualizer quality").
 
@@ -1457,13 +1463,30 @@ their own ("Behind the lessons"). Settings (Settings
   name order.
 - `settings.video.visualizer_preset_seconds`: 5-600, default 30 (2.5 s blends).
 
+### Holding the frame rate
+Lee, Dec 2026: "we really need a lock on the 60FPS", at the display's own rate up to 120 and beyond.
+`crates/stepcraft/src/pace.rs`, `settings.video.auto_detail` (Settings > Display > Hold the frame
+rate, on by default). The target is `target_fps`, at most the display's rate with vsync on.
+- Keep awake (ARM Linux only): a thread in the kernel's idle class spins while a song plays or someone
+  uses the menus (20 s after the last input), so the processor's clock doesn't drop between
+  frames. From the start on a Raspberry Pi 4 or older, elsewhere once a song runs slow. Not with
+  the `performance` governor. Nothing on the system is changed.
+- Step down: 3 seconds under 97% of the target out of 5 take one step, with 2 s to settle after each.
+  First keep awake; then the song's video stops; then the visualizer is drawn at half the width and height with
+  half its frame budget; then no visualizer or video, as on the Low tier. Notes, judging and timing are
+  never touched. Recordings don't step down.
+- A step lasts for the song. The second song to need one makes it stay, saved in
+  `<config>/performance.json` for that GPU, screen size, frame rate and game version; a new version
+  tries everything again. "No videos" is remembered apart from the visualizer's steps.
+- The log (debug) says every 5 s how many frames came late and the longest one.
+
 ### Visualizer quality
 Decided with Lee (Dec 2026); the reasons are kept in
 `crates/stepcraft/src/visualizer/quality.rs`.
 - Gameplay is never degraded: only the visualizer gives way.
 - Frame budget: one projectM frame may take a third of the frame period at the
   target frame rate. `settings.video.target_fps`: `display` (default, the
-  display's refresh rate), `60`, `90`, `120`, `144`.
+  display's refresh rate), `60`, `75`, `90`, `120`, `144`.
 - Its own render size, apart from the interface's (see "Interface resolution").
   `settings.video.visualizer_resolution`: `auto` (default), `2160p`, `1440p`, `1080p`,
   `720p`, `540p`. Auto picks the largest size, up to the window's, where at most 30%
@@ -1615,7 +1638,35 @@ Packages:
   and Cream of the Crop presets into `<config>/Visualizer/cream-of-the-crop`
   (`--no-songs`, `--no-presets`, `--version TAG`). It unzips with Python so
   Windows-made zips (backslash paths) extract correctly.
-User steps: docs/BATOCERA.md. aarch64 is untested on hardware.
+User steps: docs/BATOCERA.md.
+
+**Tested on a Raspberry Pi 4** (4 GB, Batocera 43.1, Dec 2026; CPU overclocked to 2.1 GHz and
+GPU to 750 MHz, so a stock Pi is slower; passively cooled in a FLIRC case). Vulkan (V3DV) through sway.
+60 Hz at 1080p also ran on the real output into a NanoKVM; the rows below used a stand-in
+display (an EDID given to the kernel for the unused HDMI port), so the frames went through the real
+display output. High, built-in visualizer, fps:
+
+| | before | now | now, vsync off |
+|---|---|---|---|
+| Song, 720p60 / 75 / 90 / 120 | 59 / - / - / 77 | 60 / 75 / 90 / 119 to 120 | 211 |
+| Song, 1080p60 | 34 | 60 | 120 |
+| Song wheel, 1080p60 | 27 to 39 | 57 (with loading) | 90 |
+| Launcher, 1080p60 | 27 to 43 | 58 (with loading) | 85 |
+| Song wheel / launcher, 720p120 | 79 / 90 | 108 / 114 (with loading) | - |
+| Song with a 720p video, 60 / 120 | - | 60 / 105 to 113, then 120 without it | - |
+
+"Before" mixes builds of the same day. About 230 MB of memory, 50 C at most in runs of up to a
+minute, never throttled. projectM doesn't start: the driver
+offers OpenGL 3.1 and projectM wants 3.3. Forced with Mesa's version override it draws
+properly, at about 15 ms a frame at 540p, which took songs to 28 fps and the wheel to 16
+at 720p, so the built-in visualizer stays the right one there. (That driver also
+answers GPU timer queries with 0, so the quality plan would think every preset is free.)
+
+What made the difference, for the next slow GPU: the processor's clock dropping between
+frames (see "Holding the frame rate"); the tone layer drawn at canvas size on a 720p screen; one
+shader for everything, where each branch costs on every pixel (now one for pictures, one for
+boxes, one for leaning panels, one for the rest); big rounded cards shading their whole middle as an
+edge; leaning panels shading the empty corners beside them.
 
 **Tested in VMs** (Dec 2026, VirtualBox, x86_64, a simulated Xbox 360 pad): Batocera 43.1 and an
 Ubuntu 26.04 desktop (GNOME on Wayland). What was covered is listed in the README. A virtual
@@ -1733,22 +1784,26 @@ played on), `screens/results/side.rs` (the question).
   song, whatever side was in use, and that side stays in use. The song was still played with
   the speed and mods it was started with.
 - **The question**: Results asks "Saved to your keyboard side: That's right / It was a dance
-  pad" when a keyboard or controller result went to another side than the one in use, when the
-  presses look like feet, or when that device was said to be a dance pad before. Whoever
+  pad" when a keyboard or controller result went to another side than the one in use, or when
+  that device was said to be a dance pad before. After "That's right" the game doesn't ask about
+  that device again, except when the dance pad side was picked by hand (the icon in the picker)
+  for that song: that is the way back after a wrong answer. How long the arrows are held is never
+  a reason to ask: many people hold the keys down between steps. Whoever
   doesn't answer agrees; in Nonstop the countdown goes on. Moving a result moves its
   bests and what the skill learned from it, and gives the side it leaves its earlier bests
   back. The plays log keeps the side it was first saved to.
 - **Homemade pads** (Lee: a gutted gamepad or an Arduino as the encoder, or an encoder in
   keyboard mode "is not too uncommon"): once a device was said to be a dance pad three times
-  in a row, the presses decide, or the side in use where they can't tell, and a result that
-  went to the pad side that way is only asked about when that changes the side. One "it was a
-  keyboard" starts the count again. Answers are in `side-answers.json`.
-- **Fingers or feet**: from how long arrows are held on steps with at least 280 ms until the
-  next one, holds left out, with at least 40 such steps. A median of 110 ms or less is
-  fingers; 180 ms or more, with a quarter at most under 120 ms, is feet; anything between says
-  nothing. These numbers are an estimate by Claude Opus 5.6 (Dec 26, 2026) without a single
-  logged play on a dance pad. They only decide whether to ask, except for the devices above.
-  Check them against `replay.presses` once there are plays of both kinds. How far
+  in a row, its results stay on the side in use, without a question on the dance pad side and
+  with one on the keyboard side. Only presses that must be fingers move a result from the
+  dance pad side to the keyboard side, and Results asks about that. One "it was a keyboard"
+  starts the count again. Answers are in `side-answers.json`.
+- **Only fingers**: a median press of 110 ms or less on steps with at least 280 ms until the
+  next one, holds left out, with at least 40 such steps. Longer presses say nothing, because
+  feet and fingers both do that: Lee's first two logged keyboard songs had medians of 225 and
+  218 ms. The numbers are an estimate by Claude Opus 5.6 (Dec 26, 2026) without a single
+  logged play on a dance pad, and are only used for the devices above. Check them against
+  `replay.presses` once there are plays of both kinds. How far
   off the hits were doesn't help: Lee's keyboard and pad plays spread the same.
 - **Joining two profiles**: at the start of the game the picker asks "Are Sam-Pad and Sam
   Keyboard the same person?" for two profiles whose names differ only in words like Pad and
