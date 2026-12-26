@@ -2551,6 +2551,11 @@ impl GameplayScreen {
         Next::Stay
     }
 
+    /// The song waits for a button.
+    pub fn paused(&self) -> bool {
+        matches!(self.state, State::Paused)
+    }
+
     fn command(&mut self, ctx: &mut Ctx, cmd: FlowCommand) -> Next {
         match cmd {
             FlowCommand::QuitGame => Next::Quit,

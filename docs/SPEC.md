@@ -1528,8 +1528,9 @@ Packages:
   in, made by `scripts/third-party-licenses.py`). Config in `~/.config/stepcraft`. (v0.1.0 had `.tar.gz` packages
   instead.)
 - `STEPcraft-batocera-<arch>.zip` (`packaging/linux/package.sh`): the contents of `/userdata/roms/ports`:
-  `STEPcraft.sh` (kiosk), `STEPcraft (Unlocked).sh` (`--unlocked`), a `.keys`
-  file for each (evmapy: Hotkey + Start sends SIGTERM, which SDL turns into a
+  `STEPcraft.sh`, `STEPcraft (Unlocked).sh`, `STEPcraft (1 Pad + Profiles).sh`,
+  `STEPcraft (2 Pads + Profiles).sh` and three `STEPcraft (Kiosk ...).sh`, a `.keys`
+  file for each but the kiosks (evmapy: Hotkey + Start sends SIGTERM, which SDL turns into a
   normal quit), and the game in `.data/STEPcraft` (hidden from EmulationStation).
   The launcher sets `STEPCRAFT_HOME=/userdata/system/configs/stepcraft`, adds
   `--songs /userdata/roms/stepcraft` (created if missing) and
@@ -1554,7 +1555,7 @@ screen with 3D acceleration off.
 
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
-- **STEPcraft Locked** (kiosk): picking the play mode and profiles only. No new preset,
+- **STEPcraft Locked** (everyday play): picking the play mode and profiles only. No new preset,
   no settings, no edit. Runs `stepcraft --locked`.
 - **STEPcraft Unlocked**: the same screens plus a "New profile" slab at the end of the
   one-player row, Edit / Delete buttons there for the mouse (hold Start also edits) and a
@@ -1569,6 +1570,49 @@ replace them along with the game. `stepcraft shortcuts` still adds Start menu /
 applications menu and desktop entries pointing at `stepcraft --locked/--unlocked`.
 The in-game Unlocked screens replace the separate Tauri GUI; everything stays reachable
 from MCP too.
+
+## Launchers for one and two pads
+**STEPcraft 1 Pad + Profiles** and **STEPcraft 2 Pads + Profiles** (Lee, Dec 26: "like the
+more unlocked versions, but adding profiles", "hiding the 3 and 4 pad things"): Unlocked
+(`--unlocked --pads 1` or `2`) for a machine that never has more pads. `--pads` works with
+`--locked` and `--kiosk` too. Code: `crates/stepcraft/src/pads.rs`.
+- 1 pad: Solo only, so the game opens on the profiles. 2 pads: Solo, Doubles and 2P (2P
+  DOUBLE needs four pads). `launcher.hidden_modes` can hide more; if it leaves nothing, all
+  of these show.
+- Settings show players 1 and 2 only: note skins, player colours, default speeds, the
+  controls' mapping slot, what a controller can be set to, the lights' picture. What is saved for players 3 and 4 stays.
+
+## Kiosk
+A public cabinet where whoever walks up plays as Guest (Lee, Dec 26: "an executable to jump
+into guest mode for kiosk setup cabs", then "3 executables"). Full screen unless
+`--windowed`. Code: `crates/stepcraft/src/kiosk.rs`.
+- **STEPcraft Kiosk 1 Pad** (`--kiosk --pads 1`): Solo only, opens right on the song wheel.
+- **STEPcraft Kiosk 2 Pad** (`--kiosk --pads 2`): "How many players?" with Solo, Doubles and 2P.
+- **STEPcraft Kiosk All Pads** (`--kiosk`): "How many players?" with every play mode.
+- The launcher decides the play modes; `launcher.hidden_modes` doesn't count. The cursor
+  starts on `default_mode` where it is offered. Start goes straight to the song
+  wheel with everyone a Guest. "The start" below is the wheel with 1 Pad. No profile pickers, also when Guest is hidden in
+  Settings, and always the modern menu.
+- Every return to the start screen is a fresh start for the next players: Guests back at
+  C150 with normal modifiers, song speed 100%, the wheel from the top, stage 1. (Outside a
+  kiosk a Guest's changes last until the game closes.)
+- No pad or controller button closes the game. What quits elsewhere (hold Back, Back + Start)
+  goes back to the start; on the start screen it does nothing. The owner closes it with
+  Alt+F4 on a keyboard, and opens STEPcraft Unlocked for Settings.
+- Nobody there: after `launcher.kiosk_idle_seconds` (default 60, 0 = never; Settings > Game
+  menus > "Kiosk starts over after") without a press it goes back to the start. The last 10 s
+  count down ("STILL THERE?"); the press that answers does nothing else. With 1 Pad the time runs only
+  once somebody has pressed something, so an unused cabinet stays on the wheel (and its
+  jukebox) without countdowns. A running song
+  doesn't count: it pauses by itself after 10 s of missed steps, and the time runs from
+  there. Five minutes without one press ends anything.
+- The owner's things stay out of reach: no favoriting (the owner's Favorites still show) and
+  no player profiles on the wheel's menu, no visualizer benchmark offer, no update notes.
+- The release folders have the three (`.exe` on Windows): the same small launcher under
+  names with "kiosk" and "1 pad" or "2 pad" (neither: every play mode; "profiles" or
+  "unlocked" without "kiosk": `--unlocked`). Batocera has
+  `STEPcraft (Kiosk 1 Pad).sh` and so on, without `.keys` files so Hotkey + Start isn't set
+  up for them. `stepcraft shortcuts` adds shortcuts for every launcher.
 
 ## Mouse
 The whole interface works with a mouse: click tiles, mode arrows, buttons, wheel rows;

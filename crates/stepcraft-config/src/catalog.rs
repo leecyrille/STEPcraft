@@ -461,6 +461,11 @@ pub(crate) const SHARED: &[Desc] = &[
         "Offer the Guest profile (default true): party mode for whoever walks up, with every song, C150 each time the game starts, and no scores or skill kept. It can't be edited or deleted, only hidden.",
     ),
     d(
+        "launcher.kiosk_idle_seconds",
+        || ValueKind::Integer { min: 0, max: 3600 },
+        "Kiosk mode (`stepcraft --kiosk`, everyone plays as Guest): go back to the start after this many seconds without a press, with a countdown first (default 60; 0 = never). A song being played doesn't count.",
+    ),
+    d(
         "launcher.menu_style",
         || ValueKind::Choice {
             values: vec!["modern".into(), "traditional".into()],

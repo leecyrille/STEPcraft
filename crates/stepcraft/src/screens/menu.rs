@@ -25,6 +25,10 @@
 //! is pressed ([`crate::sides`]), and a click on the icon switches it. Two
 //! profiles that look like one person's are offered to be joined ([`join`]).
 //!
+//! **Kiosk** (`--kiosk`): only the play mode; Start goes to the song wheel
+//! with everyone a fresh Guest, and nothing quits ([`crate::kiosk`]). With one
+//! pad there is no menu at all ([`super::Screen::menu`]).
+//!
 //! Behind it all the visualizer runs, on quiet music ([`music`]): the last
 //! song played, then random ones.
 //!
@@ -265,6 +269,7 @@ pub struct MenuScreen {
     /// The multiplayer picks (on the profile step of those modes).
     versus: Option<Versus>,
     unlocked: bool,
+    kiosk: bool,
     flow: FlowController,
     confirm: Option<Confirm>,
     /// "Is this the same person?" is on screen.
@@ -281,6 +286,9 @@ pub struct MenuScreen {
 
 impl MenuScreen {
     pub fn new(ctx: &mut Ctx) -> Self {
+        if ctx.kiosk {
+            crate::kiosk::start_over(ctx);
+        }
         let mut s = MenuScreen {
             presets: Vec::new(),
             skills: Vec::new(),
@@ -293,6 +301,7 @@ impl MenuScreen {
             reel: 0.0,
             versus: None,
             unlocked: ctx.unlocked,
+            kiosk: ctx.kiosk,
             flow: FlowController::default(),
             confirm: None,
             join: None,
@@ -329,7 +338,8 @@ impl MenuScreen {
             s.pos = i as i32;
         }
         s.reel = s.pos as f32;
-        if s.only_mode() || back.is_some_and(|m| m.step == Step::Profile) {
+        let modes_only = s.only_mode() && !s.kiosk;
+        if modes_only || back.is_some_and(|m| m.step == Step::Profile) {
             s.open_profiles(ctx);
         }
         // Show-all resets to filtered whenever you come back here.
@@ -389,7 +399,7 @@ impl MenuScreen {
             }
         }
         // Modes hidden or shown in the settings.
-        let visible = ctx.store.settings().launcher.visible_modes();
+        let visible = ctx.play_modes();
         let cols = columns(&visible);
         let same = cols.len() == self.columns.len()
             && cols
@@ -443,6 +453,16 @@ impl MenuScreen {
         } else {
             PlayMode::Solo
         }
+    }
+
+    /// On to the profiles; in a kiosk to the song wheel, everyone a Guest.
+    fn go_on(&mut self, ctx: &mut Ctx) -> Next {
+        if !self.kiosk {
+            self.open_profiles(ctx);
+            return Next::Stay;
+        }
+        crate::kiosk::seat(ctx, self.mode());
+        Next::Wheel
     }
 
     /// On to the profiles.
@@ -547,8 +567,7 @@ impl MenuScreen {
             return Next::Settings;
         }
         if self.step == Step::Mode {
-            self.open_profiles(ctx);
-            return Next::Stay;
+            return self.go_on(ctx);
         }
         match self.item() {
             Some(Item::New) => Next::EditPreset(None),
@@ -702,7 +721,7 @@ impl MenuScreen {
             Some(FlowCommand::Back) => {
                 if self.step == Step::Profile {
                     self.open_modes();
-                } else {
+                } else if !self.kiosk {
                     self.toast("Hold BACK to quit");
                 }
                 return Next::Stay;
@@ -885,7 +904,7 @@ impl MenuScreen {
         }
     }
 
-    fn mode_click(&mut self, ctx: &Ctx, click: [f32; 2]) -> Next {
+    fn mode_click(&mut self, ctx: &mut Ctx, click: [f32; 2]) -> Next {
         let slabs = draw::mode_columns(&self.open);
         let Some(i) = slabs.iter().position(|s| s.contains(click)) else {
             return Next::Stay;
@@ -900,9 +919,9 @@ impl MenuScreen {
         let boxes = draw::choice_boxes(x, self.columns[i].modes.len());
         if let Some(k) = boxes.iter().position(|b| b.contains(click)) {
             self.columns[i].pick = k;
-            self.open_profiles(ctx);
+            return self.go_on(ctx);
         } else if draw::mode_button(x).contains(click) {
-            self.open_profiles(ctx);
+            return self.go_on(ctx);
         }
         Next::Stay
     }

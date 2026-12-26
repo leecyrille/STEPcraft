@@ -9,6 +9,9 @@
 //! Unlocked: Menu -> Preset (new / edit) -> Menu; Menu -> Settings <-> Offset tester.
 //! Back on the menu (or on the wheel without a menu), or Back + Start anywhere: quit.
 //!
+//! Kiosk (`--kiosk`): the menu is only the play mode, everyone is a Guest, and
+//! whatever would quit goes back to the menu ([`crate::kiosk`]).
+//!
 //! The menu itself has two steps: the play mode, then who plays (menu.rs).
 //!
 //! Traditional menu (settings.launcher.menu_style = "traditional"): "Menu" is
@@ -94,8 +97,13 @@ pub enum Screen {
 
 impl Screen {
     /// The main menu: the preset launcher, or the play-style screen in the
-    /// traditional menu style.
+    /// traditional menu style. A one-pad kiosk starts on the song wheel.
     pub fn menu(ctx: &mut Ctx) -> Self {
+        if ctx.kiosk_wheel_start() {
+            crate::kiosk::start_over(ctx);
+            crate::kiosk::seat(ctx, PlayMode::Solo);
+            return Self::wheel(ctx);
+        }
         if ctx.traditional_menu() {
             Screen::Style(Box::new(StyleScreen::new(ctx)))
         } else {
@@ -173,6 +181,15 @@ impl Screen {
             Screen::Gameplay(_) | Screen::Offset(_) => false,
             Screen::Training(t) => !t.playing(),
             _ => true,
+        }
+    }
+
+    /// A song (or training) is running, not paused.
+    pub fn playing(&self) -> bool {
+        match self {
+            Screen::Gameplay(g) => !g.paused(),
+            Screen::Training(t) => t.stepping(),
+            _ => false,
         }
     }
 

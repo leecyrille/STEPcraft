@@ -412,6 +412,8 @@ pub struct Ctx {
     /// Unlocked launcher (`--unlocked`): new / edit / delete presets and
     /// Settings. Locked (the default) only picks presets.
     pub unlocked: bool,
+    /// Public cabinet (`--kiosk`, see [`crate::kiosk`]).
+    pub kiosk: bool,
     /// The launcher is part of this run (no `--profile`): Back on the wheel
     /// returns to it instead of quitting.
     pub has_launcher: bool,
@@ -497,7 +499,9 @@ impl Ctx {
         let song_speed = args.mods.as_ref().map_or(crate::speed::NORMAL, |m| {
             crate::speed::tidy(f64::from(m.music_rate))
         });
+        let kiosk = args.kiosk;
         Ctx {
+            kiosk,
             store,
             audio,
             library,
@@ -757,9 +761,24 @@ impl Ctx {
         self.seed
     }
 
+    /// The play modes to choose from: what the pads can play (`--pads`),
+    /// minus those hidden in Settings (which a kiosk ignores).
+    pub fn play_modes(&self) -> Vec<PlayMode> {
+        let pads = self.args.pads;
+        if self.kiosk {
+            return pads.modes().to_vec();
+        }
+        pads.of(&self.store.settings().launcher.visible_modes())
+    }
+
+    /// A kiosk with one play mode: it starts on the song wheel.
+    pub fn kiosk_wheel_start(&self) -> bool {
+        self.kiosk && self.play_modes().len() == 1
+    }
+
     /// The menu style from Settings.
     pub fn traditional_menu(&self) -> bool {
-        self.store.settings().launcher.menu_style == MenuStyle::Traditional
+        !self.kiosk && self.store.settings().launcher.menu_style == MenuStyle::Traditional
     }
 
     /// Traditional menu: player `p`'s (0-based) made-up preset from their
@@ -834,6 +853,12 @@ impl Ctx {
             ..l.clone()
         };
         true
+    }
+
+    /// Every player slot's Guest as it comes with the game (kiosk: the next
+    /// players). Call it after the old screen's `leave`.
+    pub fn fresh_guests(&mut self) {
+        self.guests = std::array::from_fn(|_| Launcher::guest_default());
     }
 
     /// Re-reads the presets by name after a config change.
@@ -1374,7 +1399,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     startup_mark("SDL and input");
     let machine = store.machine();
     let res = machine.video.resolution;
-    let fullscreen = store.settings().video.fullscreen && !args.windowed;
+    let fullscreen = (args.kiosk || store.settings().video.fullscreen) && !args.windowed;
     let mut window = video
         .window("STEPcraft", res.width, res.height)
         .position_centered()
@@ -1444,7 +1469,11 @@ pub fn run(args: PlayArgs) -> Result<()> {
     ctx.has_launcher = ctx.session.is_none();
     log::info!(
         "launcher: {}",
-        if ctx.unlocked { "unlocked" } else { "locked" }
+        match (ctx.kiosk, ctx.unlocked) {
+            (true, _) => "kiosk (Alt+F4 closes the game)",
+            (_, true) => "unlocked",
+            _ => "locked",
+        }
     );
     ctx.logo = logo_image.map(|l| crate::logo::upload(&mut renderer, &l));
     ctx.sponsor_logo = crate::assets::find_image(crate::assets::PACTO_LOGO)
@@ -1524,6 +1553,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let mut lights_cfg = crate::lights::Configured::default();
     let mut signals = crate::lights::Signals::default();
     let mut fps_since = last_frame;
+    let mut kiosk_watch = crate::kiosk::Watch::start(last_frame);
+    let mut kiosk_idle = crate::kiosk::Idle::Here;
 
     'main: loop {
         // ---- events -------------------------------------------------------------
@@ -1557,6 +1588,19 @@ pub fn run(args: PlayArgs) -> Result<()> {
         for event in events.poll_iter() {
             match &event {
                 Event::Quit { .. } => break 'main,
+                // The owner's way out of a kiosk, also where no window
+                // manager handles it (Batocera).
+                Event::KeyDown {
+                    keycode: Some(Keycode::F4),
+                    keymod,
+                    ..
+                } if ctx.kiosk
+                    && keymod.intersects(
+                        sdl3::keyboard::Mod::LALTMOD | sdl3::keyboard::Mod::RALTMOD,
+                    ) =>
+                {
+                    break 'main
+                }
                 // Only the game window's own events: the hidden projectM
                 // window reports its size too, and must not resize the
                 // game's surface (it shrank the picture into a corner).
@@ -1863,6 +1907,41 @@ pub fn run(args: PlayArgs) -> Result<()> {
             }
         }
 
+        // ---- kiosk: is anybody there? -------------------------------------------
+        if ctx.kiosk {
+            let p = &ctx.pointer;
+            let pressed = inputs.iter().any(|i| i.pressed)
+                || !ctx.text.is_empty()
+                // Opening the window moves the pointer too.
+                || (p.moved && !kiosk_watch.fresh())
+                || p.down
+                || p.right_click
+                || p.wheel_rows != 0
+                || p.wheel_x != 0
+                || p.spin_rows != 0;
+            let after = f64::from(ctx.store.settings().launcher.kiosk_idle_seconds);
+            // On the start screen there is nothing to go back from.
+            let busy = screen.playing() && !ctx.args.autoplay;
+            let warned = matches!(kiosk_idle, crate::kiosk::Idle::Warning(_));
+            kiosk_idle = match screen {
+                Screen::Menu(_) => {
+                    // Whoever leaves it is there.
+                    kiosk_watch = crate::kiosk::Watch::new(frame_start);
+                    crate::kiosk::Idle::Here
+                }
+                _ => kiosk_watch.update(frame_start, pressed, busy, after),
+            };
+            // The press that answers the countdown does nothing else.
+            if warned && pressed {
+                inputs.retain(|i| !i.pressed);
+                ctx.text.clear();
+                ctx.pointer = Pointer {
+                    pos: ctx.pointer.pos,
+                    ..Pointer::default()
+                };
+            }
+        }
+
         // ---- update ---------------------------------------------------------------
         if screen.menu_sounds() && !ctx.text_active {
             menu_sounds(&mut ctx, &inputs);
@@ -1879,7 +1958,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         // The visualizer benchmark: offered on menus (never mid-song), and
         // the offer takes the input while it's up.
         let offer_screen = screen.takes_library() && !matches!(screen, Screen::Settings(_));
-        ctx.update_vis_bench(offer_screen && !ctx.text_active, no_offer);
+        ctx.update_vis_bench(offer_screen && !ctx.text_active, no_offer || ctx.kiosk);
         ctx.follow_updates();
         let none: Vec<Input> = Vec::new();
         let shown = if offer_screen && ctx.vis_offer_input(&inputs, &mut renderer) {
@@ -1896,10 +1975,26 @@ pub fn run(args: PlayArgs) -> Result<()> {
         }
         let next = screen.update(&mut ctx, shown, &mut renderer);
         ctx.visualizer.after_frame();
+        // In a kiosk nothing the players press closes the game: it starts
+        // over instead, as it does when they are gone.
+        let gone = kiosk_idle == crate::kiosk::Idle::Gone;
+        let next = match next {
+            _ if gone => {
+                log::info!("kiosk: nobody there, starting over");
+                kiosk_idle = crate::kiosk::Idle::Here;
+                Next::Menu
+            }
+            Next::Quit if ctx.kiosk && matches!(screen, Screen::Menu(_)) => Next::Stay,
+            Next::Quit if ctx.kiosk => Next::Menu,
+            n => n,
+        };
         match next {
             Next::Stay => {}
             Next::Quit => break 'main,
             other => {
+                if matches!(other, Next::Menu) {
+                    kiosk_watch = crate::kiosk::Watch::start(frame_start);
+                }
                 screen.leave(&mut ctx, &mut renderer);
                 ctx.set_text_input(false);
                 ctx.skins.preview = None;
@@ -2034,8 +2129,10 @@ pub fn run(args: PlayArgs) -> Result<()> {
                     &ctx.fonts,
                     &mut frame,
                 );
-            } else if let Some((text, err, _)) =
-                ctx.vis_tag.as_ref().filter(|t| t.2 > ctx.now && !in_song)
+            } else if let Some((text, err, _)) = ctx
+                .vis_tag
+                .as_ref()
+                .filter(|t| t.2 > ctx.now && !in_song && !ctx.kiosk)
             {
                 let color = if *err {
                     crate::theme::pal().judgment_miss
@@ -2064,6 +2161,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 && ctx.args.record.is_none()
             {
                 crate::fps::draw_warning(&ctx.fps, ctx.target_fps(), &ctx.fonts, &mut frame);
+            }
+            if let crate::kiosk::Idle::Warning(left) = kiosk_idle {
+                crate::kiosk::draw_warning(&mut frame, &ctx.fonts, left);
             }
             if let Err(e) = frame.end() {
                 log::warn!("frame: {e}");

@@ -426,6 +426,8 @@ pub struct WheelScreen {
     entered: f64,
     /// Last input of any kind (pad, keyboard, mouse, spinner).
     last_input: f64,
+    /// A public cabinet: no favorites and no profiles.
+    kiosk: bool,
     /// Jukebox: idle for [`JUKEBOX_IDLE`], playing random whole songs.
     jukebox: bool,
     /// Song search: the query while the search lists songs (Some even
@@ -654,6 +656,7 @@ impl WheelScreen {
             entered: ctx.now,
             last_input: ctx.now,
             jukebox: false,
+            kiosk: ctx.kiosk,
             search: None,
             typing: false,
             suggest: Vec::new(),
@@ -2001,7 +2004,7 @@ impl WheelScreen {
         self.draw_footer(ctx, frame, &mut hits);
         self.draw_notice(ctx, frame);
         self.draw_double_tap(ctx, frame);
-        ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
+        ui::quit_hold(frame, ctx, self.flow.quit_progress(ctx.now));
         // Not for a tap: it shows once Start has been down a moment.
         let hold = self.flow.menu_progress(ctx.now);
         if hold > 0.4 {
@@ -4290,6 +4293,8 @@ impl WheelScreen {
             "BACK on a song list comes back here",
             if self.folder_parent.is_some() {
                 "BACK here goes up to all groups"
+            } else if self.kiosk {
+                "BACK here starts over"
             } else {
                 "BACK here returns to the launcher"
             },

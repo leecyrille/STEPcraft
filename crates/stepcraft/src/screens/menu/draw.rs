@@ -306,7 +306,9 @@ impl MenuScreen {
         if let Some(offer) = &self.join {
             offer.draw(ctx, frame);
         }
-        ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
+        if !self.kiosk {
+            ui::quit_hold(frame, ctx, self.flow.quit_progress(ctx.now));
+        }
     }
 
     /// The icon of chosen profile `i`, a button that switches its side.
@@ -481,7 +483,9 @@ impl MenuScreen {
         if self.unlocked && self.versus.is_none() {
             keys.push((Key::Arrows(&[Dir::Up]), "Settings"));
         }
-        keys.push(quit);
+        if !self.kiosk {
+            keys.push(quit);
+        }
         // "Brought to you by" PactoTech (Lee, Dec 20) at the right end.
         let mut right = W - 56.0;
         if let Some(logo) = ctx.sponsor_logo {

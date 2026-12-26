@@ -422,6 +422,11 @@ impl TrainingScreen {
         matches!(&self.at, At::Run(_))
     }
 
+    /// A run is going, not paused.
+    pub fn stepping(&self) -> bool {
+        matches!(&self.at, At::Run(p) if p.paused.is_none())
+    }
+
     /// Remembers what the run showed; returns what is known now.
     fn keep(&mut self, ctx: &mut Ctx, p: &Playing) -> Know {
         let log = &p.run.log;
