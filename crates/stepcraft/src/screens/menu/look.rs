@@ -3,7 +3,7 @@
 
 #![allow(clippy::too_many_arguments)]
 
-use stepcraft_config::{Launcher, ThemeSettings};
+use stepcraft_config::{Launcher, PlayStyle, ThemeSettings};
 use stepcraft_gameplay::skill::{Skill, LEARNING_SONGS};
 use stepcraft_render::{Align, Color, Frame, Rect, TextStyle};
 
@@ -471,6 +471,71 @@ pub fn pads(
     }
 }
 
+/// A computer keyboard, `h` tall, its left edge at `x`: drawn like the
+/// dance pads of [`pads`].
+fn keyboard(frame: &mut Frame<'_>, x: f32, cy: f32, h: f32, color: Color) {
+    let k = h / 32.0;
+    let r = Rect::new(x, cy - h * 0.5, h * KEYBOARD_W, h);
+    frame.round_border(r, 4.0 * k, 2.4 * k, color);
+    let mut key = |x: f32, y: f32, w: f32| {
+        let r = Rect::new(r.x + x * k, r.y + y * k, w * k, 5.6 * k);
+        frame.round_rect(r, 1.2 * k, color);
+    };
+    for y in [5.6, 13.2] {
+        for i in 0..5 {
+            key(5.6 + i as f32 * 8.0, y, 5.6);
+        }
+    }
+    key(5.6, 20.8, 5.6);
+    key(13.6, 20.8, 21.6);
+    key(37.6, 20.8, 5.6);
+}
+
+/// A keyboard icon's width for its height.
+const KEYBOARD_W: f32 = 1.525;
+
+/// What a profile plays on. Guest is for whoever walks up, on either.
+pub fn plays_on(l: &Launcher) -> &'static [PlayStyle] {
+    match l.play_style {
+        _ if l.guest() => &[PlayStyle::Pad, PlayStyle::Keyboard],
+        PlayStyle::Pad => &[PlayStyle::Pad],
+        PlayStyle::Keyboard => &[PlayStyle::Keyboard],
+    }
+}
+
+/// How wide [`play_icons`] are, `h` tall.
+pub fn play_icons_w(on: &[PlayStyle], h: f32) -> f32 {
+    let each = on.iter().map(|s| match s {
+        PlayStyle::Pad => h,
+        PlayStyle::Keyboard => h * KEYBOARD_W,
+    });
+    each.sum::<f32>() + h * 0.2 * on.len().saturating_sub(1) as f32
+}
+
+/// Dance pad and keyboard icons in a row from `x`, `h` tall.
+pub fn play_icons(
+    frame: &mut Frame<'_>,
+    on: &[PlayStyle],
+    mut x: f32,
+    cy: f32,
+    h: f32,
+    color: Color,
+) {
+    if color.a <= 0.004 {
+        return;
+    }
+    for s in on {
+        match s {
+            PlayStyle::Pad => {
+                let c = [x + h * 0.5, cy];
+                pads(frame, c, h, 0.0, &[color], Color::TRANSPARENT);
+            }
+            PlayStyle::Keyboard => keyboard(frame, x, cy, h, color),
+        }
+        x += play_icons_w(&[*s], h) + h * 0.2;
+    }
+}
+
 /// How the level chips are laid out: chip width, and whether they had to be
 /// shortened to MIN, NOMINAL, MAX.
 fn chip_layout(n: u8, w: f32, gap: f32, max_w: f32) -> (f32, bool) {
@@ -705,6 +770,17 @@ mod tests {
                 assert!(ui::luma(s.main) > 0.66, "{c:06x}");
             }
         }
+    }
+
+    #[test]
+    fn profiles_show_what_they_play_on() {
+        let mut l = Launcher::guest_default();
+        assert_eq!(plays_on(&l), [PlayStyle::Pad, PlayStyle::Keyboard]);
+        l.name = "Sam".into();
+        assert_eq!(plays_on(&l), [PlayStyle::Pad]);
+        l.play_style = PlayStyle::Keyboard;
+        assert_eq!(plays_on(&l), [PlayStyle::Keyboard]);
+        assert!(play_icons_w(plays_on(&l), 40.0) > 40.0);
     }
 
     #[test]
