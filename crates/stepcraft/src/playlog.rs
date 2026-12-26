@@ -34,7 +34,10 @@ use stepcraft_gameplay::{HoldResult, TapJudgment};
 /// `rate_changes`; `setup.music_rate` is the speed the song started at.
 /// v8 (Lee, Dec 25: learn from the parts that were played): songs left before
 /// their end are logged too, with `result.left_early`.
-pub const VERSION: u32 = 8;
+/// v9 (Lee, Dec 26: ITG timing, with DDR and StepMania to choose from): `setup`
+/// adds `timing`; lines without it were judged by StepMania's. `skill.expected`
+/// stays on StepMania timing, as the skill rating does.
+pub const VERSION: u32 = 9;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -219,6 +222,9 @@ pub struct SetupLog {
     pub visual_offset_ms: f64,
     /// The profile's play style: `pad` or `keyboard`.
     pub play_style: String,
+    /// Whose timing steps were judged by: `itg`, `ddr` or `stepmania`
+    /// (what lines without it were).
+    pub timing: String,
     /// What the arrows were pressed on: `keyboard`, `pad`, `encoder`,
     /// `gamepad`, `mixed`, or empty when unknown. The profile's
     /// `play_style` is only what someone chose.
@@ -385,6 +391,7 @@ mod tests {
                 global_offset_ms: 0.0,
                 visual_offset_ms: 0.0,
                 play_style: "pad".into(),
+                timing: "itg".into(),
                 input: "keyboard".into(),
                 song_fix_ms: 0.0,
                 audio_device: "Speakers".into(),

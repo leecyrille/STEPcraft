@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use stepcraft_audio::{AudioError, LoadHandle, Sound};
 use stepcraft_chart::{load_song_file, Chart, Song, TimingData};
 use stepcraft_config::bindings::{Action, PlayMode};
-use stepcraft_config::settings::JudgeWindows;
+use stepcraft_config::settings::GameplaySettings;
 use stepcraft_config::{AccuracyPosition, Quality, SongBackground};
 use stepcraft_config::{FailSetting, Launcher, Score, ScoreKey};
 use stepcraft_gameplay::away::AwayWatch;
@@ -40,6 +40,7 @@ use crate::busiest::Busiest;
 use crate::images::{decode_file, Decode};
 use crate::library::SongMeta;
 use crate::notes::{self, FieldNote, Scroll};
+use crate::rescore::{under_all, Played};
 use crate::theme::{self, judgment_color, pal, plain, player_color, style, H, W};
 use crate::ui;
 use crate::visualizer;
@@ -149,6 +150,9 @@ struct Player {
     steps: u32,
     /// The life sample where the player failed, if they did.
     fail_sample: Option<usize>,
+    /// The timing windows in real time (the judge has them at the song's
+    /// speed).
+    windows: TimingWindows,
     /// Every judged step, hold and mine hit, for the play log.
     events: Vec<crate::playlog::StepLog>,
     /// The chart picked (results and scores go to it, even after a drop).
@@ -304,7 +308,8 @@ impl Player {
     /// (0-100). `None` in traditional mode and for a chart too short to rate.
     fn expected(&self, music_rate: f64) -> Option<f64> {
         self.calculated?;
-        pace_target(None, self.skill_before.as_ref(), self.rating, music_rate)
+        let skill = self.skill_before.as_ref();
+        pace_target(None, skill, self.rating, music_rate, &self.windows)
     }
 
     /// Whether this player walked away from the song (docs/SPEC.md
@@ -660,8 +665,9 @@ fn audio_failed(ctx: &mut Ctx, meta: &SongMeta, why: &str) {
 }
 
 /// The timing windows the settings give.
-pub(crate) fn windows_from(j: &JudgeWindows) -> TimingWindows {
-    let d = TimingWindows::default();
+pub(crate) fn windows_from(g: &GameplaySettings) -> TimingWindows {
+    let j = &g.judge_windows;
+    let d = crate::rescore::windows(g.timing);
     let ms = |v: Option<f64>, def: f64| v.map_or(def, |m| m / 1000.0);
     TimingWindows {
         marvelous: ms(j.marvelous_ms, d.marvelous),
@@ -726,10 +732,11 @@ fn pace_target(
     skill: Option<&stepcraft_gameplay::skill::Skill>,
     rating: (f64, f64, f64),
     music_rate: f64,
+    windows: &TimingWindows,
 ) -> Option<f64> {
     best.or_else(|| {
         let (level, _, _) = crate::skill::at_rate(rating, music_rate);
-        skill.map(|k| k.expected(level) * 100.0)
+        skill.map(|k| crate::skill::under(k.expected(level), windows) * 100.0)
     })
 }
 
@@ -798,8 +805,9 @@ impl GameplayScreen {
             } = ready;
             let skill_before = (!session.traditional)
                 .then(|| crate::skill::skill_of(profile, &saved_preset(ctx, &preset)));
+            let windows = windows_from(&s.gameplay);
             let config = GameplayConfig {
-                windows: windows_from(&s.gameplay.judge_windows).scaled(music_rate),
+                windows: windows.scaled(music_rate),
                 fail: fail_mode(preset.fail),
                 ..GameplayConfig::default()
             };
@@ -814,7 +822,8 @@ impl GameplayScreen {
                 chart.difficulty,
                 !crate::speed::is_normal(music_rate),
             );
-            let pace_target = pace_target(best, skill_before.as_ref(), rating, music_rate);
+            let pace_target =
+                pace_target(best, skill_before.as_ref(), rating, music_rate, &windows);
             players.push(Player {
                 fx: std::cell::RefCell::new(ArrowEffects::new(&mods, usize::from(columns))),
                 mods,
@@ -833,6 +842,7 @@ impl GameplayScreen {
                 offsets_ms: Vec::new(),
                 steps: 0,
                 fail_sample: None,
+                windows,
                 events: Vec::new(),
                 picked: (chart.difficulty, chart.meter),
                 rating,
@@ -1252,7 +1262,13 @@ impl GameplayScreen {
                     c.chart.difficulty,
                     self.tempo.changed() || !crate::speed::is_normal(rate),
                 );
-                pl.pace_target = pace_target(pl.best, pl.skill_before.as_ref(), pl.rating, rate);
+                pl.pace_target = pace_target(
+                    pl.best,
+                    pl.skill_before.as_ref(),
+                    pl.rating,
+                    rate,
+                    &pl.windows,
+                );
                 // The request may name one chart for everyone.
                 if let Some(first) = self.request.charts.first().copied() {
                     while self.request.charts.len() <= p {
@@ -1324,9 +1340,7 @@ impl GameplayScreen {
                     events: p.events.clone(),
                     runs: p.runs.clone(),
                     end: self.last_time,
-                    edges: panel::window_edges(&windows_from(
-                        &ctx.store.settings().gameplay.judge_windows,
-                    )),
+                    edges: panel::window_edges(&windows_from(&ctx.store.settings().gameplay)),
                 };
                 PlayerResult {
                     song,
@@ -1402,7 +1416,7 @@ impl GameplayScreen {
         }
         self.recorded = true;
         let style = ChartStyle::for_mode(self.mode);
-        let windows = windows_from(&ctx.store.settings().gameplay.judge_windows);
+        let windows = windows_from(&ctx.store.settings().gameplay);
         let rates = self.rates();
         let mut results = self.player_results(ctx);
         let now = stepcraft_config::now_unix() as f64;
@@ -1465,7 +1479,7 @@ impl GameplayScreen {
         let abandoned: Vec<bool> = self.players.iter().map(Player::abandoned).collect();
         // The accuracy the skill goes by: up to the fail, without the song's
         // steady offset.
-        let windows = windows_from(&ctx.store.settings().gameplay.judge_windows);
+        let windows = windows_from(&ctx.store.settings().gameplay);
         let steady: Vec<f64> = self
             .players
             .iter()
@@ -1609,7 +1623,8 @@ impl GameplayScreen {
                     after: est.skill,
                     held: est.verdicts.last() == Some(&stepcraft_gameplay::skill::Verdict::Held),
                     level: o,
-                    expected: before.expected(o),
+                    expected: crate::skill::under(before.expected(o), &windows),
+                    windows: windows.clone(),
                     song: (
                         played(before.overall, o),
                         played(before.fitness, fi),
@@ -1675,7 +1690,10 @@ impl GameplayScreen {
                 // Saved in every speed tier it counts in (1X, X, ANY); the
                 // results tag names the widest tier with a record, else the
                 // widest with a best.
-                match ctx.store.record_score_tiers(&p.preset.name, key, score) {
+                let played = Played::of(&p.events, f64::INFINITY, &rates, &windows);
+                let timing = ctx.store.settings().gameplay.timing;
+                let scores = under_all(&score, timing, &played);
+                match ctx.store.record_timed_scores(&p.preset.name, key, scores) {
                     Ok(tiers) => {
                         let pick = tiers
                             .iter()
@@ -1770,6 +1788,7 @@ impl GameplayScreen {
                             _ => "pad",
                         }
                         .into(),
+                        timing: ctx.store.settings().gameplay.timing.key().into(),
                         input: self.pressed_on.name().into(),
                         song_fix_ms: self.song_fix_ms,
                         audio_device: ctx.audio.device_name().to_string(),

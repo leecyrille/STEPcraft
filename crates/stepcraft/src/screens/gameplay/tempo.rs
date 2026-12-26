@@ -234,7 +234,7 @@ impl GameplayScreen {
         self.music_rate = rate;
         // Wall-clock seconds, as the timing windows.
         self.visual_offset *= rate / old;
-        let windows = windows_from(&ctx.store.settings().gameplay.judge_windows).scaled(rate);
+        let windows = windows_from(&ctx.store.settings().gameplay).scaled(rate);
         // Before the first step it is as if the speed had been picked on the
         // Modifiers screen.
         let fresh = !slowed && self.players.iter().all(|p| p.untouched());
@@ -253,7 +253,13 @@ impl GameplayScreen {
             // A mix of two charts still has no result to be held against.
             if pl.changes.is_empty() {
                 pl.best = saved_best(ctx, &pl.preset, &self.meta, style, pl.picked.0, other);
-                pl.pace_target = pace_target(pl.best, pl.skill_before.as_ref(), pl.rating, rate);
+                pl.pace_target = pace_target(
+                    pl.best,
+                    pl.skill_before.as_ref(),
+                    pl.rating,
+                    rate,
+                    &pl.windows,
+                );
             }
             if !fresh {
                 pl.speed_note = Some(SpeedNote {

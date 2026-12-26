@@ -8,11 +8,16 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use stepcraft_config::{ConfigStore, Modifiers, Moments, SkillPlay};
+use stepcraft_config::{ConfigStore, JudgeTiming, Modifiers, Moments, SkillPlay};
 use stepcraft_gameplay::moments::{measure, Step};
-use stepcraft_gameplay::{ChartStyle, TimingWindows};
+use stepcraft_gameplay::{ChartStyle, TapJudgment, TimingWindows};
 
 use crate::playlog::StepLog;
+
+/// What accuracy is measured by for the skill rating, whatever timing a play
+/// was judged by: skills stay comparable, and switching the timing doesn't
+/// move them. StepMania's, which every play before Dec 26, 2026 had.
+pub const RULER: TimingWindows = TimingWindows::STEPMANIA;
 
 /// Hits needed before a song's steady offset can be told.
 pub const STEADY_MIN_HITS: usize = 20;
@@ -29,8 +34,8 @@ pub struct Judged {
     /// Its chart row (`None` in the oldest log lines).
     pub row: Option<i32>,
     pub col: u8,
-    /// Boo or missed.
-    pub lost: bool,
+    /// As judged in the play.
+    pub judgment: TapJudgment,
     /// Its offset in real ms, `None` when missed.
     pub offset: Option<f64>,
 }
@@ -38,15 +43,39 @@ pub struct Judged {
 impl Judged {
     /// `k` as in [`StepLog::k`]; `None` for holds and mines.
     fn new(t: f64, row: Option<i32>, col: u8, k: &str, offset: Option<f64>) -> Option<Judged> {
-        let miss = k == "Miss";
-        let tap = miss || matches!(k, "W1" | "W2" | "W3" | "W4" | "W5");
-        tap.then_some(Judged {
+        let judgment = match k {
+            "W1" => TapJudgment::Marvelous,
+            "W2" => TapJudgment::Perfect,
+            "W3" => TapJudgment::Great,
+            "W4" => TapJudgment::Good,
+            "W5" => TapJudgment::Boo,
+            "Miss" => TapJudgment::Miss,
+            _ => return None,
+        };
+        Some(Judged {
             t,
             row,
             col,
-            lost: miss || k == "W5",
-            offset: offset.filter(|_| !miss),
+            judgment,
+            offset: offset.filter(|_| judgment != TapJudgment::Miss),
         })
+    }
+
+    /// An event of a play log line.
+    pub fn from_json(e: &serde_json::Value) -> Option<Judged> {
+        Judged::new(
+            e["t"].as_f64()?,
+            e["r"].as_i64().map(|r| r as i32),
+            e["c"].as_u64()? as u8,
+            e["k"].as_str()?,
+            e["o"].as_f64(),
+        )
+    }
+
+    /// Boo or missed, by the [`RULER`].
+    fn lost(&self) -> bool {
+        self.offset
+            .is_none_or(|ms| ms.abs() / 1000.0 > RULER.good + RULER.add)
     }
 
     pub fn of(e: &StepLog) -> Option<Judged> {
@@ -83,25 +112,36 @@ pub fn real_time(rates: &Rates, t: f64) -> f64 {
     real + (t - at) / rate
 }
 
-/// The rows of a play as the model reads them: when each was due, its share
-/// of the points and its offset, the song's steady offset (the median of its
-/// hits) taken out. `windows` are the real-time ones.
-pub fn steps(events: &[Judged], rates: &Rates, windows: &TimingWindows) -> Vec<Step> {
-    // When each step was due. A miss is judged as the last window closes.
-    let miss = windows.boo + windows.add;
+/// The steps of each chart row, with the song time each was due, in order.
+/// `miss_after`: how long after that a miss is judged, as the last window
+/// closes (real seconds).
+pub fn rows(
+    events: &[Judged],
+    rates: &Rates,
+    miss_after: f64,
+) -> BTreeMap<i32, Vec<(f64, Judged)>> {
+    let miss = miss_after;
     let due = |e: &Judged| e.t - e.offset.map_or(miss, |o| o / 1000.0) * rate_at(rates, e.t);
     let mut events: Vec<(f64, &Judged)> = events.iter().map(|e| (due(e), e)).collect();
     events.sort_by(|a, b| a.0.total_cmp(&b.0));
     // Rows, by number, or by time where the log has none.
-    let mut rows: BTreeMap<i32, Vec<(f64, &Judged)>> = BTreeMap::new();
+    let mut rows: BTreeMap<i32, Vec<(f64, Judged)>> = BTreeMap::new();
     let (mut n, mut last) = (0, f64::MIN);
     for (t, e) in events {
         if t - last > if e.offset.is_none() { 0.03 } else { 0.008 } {
             n += 1;
             last = t;
         }
-        rows.entry(e.row.unwrap_or(n)).or_default().push((t, e));
+        rows.entry(e.row.unwrap_or(n)).or_default().push((t, *e));
     }
+    rows
+}
+
+/// The rows of a play as the model reads them: when each was due, its share
+/// of the points by the [`RULER`] and its offset, the song's steady offset
+/// (the median of its hits) taken out. `miss_after` as for [`rows`].
+pub fn steps(events: &[Judged], rates: &Rates, miss_after: f64) -> Vec<Step> {
+    let rows = rows(events, rates, miss_after);
     let mut hits: Vec<f64> = rows.values().flatten().filter_map(|e| e.1.offset).collect();
     hits.sort_by(f64::total_cmp);
     let steady = if hits.len() < STEADY_MIN_HITS {
@@ -122,8 +162,8 @@ pub fn steps(events: &[Judged], rates: &Rates, windows: &TimingWindows) -> Vec<S
             Step {
                 time: real_time(rates, row[0].0),
                 cols: row.iter().fold(0, |c, e| c | 1 << (e.1.col & 31)),
-                points: offset.map_or(0.0, |o| points(o, windows) / 3.0),
-                lost: row.iter().any(|e| e.1.lost),
+                points: offset.map_or(0.0, |o| points(o, &RULER) / 3.0),
+                lost: row.iter().any(|e| e.1.lost()),
                 offset,
             }
         })
@@ -146,6 +186,43 @@ pub fn accuracy(steps: &[Step]) -> f64 {
     steps.iter().map(|s| s.points).sum::<f64>() / steps.len().max(1) as f64
 }
 
+/// The timing a line of the play log was judged by.
+pub fn timing_of(line: &serde_json::Value) -> JudgeTiming {
+    line["setup"]["timing"]
+        .as_str()
+        .and_then(JudgeTiming::from_key)
+        .unwrap_or(JudgeTiming::Stepmania)
+}
+
+/// The windows a line of the play log was judged with: the ones in it, else
+/// its timing's.
+pub fn windows_of(line: &serde_json::Value) -> TimingWindows {
+    let own = &line["setup"]["windows"];
+    let given = || serde_json::from_value(own.clone()).ok();
+    own.as_object()
+        .and_then(|_| given())
+        .unwrap_or_else(|| crate::rescore::windows(timing_of(line)))
+}
+
+/// The song's speed over a play in the log.
+pub fn rates_of(line: &serde_json::Value) -> Vec<(f64, f64)> {
+    let first = line["setup"]["music_rate"].as_f64().unwrap_or(1.0);
+    let changes = line["result"]["rate_changes"].as_array();
+    let changes = changes.map_or(&[][..], Vec::as_slice).iter();
+    let changes = changes.filter_map(|c| Some((c["t"].as_f64()?, c["rate"].as_f64()?)));
+    std::iter::once((0.0, first)).chain(changes).collect()
+}
+
+/// The speed a play counts as: the average over its steps.
+pub fn average_rate(steps: &[Judged], rates: &Rates) -> f64 {
+    match steps.len() {
+        n if n > 0 && rates.len() > 1 => {
+            crate::speed::tidy(steps.iter().map(|e| rate_at(rates, e.t)).sum::<f64>() / n as f64)
+        }
+        _ => rates.first().map_or(1.0, |r| r.1),
+    }
+}
+
 /// A play in the log, as far as it is needed here.
 struct Logged {
     time: u64,
@@ -156,39 +233,22 @@ struct Logged {
 }
 
 /// Reads one line of the play log.
-fn read(line: &str, windows: &TimingWindows) -> Option<(String, Logged)> {
+fn read(line: &str) -> Option<(String, Logged)> {
     let v: serde_json::Value = serde_json::from_str(line).ok()?;
     let f = |v: &serde_json::Value| v.as_f64();
     let events: Vec<Judged> = v["events"]
         .as_array()?
         .iter()
-        .filter_map(|e| {
-            Judged::new(
-                f(&e["t"])?,
-                e["r"].as_i64().map(|r| r as i32),
-                e["c"].as_u64()? as u8,
-                e["k"].as_str()?,
-                f(&e["o"]),
-            )
-        })
+        .filter_map(Judged::from_json)
         .collect();
     let (chart, setup, result) = (&v["chart"], &v["setup"], &v["result"]);
     let style = chart["style"].as_str()?;
     let columns = if style == "dance-double" { 8 } else { 4 };
-    let rate = f(&setup["music_rate"]).unwrap_or(1.0);
     let list = |k: &str| result[k].as_array().map_or(&[][..], Vec::as_slice);
-    let mut rates = vec![(0.0, rate)];
-    let changes = list("rate_changes").iter();
-    rates.extend(changes.filter_map(|c| Some((f(&c["t"])?, f(&c["rate"])?))));
-    let steps = steps(&events, &rates, windows);
-    // As the game rates it: at the average speed over the steps.
-    let rate = match events.len() {
-        0 => rate,
-        n if rates.len() > 1 => {
-            crate::speed::tidy(events.iter().map(|e| rate_at(&rates, e.t)).sum::<f64>() / n as f64)
-        }
-        _ => rate,
-    };
+    let rates = rates_of(&v);
+    let steps = steps(&events, &rates, windows_of(&v).boo_window());
+    // As the game rates it.
+    let rate = average_rate(&events, &rates);
     let time = v["time"].as_u64()?;
     let mods: Modifiers = serde_json::from_value(setup["mods"].clone()).unwrap_or_default();
     let changed = (rates.len() > 1 || !list("level_changes").is_empty())
@@ -245,7 +305,6 @@ pub fn measure_saved(store: &mut ConfigStore) -> bool {
         return false;
     }
     let started = std::time::Instant::now();
-    let windows = windows_of(store);
     let mut logged: BTreeMap<String, Vec<Logged>> = BTreeMap::new();
     let oldest = store
         .profile()
@@ -270,7 +329,7 @@ pub fn measure_saved(store: &mut ConfigStore) -> bool {
             log::warn!("can't read {}", path.display());
             continue;
         };
-        for (name, l) in text.lines().filter_map(|l| read(l, &windows)) {
+        for (name, l) in text.lines().filter_map(read) {
             logged.entry(name).or_default().push(l);
         }
     }
@@ -310,7 +369,7 @@ pub fn measure_saved(store: &mut ConfigStore) -> bool {
 }
 
 /// The play log's files, oldest first.
-fn log_files(config_dir: &Path) -> Vec<std::path::PathBuf> {
+pub(crate) fn log_files(config_dir: &Path) -> Vec<std::path::PathBuf> {
     let mut files: Vec<_> = std::fs::read_dir(config_dir.join("plays"))
         .into_iter()
         .flatten()
@@ -322,11 +381,6 @@ fn log_files(config_dir: &Path) -> Vec<std::path::PathBuf> {
     files
 }
 
-/// The timing windows the store's settings give.
-fn windows_of(store: &ConfigStore) -> TimingWindows {
-    crate::screens::gameplay::windows_from(&store.settings().gameplay.judge_windows)
-}
-
 /// The columns of a chart style.
 pub fn columns_of(style: ChartStyle) -> u8 {
     match style {
@@ -335,7 +389,8 @@ pub fn columns_of(style: ChartStyle) -> u8 {
     }
 }
 
-/// What a play looked like up close.
+/// What a play looked like up close; `windows` are the real-time ones it was
+/// played with.
 pub fn of_events(
     events: &[StepLog],
     rates: &Rates,
@@ -343,7 +398,7 @@ pub fn of_events(
     style: ChartStyle,
 ) -> (Vec<Step>, Moments) {
     let judged: Vec<Judged> = events.iter().filter_map(Judged::of).collect();
-    let steps = steps(&judged, rates, windows);
+    let steps = steps(&judged, rates, windows.boo_window());
     let moments = measure(&steps, columns_of(style));
     (steps, moments)
 }
@@ -354,11 +409,6 @@ mod tests {
 
     fn close(a: f64, b: f64) {
         assert!((a - b).abs() < 1e-6, "{a} is not {b}");
-    }
-
-    fn windows() -> TimingWindows {
-        let dir = tempfile::tempdir().unwrap();
-        windows_of(&ConfigStore::open_with_platform(dir.path(), "windows").unwrap())
     }
 
     #[test]
@@ -376,8 +426,7 @@ mod tests {
 
     #[test]
     fn steps_come_from_judged_events() {
-        let w = windows();
-        let miss = w.boo + w.add;
+        let miss = RULER.boo_window();
         let ev = |t, row, col, k: &str, o| Judged::new(t, Some(row), col, k, o);
         assert!(ev(1.0, 0, 0, "Held", None).is_none());
         let events = [
@@ -391,7 +440,7 @@ mod tests {
             ev(3.1, 149, 0, "W1", Some(0.0)),
         ]
         .map(Option::unwrap);
-        let s = steps(&events, &[(0.0, 1.0)], &w);
+        let s = steps(&events, &[(0.0, 1.0)], miss);
         assert_eq!(s.len(), 4);
         for (s, t) in s.iter().zip([1.0, 2.0, 3.0, 3.1]) {
             close(s.time, t);
@@ -403,7 +452,7 @@ mod tests {
         close(accuracy(&s), 0.5);
         // The oldest log lines have no row numbers.
         let old = events.map(|e| Judged { row: None, ..e });
-        assert_eq!(steps(&old, &[(0.0, 1.0)], &w), s);
+        assert_eq!(steps(&old, &[(0.0, 1.0)], miss), s);
     }
 
     /// A log line of a steady stream, `gap` song seconds apart.
@@ -422,9 +471,8 @@ mod tests {
 
     #[test]
     fn a_speed_change_counts_from_its_time() {
-        let w = windows();
         let level = |setup: &str, result: &str| {
-            let (name, l) = read(&line(100, setup, result, 0.125), &w).unwrap();
+            let (name, l) = read(&line(100, setup, result, 0.125)).unwrap();
             assert_eq!(name, "Ann");
             let m = l.play.moments.unwrap();
             let levels: Vec<f32> = m.moments.iter().map(|m| m.0).collect();
@@ -438,7 +486,7 @@ mod tests {
         assert!(changed);
         // Rated as a song at the average speed.
         let of = |result: &str| {
-            let l = read(&line(100, "", result, 0.125), &w).unwrap().1;
+            let l = read(&line(100, "", result, 0.125)).unwrap().1;
             l.play.overall
         };
         assert!(of(slowed) < of("") - 1.0);

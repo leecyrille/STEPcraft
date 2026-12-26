@@ -206,8 +206,11 @@ pub struct SkillChange {
     pub held: bool,
     /// The chart's Overall rating as played (at the music rate).
     pub level: f64,
-    /// The accuracy expected of the player on this chart (0-1).
+    /// The accuracy expected of the player on this chart (0-1), under the
+    /// timing it was played with.
     pub expected: f64,
+    /// That timing's windows, in real time.
+    pub windows: stepcraft_gameplay::TimingWindows,
     /// How this song played, per axis (Overall, Fitness, Technical): the
     /// level the accuracy speaks for.
     pub song: (f64, f64, f64),
@@ -229,6 +232,7 @@ impl SkillChange {
         // A hair more, so that exactly 10 points over is 10 points.
         let over = (actual - self.expected + 1e-9) / peak_gain(self.expected);
         if over <= 0.0 {
+            let actual = crate::skill::by_ruler(actual, &self.windows);
             self.before.residual(self.level, actual).min(0.0)
         } else if over <= 0.5 {
             over
@@ -3478,6 +3482,7 @@ mod tests {
             held: false,
             level,
             expected: expected / 100.0,
+            windows: crate::moments::RULER,
             song: (0.0, 0.0, 0.0),
             history: Vec::new(),
         };

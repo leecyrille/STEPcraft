@@ -739,7 +739,7 @@ impl GameplayScreen {
     /// Timing, life and combos, beside the counts.
     fn panel_graphs(&self, ctx: &Ctx, frame: &mut Frame<'_>, pl: &Player) {
         let x0 = X0 + STEPS_W;
-        let windows = windows_from(&ctx.store.settings().gameplay.judge_windows);
+        let windows = windows_from(&ctx.store.settings().gameplay);
         let mut life: Vec<(f64, f32)> = pl
             .life_trace
             .iter()
