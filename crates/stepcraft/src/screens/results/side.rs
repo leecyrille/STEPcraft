@@ -73,18 +73,7 @@ fn body(ask: &Ask) -> String {
         "encoder" => "You played this song through an arcade encoder, which counts as a keyboard",
         _ => "You played this song on a controller, which counts as a keyboard",
     };
-    let feet = "The arrows were held down the way feet do";
-    match (ask.side, ask.looks) {
-        (PlayStyle::Pad, _) => {
-            format!("{feet}, so it went to your dance pad side, with its own skill and bests.")
-        }
-        (PlayStyle::Keyboard, Some(PlayStyle::Pad)) => {
-            format!("{on}. But {}.", feet.replacen('T', "t", 1))
-        }
-        (PlayStyle::Keyboard, _) => {
-            format!("{on}. That side has its own skill, bests, speed and levels.")
-        }
-    }
+    format!("{on}. That side has its own skill, bests, speed and levels.")
 }
 
 impl ResultsScreen {

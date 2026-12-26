@@ -1712,22 +1712,24 @@ played on), `screens/results/side.rs` (the question).
   song, whatever side was in use, and that side stays in use. The song was still played with
   the speed and mods it was started with.
 - **The question**: Results asks "Saved to your keyboard side: That's right / It was a dance
-  pad" when a keyboard or controller result went to another side than the one in use, when the
-  presses look like feet, or when that device was said to be a dance pad before. Whoever
+  pad" when a keyboard or controller result went to another side than the one in use, or when
+  that device was said to be a dance pad before. How long the arrows are held is never a reason
+  to ask: many people hold the keys down between steps. Whoever
   doesn't answer agrees; in Nonstop the countdown goes on. Moving a result moves its
   bests and what the skill learned from it, and gives the side it leaves its earlier bests
   back. The plays log keeps the side it was first saved to.
 - **Homemade pads** (Lee: a gutted gamepad or an Arduino as the encoder, or an encoder in
   keyboard mode "is not too uncommon"): once a device was said to be a dance pad three times
-  in a row, the presses decide, or the side in use where they can't tell, and a result that
-  went to the pad side that way is only asked about when that changes the side. One "it was a
-  keyboard" starts the count again. Answers are in `side-answers.json`.
-- **Fingers or feet**: from how long arrows are held on steps with at least 280 ms until the
-  next one, holds left out, with at least 40 such steps. A median of 110 ms or less is
-  fingers; 180 ms or more, with a quarter at most under 120 ms, is feet; anything between says
-  nothing. These numbers are an estimate by Claude Opus 5.6 (Dec 26, 2026) without a single
-  logged play on a dance pad. They only decide whether to ask, except for the devices above.
-  Check them against `replay.presses` once there are plays of both kinds. How far
+  in a row, its results stay on the side in use, without a question on the dance pad side and
+  with one on the keyboard side. Only presses that must be fingers move a result from the
+  dance pad side to the keyboard side, and Results asks about that. One "it was a keyboard"
+  starts the count again. Answers are in `side-answers.json`.
+- **Only fingers**: a median press of 110 ms or less on steps with at least 280 ms until the
+  next one, holds left out, with at least 40 such steps. Longer presses say nothing, because
+  feet and fingers both do that: Lee's first two logged keyboard songs had medians of 225 and
+  218 ms. The numbers are an estimate by Claude Opus 5.6 (Dec 26, 2026) without a single
+  logged play on a dance pad, and are only used for the devices above. Check them against
+  `replay.presses` once there are plays of both kinds. How far
   off the hits were doesn't help: Lee's keyboard and pad plays spread the same.
 - **Joining two profiles**: at the start of the game the picker asks "Are Sam-Pad and Sam
   Keyboard the same person?" for two profiles whose names differ only in words like Pad and
