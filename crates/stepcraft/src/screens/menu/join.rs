@@ -40,8 +40,8 @@ impl Offer {
     fn text(&self) -> String {
         let mut text = format!(
             "They can be one profile called {}, with a dance pad side and a keyboard side. \
-             Each side keeps its own skill, bests, speed and levels, and the game picks the \
-             right one. Your files are backed up first, and you can split them again.",
+             Each side keeps its own skill, bests, speed and levels. You pick the side in \
+             the player list. Your files are backed up first, and you can split them again.",
             self.pair.name
         );
         if self.older {

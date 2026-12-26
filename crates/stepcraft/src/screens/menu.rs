@@ -21,9 +21,9 @@
 //! Down within 10 s; the last profile can't be deleted. Hold Back (Esc) 1 s
 //! quits.
 //!
-//! A profile shows the side of it in use, dance pad or keyboard: the one that
-//! is pressed ([`crate::sides`]), and a click on the icon switches it. Two
-//! profiles that look like one person's are offered to be joined ([`join`]).
+//! A profile with a dance pad and a keyboard side is in the list once for each
+//! ([`crate::sides`]). Two profiles that look like one person's are offered to
+//! be joined ([`join`]).
 //!
 //! **Kiosk** (`--kiosk`): only the play mode; Start goes to the song wheel
 //! with everyone a fresh Guest, and nothing quits ([`crate::kiosk`]). With one
