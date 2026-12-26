@@ -2,7 +2,7 @@
 //! "traditional"`): pick the play style, SOLO / DOUBLES / 2P / 3P / 4P /
 //! 2P DOUBLE (minus `settings.launcher.hidden_modes`), then go straight to
 //! the song wheel. There are no presets: each player's speed and other
-//! options come from Settings > Game menus and the player options (double-tap
+//! options come from Settings > Game & menus and the player options (double-tap
 //! Start on a song), and last until the game restarts.
 //!
 //! Left/Right pick a style, Start goes, Back quits (Back + Start too).

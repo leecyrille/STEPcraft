@@ -117,7 +117,7 @@ impl Tab {
             Tab::Theme => "Theme",
             Tab::Lights => "Lights",
             Tab::Offset => "Timing offset",
-            Tab::Menus => "Game menus",
+            Tab::Menus => "Game & menus",
             Tab::Optimize => "Optimize packs",
             Tab::Timing => "Song timing",
             Tab::Updates => "Updates",

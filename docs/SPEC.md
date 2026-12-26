@@ -242,7 +242,7 @@ goes away when someone types on a real keyboard.
 ## Gameplay
 Judgments: Marvelous, Perfect, Great, Good, Boo, Miss; OK/NG for holds and rolls.
 Step timing (Lee, Dec 26: "let's go with ITG", "add a profile for ITG, DDR, and stepmania
-in options"): `settings.gameplay.timing`, Settings > Game menus > Step timing. In ms either
+in options"): `settings.gameplay.timing`, Settings > Game & menus > Step timing. In ms either
 way:
 
 | Timing | Marvelous | Perfect | Great | Good | Boo | Hold | Roll | Mine |
@@ -1755,7 +1755,7 @@ speed you have set ... restart each time you change the speed". Code: `busiest.r
 - Below it: the song speed (one player) or whose it is, and steps per second at that speed.
 
 ## Traditional menu
-Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
+Settings > Game & menus > Menu style (`settings.launcher.menu_style`) switches between
 `modern` (the preset launcher with profiles above, the default) and `traditional`,
 which works like other StepMania-style games:
 1. Style screen: pick SOLO, DOUBLES, 2P, 3P, 4P or 2P DOUBLE (the visible modes).

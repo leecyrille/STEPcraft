@@ -320,7 +320,7 @@ impl Default for GameplaySettings {
     }
 }
 
-/// Whose timing windows steps are judged by (Settings > Game menus "Timing";
+/// Whose timing windows steps are judged by (Settings > Game & menus "Timing";
 /// Lee, Dec 26: "let's go with ITG", with DDR and StepMania to choose from).
 /// The numbers are `stepcraft_gameplay::TimingWindows`'.
 #[derive(
@@ -424,7 +424,7 @@ impl Default for LauncherSettings {
     }
 }
 
-/// How the game starts (Settings > Game menus "Menu style").
+/// How the game starts (Settings > Game & menus "Menu style").
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MenuStyle {

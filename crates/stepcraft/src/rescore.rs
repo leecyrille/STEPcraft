@@ -1,4 +1,4 @@
-//! Scores a play under another timing (Settings > Game menus "Timing") from
+//! Scores a play under another timing (Settings > Game & menus "Timing") from
 //! its judged events: every play is saved under all of them, and the bests
 //! from before that are worked out from the play log once.
 //!
