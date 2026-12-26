@@ -99,10 +99,13 @@ pub struct PlayArgs {
     /// intervals) as soon as the wheel opens.
     #[arg(long, hide = true, value_name = "MODE")]
     pub nonstop: Option<String>,
-    /// Showcase captures: record the window to this video file at 30 fps
+    /// Showcase captures: record the window to this video file
     /// (H.264 by FFmpeg, found like the pack optimizer finds it).
     #[arg(long, hide = true, value_name = "PATH")]
     pub record: Option<PathBuf>,
+    /// Frames per second for --record (30 or 60).
+    #[arg(long, hide = true, value_name = "FPS", default_value_t = 30, value_parser = clap::value_parser!(u32).range(30..=60))]
+    pub record_fps: u32,
     /// Quit this many seconds after start.
     #[arg(long, global = true, value_name = "SECS")]
     pub quit_after: Option<f64>,

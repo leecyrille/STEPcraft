@@ -1661,7 +1661,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
             tap: ctx.audio.pcm_tap(),
             sample_rate: ctx.audio.sample_rate(),
         };
-        crate::record::Recorder::new(path, Some(audio))
+        crate::record::Recorder::new(path, ctx.args.record_fps, Some(audio))
     });
     let mut first_frame_logged = false;
     // Synthetic presses and releases: (time after start, player, action, pressed).
