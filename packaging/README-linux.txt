@@ -26,7 +26,7 @@ In a song: tap Start to pause, hold Start for 3 s to leave the song.
 Updates
 -------
 STEPcraft checks GitHub for a new release when it starts and every 12 hours,
-downloads it in the background with curl, checks it against the release's
+downloads it in the background with curl or wget, checks it against the release's
 checksums and installs it the next time it starts. Your settings, scores and
 songs are never touched. Settings > Updates turns this into "Tell me only" or
 "Off".

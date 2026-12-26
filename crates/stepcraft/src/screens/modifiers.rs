@@ -10,7 +10,8 @@
 //! of its options at once, each with a live, muted preview: a tiny notefield
 //! drawn by the real engine with that option on (see [`crate::preview`]).
 //! The Speed cards play a pattern whose tempo doubles and halves so X, C and
-//! M visibly differ.
+//! M visibly differ. On the Song speed and Speed rows the song's own busiest
+//! part loops down the right side with its music (see [`crate::busiest`]).
 //!
 //! Two to four players get one column each (every row, no cards); each
 //! player moves their own cursor.
@@ -31,17 +32,20 @@
 use std::cell::RefCell;
 
 use serde_json::{json, Map, Value};
+use stepcraft_chart::{load_song_file, Song};
 use stepcraft_config::bindings::Action;
 use stepcraft_config::mods::{
     Accel, Appearance, Effect, Hide, Insert, Modifiers, Perspective, Remove, Scroll, Turn,
     MAX_LANE_DIM, MINI_RANGE,
 };
 use stepcraft_config::{FailSetting, SpeedMod};
+use stepcraft_gameplay::mods::transform_notes;
 use stepcraft_gameplay::{ChartStyle, SpeedMod as PlaySpeed};
 use stepcraft_render::{Align, Color, Frame, Rect, Renderer, TextureId};
 
 use super::{Next, PlayRequest};
 use crate::app::{Ctx, Input};
+use crate::busiest::{self, Busiest};
 use crate::images::{decode_file, Decode};
 use crate::preview::{ModPreview, Pattern, PreviewSpec, Scratch};
 use crate::theme::{self, pal, player_color, H, W};
@@ -411,6 +415,9 @@ pub struct ModifiersScreen {
     previews: Vec<CardPreview>,
     preview_key: Option<(Row, SpeedMod, String)>,
     scratch: RefCell<Scratch>,
+    /// The song's steps, for its busiest part.
+    simfile: Option<Song>,
+    busiest: Busiest,
     hits: RefCell<Vec<(Rect, Hit)>>,
     banner: Option<(TextureId, [u32; 2])>,
 }
@@ -506,6 +513,16 @@ impl ModifiersScreen {
                 }
             }
         });
+        let simfile = meta.and_then(|m| match load_song_file(&m.file) {
+            Ok(mut song) => {
+                crate::timing::correct(&ctx.timing, m, &mut song);
+                Some(song)
+            }
+            Err(e) => {
+                log::warn!("modifiers: {}: {e}", m.file.display());
+                None
+            }
+        });
         let mut s = ModifiersScreen {
             request,
             players,
@@ -520,6 +537,8 @@ impl ModifiersScreen {
             previews: Vec::new(),
             preview_key: None,
             scratch: RefCell::new(Scratch::default()),
+            simfile,
+            busiest: Busiest::default(),
             hits: RefCell::new(Vec::new()),
             banner,
         };
@@ -527,6 +546,7 @@ impl ModifiersScreen {
             s.cursors[p].opt = s.selected(Row::Speed, p);
         }
         s.sync_previews(ctx);
+        s.sync_busiest(ctx);
         s
     }
 
@@ -848,13 +868,14 @@ impl ModifiersScreen {
         }
     }
 
-    fn leave_to(&self, ctx: &mut Ctx, next: Next) -> Next {
+    fn leave_to(&mut self, ctx: &mut Ctx, next: Next) -> Next {
+        self.busiest.hide(ctx);
         self.apply(ctx);
         self.save(ctx);
         next
     }
 
-    fn play(&self, ctx: &mut Ctx) -> Next {
+    fn play(&mut self, ctx: &mut Ctx) -> Next {
         self.leave_to(ctx, Next::Play(self.request.clone()))
     }
 
@@ -970,7 +991,11 @@ impl ModifiersScreen {
             }
         }
         let next = self.update_mouse(ctx);
+        if !matches!(next, Next::Stay) {
+            return next;
+        }
         self.sync_previews(ctx);
+        self.sync_busiest(ctx);
         for c in &mut self.previews {
             c.preview.update(ctx.now);
         }
@@ -1148,7 +1173,58 @@ impl ModifiersScreen {
         }
     }
 
+    /// The song's busiest part plays while someone is on a speed row: Song
+    /// speed, or alone (when there is room to see the steps) Speed too.
+    fn sync_busiest(&mut self, ctx: &Ctx) {
+        let rows = self.rows();
+        let on = self.cursors.iter().take(self.players).any(|c| {
+            let row = rows[c.row.min(rows.len() - 1)];
+            row == Row::Rate || (self.solo() && row == Row::Speed)
+        });
+        let (Some(song), true) = (&self.simfile, on) else {
+            self.busiest.hide(ctx);
+            return;
+        };
+        let meta = ctx.library.songs.get(self.request.song);
+        let mode = ctx.session.as_ref().map(|s| s.mode).unwrap_or_default();
+        let columns = ChartStyle::for_mode(mode).columns();
+        let charts = &self.request.charts;
+        let lanes = (0..self.players)
+            .filter_map(|p| {
+                Some(busiest::Lane {
+                    player: p + 1,
+                    chart: *charts.get(p).or(charts.first())?,
+                    speed: self.picks[p].speed.to_string().parse().unwrap_or_default(),
+                    mods: self.picks[p].mods.clone(),
+                    skin: self.skin_of(ctx, p),
+                })
+            })
+            .collect();
+        let shown = busiest::Shown {
+            lanes,
+            columns,
+            rate: self.song_speed,
+            music: meta.and_then(|m| m.music.clone()),
+        };
+        self.busiest.show(ctx, shown, |l| {
+            let chart = song.charts.get(l.chart)?;
+            let mut notes = chart.notes.clone();
+            transform_notes(&mut notes, columns, &l.mods, 0x5EED);
+            Some((notes, chart.timing(song).clone()))
+        });
+        self.busiest.update(ctx);
+    }
+
     // ---- layout ----------------------------------------------------------
+
+    /// Room taken on the right by the song's busiest part.
+    fn side_w(&self) -> f32 {
+        if self.solo() && !self.busiest.is_empty() {
+            busiest::PANEL_W + 20.0
+        } else {
+            0.0
+        }
+    }
 
     fn row_h(&self) -> f32 {
         match (self.solo(), self.advanced) {
@@ -1164,7 +1240,7 @@ impl ModifiersScreen {
         let rows = self.rows();
         let h = self.row_h();
         let x = PANEL.x + PAD_X;
-        let w = PANEL.w - PAD_X * 2.0;
+        let w = PANEL.w - PAD_X * 2.0 - self.side_w();
         let mut y = PANEL.y + 16.0 + HEAD_H + 6.0;
         let mut out = Vec::new();
         for r in rows {
@@ -1231,7 +1307,7 @@ impl ModifiersScreen {
         let solo = self.solo();
         let rows = self.rows();
         let fi = self.cursors[0].row.min(rows.len() - 1);
-        let w = PANEL.w - PAD_X * 2.0 - LABEL_W - GAP;
+        let w = PANEL.w - PAD_X * 2.0 - LABEL_W - GAP - self.side_w();
         let ex = solo.then(|| self.explainer(ctx, frame, rows[fi], w));
         // A closed board has room for the explainer in line.
         let room = ex.as_ref().filter(|_| !self.advanced).map(|e| (fi, e.h));
@@ -1242,6 +1318,14 @@ impl ModifiersScreen {
         if let Some(ex) = &ex {
             let (row, r) = rects[fi];
             self.draw_explainer(ctx, frame, fi, row, r, &rects, ex);
+        }
+        if solo {
+            let y = PANEL.y + 16.0 + HEAD_H + 6.0;
+            let x = PANEL.x + PANEL.w - PAD_X - busiest::PANEL_W;
+            let area = Rect::new(x, y, busiest::PANEL_W, PANEL.y + PANEL.h - 14.0 - y);
+            let mode = ctx.session.as_ref().map(|s| s.mode).unwrap_or_default();
+            let ahead = super::gameplay::arrows_ahead(1, ChartStyle::for_mode(mode).columns());
+            self.busiest.draw(ctx, frame, area, 0..1, ahead);
         }
         self.draw_footer(ctx, frame);
     }

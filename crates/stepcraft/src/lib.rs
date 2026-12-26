@@ -30,6 +30,7 @@ pub mod app;
 pub mod assets;
 pub mod autoplay;
 pub mod background;
+pub mod busiest;
 pub mod cli;
 pub mod coinops;
 pub mod console;
