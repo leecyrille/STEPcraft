@@ -199,7 +199,7 @@ impl ConfigStore {
             .launcher
             .default_preset
             .as_deref()
-            .and_then(|n| self.launchers.get(n))
+            .and_then(|n| self.launchers.find(n))
             .filter(|l| self.offered(l))
             .or_else(|| self.launchers.get(FALLBACK_LAUNCHER))
             .or_else(|| self.launchers.own().next())
@@ -309,7 +309,13 @@ impl ConfigStore {
                 dirty = p.fill_speed_tiers();
                 crate::moments::attach(&self.dir, &mut p);
                 p.training = crate::Training::load(&self.dir);
+                p.sides = crate::SideAnswers::load(&self.dir);
                 p.timed = crate::TimedScores::load(&self.dir);
+                if p.sort_sides(&self.launchers) {
+                    self.backup("sides")?;
+                    p.timed.save(&self.dir)?;
+                    dirty = true;
+                }
                 self.profile = p;
             }
         }
@@ -627,7 +633,7 @@ impl ConfigStore {
 
     // ----- launchers -----------------------------------------------------------
 
-    fn save_launchers(&mut self, new: Launchers, path: Option<String>) -> Result<()> {
+    pub(crate) fn save_launchers(&mut self, new: Launchers, path: Option<String>) -> Result<()> {
         new.validate()
             .map_err(|m| ConfigError::invalid("launchers", m))?;
         let old = std::mem::replace(&mut self.launchers, new);
@@ -666,7 +672,13 @@ impl ConfigStore {
         if self.launchers.launchers[idx].guest() {
             return Err(guest_protected());
         }
-        let mut v = to_json(&self.launchers.launchers[idx]);
+        // The side first: the other fields are the ones of the side in use.
+        let mut l = self.launchers.launchers[idx].clone();
+        let side = patch.get("play_style").cloned();
+        if let Some(side) = side.and_then(|s| serde_json::from_value(s).ok()) {
+            l = l.on(side);
+        }
+        let mut v = to_json(&l);
         let obj = v.as_object_mut().expect("launcher serializes to an object");
         for (field, value) in patch {
             let path = format!("launchers.{name}.{field}");
@@ -741,6 +753,7 @@ impl ConfigStore {
         }
         let mut copy = self.launchers.launchers[idx].clone();
         copy.name = new_name.to_string();
+        copy.joined.clear();
         let mut new = self.launchers.clone();
         new.launchers.insert(idx + 1, copy.clone());
         self.save_launchers(new, Some(format!("launchers.{new_name}")))?;
@@ -896,16 +909,20 @@ impl ConfigStore {
     }
 
     /// Adds a play to `player`'s skill history (keeping the last
-    /// [`crate::SKILL_PLAYS`]).
+    /// [`crate::SKILL_PLAYS`] of each side).
     pub fn record_skill_play(&mut self, player: &str, play: crate::SkillPlay) -> Result<()> {
         self.update_profile("profile.players", |p| {
             let v = &mut p.players.entry(player.to_string()).or_default().skill;
             v.push(play);
-            if v.len() > crate::SKILL_PLAYS {
-                let cut = v.len() - crate::SKILL_PLAYS;
-                v.drain(..cut);
-            }
+            crate::sides::trim_skill_plays(v);
         })?;
+        crate::moments::save(&self.dir, &self.profile)
+    }
+
+    /// Writes the files kept beside `profile.toml`.
+    pub(crate) fn save_beside_profile(&self) -> Result<()> {
+        self.profile.timed.save(&self.dir)?;
+        self.profile.training.save(&self.dir)?;
         crate::moments::save(&self.dir, &self.profile)
     }
 
@@ -960,6 +977,13 @@ impl ConfigStore {
         })
     }
 
+    /// A key that doesn't say its side is about the one `profile` has in use.
+    fn with_side(&self, profile: &str, mut key: ScoreKey) -> ScoreKey {
+        let side = || self.launchers.find(profile).map(|l| l.play_style);
+        key.side = key.side.or_else(|| Some(side().unwrap_or_default()));
+        key
+    }
+
     /// Store a score as `profile`'s (the launcher preset's name) if it's a
     /// new best for that profile; says whether it is a new best and a new
     /// machine record.
@@ -969,6 +993,7 @@ impl ConfigStore {
         key: ScoreKey,
         score: Score,
     ) -> Result<ScoreOutcome> {
+        let key = self.with_side(profile, key);
         check_song(&key.song)?;
         if !(0.0..=100.0).contains(&score.percent) {
             return Err(ConfigError::invalid(
@@ -990,6 +1015,7 @@ impl ConfigStore {
         key: ScoreKey,
         scores: Vec<(JudgeTiming, Score)>,
     ) -> Result<Vec<(crate::SpeedTier, ScoreOutcome)>> {
+        let key = self.with_side(profile, key);
         check_song(&key.song)?;
         if scores
             .iter()
@@ -1035,8 +1061,9 @@ impl ConfigStore {
         settings: Settings,
         launchers: Launchers,
         bindings: BindingTable,
-        profile: Profile,
+        mut profile: Profile,
     ) -> Result<()> {
+        profile.sort_sides(&launchers);
         launchers
             .validate()
             .map_err(|m| ConfigError::invalid("launchers", m))?;
@@ -1048,6 +1075,7 @@ impl ConfigStore {
         self.profile = profile;
         self.profile.timing = self.settings.gameplay.timing;
         self.save_all()?;
+        self.save_beside_profile()?;
         for f in ConfigFile::ALL {
             self.notify(f, None);
         }
@@ -1160,6 +1188,9 @@ fn launcher_view(l: &Launcher) -> Value {
         o.insert("mods".into(), Value::from(l.mods.to_list()));
         o.entry("noteskin").or_insert(Value::Null);
         o.entry("fast_slow").or_insert(Value::Null);
+        if let (Some(Value::Object(o)), Some(s)) = (o.get_mut("other_side"), &l.other_side) {
+            o.insert("mods".into(), Value::from(s.mods.to_list()));
+        }
     }
     v
 }

@@ -168,7 +168,7 @@ impl Run {
                 name: l.name.clone(),
                 guest: l.guest(),
                 skill: crate::skill::skill_of(profile, l),
-                keyboard: crate::skill::on_keyboard(profile, l),
+                keyboard: crate::skill::on_keyboard(l),
                 fatigue: Fatigue::new(now),
                 perf: Vec::new(),
             })

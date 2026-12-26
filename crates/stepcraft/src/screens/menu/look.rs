@@ -3,9 +3,9 @@
 
 #![allow(clippy::too_many_arguments)]
 
-use stepcraft_config::{Launcher, ThemeSettings};
+use stepcraft_config::{Launcher, PlayStyle, ThemeSettings};
 use stepcraft_gameplay::skill::{Skill, LEARNING_SONGS};
-use stepcraft_render::{Align, Color, Frame, Rect, TextStyle};
+use stepcraft_render::{Align, Blend, Color, Frame, Rect, Shape, TextStyle};
 
 use crate::theme::{self, Fonts};
 use crate::ui;
@@ -471,6 +471,170 @@ pub fn pads(
     }
 }
 
+/// A computer keyboard, `h` tall, its left edge at `x`: drawn like the
+/// dance pads of [`pads`].
+fn keyboard(frame: &mut Frame<'_>, x: f32, cy: f32, h: f32, color: Color) {
+    let k = h / 32.0;
+    let r = Rect::new(x, cy - h * 0.5, h * KEYBOARD_W, h);
+    frame.round_border(r, 4.0 * k, 2.4 * k, color);
+    let mut key = |x: f32, y: f32, w: f32| {
+        let r = Rect::new(r.x + x * k, r.y + y * k, w * k, 5.6 * k);
+        frame.round_rect(r, 1.2 * k, color);
+    };
+    for y in [5.6, 13.2] {
+        for i in 0..5 {
+            key(5.6 + i as f32 * 8.0, y, 5.6);
+        }
+    }
+    key(5.6, 20.8, 5.6);
+    key(13.6, 20.8, 21.6);
+    key(37.6, 20.8, 5.6);
+}
+
+/// The right half of a game controller's outline from the middle of its top
+/// edge to the middle of its lower one, in a box 46 wide and 32 tall.
+const GAMEPAD: [[f32; 2]; 10] = [
+    [23.0, 7.0],
+    [31.0, 7.0],
+    [35.5, 4.4],
+    [40.0, 7.4],
+    [43.2, 16.0],
+    [44.6, 24.6],
+    [42.4, 28.9],
+    [38.2, 28.0],
+    [33.0, 21.8],
+    [23.0, 21.8],
+];
+
+/// A game controller (no maker's in particular), `h` tall, its left edge at
+/// `x`: drawn like the dance pads of [`pads`].
+fn gamepad(frame: &mut Frame<'_>, x: f32, cy: f32, h: f32, color: Color) {
+    let k = h / 32.0;
+    let at = |[px, py]: [f32; 2]| [x + px * k, cy + (py - 16.0) * k];
+    // The outline all the way round, rounded off between its points.
+    let left = GAMEPAD[1..GAMEPAD.len() - 1].iter().rev();
+    let points: Vec<[f32; 2]> = GAMEPAD
+        .iter()
+        .copied()
+        .chain(left.map(|p| [46.0 - p[0], p[1]]))
+        .collect();
+    let n = points.len();
+    let line: Vec<[f32; 2]> = (0..n * 4)
+        .map(|i| {
+            let p = |o: usize| points[(i / 4 + n + o - 1) % n];
+            at(spline([p(0), p(1), p(2), p(3)], (i % 4) as f32 / 4.0))
+        })
+        .collect();
+    let t = 2.4 * k;
+    for (i, a) in line.iter().enumerate() {
+        let b = line[(i + 1) % line.len()];
+        let d = [b[0] - a[0], b[1] - a[1]];
+        frame.shape(
+            Shape::White,
+            [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
+            [d[0].hypot(d[1]) + t * 0.3, t],
+            d[1].atan2(d[0]),
+            color,
+            Blend::Alpha,
+        );
+    }
+    ui::plus(frame, at([14.6, 14.2]), 8.4 * k, 3.0 * k, color);
+    for c in [[29.4, 16.4], [33.6, 12.0]] {
+        let d = 4.4 * k;
+        frame.shape(Shape::Circle, at(c), [d, d], 0.0, color, Blend::Alpha);
+    }
+}
+
+/// A smooth curve through `p[1]` (`t` = 0) and `p[2]` (`t` = 1).
+fn spline(p: [[f32; 2]; 4], t: f32) -> [f32; 2] {
+    [0, 1].map(|i| {
+        let [a, b, c, d] = p.map(|p| p[i]);
+        b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+    })
+}
+
+/// The icons' widths for their height, and the space between two.
+const KEYBOARD_W: f32 = 1.525;
+const GAMEPAD_W: f32 = 46.0 / 32.0;
+const ICON_GAP: f32 = 0.2;
+
+/// What a profile plays on. Guest is for whoever walks up, on either.
+pub fn plays_on(l: &Launcher) -> &'static [PlayStyle] {
+    match l.play_style {
+        _ if l.guest() => &[PlayStyle::Pad, PlayStyle::Keyboard],
+        PlayStyle::Pad => &[PlayStyle::Pad],
+        PlayStyle::Keyboard => &[PlayStyle::Keyboard],
+    }
+}
+
+/// How wide [`play_icons`] are, `h` tall.
+pub fn play_icons_w(on: &[PlayStyle], h: f32) -> f32 {
+    let each = on.iter().map(|s| match s {
+        PlayStyle::Pad => 1.0,
+        PlayStyle::Keyboard => KEYBOARD_W + ICON_GAP + GAMEPAD_W,
+    });
+    h * (each.sum::<f32>() + ICON_GAP * on.len().saturating_sub(1) as f32)
+}
+
+/// The icons in a row from `x`, `h` tall: a dance pad, or a keyboard and a
+/// game controller, which count as the same way to play.
+pub fn play_icons(
+    frame: &mut Frame<'_>,
+    on: &[PlayStyle],
+    mut x: f32,
+    cy: f32,
+    h: f32,
+    color: Color,
+) {
+    if color.a <= 0.004 {
+        return;
+    }
+    for s in on {
+        match s {
+            PlayStyle::Pad => {
+                let c = [x + h * 0.5, cy];
+                pads(frame, c, h, 0.0, &[color], Color::TRANSPARENT);
+            }
+            PlayStyle::Keyboard => {
+                keyboard(frame, x, cy, h, color);
+                gamepad(frame, x + h * (KEYBOARD_W + ICON_GAP), cy, h, color);
+            }
+        }
+        x += play_icons_w(&[*s], h) + h * ICON_GAP;
+    }
+}
+
+/// [`play_icons`] for a narrow place, ending at `right`: the keyboard over
+/// the controller. Returns their width.
+pub fn play_icons_stacked(
+    frame: &mut Frame<'_>,
+    on: &[PlayStyle],
+    right: f32,
+    cy: f32,
+    h: f32,
+    color: Color,
+) -> f32 {
+    let mut x = right;
+    for s in on.iter().rev() {
+        match s {
+            PlayStyle::Pad => {
+                x -= h;
+                play_icons(frame, &[*s], x, cy, h, color);
+            }
+            PlayStyle::Keyboard => {
+                let small = h * 0.82;
+                let dy = small * 0.56;
+                x -= small * KEYBOARD_W;
+                keyboard(frame, x + dy * LEAN, cy - dy, small, color);
+                let gx = x + small * (KEYBOARD_W - GAMEPAD_W) * 0.5 - dy * LEAN;
+                gamepad(frame, gx, cy + dy, small, color);
+            }
+        }
+        x -= h * ICON_GAP;
+    }
+    right - x - h * ICON_GAP
+}
+
 /// How the level chips are laid out: chip width, and whether they had to be
 /// shortened to MIN, NOMINAL, MAX.
 fn chip_layout(n: u8, w: f32, gap: f32, max_w: f32) -> (f32, bool) {
@@ -705,6 +869,17 @@ mod tests {
                 assert!(ui::luma(s.main) > 0.66, "{c:06x}");
             }
         }
+    }
+
+    #[test]
+    fn profiles_show_what_they_play_on() {
+        let mut l = Launcher::guest_default();
+        assert_eq!(plays_on(&l), [PlayStyle::Pad, PlayStyle::Keyboard]);
+        l.name = "Sam".into();
+        assert_eq!(plays_on(&l), [PlayStyle::Pad]);
+        l.play_style = PlayStyle::Keyboard;
+        assert_eq!(plays_on(&l), [PlayStyle::Keyboard]);
+        assert!(play_icons_w(plays_on(&l), 40.0) > 40.0);
     }
 
     #[test]

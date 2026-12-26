@@ -9,7 +9,7 @@
 //! on both. Nothing here changes anything.
 
 use stepcraft_config::bindings::Action;
-use stepcraft_config::{Launcher, Moment};
+use stepcraft_config::{Launcher, Moment, PlayStyle};
 use stepcraft_gameplay::abilities::{self, Known, Reading};
 use stepcraft_gameplay::flow::FlowConfig;
 use stepcraft_gameplay::skill::{Fit, Skill, Verdict, LEARNING_SONGS};
@@ -76,7 +76,7 @@ impl View {
     /// `keyboard`: the input to show, else what was played last.
     fn new(ctx: &Ctx, l: &Launcher, keyboard: Option<bool>) -> View {
         let profile = ctx.store.profile();
-        let keyboard = keyboard.unwrap_or_else(|| crate::skill::on_keyboard(profile, l));
+        let keyboard = keyboard.unwrap_or_else(|| crate::skill::on_keyboard(l));
         let all = crate::skill::plays_for(profile, l, stepcraft_config::now_unix());
         let plays: Vec<_> = all.iter().filter(|p| p.keyboard == keyboard).collect();
         let e = crate::skill::estimate(profile, l, keyboard);
@@ -271,7 +271,7 @@ impl ProfileScreen {
         self.draw_limits(ctx, frame, limits);
         self.draw_recent(ctx, frame, recent);
         self.draw_footer(ctx, frame);
-        ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
+        ui::quit_hold(frame, ctx, self.flow.quit_progress(ctx.now));
     }
 
     fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>) {
@@ -327,16 +327,25 @@ impl ProfileScreen {
                 (WHITE.with_alpha(0.12), WHITE.with_alpha(0.7))
             };
             frame.rect(Rect::new(bx, r.y, w, r.h), bg);
+            let (label, kind) = if keyboard {
+                ("KEYBOARD", PlayStyle::Keyboard)
+            } else {
+                ("DANCE PAD", PlayStyle::Pad)
+            };
+            let iw = look::play_icons_w(&[kind], 22.0) + 11.0;
+            let tw = ui::spaced_width(frame, f.xbold, label, 16.0, 1.5);
+            let (ix, cy) = (bx + (w - iw - tw) * 0.5, r.y + r.h * 0.5);
+            look::play_icons(frame, &[kind], ix, cy, 22.0, ink);
             ui::spaced(
                 frame,
                 f.xbold,
-                if keyboard { "KEYBOARD" } else { "DANCE PAD" },
-                bx + w * 0.5,
-                r.y + r.h * 0.5,
-                18.0,
-                2.0,
+                label,
+                ix + iw,
+                cy,
+                16.0,
+                1.5,
                 ink,
-                Align::Center,
+                Align::Left,
             );
         }
     }
@@ -739,7 +748,7 @@ fn arrow(right: bool) -> Rect {
 
 /// KEYBOARD and DANCE PAD in the header.
 fn input_box() -> Rect {
-    Rect::new(W - MARGIN - 368.0, HEAD_H * 0.5 - 24.0, 368.0, 48.0)
+    Rect::new(W - MARGIN - 420.0, HEAD_H * 0.5 - 24.0, 420.0, 48.0)
 }
 
 /// Quieter text.

@@ -9,7 +9,7 @@ use stepcraft_audio::{AudioError, LoadHandle, Sound};
 use stepcraft_chart::{load_song_file, Chart, Song, TimingData};
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::settings::GameplaySettings;
-use stepcraft_config::{AccuracyPosition, Quality, SongBackground};
+use stepcraft_config::{AccuracyPosition, PlayStyle, Quality, SongBackground};
 use stepcraft_config::{FailSetting, Launcher, Score, ScoreKey};
 use stepcraft_gameplay::away::AwayWatch;
 use stepcraft_gameplay::mods::{self, ArrowEffects, Hide, Modifiers};
@@ -37,6 +37,7 @@ mod tempo;
 mod versus;
 
 use super::results::{PlayerResult, ResultsData};
+use super::uncounted::{self, Uncounted};
 use super::wheel::style_name;
 use super::Next;
 use crate::app::{Ctx, Input};
@@ -45,6 +46,7 @@ use crate::busiest::Busiest;
 use crate::images::{decode_file, Decode};
 use crate::library::SongMeta;
 use crate::notes::{self, FieldNote, Scroll};
+use crate::pressed::{Ask, PressedOn};
 use crate::rescore::{under_all, Played};
 use crate::theme::{self, judgment_color, pal, plain, player_color, style, H, W};
 use crate::ui;
@@ -136,6 +138,8 @@ struct Player {
     lanes: Vec<LaneView>,
     /// Last row judgment, when (song time) and whether its last step was late.
     judgment: Option<(TapJudgment, f64, bool)>,
+    /// The last press that hit nothing while nothing could be hit yet.
+    uncounted: Option<Uncounted>,
     /// How early or late it was, for FAST / SLOW (`None`: a miss).
     off: Option<fastslow::Off>,
     /// Offset of the last judged step (negative = early).
@@ -164,6 +168,8 @@ struct Player {
     events: Vec<crate::playlog::StepLog>,
     /// Every press and release, for the play log.
     replay: crate::playlog::ReplayLog,
+    /// What they really press.
+    pressed_on: PressedOn,
     /// The chart picked (results and scores go to it, even after a drop).
     picked: (stepcraft_chart::Difficulty, i32),
     /// The picked chart's (Overall, Fitness, Technical) for the skill
@@ -339,6 +345,67 @@ impl Player {
         }
     }
 
+    /// The press on `column` at song time `t` gave `events`. When it hit
+    /// nothing while nothing can be hit yet (before the first step, or on
+    /// the way back to a pause), it is shown in grey. Only shown: neither the
+    /// score nor the play log hears of it.
+    fn show_uncounted(
+        &mut self,
+        column: u8,
+        t: f64,
+        events: &[JudgeEvent],
+        rewinding: bool,
+        now: f64,
+    ) {
+        if self.session.is_stopped() || uncounted::counted(events, column) {
+            return;
+        }
+        let w = self.session.judge.windows();
+        let window = w.boo_window();
+        let steps = self.notes.iter().filter(|n| n.kind.is_scored_step());
+        let first = steps.clone().map(|n| n.time).next();
+        let off = if rewinding {
+            let lane = steps.filter(|n| n.column == column).map(|n| n.time);
+            uncounted::nearest(lane, t, window)
+        } else if first.is_some_and(|f| t < f - window) {
+            // The music's beats, once it has begun.
+            let beat = self.timing.beat_at_time(t).round();
+            let beat = (beat >= 0.0).then(|| self.timing.time_at_beat(beat));
+            uncounted::nearest(beat.into_iter(), t, window)
+        } else {
+            return;
+        };
+        let u = Uncounted::new(off, w, now);
+        if let Some(l) = self.lanes.get_mut(usize::from(column)) {
+            l.flash = 1.0;
+            l.flash_color = uncounted::GREY;
+            l.explosion = Some(u.explosion());
+        }
+        self.uncounted = Some(u);
+    }
+
+    /// Receptor flashes and explosions fade.
+    fn fade_lanes(&mut self, dt: f64) {
+        let decay = (dt * 4.0) as f32;
+        for (c, lane) in self.lanes.iter_mut().enumerate() {
+            lane.flash = (lane.flash - decay).max(0.0);
+            if let Some(e) = &mut lane.explosion {
+                e.age += dt as f32;
+                if e.age > 1.0 {
+                    lane.explosion = None;
+                }
+            }
+            // A quick flash on each step (set on the press), settling to a
+            // faint glow while the panel stays down.
+            let floor = if self.session.judge.is_held(c as u8) {
+                RECEPTOR_HELD_GLOW
+            } else {
+                0.0
+            };
+            lane.glow = (lane.glow - decay * 1.5).max(floor);
+        }
+    }
+
     /// Plays `c` from song time `at` on; the score carries on.
     fn play_chart(&mut self, c: ReadyChart, at: f64, columns: u8, rate: f64) {
         self.session.switch_to(&c.chart.notes, &c.timing, at);
@@ -389,7 +456,6 @@ pub struct GameplayScreen {
     originals: replay::Originals,
     /// What the arrows were pressed on (keyboard and pad skill are learned
     /// apart).
-    pressed_on: crate::pressed::PressedOn,
     /// The pause is one the game made because nobody was stepping.
     idle_pause: bool,
     /// Resumed after a pause: the song went back a little and is on its way
@@ -742,6 +808,7 @@ fn saved_best(
         rate_mod: other_speed,
         // Pace against the best in this speed's narrowest tier.
         speed: stepcraft_config::SpeedTier::for_speed_mod(&preset.speed_mod.to_string())[0],
+        side: Some(preset.play_style),
     };
     ctx.store
         .profile()
@@ -886,6 +953,7 @@ impl GameplayScreen {
                 }),
                 lanes: hud.lanes(f),
                 judgment: None,
+                uncounted: None,
                 off: None,
                 last_offset: 0.0,
                 offsets_ms: Vec::new(),
@@ -894,6 +962,7 @@ impl GameplayScreen {
                 windows,
                 events: Vec::new(),
                 replay: crate::playlog::ReplayLog::default(),
+                pressed_on: PressedOn::default(),
                 picked: (chart.difficulty, chart.meter),
                 rating,
                 playing_rating: rating,
@@ -1034,7 +1103,6 @@ impl GameplayScreen {
             recorded: false,
             song_fix_ms,
             originals,
-            pressed_on: Default::default(),
             tempo: tempo::Tempo::new(music_rate),
             practice: None,
             can_practice: ctx.nonstop.is_none(),
@@ -1182,6 +1250,7 @@ impl GameplayScreen {
                                 tier: judgment_tier(judgment),
                                 age: 0.0,
                                 bright,
+                                grey: false,
                             });
                         }
                     }
@@ -1194,6 +1263,7 @@ impl GameplayScreen {
                 } => {
                     pl.running = panel::count_row(&mut pl.runs, pl.running, time, judgment, notes);
                     pl.judgment = Some((judgment, time, pl.last_offset > 0.0));
+                    pl.uncounted = None;
                     // The row's judgment is its latest step's, the newest hit.
                     let w = pl.session.judge.windows();
                     pl.off = (judgment != TapJudgment::Miss).then_some(fastslow::Off {
@@ -1441,6 +1511,11 @@ impl GameplayScreen {
                     skill: None,
                     skill_note: None,
                     taught: false,
+                    filed: stepcraft_config::Filed {
+                        player: p.preset.name.clone(),
+                        ..Default::default()
+                    },
+                    ask: None,
                 }
             })
             .collect()
@@ -1453,6 +1528,29 @@ impl GameplayScreen {
             .collect()
     }
 
+    /// The side each player's play belongs to, and what to ask them about it
+    /// ([`crate::pressed::PressedOn::side`]).
+    fn sides(&self, ctx: &Ctx, rates: &[(f64, f64)]) -> Vec<(PlayStyle, Option<Ask>)> {
+        use stepcraft_chart::NoteKind;
+        let answers = &ctx.store.profile().sides;
+        let of = |p: &Player| {
+            let now = p.preset.play_style;
+            if p.preset.guest() {
+                return (now, None);
+            }
+            let holds: Vec<(u8, f64, f64)> = p
+                .notes
+                .iter()
+                .filter(|n| matches!(n.kind, NoteKind::Hold | NoteKind::Roll))
+                .map(|n| (n.column, n.time, n.end_time))
+                .collect();
+            let real = |t| crate::moments::real_time(rates, t);
+            let looks = crate::pressed::looks_like(&p.replay.presses, &holds, real);
+            p.pressed_on.side(now, looks, answers)
+        };
+        self.players.iter().map(of).collect()
+    }
+
     /// Player `p`'s play for the skill history: `accuracy` on a chart rated
     /// `rating`.
     fn skill_play(
@@ -1462,18 +1560,16 @@ impl GameplayScreen {
         accuracy: f64,
         failed: bool,
         up_close: stepcraft_config::Moments,
+        side: PlayStyle,
     ) -> stepcraft_config::SkillPlay {
         let style = style_name(ChartStyle::for_mode(self.mode));
-        let keyboard = self
-            .pressed_on
-            .on_keyboard(p.preset.play_style == stepcraft_config::PlayStyle::Keyboard);
         crate::skill::play_record(
             &p.preset,
             format!("{}|{style}|{}", self.meta.summary.id, p.picked.0.as_str()),
             rating,
             accuracy,
             failed,
-            keyboard,
+            side.is_keyboard(),
             &p.preset.speed_mod.to_string(),
             self.speed_played(p),
             up_close,
@@ -1492,6 +1588,7 @@ impl GameplayScreen {
         let windows = windows_from(&ctx.store.settings().gameplay);
         let rates = self.rates();
         let mut results = self.player_results(ctx);
+        let sides = self.sides(ctx, &rates);
         let now = stepcraft_config::now_unix() as f64;
         let seconds = crate::moments::real_time(&rates, self.song_time.max(0.0));
         for (k, (r, p)) in results.iter_mut().zip(&self.players).enumerate() {
@@ -1513,9 +1610,13 @@ impl GameplayScreen {
                 crate::moments::accuracy(&steps),
                 r.failed,
                 up_close,
+                sides[k].0,
             );
             match ctx.store.record_skill_play(&p.preset.name, play) {
-                Ok(()) => r.taught = true,
+                Ok(()) => {
+                    r.taught = true;
+                    ctx.use_side(k, sides[k].0);
+                }
                 Err(e) => log::warn!("skill play: {e}"),
             }
         }
@@ -1533,7 +1634,14 @@ impl GameplayScreen {
             })
             .collect();
         let day = crate::localtime::play_day();
-        self.write_play_log(ctx, &results, &day, &sessions, Some(self.song_time));
+        let sides: Vec<PlayStyle> = sides.iter().map(|s| s.0).collect();
+        self.write_play_log(
+            ctx,
+            &results,
+            &day,
+            (&sessions, &sides),
+            Some(self.song_time),
+        );
     }
 
     fn results(&mut self, ctx: &mut Ctx) -> Next {
@@ -1561,6 +1669,8 @@ impl GameplayScreen {
             })
             .collect();
         let rates = self.rates();
+        let sides = self.sides(ctx, &rates);
+        let filed: Vec<PlayStyle> = sides.iter().map(|s| s.0).collect();
         let mut up_close: Vec<_> = self
             .players
             .iter()
@@ -1591,6 +1701,10 @@ impl GameplayScreen {
         }
         if !self.autoplay || autoplay::counts_as_player() {
             let id = &self.meta.summary.id;
+            for (k, (side, ask)) in sides.into_iter().enumerate() {
+                players[k].filed.key.side = Some(side);
+                players[k].ask = ask;
+            }
             if let Err(e) = ctx.store.record_play(id) {
                 log::warn!("record play: {e}");
             }
@@ -1650,19 +1764,18 @@ impl GameplayScreen {
                     );
                     continue;
                 }
-                let keyboard = self
-                    .pressed_on
-                    .on_keyboard(p.preset.play_style == stepcraft_config::PlayStyle::Keyboard);
+                let keyboard = filed[k].is_keyboard();
                 // The saved preset: the one played may have its range (so its
                 // starting level) set from the skill.
-                let base = saved_preset(ctx, &p.preset);
+                let base = saved_preset(ctx, &p.preset).on(filed[k]);
                 let before = crate::skill::estimate(ctx.store.profile(), &base, keyboard).skill;
                 let (rating, accuracy) = if changed.is_some() {
                     (p.playing_rating, crate::moments::accuracy(&steps))
                 } else {
                     (p.rating, steady[k])
                 };
-                let mut play = self.skill_play(p, rating, accuracy, r.failed, moments);
+                let mut play = self.skill_play(p, rating, accuracy, r.failed, moments, filed[k]);
+                let at = play.at;
                 if abandoned[k] {
                     play.verdict = -1;
                 }
@@ -1670,6 +1783,7 @@ impl GameplayScreen {
                     log::warn!("skill play: {e}");
                     continue;
                 }
+                r.filed.skill_at = Some(at);
                 if abandoned[k] {
                     log::info!(
                         "{}: abandoned ({:.0}% of the steps with no arrow pressed), skill unchanged",
@@ -1694,27 +1808,13 @@ impl GameplayScreen {
                     ));
                     continue;
                 }
-                let (o, fi, te) = crate::skill::at_rate(p.rating, r.song_speed);
-                let played = |level, on| before.song_level(level, on, steady[k]);
-                r.skill = Some(super::results::SkillChange {
-                    before,
-                    after: est.skill,
-                    held: est.verdicts.last() == Some(&stepcraft_gameplay::skill::Verdict::Held),
-                    level: o,
-                    expected: crate::skill::under(before.expected(o), &windows),
+                let song = super::results::SongPlayed {
+                    level: crate::skill::at_rate(p.rating, r.song_speed),
+                    accuracy: steady[k],
                     windows: windows.clone(),
-                    song: (
-                        played(before.overall, o),
-                        played(before.fitness, fi),
-                        played(before.technical, te),
-                    ),
-                    history: crate::skill::overall_history(
-                        ctx.store.profile(),
-                        &base,
-                        keyboard,
-                        15,
-                    ),
-                });
+                };
+                let profile = ctx.store.profile();
+                r.skill = Some(song.change(profile, &base, before, &est));
                 log::info!(
                     "{}: skill {:.2} -> {:.2} (F {:.2}, T {:.2}){}",
                     p.preset.name,
@@ -1729,7 +1829,7 @@ impl GameplayScreen {
                     }
                 );
             }
-            for (r, p) in players.iter_mut().zip(&self.players) {
+            for ((r, p), side) in players.iter_mut().zip(&self.players).zip(&filed) {
                 if p.preset.guest() {
                     r.unsaved = true;
                     continue;
@@ -1768,6 +1868,7 @@ impl GameplayScreen {
                     difficulty: p.picked.0.as_str().into(),
                     rate_mod,
                     speed: stepcraft_config::SpeedTier::Any,
+                    side: Some(*side),
                 };
                 // Saved in every speed tier it counts in (1X, X, ANY); the
                 // results tag names the widest tier with a record, else the
@@ -1775,27 +1876,26 @@ impl GameplayScreen {
                 let played = Played::of(&p.events, f64::INFINITY, &rates, &windows);
                 let timing = ctx.store.settings().gameplay.timing;
                 let scores = under_all(&score, timing, &played);
+                r.filed.before = ctx.store.profile().chart_bests(&p.preset.name, &key);
+                r.filed.key = key.clone();
+                r.filed.scores.clone_from(&scores);
                 match ctx.store.record_timed_scores(&p.preset.name, key, scores) {
                     Ok(tiers) => {
-                        let pick = tiers
-                            .iter()
-                            .rev()
-                            .find(|(_, o)| o.new_record)
-                            .or_else(|| tiers.iter().rev().find(|(_, o)| o.new_best))
-                            .or(tiers.last())
-                            .cloned();
-                        if let Some((t, o)) = pick {
-                            if o.new_best {
-                                log::info!("{}: new {} best", p.preset.name, t.label());
-                            }
-                            r.tier = t;
-                            r.outcome = Some(o);
+                        r.show_outcome(&tiers);
+                        if r.outcome.as_ref().is_some_and(|o| o.new_best) {
+                            log::info!("{}: new {} best", p.preset.name, r.tier.label());
                         }
                     }
                     Err(e) => log::warn!("record score: {e}"),
                 }
             }
-            self.write_play_log(ctx, &players, &day, &sessions, None);
+            self.write_play_log(ctx, &players, &day, (&sessions, &filed), None);
+            for (k, side) in filed.iter().enumerate() {
+                if !self.players[k].preset.guest() {
+                    ctx.use_side(k, *side);
+                    ctx.chosen_sides.remove(&self.players[k].preset.name);
+                }
+            }
         }
         Next::Results(Box::new(ResultsData {
             meta: self.meta.clone(),
@@ -1817,7 +1917,7 @@ impl GameplayScreen {
         ctx: &Ctx,
         results: &[PlayerResult],
         day: &str,
-        sessions: &[u32],
+        (sessions, sides): (&[u32], &[PlayStyle]),
         left: Option<f64>,
     ) {
         use crate::playlog::{
@@ -1872,14 +1972,11 @@ impl GameplayScreen {
                         fail: p.preset.fail.key().into(),
                         global_offset_ms: audio.global_offset_ms,
                         visual_offset_ms: audio.visual_offset_ms,
-                        play_style: match p.preset.play_style {
-                            stepcraft_config::PlayStyle::Keyboard => "keyboard",
-                            _ => "pad",
-                        }
-                        .into(),
+                        play_style: p.preset.play_style.key().into(),
                         timing: ctx.store.settings().gameplay.timing.key().into(),
-                        input: self.pressed_on.name().into(),
-                        devices: self.pressed_on.devices(),
+                        input: p.pressed_on.name().into(),
+                        side: sides[i].key().into(),
+                        devices: p.pressed_on.devices(),
                         song_fix_ms: self.song_fix_ms,
                         audio_device: ctx.audio.device_name().to_string(),
                         audio_latency_ms: r2(ctx.audio.output_latency() * 1000.0),
@@ -2202,7 +2299,9 @@ impl GameplayScreen {
         }
 
         if matches!(self.state, State::Playing) && !self.autoplay {
-            self.pressed_on.count(&ctx.raw, &ctx.devices);
+            for (p, player) in (1..).zip(&mut self.players) {
+                player.pressed_on.count(p, &ctx.raw, &ctx.devices);
+            }
         }
 
         match self.update_practice_mouse(ctx) {
@@ -2248,7 +2347,7 @@ impl GameplayScreen {
                 self.hold_arrow(p, i.action, i.pressed.then_some(ctx.now));
                 continue;
             }
-            if loading || !matches!(self.state, State::Playing) || self.autoplay {
+            if !(loading || matches!(self.state, State::Playing)) || self.autoplay {
                 continue;
             }
             let Some(col) = column(i.action, i.side) else {
@@ -2258,13 +2357,23 @@ impl GameplayScreen {
             if p >= self.players.len() || col >= self.columns {
                 continue;
             }
+            // Nothing to time it by, but the arrows answer.
+            if loading {
+                if i.pressed {
+                    self.players[p].step_glow(col);
+                }
+                continue;
+            }
             // `age` is wall-clock seconds.
             let t = self.song_time - i.age * self.music_rate;
             let ev = if i.pressed {
                 self.idle.reset();
                 self.players[p].away.press();
                 self.players[p].step_glow(col);
-                self.players[p].session.press(col, t)
+                let ev = self.players[p].session.press(col, t);
+                let rewinding = self.rewind.is_some();
+                self.players[p].show_uncounted(col, t, &ev, rewinding, ctx.now);
+                ev
             } else {
                 self.players[p].session.release(col, t)
             };
@@ -2278,6 +2387,9 @@ impl GameplayScreen {
             }
         }
         if loading {
+            for pl in &mut self.players {
+                pl.fade_lanes(ctx.dt);
+            }
             return Next::Stay;
         }
         // Out of focus: pause (also a song that starts meanwhile, as in
@@ -2403,25 +2515,8 @@ impl GameplayScreen {
         }
 
         // Lane glow and flash decay.
-        let decay = (ctx.dt * 4.0) as f32;
         for pl in &mut self.players {
-            for (c, lane) in pl.lanes.iter_mut().enumerate() {
-                lane.flash = (lane.flash - decay).max(0.0);
-                if let Some(e) = &mut lane.explosion {
-                    e.age += ctx.dt as f32;
-                    if e.age > 1.0 {
-                        lane.explosion = None;
-                    }
-                }
-                // A quick flash on each step (set on the press), settling
-                // to a faint glow while the panel stays down.
-                let floor = if pl.session.judge.is_held(c as u8) {
-                    RECEPTOR_HELD_GLOW
-                } else {
-                    0.0
-                };
-                lane.glow = (lane.glow - decay * 1.5).max(floor);
-            }
+            pl.fade_lanes(ctx.dt);
         }
 
         self.update_practice(ctx);
@@ -2454,6 +2549,11 @@ impl GameplayScreen {
             _ => {}
         }
         Next::Stay
+    }
+
+    /// The song waits for a button.
+    pub fn paused(&self) -> bool {
+        matches!(self.state, State::Paused)
     }
 
     fn command(&mut self, ctx: &mut Ctx, cmd: FlowCommand) -> Next {
@@ -3202,6 +3302,15 @@ impl GameplayScreen {
         );
     }
 
+    /// `offset` song seconds off, as FAST / SLOW shows it.
+    fn off_beat(&self, pl: &Player, offset: f64) -> fastslow::Off {
+        let w = pl.session.judge.windows();
+        fastslow::Off {
+            ms: (offset * 1000.0 / self.music_rate) as f32,
+            edge_ms: ((w.marvelous + w.add) * 1000.0 / self.music_rate) as f32,
+        }
+    }
+
     fn draw_field_hud(
         &self,
         ctx: &Ctx,
@@ -3276,13 +3385,50 @@ impl GameplayScreen {
         let (jpx, cpx) = word_sizes(big);
         let top = 440.0;
         // On the way back to a pause the countdown is in their place.
-        let blind = pl.mods.hide.contains(&Hide::Blind)
+        let hidden = pl.mods.hide.contains(&Hide::Blind);
+        let blind = hidden
             || self.draw_rewind_message(ctx, frame, fi)
             || self.draw_practice_message(ctx, frame, fi);
         // A full combo's words take the judgment's place (Blind or not: the
         // steps are over).
         let celebrating = pl.full_combo_fx.filter(|fc| fc.showing(ctx.now));
         self.draw_full_combo(frame, f.heavy, cx, pl, ctx.now);
+        let video = &ctx.store.settings().video;
+        let show_off = pl.preset.fast_slow.unwrap_or(video.fast_slow) && !self.fail_band(pl);
+        // FAST / SLOW stands between the receptors and the judgment.
+        let draw_off = |frame: &mut Frame<'_>, off, grey, a| {
+            let fx = pl.fx.borrow();
+            let up = (0..usize::from(hud.columns)).all(|c| fx.reversed(c));
+            let span = if up {
+                // Past the combo, to the row at the bottom.
+                [
+                    hud.geom(fi).reverse_y - hud.lane * 0.5,
+                    top + jpx + cpx + 26.0,
+                ]
+            } else {
+                [hud.receptor_y + hud.lane * 0.5, top]
+            };
+            let look = fastslow::Look::new(video, big);
+            fastslow::draw(frame, f.heavy, off, grey, cx, span, hud.lane, look, a);
+        };
+        if let Some(u) = pl.uncounted.filter(|_| !hidden && celebrating.is_none()) {
+            // Below the words of the rewind and between practice passes.
+            let low = self.rewind.is_some() || self.practice.is_some();
+            let k = if big { 1.0 } else { 0.75 };
+            let y = if low {
+                540.0 + 180.0 * k
+            } else {
+                top + jpx * 0.5
+            };
+            // The rewind says so itself.
+            let message = self.rewind.is_none();
+            u.draw(frame, f.heavy, [cx, y], jpx, message, ctx.now);
+            let off = u.off.zip(u.alpha(ctx.now)).filter(|_| show_off && !low);
+            if let Some((off, a)) = off {
+                let off = self.off_beat(pl, off);
+                draw_off(frame, off, Some(uncounted::GREY), a);
+            }
+        }
         if let Some((j, at, late)) = pl.judgment.filter(|_| !blind && celebrating.is_none()) {
             let age = t - at;
             if (0.0..JUDGMENT_SECONDS).contains(&age) {
@@ -3299,22 +3445,8 @@ impl GameplayScreen {
                     let word = j.label().to_uppercase();
                     style.draw(frame, f.heavy, &word, [cx, top + jpx * 0.5]);
                 }
-                let video = &ctx.store.settings().video;
-                let show = pl.preset.fast_slow.unwrap_or(video.fast_slow) && !self.fail_band(pl);
-                if let Some(off) = pl.off.filter(|_| show) {
-                    let fx = pl.fx.borrow();
-                    let up = (0..usize::from(hud.columns)).all(|c| fx.reversed(c));
-                    let (from, to) = if up {
-                        // Past the combo, to the row at the bottom.
-                        (
-                            hud.geom(fi).reverse_y - hud.lane * 0.5,
-                            top + jpx + cpx + 26.0,
-                        )
-                    } else {
-                        (hud.receptor_y + hud.lane * 0.5, top)
-                    };
-                    let look = fastslow::Look::new(video, big);
-                    fastslow::draw(frame, f.heavy, off, cx, [from, to], hud.lane, look, a);
+                if let Some(off) = pl.off.filter(|_| show_off) {
+                    draw_off(frame, off, None, a);
                 }
             }
         }

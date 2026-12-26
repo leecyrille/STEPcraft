@@ -34,9 +34,12 @@ cp "$bin/stepcraft$exe" "$bin/stepcraft-pack-optimizer$exe" "$root/"
 if [[ -f "$bin/stepcraft-visualizer$exe" ]]; then
   cp "$bin/stepcraft-visualizer$exe" "$root/"
 fi
-# Double-click launchers (docs/SPEC.md "Locked and Unlocked launchers").
+# Double-click launchers (docs/SPEC.md "Locked and Unlocked launchers" and "Kiosk").
 cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Locked$exe"
 cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Unlocked$exe"
+for name in "1 Pad + Profiles" "2 Pads + Profiles" "Kiosk 1 Pad" "Kiosk 2 Pad" "Kiosk All Pads"; do
+  cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft $name$exe"
+done
 cp LICENSE NOTICE THIRD-PARTY-LICENSES.txt "$root/"
 sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$arch/" "$readme" > "$root/README.txt"
 if [[ -n "$exe" ]]; then

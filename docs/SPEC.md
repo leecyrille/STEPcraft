@@ -394,6 +394,25 @@ rewind and show the previous steps, with some grey and a message". Every resume 
   until the rewind is over.
 - A background video holds its picture until the song has caught up with it.
 
+#### Presses that don't count
+Lee, Dec 26: "If you are ignoring inputs, you should still show the arrows pulse when you hit, and
+it should show the timing, but just grey out with a message. Same for the pause resume". A press
+must never look lost. Code: `screens/uncounted.rs` (shared), `Player::show_uncounted`, and `Run::hit`
+for training.
+- When: before the first step of a song or practice pass, on the way back to a pause, and in
+  training while there is nothing to hit (the lead-in, talk, steps only shown). Pressing one more
+  arrow among the steps is not answered this way.
+- The arrow flashes and explodes without its colours, and the judgment word shows in grey with
+  NOT COUNTED YET over it, FAST / SLOW too if it is on. During the rewind and in practice the word
+  stands below the message there; the rewind's own GREY STEPS DON'T COUNT says the rest.
+- Timed by the nearest grey (or only shown) step on that arrow; with no steps around, by the
+  music's beat. Before the music begins, or too far from either, there is no word, only the flash
+  and the message. Hide Blind hides the words, as always.
+- While a song loads the arrows glow on a press; there is nothing to time it by yet.
+- Only drawn. Score, life, combo, skill, the training log's results and the play log's `events`
+  know nothing of it. The replay's raw `presses` have them, as they always had.
+- The offset tester lights its frame on every tap and says why one doesn't count.
+
 Nobody stepping (Lee, Dec 24): once steps have gone by missed for 10 s with no arrow
 pressed by any player, the song pauses by itself. That card says "Hold BACK to exit song"
 and "Press any other button to continue": there Back must be held (2 s, as mid-song), and
@@ -550,7 +569,8 @@ wheel shows the old ratings meanwhile). Labels show whatever the filter; adaptiv
 profiles' range (round(Overall) - 1 to + 2) is about Solid + Spicy.
 
 Between the header and the banner each player has a slim profile strip (Lee, Dec 20):
-the profile name in the player colour, SKILL (learned Overall), FITNESS (a dash for
+the profile name in the player colour (after the icon of the side in use, for a profile with
+two sides and at most two players), SKILL (learned Overall), FITNESS (a dash for
 keyboard profiles), TECHNICAL and the songs learned from (LEARNING n/5 while new);
 players share the width, with shorter wording (F / T, no song count) as room runs
 out. Not in traditional mode.
@@ -572,6 +592,15 @@ one is wide. Left/Right pick it (wrapping). Up/Down pick between its modes: Solo
 for one player, One pad each / Two pads each (2P DOUBLE) for two. Start continues. It opens
 on `launcher.default_mode`, or where the player left it. With one visible mode the screen is
 left out.
+
+**What a profile plays on** (Lee, Dec 26): small icons for the side of the profile in use
+(see "Two sides"): a dance pad, or a keyboard and a game controller
+side by side, since controllers count as keyboard play. A click on the chosen profile's
+icon switches it to its other side. Guest shows all three, as anybody
+can walk up to it on any of them. With one player they sit on top of a closed slab and move
+beside the tags as the slab opens; with two they are beside the tags and in the list's rows
+(the P1..P4 mark of a locked-in profile takes their place); with three and four they are
+beside the speed. The profile screen's DANCE PAD / KEYBOARD boxes have the same icons.
 
 **Who's playing?, one player** (SOLO and DOUBLES): a row of slabs, one per profile, easiest
 on the left, that Left/Right turn (wrapping; LB / RB jump to the easiest / hardest). The
@@ -832,7 +861,21 @@ coach's moments and the lesson list are in [TRAINING.md](TRAINING.md); in short:
   past it, or beating the record, sets off the music's breakthrough. At most twice a lesson.
 - **The stage** (`stepcraft-render`, `scene.wgsl`) is drawn by one shader: sun, hills, grid
   and lights move with the music's layers. A dance pad with a pair of feet acts out what is
-  taught; on a keyboard it shows the arrow keys instead.
+  taught; on a keyboard it shows the arrow keys instead, except in the Intro.
+- **Intro on a keyboard or gamepad** (Lee, Dec 26): everyone is taught the pad. Someone who isn't on
+  one also sees YOUR KEYS or YOUR BUTTONS, their own bindings laid out like the pad, and hears once
+  that the basics are the same.
+- **Not learned yet** (Lee, Dec 26: "I pretended to never get the holds, and it just progressed"):
+  an Intro part that doesn't work after a few tries is set aside, comes back once in an easier
+  form when the others are done (three parts at most), and otherwise stays "Still to learn" on
+  the summary and the Intro's slab. Holds are learned at 70% held to the end, not by the steps on them.
+- **Mashing** (Lee, Dec 26: "Kids do this lots"): five hurried presses for nothing within 1.5 s, and
+  clearly more presses than steps, is hammering. Nothing counts until it stops, the exercise
+  repeats, the coach asks for one step at a time. A stray step, a double tap or stamping along isn't.
+- **Assessment** (Lee, Dec 26: "more like an eye exam"): bisects each limit, sets of doubles and
+  triples by how close their steps are and, apart, by how often the sets come; then plays song-like
+  mixes near those limits, and rechecks the streams after a rest. About 3 to 5 minutes. Once
+  done, its slab says REDO and the date, for this profile on this kind of controller.
 - **The city**: every lesson is a tower on the horizon as tall as the song level that skill is
   good for (`Know::reaches`); no measurement yet is a building site. Windows light up with
   the steps danced in training, one to three beacons on the roof are the medal of its best last
@@ -1024,7 +1067,8 @@ reason for a few seconds (autoplay skips that song from then on).
 ## Scores
 Every player's score is saved after a song (not in autoplay) under their preset's
 name, which acts as their profile: a best per preset per chart (song, style,
-difficulty), kept in `profile.toml` (`[[scores]]` with `profile = "Lee"`). The
+difficulty) and side (`side = "pad"` or `"keyboard"`, see "Two sides"), kept in
+`profile.toml` (`[[scores]]` with `profile = "Lee"`). The
 machine record for a chart is the best of all presets' bests (earlier wins a tie).
 The wheel's stats box shows BEST (this preset's grade, percent and score, Lee, Dec 25) and
 RECORD (the machine record's percent and score, and the preset that set it, "(you)" if it
@@ -1163,7 +1207,9 @@ has `level_changes` when the level was changed on the pause card. Since v7 it ha
 judged; `setup.music_rate` is the speed it started at. Since v8 songs left before their end are
 logged too: `left_early` is the song time (since v9 however little was played; the skill rating
 still needs 5 moments, about 30 s). `skill.expected` stays on
-StepMania timing. Lines are only ever appended.
+StepMania timing. Since v11 `setup.side` is the side of the profile the result was saved to
+(`pad` or `keyboard`; a player who moves it on Results doesn't change the line), and `input`
+and `devices` count only that player's presses. Lines are only ever appended.
 
 Since v9 (Lee, Dec 26: "make sure your results are logging EVERYTHING") a line has all it
 takes to judge the play again later by ITG, DDR or any other rules, and to check who may be
@@ -1171,7 +1217,7 @@ compared with whom. It all stays on the player's PC; nothing is sent anywhere. N
 (the version, so the rules and constants in force), `chart.steps` and `chart.groovestats`
 (below), `replay` (below), and in `setup`: `timing` (the step timing it was judged by: `itg`, `ddr` or `stepmania`; lines
 without it: `stepmania`), `devices` (kind, name, USB id and presses of
-everything used, by any player), `windows` (the judge's timing windows, seconds),
+everything used; until v10 by any player), `windows` (the judge's timing windows, seconds),
 `debounce_ms`, `noteskin` and `background_brightness`. Since v10 each device has `stamp`, how its
 presses were timed (see "How exact press times are").
 
@@ -1504,8 +1550,9 @@ Packages:
   in, made by `scripts/third-party-licenses.py`). Config in `~/.config/stepcraft`. (v0.1.0 had `.tar.gz` packages
   instead.)
 - `STEPcraft-batocera-<arch>.zip` (`packaging/linux/package.sh`): the contents of `/userdata/roms/ports`:
-  `STEPcraft.sh` (kiosk), `STEPcraft (Unlocked).sh` (`--unlocked`), a `.keys`
-  file for each (evmapy: Hotkey + Start sends SIGTERM, which SDL turns into a
+  `STEPcraft.sh`, `STEPcraft (Unlocked).sh`, `STEPcraft (1 Pad + Profiles).sh`,
+  `STEPcraft (2 Pads + Profiles).sh` and three `STEPcraft (Kiosk ...).sh`, a `.keys`
+  file for each but the kiosks (evmapy: Hotkey + Start sends SIGTERM, which SDL turns into a
   normal quit), and the game in `.data/STEPcraft` (hidden from EmulationStation).
   The launcher sets `STEPCRAFT_HOME=/userdata/system/configs/stepcraft`, adds
   `--songs /userdata/roms/stepcraft` (created if missing) and
@@ -1530,7 +1577,7 @@ screen with 3D acceleration off.
 
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
-- **STEPcraft Locked** (kiosk): picking the play mode and profiles only. No new preset,
+- **STEPcraft Locked** (everyday play): picking the play mode and profiles only. No new preset,
   no settings, no edit. Runs `stepcraft --locked`.
 - **STEPcraft Unlocked**: the same screens plus a "New profile" slab at the end of the
   one-player row, Edit / Delete buttons there for the mouse (hold Start also edits) and a
@@ -1545,6 +1592,49 @@ replace them along with the game. `stepcraft shortcuts` still adds Start menu /
 applications menu and desktop entries pointing at `stepcraft --locked/--unlocked`.
 The in-game Unlocked screens replace the separate Tauri GUI; everything stays reachable
 from MCP too.
+
+## Launchers for one and two pads
+**STEPcraft 1 Pad + Profiles** and **STEPcraft 2 Pads + Profiles** (Lee, Dec 26: "like the
+more unlocked versions, but adding profiles", "hiding the 3 and 4 pad things"): Unlocked
+(`--unlocked --pads 1` or `2`) for a machine that never has more pads. `--pads` works with
+`--locked` and `--kiosk` too. Code: `crates/stepcraft/src/pads.rs`.
+- 1 pad: Solo only, so the game opens on the profiles. 2 pads: Solo, Doubles and 2P (2P
+  DOUBLE needs four pads). `launcher.hidden_modes` can hide more; if it leaves nothing, all
+  of these show.
+- Settings show players 1 and 2 only: note skins, player colours, default speeds, the
+  controls' mapping slot, what a controller can be set to, the lights' picture. What is saved for players 3 and 4 stays.
+
+## Kiosk
+A public cabinet where whoever walks up plays as Guest (Lee, Dec 26: "an executable to jump
+into guest mode for kiosk setup cabs", then "3 executables"). Full screen unless
+`--windowed`. Code: `crates/stepcraft/src/kiosk.rs`.
+- **STEPcraft Kiosk 1 Pad** (`--kiosk --pads 1`): Solo only, opens right on the song wheel.
+- **STEPcraft Kiosk 2 Pad** (`--kiosk --pads 2`): "How many players?" with Solo, Doubles and 2P.
+- **STEPcraft Kiosk All Pads** (`--kiosk`): "How many players?" with every play mode.
+- The launcher decides the play modes; `launcher.hidden_modes` doesn't count. The cursor
+  starts on `default_mode` where it is offered. Start goes straight to the song
+  wheel with everyone a Guest. "The start" below is the wheel with 1 Pad. No profile pickers, also when Guest is hidden in
+  Settings, and always the modern menu.
+- Every return to the start screen is a fresh start for the next players: Guests back at
+  C150 with normal modifiers, song speed 100%, the wheel from the top, stage 1. (Outside a
+  kiosk a Guest's changes last until the game closes.)
+- No pad or controller button closes the game. What quits elsewhere (hold Back, Back + Start)
+  goes back to the start; on the start screen it does nothing. The owner closes it with
+  Alt+F4 on a keyboard, and opens STEPcraft Unlocked for Settings.
+- Nobody there: after `launcher.kiosk_idle_seconds` (default 60, 0 = never; Settings > Game
+  menus > "Kiosk starts over after") without a press it goes back to the start. The last 10 s
+  count down ("STILL THERE?"); the press that answers does nothing else. With 1 Pad the time runs only
+  once somebody has pressed something, so an unused cabinet stays on the wheel (and its
+  jukebox) without countdowns. A running song
+  doesn't count: it pauses by itself after 10 s of missed steps, and the time runs from
+  there. Five minutes without one press ends anything.
+- The owner's things stay out of reach: no favoriting (the owner's Favorites still show) and
+  no player profiles on the wheel's menu, no visualizer benchmark offer, no update notes.
+- The release folders have the three (`.exe` on Windows): the same small launcher under
+  names with "kiosk" and "1 pad" or "2 pad" (neither: every play mode; "profiles" or
+  "unlocked" without "kiosk": `--unlocked`). Batocera has
+  `STEPcraft (Kiosk 1 Pad).sh` and so on, without `.keys` files so Hotkey + Start isn't set
+  up for them. `stepcraft shortcuts` adds shortcuts for every launcher.
 
 ## Mouse
 The whole interface works with a mouse: click tiles, mode arrows, buttons, wheel rows;
@@ -1567,6 +1657,63 @@ a pixel at a time.
 ## Launchers
 Preset (a profile): name, speed mod (xN/CN/MN), min / nominal / max difficulty, when you
 fail, difficulty Fixed / Adaptive, plays with Dance pad / Keyboard, background brightness.
+A new profile only needs a name.
+
+### Two sides
+Lee, Dec 26: "one profile with both modes", and "xbox controllers and gamepads like that
+fall into keyboard results". A profile is a person, with a dance pad side and a keyboard side.
+Each side has its own speed, levels, Fixed / Adaptive, note skin, FAST / SLOW and mods, its own
+learned skill, bests and training. The name, what happens on a fail, the background and
+the play totals are shared. Code: `stepcraft-config/src/sides.rs` (what is saved),
+`stepcraft/src/sides.rs` (which one is in use), `stepcraft/src/pressed.rs` (what a song was
+played on), `screens/results/side.rs` (the question).
+- In `launchers.toml` the preset's own fields are the side in use, `play_style` says which one
+  that is, and `[launcher.other_side]` holds the other. A profile starts with one side; the
+  other appears, as a copy, with the first song played on it.
+- **What counts as what**: devices with the dance pad role are pads. Everything else is the
+  keyboard side: keyboards, Xbox controllers, other gamepads, and arcade encoders. Settings >
+  Controllers & mice can make any device a dance pad.
+- **Which side is in use**: the one used last. The one-player picker and the song wheel follow
+  what is pressed (the wheel opens again with that side's speed, levels and bests); with several
+  players the picker looks when the song wheel opens. A dance pad always counts. A keyboard or
+  controller counts only while no dance pad is connected, since people also choose
+  songs with those before they step on their pad, and only for a profile that has a keyboard
+  side. A click on the icon holds until the next song.
+- **Where a result goes**: to the side of the device with most of the player's presses in that
+  song, whatever side was in use, and that side stays in use. The song was still played with
+  the speed and mods it was started with.
+- **The question**: Results asks "Saved to your keyboard side: That's right / It was a dance
+  pad" when a keyboard or controller result went to another side than the one in use, when the
+  presses look like feet, or when that device was said to be a dance pad before. Whoever
+  doesn't answer agrees; in Nonstop the countdown goes on. Moving a result moves its
+  bests and what the skill learned from it, and gives the side it leaves its earlier bests
+  back. The plays log keeps the side it was first saved to.
+- **Homemade pads** (Lee: a gutted gamepad or an Arduino as the encoder, or an encoder in
+  keyboard mode "is not too uncommon"): once a device was said to be a dance pad three times
+  in a row, the presses decide, or the side in use where they can't tell, and a result that
+  went to the pad side that way is only asked about when that changes the side. One "it was a
+  keyboard" starts the count again. Answers are in `side-answers.json`.
+- **Fingers or feet**: from how long arrows are held on steps with at least 280 ms until the
+  next one, holds left out, with at least 40 such steps. A median of 110 ms or less is
+  fingers; 180 ms or more, with a quarter at most under 120 ms, is feet; anything between says
+  nothing. These numbers are an estimate by Claude Opus 5.6 (Dec 26, 2026) without a single
+  logged play on a dance pad. They only decide whether to ask, except for the devices above.
+  Check them against `replay.presses` once there are plays of both kinds. How far
+  off the hits were doesn't help: Lee's keyboard and pad plays spread the same.
+- **Joining two profiles**: at the start of the game the picker asks "Are Sam-Pad and Sam
+  Keyboard the same person?" for two profiles whose names differ only in words like Pad and
+  Keyboard, one on each side. Join them / Not now (asked again next start) / Keep them apart
+  (never again). The profile editor has "Join withâ€¦" for any profile set to the other side, and
+  "Split sides", which makes the side not in use a profile again. MCP: `profiles_join`,
+  `profile_split`. Nothing is joined without a yes. The old names still find the profile
+  (`joined`), for shortcuts and the play log.
+- **Backups**: before joining, splitting and the first start that sorts older bests by side,
+  the config files are copied to `backups/<time>-<why>/`. Copied back with the game closed
+  they undo it.
+- Bests from before (no `side`) go to the side of the skill play of the same song, else
+  of the one nearest in time within a day, else to the side the profile is set to.
+- The traditional menu has no profiles: the bests of "Player 1".."Player 4" are kept by side
+  too, and the side is the one of their last song.
 
 ### Profiles and the learned skill
 A preset is a player's profile (the launcher asks "Who's playing?"). It shows the
@@ -1575,7 +1722,7 @@ and TECHNICAL (yellow on the launcher, cyan elsewhere) on the ITG 1-20 scale ("â
 played on a keyboard).
 - Every song that isn't autoplay and doesn't use chart-changing mods (Remove,
   Insert, holds to rolls, shuffles) stores a skill play in `profile.toml`
-  (`[[players.<name>.skill]]`, last 150): time, chart key, the chart's Overall /
+  (`[[players.<name>.skill]]`, the last 150 of each side): time, chart key, the chart's Overall /
   Fitness / Technical rating (`stepcraft_chart::rating` of the unmodified chart, the
   pack meter where it can't rate), accuracy (up to the fail point on a fail), failed,
   keyboard, weight and verdict.
@@ -1584,11 +1731,8 @@ played on a keyboard).
   counted again, so a sitting played 30 ms late isn't read as low skill. It is never lower
   than the score, and scores themselves don't change (`steady_accuracy` in
   `crates/stepcraft/src/skill.rs`).
-- Keyboard and dance pad are learned apart (Lee, Dec 24: "quite different"). A play is a
-  keyboard one when 90% or more of the song's presses came from the keyboard
-  (`crates/stepcraft/src/pressed.rs`); the profile's Dance pad / Keyboard setting only
-  decides when the presses don't say (another controller, players on different devices).
-  A profile shows, and picks songs by, the skill of whatever its last song was played on.
+- Keyboard and dance pad are learned apart (Lee, Dec 24: "quite different"). Which one a play
+  is, see "Two sides". A profile shows, and picks songs by, the skill of the side in use.
 - Abandoned songs don't count (Lee, Dec 24): when steps go by missed for 10 s without the
   player pressing any arrow, that stretch is "away" (at most 2 s counts between two missed
   steps, so a break in the chart isn't), and a play with 25% or more of its steps in away
@@ -1695,7 +1839,18 @@ it"; "a system profile you don't delete. You can hide it in the options").
 - Others playing next to a Guest keep their learning, bests, records and suggestions; Up
   Next aims at them. When everyone is a Guest there are no suggested songs, Up Next songs
   or Nonstop runs. In a Nonstop run a Guest never leads the choice of songs.
-- Training works for a Guest but isn't remembered.
+- Training (Lee, Dec 26: "offer the lessons in the guest mode too, but just without the
+  history ... ask them if they are a beginner, intermediate or advanced, and then maybe refine
+  after they play within a session"): Start on LESSONS first asks WHAT'S YOUR LEVEL? (Left/Right,
+  Start; Back cancels). The answer stands for a streams limit (2, 3.8 or 7 steps a second on a
+  pad, more on a keyboard) and decides which lessons are offered and how fast they start.
+  Every run then corrects it, as for a profile, and what was measured replaces it. The Intro
+  teaches from zero and the Assessment finds out by itself, so they don't ask; after an
+  Assessment, or an Intro that showed enough, the lessons don't either. The last lesson row,
+  Change level, asks again and starts over, for when someone else steps on.
+- A Guest's training is only in memory (`Ctx::guest_training`), never in `training.json`, and is
+  forgotten whenever the player picker opens (`Ctx::new_players`). Speed and modifiers stay
+  until the game closes.
 
 ### Nonstop
 Opening CRUISE, REDLINE or INTERVALS on the wheel's group list (or inside a group with
@@ -1965,7 +2120,7 @@ MCP tool groups: settings (get/set by path, list with schema; theme_get / theme_
 for theme and player colours and the note skin; noteskins_list and
 theme_parts_list for drop-in skins, judgments, fonts and backgrounds), lights
 (lights_status, lights_test), launchers (CRUD,
-duplicate, render logo; coinops_export writes logos and attract videos),
+duplicate, join two, split one; render logo; coinops_export writes logos and attract videos),
 input (list devices, live presses, add/remove bindings),
 songs (list/search, import, rescan, charts; song_timing finds and fixes songs that
 are off the music), calibration, game control (launch

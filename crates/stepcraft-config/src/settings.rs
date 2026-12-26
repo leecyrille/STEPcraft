@@ -414,6 +414,9 @@ pub struct LauncherSettings {
     pub default_preset: Option<String>,
     /// Offer the Guest profile (it can't be deleted, only hidden).
     pub show_guest: bool,
+    /// Kiosk (`--kiosk`): back to the start after this many seconds without
+    /// a press (0 = never). A song that is being played doesn't count.
+    pub kiosk_idle_seconds: u32,
     /// Modern (preset launcher) or traditional (play style, then the wheel,
     /// with per-player options behind a double-tap of Start).
     pub menu_style: MenuStyle,
@@ -432,6 +435,7 @@ impl Default for LauncherSettings {
             hidden_modes: Vec::new(),
             default_preset: None,
             show_guest: true,
+            kiosk_idle_seconds: 60,
             menu_style: MenuStyle::Modern,
             default_speed_p1: SpeedMod::X(1.0),
             default_speed_p2: SpeedMod::X(1.0),

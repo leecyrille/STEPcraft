@@ -1,9 +1,8 @@
-//! `stepcraft shortcuts`: the two launchers of docs/SPEC.md "Locked and
-//! Unlocked launchers" as OS shortcuts with the STEPcraft icon.
+//! `stepcraft shortcuts`: the launchers of docs/SPEC.md "Locked and
+//! Unlocked launchers", "Launchers for one and two pads" and "Kiosk" as OS shortcuts with the STEPcraft icon.
 //!
-//! * Windows: `STEPcraft Locked.lnk` / `STEPcraft Unlocked.lnk` on the
-//!   desktop and in the Start menu, made by PowerShell's `WScript.Shell`
-//!   COM object (no unsafe code, nothing to link). Their icon is the one
+//! * Windows: `STEPcraft Locked.lnk` and so on, on the desktop and
+//!   in the Start menu, made by PowerShell's `WScript.Shell` COM object (no unsafe code, nothing to link). Their icon is the one
 //!   embedded in `stepcraft.exe` (`stepcraft.exe,0`, see `build.rs`); an exe
 //!   built without it gets `brand/out/icons/STEPcraft.ico` copied next to
 //!   the config instead.
@@ -27,8 +26,8 @@ pub struct Options {
     pub config_dir: Option<PathBuf>,
 }
 
-/// The two launchers: (display name, file stem, flag, description).
-pub const LAUNCHERS: [(&str, &str, &str, &str); 2] = [
+/// The launchers: (display name, file stem, flags, description).
+pub const LAUNCHERS: [(&str, &str, &str, &str); 7] = [
     (
         "STEPcraft Locked",
         "stepcraft-locked",
@@ -40,6 +39,36 @@ pub const LAUNCHERS: [(&str, &str, &str, &str); 2] = [
         "stepcraft-unlocked",
         "--unlocked",
         "STEPcraft with presets editing and settings",
+    ),
+    (
+        "STEPcraft 1 Pad + Profiles",
+        "stepcraft-1-pad",
+        "--unlocked --pads=1",
+        "STEPcraft for one pad, with profiles and settings",
+    ),
+    (
+        "STEPcraft 2 Pads + Profiles",
+        "stepcraft-2-pads",
+        "--unlocked --pads=2",
+        "STEPcraft for two pads, with profiles and settings",
+    ),
+    (
+        "STEPcraft Kiosk 1 Pad",
+        "stepcraft-kiosk-1-pad",
+        "--kiosk --pads=1",
+        "STEPcraft for a public cabinet with one pad",
+    ),
+    (
+        "STEPcraft Kiosk 2 Pad",
+        "stepcraft-kiosk-2-pad",
+        "--kiosk --pads=2",
+        "STEPcraft for a public cabinet with two pads",
+    ),
+    (
+        "STEPcraft Kiosk All Pads",
+        "stepcraft-kiosk-all-pads",
+        "--kiosk",
+        "STEPcraft for a public cabinet, every play mode",
     ),
 ];
 
@@ -145,8 +174,8 @@ pub fn desktop_entry(
     s
 }
 
-fn launcher_args(flag: &str, opts: &Options) -> Vec<String> {
-    let mut args = vec![flag.to_string()];
+fn launcher_args(flags: &str, opts: &Options) -> Vec<String> {
+    let mut args: Vec<String> = flags.split(' ').map(String::from).collect();
     if let Some(c) = &opts.config_dir {
         let abs = std::fs::canonicalize(c).unwrap_or_else(|_| c.clone());
         args.push("--config-dir".into());
@@ -358,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_script_has_both_links() {
+    fn windows_script_has_every_link() {
         let opts = Options {
             dir: Some(PathBuf::from(r"C:\Users\O'Neil\Desktop")),
             desktop: true,
@@ -368,7 +397,13 @@ mod tests {
         let s = windows_script(&opts, Path::new(r"C:\Games\STEPcraft\stepcraft.exe"), None);
         assert!(s.contains("'STEPcraft Locked.lnk'"));
         assert!(s.contains("'STEPcraft Unlocked.lnk'"));
+        assert!(s.contains("'STEPcraft 1 Pad + Profiles.lnk'"));
+        assert!(s.contains("$l.Arguments = '--unlocked --pads=2'"));
+        assert!(s.contains("'STEPcraft Kiosk 1 Pad.lnk'"));
+        assert!(s.contains("'STEPcraft Kiosk 2 Pad.lnk'"));
+        assert!(s.contains("'STEPcraft Kiosk All Pads.lnk'"));
         assert!(s.contains("$l.Arguments = '--unlocked'"));
+        assert!(s.contains("$l.Arguments = '--kiosk --pads=1'"));
         assert!(s.contains(r"'C:\Users\O''Neil\Desktop'"));
         assert!(s.contains(r"$l.IconLocation = 'C:\Games\STEPcraft\stepcraft.exe,0'"));
     }

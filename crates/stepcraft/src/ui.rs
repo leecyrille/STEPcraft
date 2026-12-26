@@ -1065,11 +1065,18 @@ impl Neon {
 /// The "Keep holding to quit" pill shown while Back is held on a menu,
 /// filling over the hold (`progress` `0..=1`). Nothing below a short delay,
 /// so a tap of Back doesn't flash it.
-pub fn quit_hold(frame: &mut Frame<'_>, fonts: &Fonts, progress: f32) {
+///
+/// In a kiosk the hold goes back to the start instead.
+pub fn quit_hold(frame: &mut Frame<'_>, ctx: &crate::app::Ctx, progress: f32) {
     if progress < 0.12 {
         return;
     }
-    hold_bar(frame, fonts, progress, "KEEP HOLDING TO QUIT");
+    let text = if ctx.kiosk {
+        "KEEP HOLDING TO START OVER"
+    } else {
+        "KEEP HOLDING TO QUIT"
+    };
+    hold_bar(frame, &ctx.fonts, progress, text);
 }
 
 /// A centred "keep holding" card with `text` over a bar filled to
