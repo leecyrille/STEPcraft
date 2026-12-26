@@ -531,7 +531,11 @@ left out.
 on the left, that Left/Right turn (wrapping; LB / RB jump to the easiest / hardest). The
 chosen one is open in the middle: name, tag, speed, levels with the usual one in yellow,
 and FITNESS and TECHNICAL as bars of 20 going up. The others show their
-name, speed and levels. Start plays. Down (or a click on the bars) opens the chosen
+name, speed and levels. As the row turns, the profile's name turns with it: from running up
+its closed slab to lying across the open one, growing on the way, in one movement of about
+a quarter of a second (and back when the choice moves on). The second word of a name on two
+lines drops under the first as it goes. It follows the row, so quick presses never wait for
+it. Start plays. Down (or a click on the bars) opens the chosen
 profile in detail. A mouse click on a slab turns the row to it.
 
 **Who's playing?, 2-4 players**: everybody picks at the same time on their own controls:
