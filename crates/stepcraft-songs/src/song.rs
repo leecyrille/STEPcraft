@@ -659,8 +659,8 @@ impl Song {
             self.sweep(&mut b, &t.lpf, false);
         }
         let (gl, gr) = ((1.0 - t.mix.pan).min(1.0), (1.0 + t.mix.pan).min(1.0));
-        for i in 0..n {
-            let g = 1.0 - t.mix.duck * duck[i];
+        for (i, d) in duck.iter().enumerate() {
+            let g = 1.0 - t.mix.duck * d;
             b.l[i] *= g * gl;
             b.r[i] *= g * gr;
         }
