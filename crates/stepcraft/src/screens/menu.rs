@@ -313,7 +313,10 @@ impl MenuScreen {
         };
         // Somebody else may be standing there now.
         ctx.hands = [None; 4];
-        s.join = join::Offer::new(ctx);
+        // Not in a kiosk: whoever stands there can't tell.
+        if !ctx.kiosk {
+            s.join = join::Offer::new(ctx);
+        }
         s.reload(ctx);
         // Back to where the player was; else the session's players; a fresh
         // start asks how many are playing, on the default mode.

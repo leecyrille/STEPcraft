@@ -781,7 +781,56 @@ pub struct Know {
     pub often: BTreeMap<Lesson, (f64, f64)>,
     /// The share of the limits that is left when everything is mixed.
     pub mix: Option<f64>,
+    /// The stream limit to go by while none was measured: from the
+    /// [`Level`] a Guest picked, then corrected by what they do.
+    pub said: Option<(f64, f64)>,
     pub keys: bool,
+}
+
+/// What a Guest says of themselves before a lesson, for lack of a profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Beginner,
+    Intermediate,
+    Advanced,
+}
+
+impl Level {
+    pub const ALL: [Level; 3] = [Level::Beginner, Level::Intermediate, Level::Advanced];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Beginner => "Beginner",
+            Level::Intermediate => "Intermediate",
+            Level::Advanced => "Advanced",
+        }
+    }
+
+    /// The stream limit it stands for and how unsure that is, as in
+    /// [`Know::said`]: about song levels 3, 7 and 10.
+    pub fn streams(self, keys: bool) -> (f64, f64) {
+        let (pad, sd) = match self {
+            Level::Beginner => (2.0, 0.4),
+            Level::Intermediate => (3.8, 0.5),
+            Level::Advanced => (7.0, 0.4),
+        };
+        // Fingers are quicker by as much as in `usual`.
+        let more = if keys {
+            usual(true).0 / usual(false).0
+        } else {
+            1.0
+        };
+        (pad * more, sd)
+    }
+}
+
+/// Two estimates of the same speed: the surer one counts more.
+pub fn together(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let (wa, wb) = (a.1.powi(-2), b.1.powi(-2));
+    (
+        ((a.0.log2() * wa + b.0.log2() * wb) / (wa + wb)).exp2(),
+        (wa + wb).powf(-0.5),
+    )
 }
 
 /// A first guess at the stream limit.
@@ -805,6 +854,7 @@ impl Know {
             .limits
             .get(&Lesson::Streams)
             .copied()
+            .or(self.said)
             .unwrap_or_else(|| usual(self.keys));
         Belief::around(streams * lesson.usual_share(), sd.hypot(0.3))
     }
@@ -848,7 +898,13 @@ impl Know {
                 let again = ago.map_or(0.0, |k| 0.6 / (1.0 + k as f64));
                 // Streams carry everything else.
                 let core = if l == Lesson::Streams { 0.15 } else { 0.0 };
-                (behind + core - again, l)
+                // With only a level to go by, what is new at that level
+                // comes before the basics.
+                let fits = match self.said {
+                    Some(_) if !self.limits.contains_key(&l) => 0.03 * l.from_speed(),
+                    _ => 0.0,
+                };
+                (behind + core + fits - again, l)
             })
             .collect();
         all.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -907,6 +963,7 @@ impl Know {
 
     /// Takes in what a run showed.
     pub fn learn(&mut self, log: &Log) {
+        let mut measured = Vec::new();
         for lesson in Lesson::ALL {
             let of: Vec<&Outcome> = log
                 .phrases
@@ -918,6 +975,15 @@ impl Know {
             }
             let b = seen(self.belief(lesson), &of);
             self.limits.insert(lesson, (b.limit(), b.sd()));
+            measured.push(lesson);
+        }
+        // Each thing done says something about the level that was picked.
+        if let Some(mut said) = self.said {
+            for l in measured {
+                let (limit, sd) = self.limits[&l];
+                said = together(said, (limit / l.usual_share(), sd.hypot(0.3)));
+            }
+            self.said = Some(said);
         }
         // After the Intro alone, the fastest that went well says roughly
         // where the player is.
@@ -1081,6 +1147,9 @@ impl Finished {
 /// Lessons, one after the other: chosen for the player, or just one.
 pub struct Auto {
     know: Know,
+    /// What this lesson starts from: `know`, with the level a Guest picked
+    /// corrected by the lessons before it.
+    basis: Box<Know>,
     only: Option<Lesson>,
     at: LessonAt,
     lesson: Lesson,
@@ -1110,6 +1179,7 @@ pub struct Auto {
 impl Auto {
     pub fn new(know: Know, only: Option<Lesson>, seed: u64) -> Self {
         Auto {
+            basis: Box::new(know.clone()),
             know,
             only,
             at: LessonAt::Choose,
@@ -1148,7 +1218,7 @@ impl Auto {
             .iter()
             .filter(|o| o.lesson == Some(self.lesson) && o.counts())
             .collect();
-        seen(self.know.belief(self.lesson), &of)
+        seen(self.basis.belief(self.lesson), &of)
     }
 
     /// How well a phrase went, for this lesson.
@@ -1184,7 +1254,11 @@ impl Auto {
             .or_else(|| self.know(log).suggest(&done).first().copied())
             .unwrap_or(Lesson::Streams);
         self.from = log.phrases.len();
-        let b = self.know.belief(self.lesson);
+        if self.know.said.is_some() {
+            let now = self.know(log);
+            self.basis.said = now.limits.get(&Lesson::Streams).copied().or(now.said);
+        }
+        let b = self.basis.belief(self.lesson);
         self.before = b.limit();
         self.speed = (b.limit() * 0.7).max(1.0);
         self.best = self.speed;
@@ -1217,7 +1291,7 @@ impl Auto {
         let mut p = if self.shaken == 1 {
             self.phrase(PhraseKind::Drill, 4, 0.0, log)
         } else {
-            let speed = (self.know.belief(other).limit() * 0.7).max(1.0);
+            let speed = (self.basis.belief(other).limit() * 0.7).max(1.0);
             let mut p = drill(
                 PhraseKind::Drill,
                 other,
@@ -1486,6 +1560,36 @@ mod tests {
 
     fn seconds(p: &[Phrase]) -> f64 {
         p.iter().map(|p| p.beats() * 60.0 / p.bpm).sum()
+    }
+
+    #[test]
+    fn a_picked_level_sets_the_start_and_play_corrects_it() {
+        let at = |level: Level| Know {
+            said: Some(level.streams(false)),
+            ..Know::default()
+        };
+        let first = |level: Level| at(level).suggest(&[]);
+        assert!(!first(Level::Beginner).contains(&Lesson::Bursts));
+        assert!(first(Level::Advanced)[..4].contains(&Lesson::Bursts));
+        let speeds = Level::ALL.map(|l| at(l).streams());
+        assert!(speeds[0] < speeds[1] && speeds[1] < speeds[2], "{speeds:?}");
+        // Said beginner, can do far more, and the other way round.
+        for (level, limit) in [(Level::Beginner, 5.0), (Level::Advanced, 3.0)] {
+            let mut plan = Auto::new(at(level), Some(Lesson::Jumps), 7);
+            let (log, _) = play(&mut plan, limit, 30.0, 7);
+            let k = plan.know(&log);
+            let before = at(level).streams();
+            let after = k.streams();
+            assert!(!k.limits.contains_key(&Lesson::Streams));
+            assert!(
+                (after / limit).log2().abs() < 0.7 * (before / limit).log2().abs(),
+                "{level:?}: {before:.1} to {after:.1}, can do {limit}"
+            );
+        }
+        // Nothing changes for a profile.
+        let mut plain = Auto::new(Know::default(), Some(Lesson::Jumps), 7);
+        let (log, _) = play(&mut plain, 5.0, 30.0, 7);
+        assert_eq!(plain.know(&log).said, None);
     }
 
     #[test]

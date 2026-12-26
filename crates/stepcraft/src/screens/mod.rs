@@ -51,7 +51,7 @@ pub use profile::ProfileScreen;
 pub use results::{ResultsData, ResultsScreen};
 pub use settings::{SettingsScreen, Tab};
 pub use style::StyleScreen;
-pub use training::TrainingScreen;
+pub use training::{GuestTraining, TrainingScreen};
 pub use wheel::WheelScreen;
 
 /// What a screen wants after an update.
@@ -99,6 +99,7 @@ impl Screen {
     /// The main menu: the preset launcher, or the play-style screen in the
     /// traditional menu style. A one-pad kiosk starts on the song wheel.
     pub fn menu(ctx: &mut Ctx) -> Self {
+        ctx.new_players();
         if ctx.kiosk_wheel_start() {
             crate::kiosk::start_over(ctx);
             crate::kiosk::seat(ctx, PlayMode::Solo);
