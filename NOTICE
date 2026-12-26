@@ -111,8 +111,8 @@ Not under the MIT licence, and only in the downloads that come with songs:
 
 7. StepStream Song Pack (the Songs folder): the music and pictures, by PactoTech,
    made with Suno. The steps are MIT. Both licences are in
-   "Songs/StepStream Song Pack/LICENSE.txt" (packaging/songs/LICENSE.txt in the
-   StepStream source).
+   "Songs/StepStream Song Pack/LICENSE.txt" and at
+   https://github.com/leecyrille/stepstream-songs.
 
 Note skins, judgment graphics, fonts, backgrounds and MilkDrop visualizer
 presets that users put in their own config folders (NoteSkins, Judgments,

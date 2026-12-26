@@ -103,13 +103,11 @@ jobs:
         with:
           name: projectm-windows
           path: pm-out
-      # The song pack is in a private repository, so its audio is only public inside
-      # the downloads. SONGS_KEY is a deploy key that can read that repository only.
+      # The songs have a repository of their own (docs/SPEC.md "Songs in the download").
       - name: Song pack
         uses: actions/checkout@v4
         with:
           repository: leecyrille/stepstream-songs
-          ssh-key: ${{ secrets.SONGS_KEY }}
           path: songs-repo
           persist-credentials: false
       - name: Songs

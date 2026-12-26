@@ -3,13 +3,12 @@
 #
 #   scripts/songs.sh <songs repo> <out dir>
 #
-# <songs repo>: a checkout of the private leecyrille/stepstream-songs, which holds the
-# "StepStream Song Pack" folder. Copies the pack and its licence into <out dir>, for
-# SONGS_DIR in scripts/package.sh. Stops if a song has no steps or no audio.
+# <songs repo>: a checkout of leecyrille/stepstream-songs, which holds the "StepStream Song
+# Pack" folder. Copies the pack into <out dir>, for SONGS_DIR in scripts/package.sh. Stops if a
+# song has no steps or no audio, or if the licence is missing.
 set -euo pipefail
 src=${1:?songs repo}
 out=${2:?out dir}
-licence=$(dirname "$0")/../packaging/songs/LICENSE.txt
 pack="StepStream Song Pack"
 
 songs=0
@@ -23,7 +22,11 @@ for song in "$src/$pack"/*/; do
   songs=$((songs + 1))
 done
 
+if [[ ! -f $src/$pack/LICENSE.txt ]]; then
+  echo "no LICENSE.txt in $src/$pack" >&2
+  exit 1
+fi
+
 mkdir -p "$out"
 cp -r "$src/$pack" "$out/"
-cp "$licence" "$out/$pack/LICENSE.txt"
 echo "$songs songs in $out/$pack"

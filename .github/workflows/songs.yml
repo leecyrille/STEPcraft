@@ -1,7 +1,5 @@
-# Checks that a release can get the song pack: SONGS_KEY reads the private repository, and
-# every song there is complete. Run it by hand (Actions > Songs) after changing the songs.
-# It keeps no files: the audio is only public inside the downloads (docs/SPEC.md "Songs in the
-# download").
+# Checks that a release can get the song pack and that every song in it is complete
+# (docs/SPEC.md "Songs in the download"). Run it by hand (Actions > Songs) after changing the songs.
 name: Songs
 
 on:
@@ -10,7 +8,6 @@ on:
     paths:
       - .github/workflows/songs.yml
       - scripts/songs.sh
-      - packaging/songs/**
 
 permissions:
   contents: read
@@ -24,7 +21,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: leecyrille/stepstream-songs
-          ssh-key: ${{ secrets.SONGS_KEY }}
           path: songs-repo
           persist-credentials: false
       - run: scripts/songs.sh songs-repo "$RUNNER_TEMP/songs"

@@ -1326,13 +1326,16 @@ Lee, Dec 26: "let's include our songs we did in the main download".
 - The game reads `Songs` beside the program after every other song folder (`assets::included_songs`), so a
   player's own copy of a song wins and the other is hidden as a duplicate. Settings > Songs lists it as "Songs that came with
   StepStream", without buttons. The optimizer only offers the player's own folders.
-- The songs have no download of their own (Lee, Dec 26: "include the songs with the release download, not
-  separate"), and the audio isn't in this repository. The pack is in the private repository
-  `leecyrille/stepstream-songs`; `release.yml` reads it with a read-only deploy key (the secret `SONGS_KEY`) and stops
-  if it can't. The `Songs` workflow checks the same without a release. A release takes the newest songs there, so changed steps or a new song only need a push to that
-  repository. Keep the song folders' names: scores go by them.
-- The steps are MIT; the music and pictures aren't, because Suno's terms still apply to them.
-  `packaging/songs/LICENSE.txt` has both licences and goes into the pack. Credit: "PactoTech. Made with Suno."
+- The songs come with the release download, not as a separate release (Lee, Dec 26: "include the songs with the
+  release download, not separate"). They live in their own public repository, `leecyrille/stepstream-songs`, which
+  `release.yml` checks out; it stops if a song is incomplete. The `Songs` workflow checks the same without a release. A
+  release takes the newest songs there, so changed steps or a new song only need a push to that repository. Keep the
+  song folders' names: scores go by them.
+- They have their own repository because the music isn't MIT, and to keep this one small. The README links to it, says
+  the songs were made with Suno and that people are welcome to use them (Lee, Dec 26).
+- The steps are MIT; the music and pictures aren't, because Suno's terms still apply to them. People may share and
+  edit them and use them in videos and their own games, with the credit "PactoTech. Made with Suno."; selling them needs
+  a yes, and AI training isn't allowed. Both licences are in `StepStream Song Pack/LICENSE.txt` in the songs' repository.
 - Settings > Songs > "Find more songs" opens `docs/SONGS.md`, a list of places with song packs. Links only:
   StepStream doesn't ship those packs or claim any connection. An empty song list says where to add songs.
 

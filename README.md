@@ -113,8 +113,12 @@ Suno. Each has five levels from Beginner to Challenge, and a sixth, Edit, for ex
 | Trial by Arrow | Drum and bass | 2:05 |
 | Useful Engine | Electronic rock, with vocals | 3:46 |
 
-The steps are MIT, like the game. The music and pictures have
-[their own licence](packaging/songs/LICENSE.txt): you can pass them on for free and post videos with them.
+**[Get just the songs](https://github.com/leecyrille/stepstream-songs)**. You're welcome to use them: play them,
+share them, edit them, and use them in your videos and your own games, with credit to "PactoTech. Made with Suno."
+Ask first if you want to sell them, and don't use the music to train AI ([licence](https://github.com/leecyrille/stepstream-songs/blob/main/StepStream%20Song%20Pack/LICENSE.txt)).
+
+They are in a separate repository because the music isn't MIT like the game and the steps:
+Suno's terms also apply to it. It also keeps the game's repository small.
 
 StepStream also plays song packs made for StepMania, ITGmania and OutFox:
 **[where to find more songs](docs/SONGS.md)**.
@@ -433,7 +437,7 @@ in the `CREDITS.md` inside that zip.
 
 Full licence texts and notices: [NOTICE](NOTICE) and [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt). The PactoTech name and logo
 (`brand/out/pactotech-logo.png`) are PactoTech's trademarks, included with permission; they
-are not covered by the MIT licence. Neither are the music and pictures in the [StepStream Song Pack](packaging/songs/LICENSE.txt).
+are not covered by the MIT licence. Neither are the music and pictures in the [StepStream Song Pack](https://github.com/leecyrille/stepstream-songs/blob/main/StepStream%20Song%20Pack/LICENSE.txt).
 
 ## More screenshots
 
