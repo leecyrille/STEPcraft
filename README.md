@@ -121,8 +121,11 @@ So far only in virtual machines, on x86_64, with a simulated Xbox controller (De
 | Updating itself | 0.3.0 to 20261225_1552 | failed: needed `curl`, which Ubuntu doesn't come with. The next release also works with `wget`; until then, `sudo apt install curl` |
 | projectM visualizer | no Vulkan in the VM, so the built-in one ran | yes |
 
-Not tested yet: real Linux and Batocera machines, real dance pads and arcade encoders on Linux,
-frame rates and audio timing there, and a Raspberry Pi or any other arm64 board.
+On a real **Raspberry Pi 4** (4 GB, overclocked, Batocera 43.1): installing, menus, songs, sound,
+a simulated dance pad and updating itself work, at 60 fps at 1280x720.
+
+Not tested yet: other real Linux and Batocera machines, real dance pads and arcade encoders on
+Linux, audio timing there, and arm64 boards other than the Pi 4.
 
 **If you try it on one of these, please say how it went**, good or bad, in an
 [issue](https://github.com/leecyrille/STEPcraft/issues): which machine and graphics card, which

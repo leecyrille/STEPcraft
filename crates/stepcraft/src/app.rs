@@ -1281,6 +1281,56 @@ fn update_display(window: &sdl3::video::Window, ctx: &mut Ctx) {
     ctx.visualizer.set_display(hz, ph);
 }
 
+/// The size a full-screen window draws at. Normally the display's own. On
+/// Linux the Low tier (a Raspberry Pi 4) uses the machine's resolution setting on
+/// a bigger display: SDL switches the display's mode, or on Wayland has the
+/// compositor stretch the picture. Takes effect the next time the window
+/// goes full screen, or at once if it is.
+fn set_fullscreen_size(
+    window: &mut sdl3::video::Window,
+    machine: &stepcraft_config::MachineSettings,
+) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let mode = low_tier_mode(window, machine);
+    if let Some(m) = &mode {
+        log::info!("full screen at {}x{} (Low quality)", m.w, m.h);
+    }
+    if let Err(e) = window.set_display_mode(mode) {
+        log::warn!("full-screen size: {e}");
+    }
+}
+
+/// The smaller display mode for [`set_fullscreen_size`]; `None`: the
+/// display's own size.
+fn low_tier_mode(
+    window: &sdl3::video::Window,
+    machine: &stepcraft_config::MachineSettings,
+) -> Option<sdl3::video::DisplayMode> {
+    if machine.video.quality != stepcraft_config::Quality::Low {
+        return None;
+    }
+    let display = window.get_display().ok()?;
+    let mut want = display.get_mode().ok()?;
+    let res = machine.video.resolution;
+    let (w, h) = (
+        i32::try_from(res.width).ok()?,
+        i32::try_from(res.height).ok()?,
+    );
+    if want.w <= w && want.h <= h {
+        return None;
+    }
+    (want.w, want.h) = (w, h);
+    match display.get_closest_display_mode(&want, false) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            log::warn!("no {w}x{h} display mode ({e}); using the display's own size");
+            None
+        }
+    }
+}
+
 /// Start-up timing in the log (debug level: `RUST_LOG=stepcraft::app=debug`).
 fn startup_mark(step: &str) {
     log::debug!(
@@ -1371,6 +1421,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     startup_mark("window");
     set_window_icon(&mut window);
     let logo_image = crate::logo::find();
+    set_fullscreen_size(&mut window, &machine);
     if fullscreen {
         if let Err(e) = window.set_fullscreen(true) {
             log::warn!("fullscreen: {e}");
@@ -1892,6 +1943,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 }
                 Request::Vsync(on) => renderer.set_vsync(on),
                 Request::Resolution(w, h) => {
+                    set_fullscreen_size(&mut window, &ctx.store.machine());
                     if matches!(window.fullscreen_state(), sdl3::video::FullscreenType::Off) {
                         if let Err(e) = window.set_size(w, h) {
                             log::warn!("resolution: {e}");

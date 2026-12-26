@@ -37,7 +37,10 @@ Platform code sits behind small traits (input, audio, window).
 Timing: notes are positioned from the audio clock, not frame time; input events
 are timestamped at poll time. Global offset and visual offset are separate.
 Quality tiers: High (1080p, animated visualizer, projectM where installed, video
-backgrounds and effects), Low (720p, still backgrounds; never plays video).
+backgrounds and effects), Low (720p, still backgrounds; never plays video). New
+settings start at Low with a 1280x720 resolution on Android and on a Raspberry Pi 4 or
+older (by the board's name in `/proc/device-tree/model`), at High elsewhere; saved
+settings are never changed.
 
 ## Crates
 | crate | role |
@@ -1245,6 +1248,9 @@ display's own resolution (Lee, Dec 2026: "keep everything crisp"):
   above 1.25x.
 - `--screenshot-path` pictures are what is on the screen, pixel for pixel. Recordings
   and clips stay 1920x1080.
+- Except on the Low tier on Linux, full screen on a display bigger than
+  `settings.video.resolution`: the game draws at that resolution. SDL switches the
+  display's mode, or on Wayland has the compositor stretch the picture.
 - Song pictures are kept at up to 1920 px and background videos at 720p. The
   visualizer has a resolution of its own (see "Visualizer quality").
 
@@ -1496,7 +1502,26 @@ Packages:
   and Cream of the Crop presets into `<config>/Visualizer/cream-of-the-crop`
   (`--no-songs`, `--no-presets`, `--version TAG`). It unzips with Python so
   Windows-made zips (backslash paths) extract correctly.
-User steps: docs/BATOCERA.md. aarch64 is untested on hardware.
+User steps: docs/BATOCERA.md.
+
+**Tested on a Raspberry Pi 4** (4 GB, Batocera 43.1, Dec 2026, release 20261225_2320; CPU
+overclocked to 2.1 GHz and GPU to 750 MHz, so a stock Pi is slower). No monitor was
+attached: the kernel was given a stand-in 1080p60 display, so the frames went through
+the real display output. The renderer uses Vulkan (V3DV).
+
+| | 1280x720 | 1920x1080 |
+|---|---|---|
+| Launcher | 60 fps | 27 fps |
+| Song wheel, High / Low | 50 / 60 fps | 27 / 27 fps |
+| Song, High with the built-in visualizer | 60 fps | 34 fps |
+| Song, Low | 60 fps | 45 fps |
+| Song, 4 players | 60 fps | not measured |
+
+About 230 MB of memory, 46 C at most, never throttled. projectM doesn't start: the driver
+offers OpenGL 3.1 and projectM wants 3.3. Forced with Mesa's version override it draws
+properly, at about 15 ms a frame at 540p, which takes songs to 28 fps and the wheel to 16
+at 720p, so the built-in visualizer stays the right one there. (That driver also
+answers GPU timer queries with 0, so the quality plan would think every preset is free.)
 
 **Tested in VMs** (Dec 2026, VirtualBox, x86_64, a simulated Xbox 360 pad): Batocera 43.1 and an
 Ubuntu 26.04 desktop (GNOME on Wayland). What was covered is listed in the README. A virtual

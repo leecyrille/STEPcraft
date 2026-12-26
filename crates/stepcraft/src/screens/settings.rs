@@ -2084,7 +2084,10 @@ impl SettingsScreen {
                     Quality::High => "low",
                     Quality::Low => "high",
                 };
-                self.set(ctx, "settings.video.quality", json!(q));
+                if self.set(ctx, "settings.video.quality", json!(q)) {
+                    let r = m.video.resolution;
+                    ctx.requests.push(Request::Resolution(r.width, r.height));
+                }
             }
             RowId::SongBackground => {
                 const ALL: [&str; 3] = [

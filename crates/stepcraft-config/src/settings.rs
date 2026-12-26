@@ -20,7 +20,7 @@ use crate::speed::SpeedMod;
 /// The whole `settings.toml` file.
 ///
 /// `Settings::default()` holds no per-machine blocks; [`crate::ConfigStore`]
-/// adds the current platform's block (with [`MachineSettings::default_for`]).
+/// adds the current platform's block (with [`MachineSettings::default_here`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -44,7 +44,7 @@ impl Settings {
     pub fn machine_mut(&mut self, platform: &str) -> &mut MachineSettings {
         self.machine
             .entry(platform.to_string())
-            .or_insert_with(|| MachineSettings::default_for(platform))
+            .or_insert_with(|| MachineSettings::default_here(platform))
     }
 
     /// This platform's per-machine settings, or the platform defaults.
@@ -52,7 +52,7 @@ impl Settings {
         self.machine
             .get(platform)
             .cloned()
-            .unwrap_or_else(|| MachineSettings::default_for(platform))
+            .unwrap_or_else(|| MachineSettings::default_here(platform))
     }
 }
 
@@ -830,7 +830,19 @@ impl Default for MachineSettings {
 impl MachineSettings {
     /// Defaults for a platform: Android starts at 720p / Low, others 1080p / High.
     pub fn default_for(platform: &str) -> Self {
-        let video = if platform == "android" {
+        Self::defaults(platform == "android")
+    }
+
+    /// Defaults for the machine the game is running on, stored under
+    /// `platform`: like [`default_for`](Self::default_for), but a small board
+    /// (see [`small_board`]) also starts at 720p / Low.
+    pub fn default_here(platform: &str) -> Self {
+        let small = platform == crate::current_platform() && board_model().is_some_and(small_board);
+        Self::defaults(platform == "android" || small)
+    }
+
+    fn defaults(low: bool) -> Self {
+        let video = if low {
             MachineVideo {
                 resolution: Resolution {
                     width: 1280,
@@ -849,6 +861,28 @@ impl MachineSettings {
             visualizer_app: MachineVisualizerApp::default(),
         }
     }
+}
+
+/// The board's own name on ARM Linux, e.g. "Raspberry Pi 4 Model B Rev 1.4".
+fn board_model() -> Option<&'static str> {
+    static MODEL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    MODEL
+        .get_or_init(|| {
+            let s = std::fs::read_to_string("/proc/device-tree/model").ok()?;
+            Some(s.trim_end_matches('\0').trim().to_string())
+        })
+        .as_deref()
+}
+
+/// Boards whose GPU can't hold 60 fps at 1080p: the Raspberry Pi 4 family and
+/// older. Measured on a Pi 4 (Dec 2026): 27 fps in menus and 34 to 46 in songs at
+/// 1080p, 60 at 720p. The Pi 5 and other boards are not measured and keep
+/// the normal defaults.
+fn small_board(model: &str) -> bool {
+    model.starts_with("Raspberry Pi")
+        && !model.starts_with("Raspberry Pi 5")
+        && !model.starts_with("Raspberry Pi 500")
+        && !model.starts_with("Raspberry Pi Compute Module 5")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1033,6 +1067,23 @@ mod tests {
         assert_eq!(
             MachineSettings::default_for("android").video.quality,
             Quality::Low
+        );
+    }
+
+    #[test]
+    fn small_boards_are_the_pi_4_and_older() {
+        assert!(small_board("Raspberry Pi 4 Model B Rev 1.4"));
+        assert!(small_board("Raspberry Pi 400 Rev 1.0"));
+        assert!(small_board("Raspberry Pi Compute Module 4 Rev 1.0"));
+        assert!(small_board("Raspberry Pi 3 Model B Plus Rev 1.3"));
+        assert!(!small_board("Raspberry Pi 5 Model B Rev 1.0"));
+        assert!(!small_board("Raspberry Pi 500 Rev 1.0"));
+        assert!(!small_board("Raspberry Pi Compute Module 5 Rev 1.0"));
+        assert!(!small_board("Radxa ROCK 5B"));
+        // Another platform's block never depends on this machine.
+        assert_eq!(
+            MachineSettings::default_here("other"),
+            MachineSettings::default_for("other")
         );
     }
 

@@ -22,10 +22,13 @@ STEPcraft writes is under `/userdata`, so Batocera upgrades keep it.
 - **x86_64** PC: supported. Needs a GPU with Vulkan or OpenGL 3.3 (anything from
   the last ten years; Nvidia users stay on the standard x86_64 image).
   Tested on Batocera 43.1 in a virtual machine: see [What has been tested](../README.md#what-has-been-tested-on-linux).
-- **aarch64** boards (Raspberry Pi 4/5, Rockchip, etc.): experimental. A build is
-  provided but hasn't been tried on real hardware yet; it needs working Vulkan or
-  OpenGL ES 3. Without Vulkan, or without desktop OpenGL, the projectM visualizer
-  doesn't load and the built-in one is used.
+- **aarch64**: tested on a **Raspberry Pi 4** (4 GB, Batocera 43.1), at 60 fps at
+  1280x720, which is what Batocera uses on a Pi 4 unless you change it. At
+  1920x1080 the Pi's graphics chip can't keep up. STEPcraft starts with Quality set to
+  Low there. The projectM visualizer needs more than a Pi 4 has, so the built-in one is
+  used; `--no-presets` in the installer below saves downloading presets for it. Other
+  boards (Raspberry Pi 5, Rockchip, etc.) are untested; they need working Vulkan or
+  OpenGL ES 3.
 - A dance pad, a controller or a keyboard.
 
 ## Install (one command, recommended)
