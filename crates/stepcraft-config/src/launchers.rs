@@ -52,6 +52,9 @@ pub struct Launcher {
     /// from Settings).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noteskin: Option<String>,
+    /// FAST / SLOW on each step (`None` = as in Settings).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_slow: Option<bool>,
     /// Fixed: min / nominal / max as set. Adaptive: they follow the learned
     /// skill rating (round(Overall) - 1 ..= + 2) once it has 5 songs.
     #[serde(default)]
@@ -135,6 +138,8 @@ struct LauncherFile {
     #[serde(default)]
     noteskin: Option<String>,
     #[serde(default)]
+    fast_slow: Option<bool>,
+    #[serde(default)]
     difficulty: DifficultyMode,
     #[serde(default)]
     play_style: PlayStyle,
@@ -157,6 +162,7 @@ impl From<LauncherFile> for Launcher {
             background_brightness: f.background_brightness,
             mods: f.mods,
             noteskin: f.noteskin,
+            fast_slow: f.fast_slow,
             difficulty: f.difficulty,
             play_style: f.play_style,
             session_only: f.session_only,
@@ -265,6 +271,7 @@ impl Launcher {
             background_brightness: DEFAULT_BRIGHTNESS,
             mods: Modifiers::default(),
             noteskin: None,
+            fast_slow: None,
             difficulty: DifficultyMode::Fixed,
             play_style: PlayStyle::Pad,
             session_only: false,

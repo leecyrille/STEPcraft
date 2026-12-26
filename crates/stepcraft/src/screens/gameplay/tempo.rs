@@ -195,6 +195,7 @@ impl GameplayScreen {
         self.song_time = at;
         self.change_levels(ctx);
         self.change_fails(ctx);
+        self.change_fast_slow(ctx);
         if let Some((r, _)) = self.tempo.picked.take() {
             if r != self.music_rate {
                 self.tempo.slow_to = None;

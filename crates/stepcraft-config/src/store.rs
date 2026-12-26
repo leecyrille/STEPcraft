@@ -1121,6 +1121,7 @@ fn launcher_view(l: &Launcher) -> Value {
     if let Some(o) = v.as_object_mut() {
         o.insert("mods".into(), Value::from(l.mods.to_list()));
         o.entry("noteskin").or_insert(Value::Null);
+        o.entry("fast_slow").or_insert(Value::Null);
     }
     v
 }

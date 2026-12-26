@@ -311,12 +311,13 @@ the lanes dim for 0.35 s.
 | Back + Start | Quit game | Quit game | Quit game |
 
 #### Pause card
-"Tap START to resume" and "Hold START to exit song" with a fill bar, and three choices: the
+"Tap START to resume" and "Hold START to exit song" with a fill bar, and four choices: the
 difficulty (Lee, Dec 24: "Make pause have option to change difficulty mid song"), the song
-speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
+speed, "When you fail" (Lee, Dec 25) and FAST / SLOW (Lee, Dec 26). Code: `screens/gameplay/pause.rs`.
 - Down moves onto the rows and down them, Up back up and off them, Left/Right change the
   row. Down comes first so that stepping off a pad can't change anything. One player has the
-  rows stacked; with 2-4 each player has a line (level, fail) and shares the speed row, where
+  rows stacked; with 2-4 each player has a line (level, fail) and a place on the FAST / SLOW
+  line, and all share the speed row, where
   P chips show who is on it (as on the Modifiers screen).
 - Level: difficulty, STEPcraft rating (at the song speed), pack level; any level the song has
   in this style. No row when the song has one level, or for a player whose song is over
@@ -325,7 +326,7 @@ speed and "When you fail" (Lee, Dec 25). Code: `screens/gameplay/pause.rs`.
   Modifiers row (see "Song speed"). While someone is on this row the song's busiest part
   loops beside the card (see "Busiest part preview"). The new version is made once a speed stays put for
   0.35 s; if Start comes before it is ready, the song resumes by itself when it is.
-- When you fail: saved to the player's preset, as from the Modifiers screen.
+- When you fail and FAST / SLOW: saved to the player's preset, as from the Modifiers screen.
 - Nothing changes until Start resumes the song. Then the new chart's arrows (same mods) come
   from the pause on (the rewind gives time to read them); score, combo and life carry on.
 - Before a player's first step it is as if the new chart had been picked on the wheel:
@@ -396,6 +397,20 @@ accident; on the launcher a tap shows "Hold BACK to quit".
     neither is known. After a "Drop level" it still compares with the chart picked.
 - Judgment, combo and OK / NG: the same neon look (white letters lit in the judgment's
   colour), no plate, mid-field. The letters are blurred once, while the song loads.
+- FAST / SLOW (Lee, Dec 26; code in `screens/gameplay/fastslow.rs`), off by default: a word
+  halfway between the receptors and the judgment for every step hit, coming and going with
+  the judgment. SLOW (late) is lit green and goes left, FAST (early) is lit red and goes
+  right, further out the further off the beat: a lane out at the edge of Marvelous, and no
+  further past it. Within 8 ms it says ON TIME in the middle (not PERFECT, which is the
+  second-best judgment here). A jump goes by its latest step, as its judgment does.
+  - Turned on per player: the FAST / SLOW row on the Modifiers screen or the pause card,
+    saved to the preset (`fast_slow`), or for everyone in Settings > Display
+    (`video.fast_slow`). A preset only keeps a choice that differs from Settings.
+  - `video.fast_slow_size` (40-250%), `video.fast_slow_height` (0 = receptors, 50 = halfway,
+    100 = judgment, up to 200) and `video.fast_slow_spread` (percent of a lane) size and
+    move it, from Settings > Display or MCP, for all players.
+  - With every column in reverse it is halfway from the combo down to the receptors. The
+    FAILED band and Blind hide it.
 - Life bars are vertical: on the outside edge of each field in 2P, on the left of each
   field in 3P / 4P (and 1P).
 - 3P / 4P (and 2P doubles): a bottom bar per player: P tag in the player colour, small
@@ -1631,7 +1646,7 @@ StepMania 5 (`NoteDataUtil.cpp`, `ArrowEffects.cpp`, the notefield camera in
 ### Modifiers screen
 START twice on a song (within `settings.gameplay.double_tap_ms`, 300 ms) opens it;
 one START plays the song once that time is up. One player gets COMMON (Song speed,
-Speed, When you fail, Remove), an Advanced modifiers row that opens the other 12
+Speed, When you fail, FAST / SLOW, Remove), an Advanced modifiers row that opens the other 12
 (Accel, Effect, Mini, Appearance, Hide, Turn, Insert, Holds, Scroll, Perspective,
 Noteskin, Lane dim), then OK. Pick-one rows are buttons, stackable rows checkboxes
 tagged STACKS, numbers ◀ value ▶ steppers. The focused row shows a card for every

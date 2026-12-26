@@ -66,7 +66,8 @@ pub use settings::{
     AccuracyPosition, CoachVoice, DeviceRole, DeviceRule, HeavyPresets, InputSettings,
     LauncherSettings, MachineSettings, MachineVisualizerApp, MenuStyle, OptimizerSettings,
     OptimizerVideo, Quality, Resolution, Settings, SongBackground, SpinAxis, SpinDevice, TargetFps,
-    UpdateMode, UpdateSettings, VisualizerKind, VisualizerPresets, VisualizerResolution,
+    UpdateMode, UpdateSettings, VideoSettings, VisualizerKind, VisualizerPresets,
+    VisualizerResolution,
 };
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};

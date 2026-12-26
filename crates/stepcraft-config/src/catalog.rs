@@ -221,6 +221,26 @@ pub(crate) const SHARED: &[Desc] = &[
         "Pace % (the final score the player is on course for) in game: \"above\" the arrows at the top of each player's field (default), \"below\" the arrows near the bottom, or \"hidden\".",
     ),
     d(
+        "video.fast_slow",
+        bool_k,
+        "FAST (right, red) / SLOW (left, green) on each step, between the receptors and the judgment; further from the middle the further off the beat, ON TIME in the middle within 8 ms (default off). A profile's own fast_slow wins over this.",
+    ),
+    d(
+        "video.fast_slow_size",
+        || ValueKind::Integer { min: 40, max: 250 },
+        "Size of the FAST / SLOW words, percent (default 100).",
+    ),
+    d(
+        "video.fast_slow_height",
+        || ValueKind::Integer { min: 0, max: 200 },
+        "Height of the FAST / SLOW words: percent of the way from the receptors (0) to the judgment (100); more goes past it (default 50, halfway).",
+    ),
+    d(
+        "video.fast_slow_spread",
+        || ValueKind::Integer { min: 0, max: 200 },
+        "How far SLOW goes left and FAST right of the middle of the field at the edge of Marvelous (and past it), percent of an arrow lane (default 100; 0 keeps them in the middle).",
+    ),
+    d(
         "video.song_background",
         || ValueKind::Choice {
             values: vec![
@@ -692,6 +712,13 @@ pub(crate) const LAUNCHER: &[Desc] = &[
             nullable: true,
         },
         "Note skin for whoever plays this preset.",
+    ),
+    d(
+        "fast_slow",
+        || ValueKind::Choice {
+            values: vec![Value::Null, Value::Bool(true), Value::Bool(false)],
+        },
+        "FAST / SLOW on each step for whoever plays this preset (null = settings.video.fast_slow).",
     ),
     d(
         "mods",

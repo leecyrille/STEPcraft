@@ -24,6 +24,7 @@ use stepcraft_render::{
     PathPoint, Rect, Renderer, TextureId,
 };
 
+mod fastslow;
 mod full_combo;
 mod panel;
 pub(super) use panel::{ComboRun, Graphs, Plot};
@@ -131,6 +132,8 @@ struct Player {
     lanes: Vec<LaneView>,
     /// Last row judgment, when (song time) and whether its last step was late.
     judgment: Option<(TapJudgment, f64, bool)>,
+    /// How early or late it was, for FAST / SLOW (`None`: a miss).
+    off: Option<fastslow::Off>,
     /// Offset of the last judged step (negative = early).
     last_offset: f64,
     /// Last OK/NG and when.
@@ -832,6 +835,7 @@ impl GameplayScreen {
                 }),
                 lanes: hud.lanes(f),
                 judgment: None,
+                off: None,
                 last_offset: 0.0,
                 offsets_ms: Vec::new(),
                 steps: 0,
@@ -1125,6 +1129,12 @@ impl GameplayScreen {
                 } => {
                     pl.running = panel::count_row(&mut pl.runs, pl.running, time, judgment, notes);
                     pl.judgment = Some((judgment, time, pl.last_offset > 0.0));
+                    // The row's judgment is its latest step's, the newest hit.
+                    let w = pl.session.judge.windows();
+                    pl.off = (judgment != TapJudgment::Miss).then_some(fastslow::Off {
+                        ms: (pl.last_offset * 1000.0 / rate) as f32,
+                        edge_ms: ((w.marvelous + w.add) * 1000.0 / rate) as f32,
+                    });
                     pl.away.row(time, judgment == TapJudgment::Miss, rate);
                     if judgment == TapJudgment::Miss {
                         self.idle.miss(time, rate);
@@ -2629,7 +2639,7 @@ impl GameplayScreen {
 
         match self.state {
             State::Loading(_) => {
-                warm_hud_text(frame, f.heavy, hud.big);
+                warm_hud_text(frame, f.heavy, hud.big, &ctx.store.settings().video);
                 full_combo::warm(frame, f.heavy, hud.big);
                 if hud.solo_panel {
                     panel::warm(frame, f.heavy);
@@ -2692,7 +2702,7 @@ impl GameplayScreen {
             0.0
         };
         let logo_room = if logo_h > 0.0 { logo_h + 20.0 } else { 0.0 };
-        // The rows (difficulty, speed, fail), except on the card for nobody stepping
+        // The rows (difficulty, speed and so on), except on the card for nobody stepping
         // (any arrow continues there).
         let rows = if screen == FlowScreen::Paused {
             self.pause_rows_height()
@@ -2936,6 +2946,13 @@ impl GameplayScreen {
         ui::gradient_border(frame, r, 6.0, 1.5, &ui::ring_quiet());
     }
 
+    /// The big FAILED / SLOWING DOWN band is on this player's field.
+    fn fail_band(&self, pl: &Player) -> bool {
+        let fresh = |at: f64| (0.0..DROP_BAND).contains(&(self.song_time - at));
+        matches!(pl.fail_note, Some((FailNote::Dropped { .. }, at)) if fresh(at))
+            || matches!(pl.speed_note, Some(SpeedNote { slowed: true, at, .. }) if fresh(at))
+    }
+
     /// Accuracy %, judgment, combo, OK/NG and (multiplayer) the bottom bar.
     /// The "Drop level" notices on a player's field: a big FAILED band for
     /// a moment after the switch, then a small pill under the accuracy.
@@ -3144,6 +3161,23 @@ impl GameplayScreen {
                     };
                     let word = j.label().to_uppercase();
                     style.draw(frame, f.heavy, &word, [cx, top + jpx * 0.5]);
+                }
+                let video = &ctx.store.settings().video;
+                let show = pl.preset.fast_slow.unwrap_or(video.fast_slow) && !self.fail_band(pl);
+                if let Some(off) = pl.off.filter(|_| show) {
+                    let fx = pl.fx.borrow();
+                    let up = (0..usize::from(hud.columns)).all(|c| fx.reversed(c));
+                    let (from, to) = if up {
+                        // Past the combo, to the row at the bottom.
+                        (
+                            hud.geom(fi).reverse_y - hud.lane * 0.5,
+                            top + jpx + cpx + 26.0,
+                        )
+                    } else {
+                        (hud.receptor_y + hud.lane * 0.5, top)
+                    };
+                    let look = fastslow::Look::new(video, big);
+                    fastslow::draw(frame, f.heavy, off, cx, [from, to], hud.lane, look, a);
                 }
             }
         }
@@ -3675,7 +3709,12 @@ const JUDGMENT_LETTERS: &str = "MARVELOUSPFCTGDBI";
 
 /// Get every letter the field HUD draws in neon ready while the song loads,
 /// so the first MARVELOUS doesn't cost a frame.
-fn warm_hud_text(frame: &mut Frame<'_>, font: stepcraft_render::FontId, big: bool) {
+fn warm_hud_text(
+    frame: &mut Frame<'_>,
+    font: stepcraft_render::FontId,
+    big: bool,
+    video: &stepcraft_config::VideoSettings,
+) {
     let white = Color::WHITE;
     let (jpx, cpx) = word_sizes(big);
     ui::Neon::new(accuracy_px(big), white, white).warm(frame, font, "0123456789.%");
@@ -3684,6 +3723,7 @@ fn warm_hud_text(frame: &mut Frame<'_>, font: stepcraft_render::FontId, big: boo
     word_neon(cpx, 0.0, white, 1.0).warm(frame, font, "0123456789");
     word_neon(18.0, 0.0, white, 1.0).warm(frame, font, "COMB");
     word_neon(34.0, 0.0, white, 1.0).warm(frame, font, "OKNG");
+    fastslow::warm(frame, font, fastslow::Look::new(video, big));
 }
 
 /// A stable pick from `list` for `name` (the same song always gets the

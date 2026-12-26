@@ -664,7 +664,30 @@ fn display_settings_accuracy_and_background() {
     store
         .set("settings.video.song_background", json!("videos_or_images"))
         .unwrap();
+    assert_eq!(store.get("settings.video.fast_slow").unwrap(), json!(false));
+    store.set("settings.video.fast_slow", json!(true)).unwrap();
+    // A profile can say otherwise, or follow the setting again.
+    let name = store.launchers().launchers[0].name.clone();
+    for v in [json!(false), json!(null)] {
+        let patch = serde_json::Map::from_iter([("fast_slow".to_string(), v.clone())]);
+        store.launcher_update(&name, &patch).unwrap();
+        let l = store.launchers().get(&name).unwrap();
+        assert_eq!(l.fast_slow, v.as_bool());
+    }
+    for (key, normal, set, bad) in [
+        ("size", 100, 150, 20),
+        ("height", 50, 30, 201),
+        ("spread", 100, 0, 201),
+    ] {
+        let path = format!("settings.video.fast_slow_{key}");
+        assert_eq!(store.get(&path).unwrap(), json!(normal));
+        store.set(&path, json!(set)).unwrap();
+        assert!(store.set(&path, json!(bad)).is_err());
+    }
     let v = &store.settings().video;
+    assert_eq!(v.fast_slow_size, 150);
+    assert_eq!((v.fast_slow_height, v.fast_slow_spread), (30, 0));
+    assert!(v.fast_slow);
     assert_eq!(v.accuracy_position, AccuracyPosition::Below);
     assert_eq!(v.song_background, SongBackground::VideosOrImages);
     assert!(store
