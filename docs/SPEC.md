@@ -1326,10 +1326,11 @@ Lee, Dec 26: "let's include our songs we did in the main download".
 - The game reads `Songs` beside the program after every other song folder (`assets::included_songs`), so a
   player's own copy of a song wins and the other is hidden as a duplicate. Settings > Songs lists it as "Songs that came with
   StepStream", without buttons. The optimizer only offers the player's own folders.
-- The audio isn't in this repository. The zip is a file on its own GitHub release, a pre-release so
-  it is never the "latest" one; `packaging/songs/pack.env` has its tag, name and SHA-256. `scripts/songs.sh fetch`
-  downloads and checks it, and `release.yml` stops if it can't. For a new version of the pack: `scripts/songs.sh pack`,
-  publish it under the next tag (`songs-2`), then change `pack.env` to the hash `pack` prints. Keep the song folders' names: scores go by them.
+- The songs have no download of their own (Lee, Dec 26: "include the songs with the release download, not
+  separate"), and the audio isn't in this repository. The pack is in the private repository
+  `leecyrille/stepstream-songs`; `release.yml` reads it with a read-only deploy key (the secret `SONGS_KEY`) and stops
+  if it can't. A release takes the newest songs there, so changed steps or a new song only need a push to that
+  repository. Keep the song folders' names: scores go by them.
 - The steps are MIT; the music and pictures aren't, because Suno's terms still apply to them.
   `packaging/songs/LICENSE.txt` has both licences and goes into the pack. Credit: "PactoTech. Made with Suno."
 - Settings > Songs > "Find more songs" opens `docs/SONGS.md`, a list of places with song packs. Links only:

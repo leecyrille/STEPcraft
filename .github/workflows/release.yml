@@ -103,10 +103,18 @@ jobs:
         with:
           name: projectm-windows
           path: pm-out
-      # The song pack, a file on its own release (packaging/songs/pack.env).
+      # The song pack is in a private repository, so its audio is only public inside
+      # the downloads. SONGS_KEY is a deploy key that can read that repository only.
+      - name: Song pack
+        uses: actions/checkout@v4
+        with:
+          repository: leecyrille/stepstream-songs
+          ssh-key: ${{ secrets.SONGS_KEY }}
+          path: songs-repo
+          persist-credentials: false
       - name: Songs
         run: |
-          scripts/songs.sh fetch "$RUNNER_TEMP/songs"
+          scripts/songs.sh songs-repo "$RUNNER_TEMP/songs"
           echo "SONGS_DIR=$RUNNER_TEMP/songs" >> "$GITHUB_ENV"
       - run: scripts/package.sh ${{ matrix.platform }} target/${{ matrix.target }}/release "$PWD/pm-out"
       - name: Batocera zip
