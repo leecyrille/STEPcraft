@@ -831,7 +831,21 @@ coach's moments and the lesson list are in [TRAINING.md](TRAINING.md); in short:
   past it, or beating the record, sets off the music's breakthrough. At most twice a lesson.
 - **The stage** (`stepcraft-render`, `scene.wgsl`) is drawn by one shader: sun, hills, grid
   and lights move with the music's layers. A dance pad with a pair of feet acts out what is
-  taught; on a keyboard it shows the arrow keys instead.
+  taught; on a keyboard it shows the arrow keys instead, except in the Intro.
+- **Intro on a keyboard or gamepad** (Lee, Dec 26): everyone is taught the pad. Someone who isn't on
+  one also sees YOUR KEYS or YOUR BUTTONS, their own bindings laid out like the pad, and hears once
+  that the basics are the same.
+- **Not learned yet** (Lee, Dec 26: "I pretended to never get the holds, and it just progressed"):
+  an Intro part that doesn't work after a few tries is set aside, comes back once in an easier
+  form when the others are done (three parts at most), and otherwise stays "Still to learn" on
+  the summary and the Intro's slab. Holds are learned at 70% held to the end, not by the steps on them.
+- **Mashing** (Lee, Dec 26: "Kids do this lots"): five hurried presses for nothing within 1.5 s, and
+  clearly more presses than steps, is hammering. Nothing counts until it stops, the exercise
+  repeats, the coach asks for one step at a time. A stray step, a double tap or stamping along isn't.
+- **Assessment** (Lee, Dec 26: "more like an eye exam"): bisects each limit, sets of doubles and
+  triples by how close their steps are and, apart, by how often the sets come; then plays song-like
+  mixes near those limits, and rechecks the streams after a rest. About 3 to 5 minutes. Once
+  done, its slab says REDO and the date, for this profile on this kind of controller.
 - **The city**: every lesson is a tower on the horizon as tall as the song level that skill is
   good for (`Know::reaches`); no measurement yet is a building site. Windows light up with
   the steps danced in training, one to three beacons on the roof are the medal of its best last

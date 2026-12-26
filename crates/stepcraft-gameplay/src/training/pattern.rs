@@ -223,6 +223,25 @@ impl Pattern {
         }
     }
 
+    /// Groups of `n` steps, `grid` to the beat, one starting at each of `at`.
+    pub fn groups(at: &[f64], n: usize, grid: f64, feet: Stance, rng: &mut Rng) -> Pattern {
+        let mut w = Walk::new(feet, rng);
+        let mut p = Pattern::default();
+        for from in at {
+            for k in 0..n {
+                let s = w.step(rng, true);
+                p.steps.push(tap(from + k as f64 / grid, s, k > 0));
+            }
+        }
+        p
+    }
+
+    /// Only every other beat from `from` on.
+    pub fn ease(&mut self, from: f64) {
+        self.steps
+            .retain(|s| s.beat < from - 1e-6 || (s.beat - from).rem_euclid(2.0) < 1e-6);
+    }
+
     /// No steps in the last beat (the music holds its breath there before
     /// the drop).
     pub fn breathe(&mut self, beats: f64) {

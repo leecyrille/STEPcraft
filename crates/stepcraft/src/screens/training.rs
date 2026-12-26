@@ -17,7 +17,7 @@ mod feet;
 mod progress;
 mod run;
 
-use stepcraft_config::bindings::{Action, DeviceKey};
+use stepcraft_config::bindings::{Action, BindingLayer, DeviceKey};
 use stepcraft_config::{now_unix, Launcher, SpeedMod};
 use stepcraft_gameplay::training::{Assess, Auto, Finished, Intro, Know, Lesson, PhraseKind};
 use stepcraft_gameplay::{
@@ -89,6 +89,12 @@ struct Playing {
     before: Vec<Lesson>,
 }
 
+/// The keys or buttons the arrows are on: left, down, up, right.
+struct Controls {
+    keyboard: bool,
+    names: [String; 4],
+}
+
 /// How a run went.
 struct Summary {
     way: Way,
@@ -96,6 +102,8 @@ struct Summary {
     to: City,
     since: f64,
     finished: Vec<Finished>,
+    /// Titles of the Intro's parts not learned yet.
+    unfinished: Vec<&'static str>,
     know: Know,
     steps: u32,
     combo: u32,
@@ -123,6 +131,8 @@ enum At {
 pub struct TrainingScreen {
     preset: Launcher,
     keys: bool,
+    /// What was pressed last.
+    device: Option<DeviceKey>,
     know: Know,
     city: City,
     at: At,
@@ -171,6 +181,7 @@ impl TrainingScreen {
         let mut s = TrainingScreen {
             preset,
             keys,
+            device: None,
             know: Know::default(),
             city: City::default(),
             at: At::Hub,
@@ -269,12 +280,58 @@ impl TrainingScreen {
         s
     }
 
+    /// What the four arrows are on, for someone who isn't on a dance pad, by
+    /// their own bindings (menu keys and other arrows' keys left out).
+    fn controls(&self, ctx: &Ctx) -> Option<Controls> {
+        let device = match &self.device {
+            Some(d) => d.clone(),
+            None if self.keys => DeviceKey::Keyboard,
+            None => return None,
+        };
+        let pad = match &device {
+            DeviceKey::Hid { .. } => {
+                let of = ctx.devices.iter().find(|d| d.key == device);
+                !of.is_some_and(|d| d.gamepad)
+            }
+            _ => false,
+        };
+        if pad {
+            return None;
+        }
+        let table = ctx.store.bindings();
+        let name = |a: Action| {
+            // Alone, every player's keys play.
+            (1..=4).find_map(|player| {
+                table
+                    .for_action(player, BindingLayer::Game, a)
+                    .into_iter()
+                    .find(|b| b.device == device)
+                    .map(|b| stepcraft_input::control_name(&b.device, &b.control))
+            })
+        };
+        Some(Controls {
+            keyboard: device == DeviceKey::Keyboard,
+            names: [
+                name(Action::Left)?,
+                name(Action::Down)?,
+                name(Action::Up)?,
+                name(Action::Right)?,
+            ],
+        })
+    }
+
     /// Starts one of the ways (`lesson`: just that one).
     pub fn start(&mut self, ctx: &mut Ctx, way: Way, lesson: Option<Lesson>) {
         let seed = ctx.random();
         self.coach.hush();
         let course = match way {
-            Way::Intro => Course::Intro(Intro::new(self.keys, seed)),
+            Way::Intro => {
+                let intro = Intro::new(self.keys, seed);
+                Course::Intro(match self.controls(ctx) {
+                    Some(c) if !c.keyboard => intro.on_gamepad(),
+                    _ => intro,
+                })
+            }
             Way::Assessment => Course::Assess(Assess::new(self.know.clone(), seed)),
             Way::Lessons => Course::Lessons(Auto::new(self.know.clone(), lesson, seed)),
         };
@@ -401,7 +458,11 @@ impl TrainingScreen {
             t.best_combo = t.best_combo.max(p.run.best_combo);
             t.train_on(&today, &yesterday);
             match p.way {
-                Way::Intro if over => t.intro = true,
+                Way::Intro if over => {
+                    t.intro = true;
+                    let open = p.run.unfinished();
+                    t.unfinished = open.iter().map(|u| u.0.to_string()).collect();
+                }
                 Way::Assessment if over => t.assessed = Some(now),
                 _ => {}
             }
@@ -418,6 +479,9 @@ impl TrainingScreen {
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input]) -> Next {
         // The words and the pad on screen follow what is really pressed.
+        if let Some(p) = ctx.raw.last() {
+            self.device = Some(p.device.clone());
+        }
         let on = ctx.raw.last().map(|p| p.device == DeviceKey::Keyboard);
         if let Some(keys) = on.filter(|k| *k != self.keys && !self.playing()) {
             self.keys = keys;
@@ -746,12 +810,14 @@ impl TrainingScreen {
             }
         }
         let finished = p.run.finished().to_vec();
+        let unfinished = p.run.unfinished().iter().map(|u| u.1).collect();
         self.at = At::Summary(Box::new(Summary {
             way: p.way,
             from,
             to: self.city.clone(),
             since: ctx.now,
             finished,
+            unfinished,
             know: self.know.clone(),
             steps: p.run.log.steps(),
             combo: p.run.best_combo,

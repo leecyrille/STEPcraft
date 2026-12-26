@@ -1,6 +1,37 @@
 //! What happened in each phrase, and what it shows about the player.
 
-use super::{Lesson, Stance};
+use super::{Lesson, Measure, Stance};
+
+/// A stretch of a phrase that measures one thing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub what: Measure,
+    /// Steps a second, as `what` counts them.
+    pub speed: f64,
+    /// The other side of a quick group: how often it comes while this is how
+    /// close its steps are, and the other way round (0: there is none).
+    pub other: f64,
+    /// Beats from the start of the phrase.
+    pub from: f64,
+    pub to: f64,
+    /// Rows judged that say something about it, and how many were lost.
+    pub due: u32,
+    pub lost: u32,
+}
+
+impl Part {
+    pub fn new(what: Measure, speed: f64, from: f64, to: f64) -> Self {
+        Part {
+            what,
+            speed,
+            other: 0.0,
+            from,
+            to,
+            due: 0,
+            lost: 0,
+        }
+    }
+}
 
 /// One phrase as it went. Fills up while the phrase plays.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -17,6 +48,8 @@ pub struct Outcome {
     /// and how many of them were lost.
     pub quick: u32,
     pub quick_lost: u32,
+    /// The same by stretch (the Assessment).
+    pub parts: Vec<Part>,
     /// Rows hit Great or better, and Perfect or better.
     pub great: u32,
     pub perfect: u32,
@@ -45,6 +78,17 @@ pub struct Outcome {
 }
 
 impl Outcome {
+    /// A row at `beat` that says something about the speed was judged.
+    pub fn quick_row(&mut self, beat: f64, lost: bool) {
+        self.quick += 1;
+        self.quick_lost += u32::from(lost);
+        let near = |p: &&mut Part| (p.from - 1e-6..p.to - 1e-6).contains(&beat);
+        if let Some(p) = self.parts.iter_mut().find(near) {
+            p.due += 1;
+            p.lost += u32::from(lost);
+        }
+    }
+
     /// Share of the judged rows that were hit (1 before the first).
     pub fn hit(&self) -> f64 {
         if self.due == 0 {

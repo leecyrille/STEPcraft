@@ -125,6 +125,8 @@ impl Live {
 struct Row {
     phrase: usize,
     quick: bool,
+    /// From the start of the phrase.
+    beat: f64,
     columns: Vec<u8>,
     /// The first foot's offset (jumps).
     first: Option<f64>,
@@ -387,6 +389,7 @@ impl Run {
                         Row {
                             phrase: k,
                             quick: s.quick,
+                            beat: s.beat,
                             columns: s.arrows.iter().map(|a| a.0).collect(),
                             first: None,
                         },
@@ -815,8 +818,7 @@ impl Run {
                     o.great += u32::from(judgment.at_least(TapJudgment::Great));
                     o.perfect += u32::from(judgment.at_least(TapJudgment::Perfect));
                     if r.quick {
-                        o.quick += 1;
-                        o.quick_lost += u32::from(bad);
+                        o.quick_row(r.beat, bad);
                     }
                     self.row(time, judgment);
                     if !luck {
@@ -917,13 +919,20 @@ impl Run {
         Lesson::ALL
             .into_iter()
             .filter(|l| {
-                let of = self.log.phrases.iter();
-                of.filter(|o| o.lesson == Some(*l) && o.counts())
-                    .map(|o| o.quick)
-                    .sum::<u32>()
-                    >= 12
+                let of = || self.log.phrases.iter().filter(|o| o.counts());
+                let own = of().filter(|o| o.lesson == Some(*l) && o.parts.is_empty());
+                let parts = of().flat_map(|o| &o.parts).filter(|p| p.what.lesson == *l);
+                own.map(|o| o.quick).sum::<u32>() + parts.map(|p| p.due).sum::<u32>() >= 12
             })
             .collect()
+    }
+
+    /// Parts of the Intro that weren't learned yet: id and title.
+    pub fn unfinished(&self) -> Vec<(&'static str, &'static str)> {
+        match &self.course {
+            Course::Intro(i) => i.unfinished(),
+            _ => Vec::new(),
+        }
     }
 
     pub fn finished(&self) -> &[Finished] {
@@ -986,8 +995,13 @@ impl Robot {
             .collect();
         for a in &fresh {
             let o = &run.log.phrases[a.phrase];
-            let share = o.lesson.map_or(1.0, |l| l.usual_share());
-            let miss = lost_at(o.speed, self.limit * share);
+            let beat = run.rows.get(&a.row).map_or(0.0, |r| r.beat);
+            let part = (o.parts.iter()).find(|p| (p.from..p.to).contains(&beat));
+            let (speed, share) = match (part, o.lesson) {
+                (Some(p), _) => (p.speed, p.what.usual_share()),
+                (None, l) => (o.speed, l.map_or(1.0, |l| l.usual_share())),
+            };
+            let miss = lost_at(speed, self.limit * share);
             if self.limit.is_finite() && self.rng.chance(miss) {
                 continue;
             }
@@ -1074,7 +1088,7 @@ mod tests {
     #[test]
     fn the_intro_from_start_to_end() {
         let robot = Robot::new(4.0, 20.0, 5);
-        let (run, cues) = play(Course::Intro(Intro::new(false, 1)), robot, 420.0);
+        let (run, cues) = play(Course::Intro(Intro::new(false, 1)), robot, 500.0);
         assert!(cues.contains(&Cue::AllFound));
         assert!(said(&cues, "intro.welcome") && said(&cues, "intro.song"));
         // Someone who leaves their feet where they land isn't told to.
@@ -1115,10 +1129,13 @@ mod tests {
         for limit in [3.0, 6.5] {
             let course = Course::Assess(Assess::new(Know::default(), 2));
             let (run, _) = play(course, Robot::new(limit, 25.0, 9), 400.0);
-            let k = run.know(&Know::default());
+            let Course::Assess(a) = &run.course else {
+                panic!("another course");
+            };
+            let k = a.know(&run.log);
             let off = (k.streams() / limit).log2().abs();
             assert!(off < 0.4, "{limit}: {}", k.streams());
-            assert!(run.measured().contains(&Lesson::Streams));
+            assert!(run.measured().contains(&Lesson::Streams) && k.mix.is_some());
         }
     }
 
@@ -1203,8 +1220,14 @@ mod tests {
         }
         // Only the arrow that is asked for, as fast as it goes, and all four
         // at once.
-        let one = |_: &Run, f: u32| if f % 4 == 0 { vec![0] } else { vec![] };
-        let all = |_: &Run, f: u32| if f % 8 == 0 { vec![0, 1, 2, 3] } else { vec![] };
+        let one = |_: &Run, f: u32| if f.is_multiple_of(4) { vec![0] } else { vec![] };
+        let all = |_: &Run, f: u32| {
+            if f.is_multiple_of(8) {
+                vec![0, 1, 2, 3]
+            } else {
+                vec![]
+            }
+        };
         for run in [hammer(intro(), 200.0, one), hammer(intro(), 200.0, all)] {
             let title = &run.at(run.time).unwrap().phrase.title;
             assert_eq!(title, "STEP ON THE BEAT");
@@ -1225,12 +1248,32 @@ mod tests {
         let mut run = Run::new(intro(), false, TimingWindows::ITG, 8000, 3);
         for f in 0..1800u32 {
             let t = f64::from(f) / 30.0;
-            if f % 5 == 0 {
+            if f.is_multiple_of(5) {
                 run.press(rng.below(4) as u8, t);
             }
             run.update(t);
         }
         assert!(run.wanted().is_some() && said(&run.cues, "mash"));
+    }
+
+    #[test]
+    fn holds_that_are_never_held_are_not_learned() {
+        // Every step on time, and straight off again.
+        let tap = |run: &Run, _: u32| -> Vec<u8> {
+            let t = run.time + 1.0 / 30.0;
+            let now = |a: &&Arrow| !a.shown && (0.0..1.0 / 30.0).contains(&(t - a.time));
+            run.arrows.iter().filter(now).map(|a| a.column).collect()
+        };
+        let run = hammer(Course::Intro(Intro::new(false, 1)), 600.0, tap);
+        assert!(run.over());
+        assert_eq!(run.unfinished(), [("hold", "HOLDS")]);
+        for moment in ["intro.later", "intro.again", "intro.unfinished"] {
+            assert!(said(&run.cues, moment), "{moment}");
+        }
+        // Holding on, there is nothing to come back to.
+        let robot = Robot::new(f64::INFINITY, 10.0, 5);
+        let (run, _) = play(Course::Intro(Intro::new(false, 1)), robot, 500.0);
+        assert!(run.unfinished().is_empty());
     }
 
     #[test]
@@ -1257,7 +1300,7 @@ mod tests {
         // Way over their head, but trying.
         for limit in [0.8, 1.5, 3.0] {
             let robot = Robot::new(limit, 60.0, 5);
-            let (run, cues) = play(Course::Intro(Intro::new(false, 1)), robot, 500.0);
+            let (run, cues) = play(Course::Intro(Intro::new(false, 1)), robot, 700.0);
             assert!(!cues.contains(&Cue::Mash), "{limit}");
             assert!(!run.log.phrases.iter().any(|o| o.mashing()), "{limit}");
         }

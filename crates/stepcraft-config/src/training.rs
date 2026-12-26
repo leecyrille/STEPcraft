@@ -26,13 +26,17 @@ pub struct TrainedLimit {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Trained {
-    /// By lesson id.
+    /// By lesson id; `<id>.often` is how often its groups may come.
     pub limits: BTreeMap<String, TrainedLimit>,
     pub spread_ms: Option<f64>,
     /// Lessons done lately, newest last.
     pub recent: Vec<String>,
+    /// The share of the limits left when everything is mixed.
+    pub mix: Option<f64>,
     /// The Intro was finished.
     pub intro: bool,
+    /// Its parts that weren't learned yet, by id.
+    pub unfinished: Vec<String>,
     /// When the last assessment was.
     pub assessed: Option<u64>,
     /// The song level all of it comes to, and when that was measured: where

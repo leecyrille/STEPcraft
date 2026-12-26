@@ -116,30 +116,14 @@ chance = 1
 [[line]]
 id = "intro.stand.01"
 moment = "intro.stand"
-device = "pad"
 text = "Stand in the middle, one foot either side."
 secs = 2.18
 
 [[line]]
 id = "intro.stand.02"
 moment = "intro.stand"
-device = "pad"
 text = "Start in the centre of the pad, feet apart, knees loose."
 secs = 3.09
-
-[[line]]
-id = "intro.stand.03"
-moment = "intro.stand"
-device = "keys"
-text = "Rest your fingers on the four arrow keys."
-secs = 1.88
-
-[[line]]
-id = "intro.stand.04"
-moment = "intro.stand"
-device = "keys"
-text = "Four arrow keys, four fingers. Get comfortable."
-secs = 2.77
 
 [[moment]]
 id = "intro.try.left"
@@ -151,23 +135,14 @@ chance = 1
 [[line]]
 id = "intro.try.left.01"
 moment = "intro.try.left"
-device = "pad"
 text = "Tap left with your left foot."
 secs = 1.22
 
 [[line]]
 id = "intro.try.left.02"
 moment = "intro.try.left"
-device = "pad"
 text = "Left arrow, left foot."
 secs = 1.76
-
-[[line]]
-id = "intro.try.left.03"
-moment = "intro.try.left"
-device = "keys"
-text = "Press left."
-secs = 0.61
 
 [[moment]]
 id = "intro.try.right"
@@ -179,23 +154,14 @@ chance = 1
 [[line]]
 id = "intro.try.right.01"
 moment = "intro.try.right"
-device = "pad"
 text = "Now right, with your right foot."
 secs = 1.61
 
 [[line]]
 id = "intro.try.right.02"
 moment = "intro.try.right"
-device = "pad"
 text = "Right arrow, right foot."
 secs = 1.81
-
-[[line]]
-id = "intro.try.right.03"
-moment = "intro.try.right"
-device = "keys"
-text = "Now press right."
-secs = 0.86
 
 [[moment]]
 id = "intro.try.up"
@@ -207,23 +173,14 @@ chance = 1
 [[line]]
 id = "intro.try.up.01"
 moment = "intro.try.up"
-device = "pad"
 text = "Front arrow. Use the ball of your foot."
 secs = 2.04
 
 [[line]]
 id = "intro.try.up.02"
 moment = "intro.try.up"
-device = "pad"
 text = "Now the front one. Either foot."
 secs = 1.88
-
-[[line]]
-id = "intro.try.up.03"
-moment = "intro.try.up"
-device = "keys"
-text = "Now press up."
-secs = 0.74
 
 [[moment]]
 id = "intro.try.down"
@@ -235,23 +192,14 @@ chance = 1
 [[line]]
 id = "intro.try.down.01"
 moment = "intro.try.down"
-device = "pad"
 text = "Back arrow. Your heel will reach it."
 secs = 1.79
 
 [[line]]
 id = "intro.try.down.02"
 moment = "intro.try.down"
-device = "pad"
 text = "Now the one behind you. Just drop a heel on it."
 secs = 2.36
-
-[[line]]
-id = "intro.try.down.03"
-moment = "intro.try.down"
-device = "keys"
-text = "Now press down."
-secs = 0.84
 
 [[moment]]
 id = "intro.try.help"
@@ -317,23 +265,14 @@ chance = 1
 [[line]]
 id = "intro.read.01"
 moment = "intro.read"
-device = "pad"
 text = "Arrows rise. Step when one fills its outline at the top."
 secs = 3.38
 
 [[line]]
 id = "intro.read.02"
 moment = "intro.read"
-device = "pad"
 text = "Watch the outlines at the top. When an arrow lands in one, step."
 secs = 3.6
-
-[[line]]
-id = "intro.read.03"
-moment = "intro.read"
-device = "keys"
-text = "Arrows rise. Press when one fills its outline at the top."
-secs = 3.35
 
 [[moment]]
 id = "intro.read.help"
@@ -345,23 +284,14 @@ chance = 1
 [[line]]
 id = "intro.read.help.01"
 moment = "intro.read.help"
-device = "pad"
 text = "Wait for it. Step only when the arrow and its outline line up."
 secs = 3.2
 
 [[line]]
 id = "intro.read.help.02"
 moment = "intro.read.help"
-device = "pad"
 text = "Early is fine for now. Aim for the moment the two shapes match."
 secs = 3.32
-
-[[line]]
-id = "intro.read.help.03"
-moment = "intro.read.help"
-device = "keys"
-text = "Wait for it. Press when the arrow and its outline line up."
-secs = 2.64
 
 [[moment]]
 id = "intro.beat"
@@ -373,23 +303,14 @@ chance = 1
 [[line]]
 id = "intro.beat.01"
 moment = "intro.beat"
-device = "pad"
 text = "Every arrow sits on the beat. Step with the music."
 secs = 2.58
 
 [[line]]
 id = "intro.beat.02"
 moment = "intro.beat"
-device = "pad"
 text = "Same arrow, right on the beat. Let the drum tell you when."
 secs = 3.0
-
-[[line]]
-id = "intro.beat.03"
-moment = "intro.beat"
-device = "keys"
-text = "Every arrow sits on the beat. Press with the music."
-secs = 2.62
 
 [[moment]]
 id = "intro.beat.help"
@@ -401,23 +322,14 @@ chance = 1
 [[line]]
 id = "intro.beat.help.01"
 moment = "intro.beat.help"
-device = "pad"
 text = "Trust your ears over your eyes. Let your foot land with the kick drum."
 secs = 3.54
 
 [[line]]
 id = "intro.beat.help.02"
 moment = "intro.beat.help"
-device = "pad"
 text = "Bounce your knees to the beat first. Then let the step join in."
 secs = 3.12
-
-[[line]]
-id = "intro.beat.help.03"
-moment = "intro.beat.help"
-device = "keys"
-text = "Trust your ears over your eyes. Tap along with the kick drum."
-secs = 2.8
 
 [[moment]]
 id = "intro.sides"
@@ -429,23 +341,14 @@ chance = 1
 [[line]]
 id = "intro.sides.01"
 moment = "intro.sides"
-device = "pad"
 text = "Left and right now. One foot for each."
 secs = 2.07
 
 [[line]]
 id = "intro.sides.02"
 moment = "intro.sides"
-device = "pad"
 text = "Two arrows, two feet. Left foot left, right foot right."
 secs = 3.55
-
-[[line]]
-id = "intro.sides.03"
-moment = "intro.sides"
-device = "keys"
-text = "Left and right now. One finger for each."
-secs = 2.2
 
 [[moment]]
 id = "intro.sides.help"
@@ -457,23 +360,14 @@ chance = 1
 [[line]]
 id = "intro.sides.help.01"
 moment = "intro.sides.help"
-device = "pad"
 text = "Keep a foot over each side. They only have to press down."
 secs = 2.99
 
 [[line]]
 id = "intro.sides.help.02"
 moment = "intro.sides.help"
-device = "pad"
 text = "Left foot owns left. Right foot owns right. Nothing crosses."
 secs = 3.87
-
-[[line]]
-id = "intro.sides.help.03"
-moment = "intro.sides.help"
-device = "keys"
-text = "Keep a finger on each key. They only have to press down."
-secs = 2.94
 
 [[moment]]
 id = "intro.four"
@@ -485,23 +379,14 @@ chance = 1
 [[line]]
 id = "intro.four.01"
 moment = "intro.four"
-device = "pad"
 text = "Now front and back. Ball of the foot in front, heel for the back."
 secs = 3.97
 
 [[line]]
 id = "intro.four.02"
 moment = "intro.four"
-device = "pad"
 text = "All four arrows. Small movements, you barely leave the middle."
 secs = 3.29
-
-[[line]]
-id = "intro.four.03"
-moment = "intro.four"
-device = "keys"
-text = "All four arrows now. One finger for each."
-secs = 2.29
 
 [[moment]]
 id = "intro.four.help"
@@ -513,23 +398,14 @@ chance = 1
 [[line]]
 id = "intro.four.help.01"
 moment = "intro.four.help"
-device = "pad"
 text = "You don't need to turn around. Drop a heel for the back arrow."
 secs = 3.18
 
 [[line]]
 id = "intro.four.help.02"
 moment = "intro.four.help"
-device = "pad"
 text = "Keep facing the screen. Toes reach the front, heels reach the back."
 secs = 4.0
-
-[[line]]
-id = "intro.four.help.03"
-moment = "intro.four.help"
-device = "keys"
-text = "Keep your fingers where they are. Each one has a single key."
-secs = 2.96
 
 [[moment]]
 id = "intro.stay"
@@ -541,23 +417,14 @@ chance = 1
 [[line]]
 id = "intro.stay.01"
 moment = "intro.stay"
-device = "pad"
 text = "After a step, leave that foot where it landed. Don't go back to the middle."
 secs = 3.94
 
 [[line]]
 id = "intro.stay.02"
 moment = "intro.stay"
-device = "pad"
 text = "Watch the feet. They go from arrow to arrow, never home to the middle."
 secs = 3.76
-
-[[line]]
-id = "intro.stay.03"
-moment = "intro.stay"
-device = "keys"
-text = "Keep your fingers resting on the keys between presses."
-secs = 2.26
 
 [[moment]]
 id = "intro.stay.help"
@@ -569,23 +436,14 @@ chance = 1
 [[line]]
 id = "intro.stay.help.01"
 moment = "intro.stay.help"
-device = "pad"
 text = "Try standing on the arrows themselves, and move only for the next one."
 secs = 3.36
 
 [[line]]
 id = "intro.stay.help.02"
 moment = "intro.stay.help"
-device = "pad"
 text = "Going back to the middle doubles the work. Try staying where you land."
 secs = 3.35
-
-[[line]]
-id = "intro.stay.help.03"
-moment = "intro.stay.help"
-device = "keys"
-text = "Try resting on the keys instead of lifting off after each one."
-secs = 2.83
 
 [[moment]]
 id = "intro.alternate"
@@ -597,23 +455,14 @@ chance = 1
 [[line]]
 id = "intro.alternate.01"
 moment = "intro.alternate"
-device = "pad"
 text = "One foot, then the other. Light steps, no stomping."
 secs = 3.09
 
 [[line]]
 id = "intro.alternate.02"
 moment = "intro.alternate"
-device = "pad"
 text = "Swap feet every step. The next arrow belongs to the free foot."
 secs = 3.51
-
-[[line]]
-id = "intro.alternate.03"
-moment = "intro.alternate"
-device = "keys"
-text = "One hand, then the other. Light presses."
-secs = 2.85
 
 [[moment]]
 id = "intro.alternate.help"
@@ -625,23 +474,14 @@ chance = 1
 [[line]]
 id = "intro.alternate.help.01"
 moment = "intro.alternate.help"
-device = "pad"
 text = "If a foot just stepped, let the other one take the next arrow."
 secs = 2.81
 
 [[line]]
 id = "intro.alternate.help.02"
 moment = "intro.alternate.help"
-device = "pad"
 text = "Think of walking. Left, right, left, right, wherever the arrows are."
 secs = 4.08
-
-[[line]]
-id = "intro.alternate.help.03"
-moment = "intro.alternate.help"
-device = "keys"
-text = "Let your fingers take turns. No need to press hard."
-secs = 2.65
 
 [[moment]]
 id = "intro.jump"
@@ -653,23 +493,14 @@ chance = 1
 [[line]]
 id = "intro.jump.01"
 moment = "intro.jump"
-device = "pad"
 text = "Two arrows together. Land both feet at once."
 secs = 2.83
 
 [[line]]
 id = "intro.jump.02"
 moment = "intro.jump"
-device = "pad"
 text = "Side by side means jump. A small hop is plenty."
 secs = 2.78
-
-[[line]]
-id = "intro.jump.03"
-moment = "intro.jump"
-device = "keys"
-text = "Two arrows together. Press both at once."
-secs = 2.47
 
 [[moment]]
 id = "intro.jump.help"
@@ -681,23 +512,14 @@ chance = 1
 [[line]]
 id = "intro.jump.help.01"
 moment = "intro.jump.help"
-device = "pad"
 text = "Barely leave the ground. Both feet, one sound."
 secs = 3.16
 
 [[line]]
 id = "intro.jump.help.02"
 moment = "intro.jump.help"
-device = "pad"
 text = "Bend your knees a little, then drop onto both together."
 secs = 2.79
-
-[[line]]
-id = "intro.jump.help.03"
-moment = "intro.jump.help"
-device = "keys"
-text = "Two keys, one sound."
-secs = 1.4
 
 [[moment]]
 id = "intro.hold"
@@ -709,23 +531,14 @@ chance = 1
 [[line]]
 id = "intro.hold.01"
 moment = "intro.hold"
-device = "pad"
 text = "A long arrow means stay on it until the tail ends."
 secs = 2.5
 
 [[line]]
 id = "intro.hold.02"
 moment = "intro.hold"
-device = "pad"
 text = "Step on the long one and leave your weight there until it runs out."
 secs = 2.78
-
-[[line]]
-id = "intro.hold.03"
-moment = "intro.hold"
-device = "keys"
-text = "A long arrow means keep it pressed until the tail ends."
-secs = 2.67
 
 [[moment]]
 id = "intro.hold.help"
@@ -737,23 +550,14 @@ chance = 1
 [[line]]
 id = "intro.hold.help.01"
 moment = "intro.hold.help"
-device = "pad"
 text = "Keep that foot down. The other foot can handle whatever comes next."
 secs = 3.4
 
 [[line]]
 id = "intro.hold.help.02"
 moment = "intro.hold.help"
-device = "pad"
 text = "You let go a little early. Stay until the tail is gone."
 secs = 2.49
-
-[[line]]
-id = "intro.hold.help.03"
-moment = "intro.hold.help"
-device = "keys"
-text = "Keep that key down. Your other fingers can handle the rest."
-secs = 3.04
 
 [[moment]]
 id = "intro.double_time"
@@ -765,23 +569,14 @@ chance = 1
 [[line]]
 id = "intro.double_time.01"
 moment = "intro.double_time"
-device = "pad"
 text = "Two steps in the time of one. Smaller steps make it easy."
 secs = 2.94
 
 [[line]]
 id = "intro.double_time.02"
 moment = "intro.double_time"
-device = "pad"
 text = "Now twice as fast. Same feet, half the distance."
 secs = 3.28
-
-[[line]]
-id = "intro.double_time.03"
-moment = "intro.double_time"
-device = "keys"
-text = "Two presses in the time of one. Stay loose."
-secs = 2.61
 
 [[moment]]
 id = "intro.double_time.help"
@@ -793,23 +588,14 @@ chance = 1
 [[line]]
 id = "intro.double_time.help.01"
 moment = "intro.double_time.help"
-device = "pad"
 text = "Count it. One and two and. Every word is a step."
 secs = 2.78
 
 [[line]]
 id = "intro.double_time.help.02"
 moment = "intro.double_time.help"
-device = "pad"
 text = "Don't rush. The second step sits exactly between two beats."
 secs = 3.74
-
-[[line]]
-id = "intro.double_time.help.03"
-moment = "intro.double_time.help"
-device = "keys"
-text = "Count it. One and two and. Every word is a press."
-secs = 3.5
 
 [[moment]]
 id = "intro.song"
@@ -3406,6 +3192,152 @@ id = "recover.04"
 moment = "recover"
 text = "Right back on it."
 secs = 0.84
+
+[[moment]]
+id = "intro.keys"
+kind = "teach"
+priority = 99
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.keys.01"
+moment = "intro.keys"
+text = "On a keyboard the basics are the same. Keep one finger on each key, it helps later on."
+secs = 0
+
+[[line]]
+id = "intro.keys.02"
+moment = "intro.keys"
+text = "Playing on keys? Same basics. A finger for each key pays off later."
+secs = 0
+
+[[moment]]
+id = "intro.gamepad"
+kind = "teach"
+priority = 99
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.gamepad.01"
+moment = "intro.gamepad"
+text = "On a gamepad the basics are the same. The small pad shows your buttons."
+secs = 0
+
+[[moment]]
+id = "intro.later"
+kind = "teach"
+priority = 101
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.later.01"
+moment = "intro.later"
+text = "We still need to work on that. Let's try something else for now."
+secs = 0
+
+[[line]]
+id = "intro.later.02"
+moment = "intro.later"
+text = "That one needs more time. We'll come back to it."
+secs = 0
+
+[[moment]]
+id = "intro.again"
+kind = "teach"
+priority = 101
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.again.01"
+moment = "intro.again"
+text = "Back to the one we left. A bit slower this time."
+secs = 0
+
+[[line]]
+id = "intro.again.02"
+moment = "intro.again"
+text = "Let's have another go at this one. Simpler this time."
+secs = 0
+
+[[moment]]
+id = "intro.got_it"
+kind = "teach"
+priority = 102
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.got_it.01"
+moment = "intro.got_it"
+text = "There it is. That one's yours now."
+secs = 0
+
+[[line]]
+id = "intro.got_it.02"
+moment = "intro.got_it"
+text = "That's it. It only needed a second go."
+secs = 0
+
+[[moment]]
+id = "intro.unfinished"
+kind = "teach"
+priority = 100
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "intro.unfinished.01"
+moment = "intro.unfinished"
+text = "A part of it still needs work. It'll be here when you want it."
+secs = 0
+
+[[line]]
+id = "intro.unfinished.02"
+moment = "intro.unfinished"
+text = "Not everything stuck yet, and that's fine. Come back to it any time."
+secs = 0
+
+[[moment]]
+id = "assess.often"
+kind = "drill"
+priority = 50
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.often.01"
+moment = "assess.often"
+text = "Same thing, more of them."
+secs = 0
+
+[[line]]
+id = "assess.often.02"
+moment = "assess.often"
+text = "Shorter breaks between them now."
+secs = 0
+
+[[moment]]
+id = "assess.mix"
+kind = "teach"
+priority = 90
+cooldown_s = 0
+chance = 1
+
+[[line]]
+id = "assess.mix.01"
+moment = "assess.mix"
+text = "Now all of it together, like a real song."
+secs = 0
+
+[[line]]
+id = "assess.mix.02"
+moment = "assess.mix"
+text = "Everything mixed now, the way songs do it."
+secs = 0
 
 [[moment]]
 id = "mash"
