@@ -194,6 +194,7 @@ impl Instance {
         match self.shape {
             [k, grey, ..] if k == 0.0 && grey == 0.0 => Shader::Plain,
             [k, ..] if k == KIND_BOX || k == KIND_RING => Shader::Box,
+            [k, ..] if k == KIND_SLANT => Shader::Slant,
             _ => Shader::Full,
         }
     }
@@ -246,7 +247,9 @@ pub enum Shader {
     Plain,
     /// Filled boxes and box outlines, with rounded corners.
     Box,
-    /// Everything: also triangles, leaning boxes and grey pictures.
+    /// Leaning boxes.
+    Slant,
+    /// Triangles, grey pictures, and all the others but leaning boxes.
     Full,
 }
 
@@ -553,7 +556,8 @@ mod tests {
             vec![
                 (Shader::Plain, 2),
                 (Shader::Box, 1),
-                (Shader::Full, 2),
+                (Shader::Slant, 1),
+                (Shader::Full, 1),
                 (Shader::Plain, 1)
             ]
         );

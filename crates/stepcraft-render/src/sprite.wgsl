@@ -88,6 +88,42 @@ fn fs_box(in: VsOut) -> @location(0) vec4<f32> {
     return in.color * cover;
 }
 
+// A leaning box: `shape.y` pixels to the right per pixel up. The quad leans
+// with it, so no empty corners are drawn. Never turned.
+const EDGE: f32 = 1.0;
+
+struct SlantOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    // Distance from the middle line of the leaning sides and of the box.
+    @location(1) dist: vec2<f32>,
+    @location(2) @interpolate(flat) extent: vec2<f32>,
+};
+
+@vertex
+fn vs_slant(@builtin(vertex_index) vi: u32, inst: Instance) -> SlantOut {
+    let corner = vec2<f32>(f32(vi & 1u), f32((vi >> 1u) & 1u)) * 2.0 - vec2<f32>(1.0);
+    let lean = inst.shape.y;
+    // Pixels across per pixel of distance from a leaning side.
+    let k = vec2<f32>(sqrt(1.0 + lean * lean), 1.0);
+    // Room for the smooth edge, as in sprite.rs.
+    let dist = corner * (inst.uv.zw / k + vec2<f32>(EDGE));
+    let p = inst.pos + vec2<f32>(dist.x * k.x - dist.y * lean, dist.y);
+    var out: SlantOut;
+    out.clip = vec4<f32>(p * globals.scale_offset.xy + globals.scale_offset.zw, 0.0, 1.0);
+    out.color = inst.color;
+    out.dist = dist;
+    out.extent = inst.uv.zw / k;
+    return out;
+}
+
+@fragment
+fn fs_slant(in: SlantOut) -> @location(0) vec4<f32> {
+    let past = abs(in.dist) - in.extent;
+    let pixel = max(abs(dpdy(in.dist.y)), 1e-6);
+    return in.color * clamp(0.5 - max(past.x, past.y) / pixel, 0.0, 1.0);
+}
+
 // Signed distance to the line a -> b (positive on one side).
 fn line_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     let e = b - a;
@@ -116,12 +152,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         if (in.shape.x > 1.5) {
             cover -= clamp(0.5 - (d + in.shape.z) * scale, 0.0, 1.0);
         }
-    } else if (in.shape.x > 3.5) {
-        // A leaning box: `shape.y` pixels to the right per pixel up.
-        let lean = in.shape.y;
-        let side = (abs(in.local.x + in.local.y * lean) - in.dims.z) / sqrt(1.0 + lean * lean);
-        let d = max(abs(in.local.y) - in.dims.w, side);
-        cover = clamp(0.5 - d * scale, 0.0, 1.0);
     } else {
         let a = in.dims.xy;
         let b = in.dims.zw;

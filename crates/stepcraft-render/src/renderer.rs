@@ -154,6 +154,7 @@ struct SpritePipelines {
     format: wgpu::TextureFormat,
     full: wgpu::RenderPipeline,
     boxes: wgpu::RenderPipeline,
+    slant: wgpu::RenderPipeline,
     plain: wgpu::RenderPipeline,
 }
 
@@ -162,6 +163,7 @@ impl SpritePipelines {
         match shader {
             Shader::Plain => &self.plain,
             Shader::Box => &self.boxes,
+            Shader::Slant => &self.slant,
             Shader::Full => &self.full,
         }
     }
@@ -958,6 +960,7 @@ impl Renderer {
             format,
             full: build(["vs_main", "fs_main"]),
             boxes: build(["vs_main", "fs_box"]),
+            slant: build(["vs_slant", "fs_slant"]),
             plain: build(["vs_plain", "fs_plain"]),
         };
         self.pipelines.push(pipelines);

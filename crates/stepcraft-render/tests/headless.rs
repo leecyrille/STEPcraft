@@ -447,3 +447,27 @@ fn a_big_card_shows_no_seams() {
     let (worst, _) = difference(&pieces, &whole);
     assert!(worst <= 1, "{worst}");
 }
+
+/// A leaning panel is filled to its edges, which fade over one screen pixel.
+#[test]
+fn a_leaning_panel_has_smooth_edges() {
+    let (r, lean) = (Rect::new(500.3, 120.2, 420.0, 800.0), 0.2_f32);
+    let black = Color::rgb(0.0, 0.0, 0.0);
+    let Some(shot) = on_720p(|f| {
+        f.rect(Rect::new(0.0, 0.0, 1920.0, 1080.0), black);
+        f.slant(r, lean, Color::WHITE);
+    }) else {
+        return;
+    };
+    let [cx, cy] = r.center();
+    for y in 0..720 {
+        for x in 0..1280 {
+            let (px, py) = ((x as f32 + 0.5) * 1.5 - cx, (y as f32 + 0.5) * 1.5 - cy);
+            let side = ((px + py * lean).abs() - r.w * 0.5) / (1.0 + lean * lean).sqrt();
+            let d = side.max(py.abs() - r.h * 0.5) / 1.5;
+            let want = (0.5 - d).clamp(0.0, 1.0) * 255.0;
+            let got = f32::from(shot.pixel(x, y)[0]);
+            assert!((got - want).abs() <= 3.0, "at {x}, {y}: {got}, not {want}");
+        }
+    }
+}
