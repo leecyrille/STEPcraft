@@ -228,6 +228,7 @@ mod tests {
             rate_mod: false,
             speed: SpeedTier::Any,
             side: Some(Default::default()),
+            steps: String::new(),
         };
         let s = Score {
             percent,

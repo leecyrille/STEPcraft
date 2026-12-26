@@ -406,6 +406,7 @@ fn profile_ops() {
         rate_mod: false,
         speed: stepcraft_config::SpeedTier::Any,
         side: Some(stepcraft_config::PlayStyle::Pad),
+        steps: String::new(),
     };
     assert!(
         store

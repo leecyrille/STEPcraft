@@ -464,6 +464,7 @@ fn profile_tools() {
                 rate_mod: false,
                 speed: stepcraft_config::SpeedTier::Any,
                 side: None,
+                steps: String::new(),
             },
             stepcraft_config::Score {
                 percent: 93.2,

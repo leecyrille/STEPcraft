@@ -803,7 +803,7 @@ fn saved_best(
     preset: &Launcher,
     meta: &SongMeta,
     style: ChartStyle,
-    difficulty: stepcraft_chart::Difficulty,
+    (difficulty, steps): (stepcraft_chart::Difficulty, String),
     other_speed: bool,
 ) -> Option<f64> {
     let key = ScoreKey {
@@ -814,6 +814,7 @@ fn saved_best(
         // Pace against the best in this speed's narrowest tier.
         speed: stepcraft_config::SpeedTier::for_speed_mod(&preset.speed_mod.to_string())[0],
         side: Some(preset.play_style),
+        steps,
     };
     ctx.store
         .profile()
@@ -939,7 +940,7 @@ impl GameplayScreen {
                 &preset,
                 &meta,
                 style,
-                chart.difficulty,
+                (chart.difficulty, originals.hashes(index).steps),
                 !crate::speed::is_normal(music_rate),
             );
             let pace_target =
@@ -1404,7 +1405,7 @@ impl GameplayScreen {
                     &pl.preset,
                     &self.meta,
                     ChartStyle::for_mode(self.mode),
-                    c.chart.difficulty,
+                    (c.chart.difficulty, self.originals.hashes(c.index).steps),
                     self.tempo.changed() || !crate::speed::is_normal(rate),
                 );
                 pl.pace_target = pace_target(
@@ -1837,7 +1838,12 @@ impl GameplayScreen {
                     }
                 );
             }
-            for ((r, p), side) in players.iter_mut().zip(&self.players).zip(&filed) {
+            for (i, ((r, p), side)) in players
+                .iter_mut()
+                .zip(&self.players)
+                .zip(&filed)
+                .enumerate()
+            {
                 if p.preset.guest() {
                     r.unsaved = true;
                     continue;
@@ -1877,6 +1883,7 @@ impl GameplayScreen {
                     rate_mod,
                     speed: stepcraft_config::SpeedTier::Any,
                     side: Some(*side),
+                    steps: self.originals.hashes(self.picked_chart(i)).steps,
                 };
                 // Saved in every speed tier it counts in (1X, X, ANY); the
                 // results tag names the widest tier with a record, else the
@@ -1922,6 +1929,13 @@ impl GameplayScreen {
         }))
     }
 
+    /// The simfile chart player `p` (from 0) picked.
+    fn picked_chart(&self, p: usize) -> usize {
+        // The request may name one chart for everyone.
+        let charts = &self.request.charts;
+        charts.get(p).or(charts.first()).copied().unwrap_or(0)
+    }
+
     /// One line per player in the play log (docs/SPEC.md "Play log").
     /// `left`: the song time it was left at, before its end.
     fn write_play_log(
@@ -1947,9 +1961,7 @@ impl GameplayScreen {
             .zip(results)
             .enumerate()
             .map(|(i, (p, r))| {
-                // The request may name one chart for everyone.
-                let charts = &self.request.charts;
-                let chart = charts.get(i).or(charts.first()).copied().unwrap_or(0);
+                let chart = self.picked_chart(i);
                 let hashes = self.originals.hashes(chart);
                 let c = &r.counts;
                 PlayRecord {

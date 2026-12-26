@@ -81,6 +81,11 @@ pub struct SongMeta {
     pub length: f64,
     /// Step counts per simfile chart (indexed like `Song::charts`).
     pub stats: Vec<StepStats>,
+    /// Steps hash per simfile chart ([`stepcraft_chart::ChartHashes::steps`]):
+    /// which bests are of the steps as they are now. A cache from before it
+    /// was kept has none; the next scan reads those simfiles again.
+    #[serde(default)]
+    pub steps: Vec<String>,
     /// [`simfile_hash`] of the simfile (finds duplicates across song roots).
     #[serde(default)]
     pub hash: String,
@@ -180,6 +185,11 @@ impl SongMeta {
                 .iter()
                 .map(|c| StepStats::from_notes(&c.notes))
                 .collect(),
+            steps: stepcraft_chart::hash_song_file(file)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|h| h.steps)
+                .collect(),
             hash: simfile_hash(file).unwrap_or_default(),
             rating_version: stepcraft_chart::rating::ALGORITHM_VERSION,
         }
@@ -208,6 +218,28 @@ impl SongMeta {
     /// Step counts of a simfile chart.
     pub fn chart_stats(&self, chart: usize) -> StepStats {
         self.stats.get(chart).copied().unwrap_or_default()
+    }
+
+    /// The steps hash of a simfile chart; empty when unknown.
+    pub fn chart_steps(&self, chart: usize) -> &str {
+        self.steps.get(chart).map_or("", String::as_str)
+    }
+
+    /// The steps hashes of the charts a best is saved under by style and
+    /// difficulty (a song can have several Edits).
+    pub fn steps_on<'a>(
+        &'a self,
+        style: &'a str,
+        difficulty: &'a str,
+    ) -> impl Iterator<Item = &'a str> {
+        let on = move |c: &&stepcraft_gameplay::ChartSummary| {
+            crate::screens::wheel::style_name(c.style) == style
+                && c.difficulty.as_str() == difficulty
+        };
+        let charts = self.summary.charts.iter().filter(on);
+        charts
+            .map(|c| self.chart_steps(c.index))
+            .filter(|s| !s.is_empty())
     }
 
     /// "1:42" (minutes:seconds), or "-" when unknown.
@@ -732,6 +764,7 @@ impl SongLibrary {
                     if e.size == size
                         && e.mtime_ns == mtime_ns
                         && !e.meta.hash.is_empty()
+                        && e.meta.steps.len() == e.meta.stats.len()
                         && e.meta.rating_version == stepcraft_chart::rating::ALGORITHM_VERSION
                     {
                         stats.cached += 1;

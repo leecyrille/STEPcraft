@@ -1083,7 +1083,7 @@ reason for a few seconds (autoplay skips that song from then on).
 ## Scores
 Every player's score is saved after a song (not in autoplay) under their preset's
 name, which acts as their profile: a best per preset per chart (song, style,
-difficulty) and side (`side = "pad"` or `"keyboard"`, see "Two sides"), kept in
+difficulty, and its steps: see "What identifies a chart") and side (`side = "pad"` or `"keyboard"`, see "Two sides"), kept in
 `profile.toml` (`[[scores]]` with `profile = "Lee"`). The
 machine record for a chart is the best of all presets' bests (earlier wins a tie).
 The wheel's stats box shows BEST (this preset's grade, percent and score, Lee, Dec 25) and
@@ -1270,6 +1270,22 @@ two more, one per chart (`stepcraft_chart::ChartHashes`, `hash.rs`):
 - `groovestats`: the id GrooveStats knows the chart by. Checked on Dec 26 against 22 charts of
   In The Groove 2 in a public list (all equal). It leaves out stops, so `steps` is the one to
   trust. Written from what the id is known to cover, without Simply Love's (GPL) code.
+
+**Edited steps start fresh** (Lee, Dec 26: "When we edit steps the scores should reset").
+Every best is saved with the `steps` hash it was made on (`steps` on the key in `profile.toml`
+and `timing-scores.json`) and only counts for a chart with the same one, so editing a level's
+steps resets that level's bests, records, grade on the wheel and pace, and no other level's.
+- What the `steps` hash leaves out (audio, tags, artwork, title, meter, `#OFFSET`) resets
+  nothing.
+- Nothing is deleted: the old bests stay in the files and count again if the steps are changed
+  back. The play log, play counts and the learned skill are untouched.
+- The wheel knows the hashes from `song-cache.json` (`SongMeta::steps`), so an edit made while
+  the game runs shows there after the next scan. A play always counts for the steps it was
+  played on.
+- Bests from before had no hash. After the first scan (`rescore::stamp_steps`) each gets the
+  one of its play in the log, else of the next logged play on that level, else the steps the
+  level has now; plays on steps edited since then get their best from the log. Until then a
+  best without a hash counts for any steps.
 
 #### How exact press times are (Dec 26)
 On Windows the keyboard and the controllers are read on threads of their own

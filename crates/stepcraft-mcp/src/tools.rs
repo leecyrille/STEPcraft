@@ -367,7 +367,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "scores_get",
         "Get best scores",
-        "Best scores per player profile (the launcher preset's name), filtered by profile, song, chart style (dance-single / dance-double) and difficulty. `records` holds the machine record per matching chart (best of any profile, with the profile that set it). Also returns play counts for matching songs.",
+        "Best scores per player profile (the launcher preset's name), filtered by profile, song, chart style (dance-single / dance-double) and difficulty. `records` holds the machine record per matching chart (best of any profile, with the profile that set it). `steps` is the hash of the steps a best was made on: after a chart is edited the old bests stay listed under the old hash, but the game no longer shows them. Also returns play counts for matching songs.",
         RO,
         || {
             obj(

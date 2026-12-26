@@ -20,6 +20,10 @@
 //! a 1X play can set all three. Old files had only ANY; their 1X / X scores
 //! are copied into those tiers on load ([`Profile::fill_speed_tiers`]).
 //!
+//! A best belongs to the steps it was made on ([`ScoreKey::steps`]): once a
+//! chart's steps are edited it starts without one. The old ones stay in the
+//! file, and count again if the steps are changed back.
+//!
 //! The dance pad and the keyboard have their own of all of these
 //! ([`ScoreKey::side`], [`crate::sides`]).
 
@@ -172,6 +176,26 @@ pub struct ScoreKey {
     /// they are read ([`Profile::sort_sides`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<PlayStyle>,
+    /// The steps hash of the chart as it was played
+    /// (`stepcraft_chart::ChartHashes::steps`). Empty where it isn't known:
+    /// in files from before Dec 26, 2026, until the game has looked it up
+    /// ([`Profile::stamp_steps`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub steps: String,
+}
+
+impl ScoreKey {
+    /// Whether a best under this key counts for `chart`: the same key, or one
+    /// whose steps aren't known yet.
+    fn counts_for(&self, chart: &ScoreKey) -> bool {
+        (self.steps == chart.steps || self.steps.is_empty())
+            && self.song == chart.song
+            && self.style == chart.style
+            && self.difficulty == chart.difficulty
+            && self.rate_mod == chart.rate_mod
+            && self.speed == chart.speed
+            && self.side == chart.side
+    }
 }
 
 /// Which scroll speeds a best counts: see the module docs.
@@ -398,6 +422,7 @@ impl Profile {
     pub fn record_score(&mut self, profile: &str, key: ScoreKey, score: Score) -> ScoreOutcome {
         let previous_record = self.record(&key).map(|(p, s)| (p.to_string(), s.clone()));
         let new_record = previous_record.as_ref().is_none_or(|(_, r)| score.beats(r));
+        let shown = self.best_for(profile, &key).cloned();
         let mut out = ScoreOutcome {
             new_record,
             previous_record,
@@ -416,12 +441,13 @@ impl Profile {
                 }
             }
             None => {
+                out.new_best = shown.as_ref().is_none_or(|b| score.beats(b));
+                out.previous_best = shown;
                 self.bests_mut().push(ScoreEntry {
                     profile: profile.to_string(),
                     key,
                     score,
                 });
-                out.new_best = true;
             }
         }
         out
@@ -500,12 +526,44 @@ impl Profile {
         changed
     }
 
+    /// Fills in the steps of bests that don't say which they were made on, as
+    /// far as `steps` knows. Returns whether any changed.
+    pub fn stamp_steps(&mut self, steps: impl Fn(&ScoreEntry) -> Option<String>) -> bool {
+        let mut changed = false;
+        for t in JudgeTiming::ALL {
+            let mut known = Vec::new();
+            self.under_mut(t).retain(|e| {
+                let found = e.key.steps.is_empty().then(|| steps(e)).flatten();
+                let Some(steps) = found.filter(|s| !s.is_empty()) else {
+                    return true;
+                };
+                let mut e = e.clone();
+                e.key.steps = steps;
+                known.push(e);
+                false
+            });
+            changed |= !known.is_empty();
+            self.under(t, |p| {
+                for e in known {
+                    p.record_score(&e.profile, e.key, e.score);
+                }
+            });
+        }
+        changed
+    }
+
     /// `profile`'s best score on a chart.
     pub fn best_for(&self, profile: &str, key: &ScoreKey) -> Option<&Score> {
-        self.bests()
-            .iter()
-            .find(|e| &e.key == key && e.profile == profile)
-            .map(|e| &e.score)
+        let mut best: Option<&Score> = None;
+        for e in self.bests() {
+            if e.profile == profile
+                && e.key.counts_for(key)
+                && best.is_none_or(|b| e.score.beats(b))
+            {
+                best = Some(&e.score);
+            }
+        }
+        best
     }
 
     /// The machine record on a chart: the best score of any profile, with the
@@ -513,7 +571,7 @@ impl Profile {
     pub fn record(&self, key: &ScoreKey) -> Option<(&str, &Score)> {
         self.bests()
             .iter()
-            .filter(|e| &e.key == key)
+            .filter(|e| e.key.counts_for(key))
             .fold(None, |best: Option<&ScoreEntry>, e| match best {
                 Some(b)
                     if !e.score.beats(&b.score)
@@ -784,6 +842,7 @@ mod tests {
             rate_mod: false,
             speed: SpeedTier::Any,
             side: None,
+            steps: String::new(),
         }
     }
 

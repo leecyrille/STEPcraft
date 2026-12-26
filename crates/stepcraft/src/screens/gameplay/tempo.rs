@@ -261,12 +261,15 @@ impl GameplayScreen {
             });
         }
         let style = ChartStyle::for_mode(self.mode);
-        for pl in &mut self.players {
+        for p in 0..self.players.len() {
+            let steps = self.originals.hashes(self.picked_chart(p)).steps;
+            let pl = &mut self.players[p];
             pl.session.judge.set_windows(windows.clone());
             let other = !fresh || !speed::is_normal(rate);
             // A mix of two charts still has no result to be held against.
             if pl.changes.is_empty() {
-                pl.best = saved_best(ctx, &pl.preset, &self.meta, style, pl.picked.0, other);
+                let picked = (pl.picked.0, steps);
+                pl.best = saved_best(ctx, &pl.preset, &self.meta, style, picked, other);
                 pl.pace_target = pace_target(
                     pl.best,
                     pl.skill_before.as_ref(),

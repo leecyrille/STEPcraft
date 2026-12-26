@@ -6,14 +6,17 @@
 //! they went in the play, as do misses: which presses a wider window would
 //! have caught isn't known from the events.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use stepcraft_config::{ConfigStore, JudgeTiming, PlayStyle, Score, ScoreKey, SpeedTier};
+use stepcraft_config::{
+    ConfigStore, JudgeTiming, PlayStyle, Score, ScoreEntry, ScoreKey, SpeedTier,
+};
 use stepcraft_gameplay::{
     ChartTotals, GradeConfig, HoldResult, JudgeEvent, ScoreKeeper, ScoreWeights, TapJudgment,
     TimingWindows,
 };
 
+use crate::library::{SongLibrary, SongMeta};
 use crate::moments::{self, Judged, Rates};
 use crate::playlog::StepLog;
 
@@ -179,6 +182,7 @@ pub fn under_all(score: &Score, timing: JudgeTiming, played: &Played) -> Vec<(Ju
 
 /// A saved play in the log: whose, on what, its StepMania score and what it
 /// is under each timing.
+#[derive(Clone)]
 struct Logged {
     profile: String,
     key: ScoreKey,
@@ -232,9 +236,115 @@ fn read(line: &str) -> Option<Logged> {
             rate_mod,
             speed: SpeedTier::Any,
             side: Some(moments::side_of(&v)),
+            // Not in lines from before Dec 26, 2026.
+            steps: text(&chart["steps"]).unwrap_or_default(),
         },
         scores: under_all(&score, timing, &played),
     })
+}
+
+impl Logged {
+    fn at(&self) -> u64 {
+        self.scores[0].1.achieved
+    }
+
+    /// The play that made best `e`.
+    fn made(&self, e: &ScoreEntry) -> bool {
+        self.profile == e.profile
+            && self.at().abs_diff(e.score.achieved) <= 2
+            && self.same_level(&e.key)
+    }
+
+    /// On the same level of the same song, whatever its steps were.
+    fn same_level(&self, k: &ScoreKey) -> bool {
+        let l = &self.key;
+        l.song == k.song && l.style == k.style && l.difficulty == k.difficulty
+    }
+
+    /// Counts for the same best as `e`, whatever the steps were.
+    fn same_best(&self, e: &ScoreEntry) -> bool {
+        let (l, k) = (&self.key, &e.key);
+        self.profile == e.profile
+            && self.same_level(k)
+            && l.rate_mod == k.rate_mod
+            && l.side == k.side
+    }
+}
+
+/// Every play in the log that was saved, under the names and sides of today.
+fn read_logs(store: &ConfigStore) -> Vec<Logged> {
+    let mut logged: Vec<Logged> = Vec::new();
+    for path in moments::log_files(store.dir()) {
+        match std::fs::read_to_string(&path) {
+            Ok(text) => logged.extend(text.lines().filter_map(read)),
+            Err(e) => log::warn!("can't read {}: {e}", path.display()),
+        }
+    }
+    for l in &mut logged {
+        l.profile = store.launchers().current_name(&l.profile).to_string();
+        // Moved to the other side after the song.
+        let plays = skill_plays(store, &l.profile);
+        let at = l.at();
+        if let Some(s) = plays.iter().find(|s| s.at.abs_diff(at) <= 2) {
+            l.key.side = Some(PlayStyle::of(s.keyboard));
+        }
+    }
+    logged
+}
+
+/// Looks up which steps the bests from before Dec 26, 2026 were made on, for
+/// the songs in `library`: what the play log says, else the steps the chart
+/// had when it was next played, else the ones it has now. Where a chart was
+/// edited since its best, the plays after that get their best from the log.
+/// Returns whether there was anything to do.
+pub fn stamp_steps(store: &mut ConfigStore, library: &SongLibrary) -> bool {
+    let songs: HashMap<&str, &SongMeta> = library
+        .songs
+        .iter()
+        .map(|m| (m.summary.id.as_str(), m))
+        .collect();
+    let now = |k: &ScoreKey| {
+        let m = songs.get(k.song.as_str())?;
+        let steps = m.steps_on(&k.style, &k.difficulty).next();
+        steps.map(str::to_string)
+    };
+    let p = store.profile();
+    let old: Vec<ScoreEntry> = [&p.scores, &p.timed.itg, &p.timed.ddr]
+        .into_iter()
+        .flatten()
+        .filter(|e| e.key.steps.is_empty() && now(&e.key).is_some())
+        .cloned()
+        .collect();
+    if old.is_empty() {
+        return false;
+    }
+    let mut logged = read_logs(store);
+    logged.retain(|l| !l.key.steps.is_empty() && old.iter().any(|e| l.same_level(&e.key)));
+    let steps = |e: &ScoreEntry| {
+        let current = now(&e.key)?;
+        let made = logged.iter().find(|l| l.made(e));
+        let next = || {
+            let later = logged
+                .iter()
+                .filter(|l| l.same_level(&e.key) && l.at() >= e.score.achieved);
+            later.min_by_key(|l| l.at())
+        };
+        let known = made.or_else(next).map(|l| l.key.steps.clone());
+        Some(known.unwrap_or(current))
+    };
+    let saved = store.update_results(|p| {
+        p.stamp_steps(steps);
+        for l in &logged {
+            if old.iter().any(|e| l.same_best(e)) {
+                p.record_timed_scores(&l.profile, l.key.clone(), l.scores.clone());
+            }
+        }
+    });
+    match saved {
+        Ok(()) => log::info!("looked up the steps of {} bests", old.len()),
+        Err(e) => log::warn!("the steps of the bests: {e}"),
+    }
+    true
 }
 
 fn skill_plays<'a>(store: &'a ConfigStore, player: &str) -> &'a [stepcraft_config::SkillPlay] {
@@ -250,9 +360,9 @@ fn skill_plays<'a>(store: &'a ConfigStore, player: &str) -> &'a [stepcraft_confi
 /// was anything to do.
 pub fn fill_saved(store: &mut ConfigStore) -> bool {
     let p = store.profile();
-    let id = |e: &stepcraft_config::ScoreEntry| (e.profile.clone(), e.key.clone());
+    let id = |e: &ScoreEntry| (e.profile.clone(), e.key.clone());
     let stepmania: BTreeMap<_, _> = p.scores.iter().map(|e| (id(e), &e.score)).collect();
-    let has = |of: &[stepcraft_config::ScoreEntry]| {
+    let has = |of: &[ScoreEntry]| {
         let have: std::collections::BTreeSet<_> = of.iter().map(id).collect();
         stepmania.keys().all(|k| have.contains(k))
     };
@@ -261,36 +371,18 @@ pub fn fill_saved(store: &mut ConfigStore) -> bool {
         return false;
     }
     let started = std::time::Instant::now();
-    let mut logged = Vec::new();
-    for path in moments::log_files(store.dir()) {
-        match std::fs::read_to_string(&path) {
-            Ok(text) => logged.extend(text.lines().filter_map(read)),
-            Err(e) => log::warn!("can't read {}: {e}", path.display()),
-        }
-    }
-    for l in &mut logged {
-        l.profile = store.launchers().current_name(&l.profile).to_string();
-        // Moved to the other side after the song.
-        let plays = skill_plays(store, &l.profile);
-        let at = l.scores[0].1.achieved;
-        if let Some(s) = plays.iter().find(|s| s.at.abs_diff(at) <= 2) {
-            l.key.side = Some(PlayStyle::of(s.keyboard));
-        }
-    }
+    let logged = read_logs(store);
     let (mut scored, mut estimated) = (0, 0);
     let saved = store.update_timed_scores(|p| {
         let known: Vec<_> = p.scores.clone();
-        let on = |l: &Logged, e: &stepcraft_config::ScoreEntry| {
-            let any = ScoreKey {
-                speed: SpeedTier::Any,
-                ..e.key.clone()
-            };
-            e.profile == l.profile && any == l.key
-        };
-        for l in logged {
-            if !known.iter().any(|e| on(&l, e)) {
-                continue;
-            }
+        for mut l in logged {
+            // The log or the best may not say which steps it was.
+            let of = known
+                .iter()
+                .filter(|e| l.same_best(e))
+                .find(|e| e.key.steps == l.key.steps || e.key.steps.is_empty() || l.made(e));
+            let Some(e) = of else { continue };
+            l.key.steps.clone_from(&e.key.steps);
             scored += 1;
             for (t, s) in l.scores {
                 if t != JudgeTiming::Stepmania {
@@ -399,6 +491,7 @@ mod tests {
             rate_mod: false,
             speed: SpeedTier::Any,
             side: Some(PlayStyle::Pad),
+            steps: String::new(),
         };
         let mut store = open();
         store
@@ -447,5 +540,91 @@ mod tests {
         let lost = best(&store, "P/lost").unwrap();
         assert!((lost - score().percent).abs() < 2.0 && lost != score().percent);
         assert_eq!(best(&store, "P/gone"), None);
+    }
+
+    /// A best goes to the steps it was made on, and edited steps start with
+    /// only the plays made on them.
+    #[test]
+    fn edited_steps_start_fresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let songs = dir.path().join("songs/P/S");
+        std::fs::create_dir_all(&songs).unwrap();
+        let file = |title: &str, hard: &str, easy: &str| {
+            let chart = |d: &str, n: &str| format!("#NOTES:dance-single::{d}:5::{n};");
+            let text = format!(
+                "#TITLE:{title};#OFFSET:0;#BPMS:0=120;{}{}",
+                chart("Hard", hard),
+                chart("Easy", easy)
+            );
+            std::fs::write(songs.join("s.sm"), text).unwrap();
+            SongLibrary::scan(&[dir.path().join("songs")], None)
+        };
+        let library = file("A", "1000\n0100\n0010\n0001", "1000\n0000\n0000\n0000");
+        let was = library.songs[0].steps.clone();
+        let library = file("A", "1000\n0100\n0010\n1001", "1000\n0000\n0000\n0000");
+        let is = library.songs[0].steps.clone();
+        assert!(was[0] != is[0] && was[1] == is[1]);
+
+        let config = dir.path().join("config");
+        let mut store = ConfigStore::open_with_platform(&config, "windows").unwrap();
+        store
+            .set("settings.gameplay.timing", serde_json::json!("stepmania"))
+            .unwrap();
+        let key = |difficulty: &str, steps: &str| ScoreKey {
+            song: "P/S".into(),
+            style: "dance-single".into(),
+            difficulty: difficulty.into(),
+            rate_mod: false,
+            speed: SpeedTier::Any,
+            side: Some(PlayStyle::Pad),
+            steps: steps.into(),
+        };
+        let at = |percent: f64, achieved: u64| Score {
+            percent,
+            achieved,
+            ..score()
+        };
+        // Saved before bests said which steps they are of: the play on the
+        // new steps wasn't better than the one on the old.
+        for (d, s) in [("Hard", at(44.44, 100)), ("Easy", at(70.0, 50))] {
+            store.record_score("Ann", key(d, ""), s).unwrap();
+        }
+        let line = |steps: &str, time: u64, percent: f64| {
+            let events = serde_json::to_string(&song()).unwrap();
+            format!(
+                r#"{{"v":10,"time":{time},"profile":"Ann","chart":{{"song":"P/S","style":"dance-single","difficulty":"Hard","steps":"{steps}"}},"setup":{{"speed_mod":"1X","music_rate":1.0}},"result":{{"percent":{percent},"failed":false,"unsaved":false,"judgments":[1,1,0,1,1,1],"holds_ok":1,"holds_ng":0,"max_combo":1}},"events":{events}}}"#
+            )
+        };
+        std::fs::create_dir_all(config.join("plays")).unwrap();
+        let log = [line(&was[0], 100, 44.44), line(&is[0], 200, 30.0)];
+        std::fs::write(config.join("plays/2026-12.jsonl"), log.join("\n")).unwrap();
+
+        assert!(stamp_steps(&mut store, &library));
+        assert!(!stamp_steps(&mut store, &library));
+        let best = |store: &ConfigStore, d: &str, steps: &str| {
+            let p = store.profile();
+            p.best_for("Ann", &key(d, steps)).map(|s| s.percent)
+        };
+        assert_eq!(best(&store, "Hard", &was[0]), Some(44.44));
+        assert_eq!(best(&store, "Hard", &is[0]), Some(30.0));
+        // Steps that didn't change keep their best.
+        assert_eq!(best(&store, "Easy", &is[1]), Some(70.0));
+
+        // Edited again: nothing yet, and the first play is a best. Another
+        // title changes nothing.
+        let library = file("A", "0100\n0100\n0010\n1001", "1000\n0000\n0000\n0000");
+        let new = library.songs[0].steps[0].clone();
+        assert_eq!(best(&store, "Hard", &new), None);
+        assert!(store.profile().record(&key("Hard", &new)).is_none());
+        let o = store.record_score("Ann", key("Hard", &new), at(10.0, 300));
+        let o = o.unwrap();
+        assert!(o.new_best && o.new_record && o.previous_best.is_none());
+        let library = file("B", "0100\n0100\n0010\n1001", "1000\n0000\n0000\n0000");
+        assert_eq!(library.songs[0].steps[0], new);
+
+        // It all survives a restart.
+        let store = ConfigStore::open_with_platform(&config, "windows").unwrap();
+        assert_eq!(best(&store, "Hard", &was[0]), Some(44.44));
+        assert_eq!(best(&store, "Hard", &new), Some(10.0));
     }
 }

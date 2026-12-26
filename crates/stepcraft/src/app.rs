@@ -780,6 +780,7 @@ impl Ctx {
         }
         if done {
             self.scan = None;
+            crate::rescore::stamp_steps(&mut self.store, &self.library);
         }
     }
 
@@ -1517,6 +1518,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
         let scan = crate::scan::BackgroundScan::start(roots.clone(), cache, scanned_options);
         (library, Some(scan))
     };
+    if scan.is_none() {
+        crate::rescore::stamp_steps(&mut store, &library);
+    }
 
     let sdl = sdl3::init().map_err(|e| anyhow!("SDL init: {e}"))?;
     let video = sdl.video().map_err(|e| anyhow!("SDL video: {e}"))?;
