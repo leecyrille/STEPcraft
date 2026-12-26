@@ -1329,7 +1329,7 @@ Lee, Dec 26: "let's include our songs we did in the main download".
 - The songs have no download of their own (Lee, Dec 26: "include the songs with the release download, not
   separate"), and the audio isn't in this repository. The pack is in the private repository
   `leecyrille/stepstream-songs`; `release.yml` reads it with a read-only deploy key (the secret `SONGS_KEY`) and stops
-  if it can't. A release takes the newest songs there, so changed steps or a new song only need a push to that
+  if it can't. The `Songs` workflow checks the same without a release. A release takes the newest songs there, so changed steps or a new song only need a push to that
   repository. Keep the song folders' names: scores go by them.
 - The steps are MIT; the music and pictures aren't, because Suno's terms still apply to them.
   `packaging/songs/LICENSE.txt` has both licences and goes into the pack. Credit: "PactoTech. Made with Suno."
