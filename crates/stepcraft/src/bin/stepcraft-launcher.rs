@@ -1,11 +1,12 @@
 // A GUI program on Windows: no console window when double-clicked.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-//! The double-click launchers in a release folder, `STEPcraft Locked` and
-//! `STEPcraft Unlocked` (`.exe` on Windows): this one small program, copied
-//! under both names by `scripts/package.sh`. It starts the game next to it
-//! (`stepcraft` / `stepcraft.exe`) with `--unlocked` when its own file name
-//! says "unlocked", else `--locked`, passing any other arguments on. See
-//! docs/SPEC.md "Locked and Unlocked launchers".
+//! The double-click launchers in a release folder, `STEPcraft Locked`,
+//! `STEPcraft Unlocked` and `STEPcraft Kiosk` (`.exe` on Windows): this one
+//! small program, copied under each name by `scripts/package.sh`. It starts the
+//! game next to it (`stepcraft` / `stepcraft.exe`) with `--unlocked` or
+//! `--kiosk` when its own file name says "unlocked" or "kiosk" (whatever the
+//! rest of the name is), else `--locked`, passing any other arguments on. See
+//! docs/SPEC.md "Locked and Unlocked launchers" and "Kiosk".
 
 use std::path::Path;
 use std::process::Command;
@@ -38,8 +39,8 @@ fn main() {
     }
 }
 
-/// `--unlocked` for a launcher named like "STEPcraft Unlocked", else
-/// `--locked`.
+/// `--unlocked` or `--kiosk` for a launcher named like "STEPcraft Unlocked"
+/// or "STEPcraft Kiosk", else `--locked`.
 fn mode_flag(exe: &Path) -> &'static str {
     let name = exe
         .file_stem()
@@ -47,6 +48,8 @@ fn mode_flag(exe: &Path) -> &'static str {
         .unwrap_or_default();
     if name.contains("unlocked") {
         "--unlocked"
+    } else if name.contains("kiosk") {
+        "--kiosk"
     } else {
         "--locked"
     }
@@ -66,6 +69,7 @@ mod tests {
             mode_flag(Path::new("/home/pi/STEPcraft/STEPcraft Locked")),
             "--locked"
         );
+        assert_eq!(mode_flag(Path::new("D:/Any Name Kiosk.exe")), "--kiosk");
         assert_eq!(mode_flag(Path::new("stepcraft-launcher")), "--locked");
     }
 }

@@ -34,7 +34,7 @@ pub struct PlayArgs {
     /// Extra song folder (repeatable), scanned after the configured ones.
     #[arg(long = "songs", value_name = "PATH")]
     pub songs: Vec<PathBuf>,
-    /// Kiosk launcher (the default): presets and the play-mode selector
+    /// The launcher for everyday play (the default): presets and the play-mode selector
     /// only; no new / edit / delete preset and no Settings.
     #[arg(long, conflicts_with = "unlocked")]
     pub locked: bool,
@@ -42,6 +42,11 @@ pub struct PlayArgs {
     /// (controls, audio / video, offset tester, library, spinner mice).
     #[arg(long)]
     pub unlocked: bool,
+    /// Public cabinet: straight to "How many players?", everyone plays as a
+    /// fresh Guest, no profiles or Settings, and no button closes the game
+    /// (Alt+F4 does). Goes back to the start when nobody plays.
+    #[arg(long, conflicts_with_all = ["unlocked", "profile"])]
+    pub kiosk: bool,
     /// Windows: open a console window showing the log (the log is always
     /// written to <config>/logs/stepcraft.log; started from a terminal, the
     /// game prints there anyway).
@@ -138,7 +143,8 @@ pub enum Command {
     },
     /// Run the MCP server on stdin/stdout (game-control tools are unavailable).
     Mcp,
-    /// Create "STEPcraft Locked" and "STEPcraft Unlocked" shortcuts (Windows:
+    /// Create "STEPcraft Locked", "STEPcraft Unlocked" and "STEPcraft Kiosk"
+    /// shortcuts (Windows:
     /// .lnk files on the desktop and in the Start menu; Linux and others:
     /// .desktop files in the applications menu and on the desktop).
     Shortcuts {

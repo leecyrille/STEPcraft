@@ -1,7 +1,7 @@
-//! `stepcraft shortcuts`: the two launchers of docs/SPEC.md "Locked and
-//! Unlocked launchers" as OS shortcuts with the STEPcraft icon.
+//! `stepcraft shortcuts`: the launchers of docs/SPEC.md "Locked and
+//! Unlocked launchers" and "Kiosk" as OS shortcuts with the STEPcraft icon.
 //!
-//! * Windows: `STEPcraft Locked.lnk` / `STEPcraft Unlocked.lnk` on the
+//! * Windows: `STEPcraft Locked.lnk`, `... Unlocked.lnk` and `... Kiosk.lnk` on the
 //!   desktop and in the Start menu, made by PowerShell's `WScript.Shell`
 //!   COM object (no unsafe code, nothing to link). Their icon is the one
 //!   embedded in `stepcraft.exe` (`stepcraft.exe,0`, see `build.rs`); an exe
@@ -27,8 +27,8 @@ pub struct Options {
     pub config_dir: Option<PathBuf>,
 }
 
-/// The two launchers: (display name, file stem, flag, description).
-pub const LAUNCHERS: [(&str, &str, &str, &str); 2] = [
+/// The launchers: (display name, file stem, flag, description).
+pub const LAUNCHERS: [(&str, &str, &str, &str); 3] = [
     (
         "STEPcraft Locked",
         "stepcraft-locked",
@@ -40,6 +40,12 @@ pub const LAUNCHERS: [(&str, &str, &str, &str); 2] = [
         "stepcraft-unlocked",
         "--unlocked",
         "STEPcraft with presets editing and settings",
+    ),
+    (
+        "STEPcraft Kiosk",
+        "stepcraft-kiosk",
+        "--kiosk",
+        "STEPcraft for a public cabinet: everyone plays as Guest",
     ),
 ];
 
@@ -358,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_script_has_both_links() {
+    fn windows_script_has_every_link() {
         let opts = Options {
             dir: Some(PathBuf::from(r"C:\Users\O'Neil\Desktop")),
             desktop: true,
@@ -368,7 +374,9 @@ mod tests {
         let s = windows_script(&opts, Path::new(r"C:\Games\STEPcraft\stepcraft.exe"), None);
         assert!(s.contains("'STEPcraft Locked.lnk'"));
         assert!(s.contains("'STEPcraft Unlocked.lnk'"));
+        assert!(s.contains("'STEPcraft Kiosk.lnk'"));
         assert!(s.contains("$l.Arguments = '--unlocked'"));
+        assert!(s.contains("$l.Arguments = '--kiosk'"));
         assert!(s.contains(r"'C:\Users\O''Neil\Desktop'"));
         assert!(s.contains(r"$l.IconLocation = 'C:\Games\STEPcraft\stepcraft.exe,0'"));
     }

@@ -1482,7 +1482,7 @@ Packages:
   in, made by `scripts/third-party-licenses.py`). Config in `~/.config/stepcraft`. (v0.1.0 had `.tar.gz` packages
   instead.)
 - `STEPcraft-batocera-<arch>.zip` (`packaging/linux/package.sh`): the contents of `/userdata/roms/ports`:
-  `STEPcraft.sh` (kiosk), `STEPcraft (Unlocked).sh` (`--unlocked`), a `.keys`
+  `STEPcraft.sh`, `STEPcraft (Unlocked).sh` (`--unlocked`), `STEPcraft (Kiosk).sh` (`--kiosk`), a `.keys`
   file for each (evmapy: Hotkey + Start sends SIGTERM, which SDL turns into a
   normal quit), and the game in `.data/STEPcraft` (hidden from EmulationStation).
   The launcher sets `STEPCRAFT_HOME=/userdata/system/configs/stepcraft`, adds
@@ -1508,7 +1508,7 @@ screen with 3D acceleration off.
 
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
-- **STEPcraft Locked** (kiosk): picking the play mode and profiles only. No new preset,
+- **STEPcraft Locked** (everyday play): picking the play mode and profiles only. No new preset,
   no settings, no edit. Runs `stepcraft --locked`.
 - **STEPcraft Unlocked**: the same screens plus a "New profile" slab at the end of the
   one-player row, Edit / Delete buttons there for the mouse (hold Start also edits) and a
@@ -1523,6 +1523,31 @@ replace them along with the game. `stepcraft shortcuts` still adds Start menu /
 applications menu and desktop entries pointing at `stepcraft --locked/--unlocked`.
 The in-game Unlocked screens replace the separate Tauri GUI; everything stays reachable
 from MCP too.
+
+## Kiosk
+**STEPcraft Kiosk** (Lee, Dec 26: "an executable to jump into guest mode for kiosk setup
+cabs"): a public cabinet where whoever walks up plays. Runs `stepcraft --kiosk`, full screen
+unless `--windowed`. Code: `crates/stepcraft/src/kiosk.rs`.
+- It opens on "How many players?" (`launcher.hidden_modes` and `default_mode` count; with one
+  mode left the screen still shows, as the start screen). Start goes straight to the song
+  wheel with everyone a Guest, 1-4 players. No profile pickers, also when Guest is hidden in
+  Settings, and always the modern menu.
+- Every return to the start screen is a fresh start for the next players: Guests back at
+  C150 with normal modifiers, song speed 100%, the wheel from the top, stage 1. (Outside a
+  kiosk a Guest's changes last until the game closes.)
+- No pad or controller button closes the game. What quits elsewhere (hold Back, Back + Start)
+  goes back to the start; on the start screen it does nothing. The owner closes it with
+  Alt+F4 on a keyboard, and opens STEPcraft Unlocked for Settings.
+- Nobody there: after `launcher.kiosk_idle_seconds` (default 60, 0 = never; Settings > Game
+  menus > "Kiosk starts over after") without a press it goes back to the start. The last 10 s
+  count down ("STILL THERE?"); the press that answers does nothing else. A running song
+  doesn't count: it pauses by itself after 10 s of missed steps, and the time runs from
+  there. Five minutes without one press ends anything.
+- The owner's things stay out of reach: no favoriting (the owner's Favorites still show) and
+  no player profiles on the wheel's menu, no visualizer benchmark offer, no update notes.
+- The release folders have `STEPcraft Kiosk` (`.exe` on Windows), the same small launcher
+  under a name that contains "kiosk"; Batocera has `STEPcraft (Kiosk).sh`, without a `.keys`
+  file so Hotkey + Start isn't set up for it. `stepcraft shortcuts` adds a third shortcut.
 
 ## Mouse
 The whole interface works with a mouse: click tiles, mode arrows, buttons, wheel rows;

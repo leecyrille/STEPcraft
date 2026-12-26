@@ -171,6 +171,8 @@ enum RowId {
     MenuStyle,
     /// `launcher.show_guest`.
     ShowGuest,
+    /// `launcher.kiosk_idle_seconds`.
+    KioskIdle,
     /// `update.mode`.
     UpdateMode,
     /// Check / download / restart to install.
@@ -1142,6 +1144,15 @@ impl SettingsScreen {
                     let shown = if l.show_guest { "Shown" } else { "Hidden" };
                     rows.insert(1, row(RowId::ShowGuest, "Guest profile", v(shown.into())));
                 }
+                let idle = match l.kiosk_idle_seconds {
+                    0 => "Never".to_string(),
+                    n => format!("{n} s without a press"),
+                };
+                let at = rows.len() - 1;
+                rows.insert(
+                    at,
+                    row(RowId::KioskIdle, "Kiosk starts over after", v(idle)),
+                );
                 for p in 0..4u8 {
                     rows.push(row(
                         RowId::DefaultSpeed(p),
@@ -2009,6 +2020,18 @@ impl SettingsScreen {
             RowId::ShowGuest => {
                 let on = !s.launcher.show_guest;
                 self.set(ctx, "settings.launcher.show_guest", json!(on));
+            }
+            RowId::KioskIdle => {
+                const ALL: [u32; 7] = [0, 30, 60, 90, 120, 180, 300];
+                let cur = s.launcher.kiosk_idle_seconds;
+                let next = if dir < 0 {
+                    ALL.iter().rev().find(|n| **n < cur)
+                } else {
+                    ALL.iter().find(|n| **n > cur)
+                };
+                if let Some(n) = next {
+                    self.set(ctx, "settings.launcher.kiosk_idle_seconds", json!(n));
+                }
             }
             RowId::DefaultSpeed(p) => {
                 let cur = s.launcher.default_speed(p + 1);

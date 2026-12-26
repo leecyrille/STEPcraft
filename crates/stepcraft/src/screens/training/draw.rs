@@ -94,7 +94,7 @@ impl TrainingScreen {
             At::Run(p) => self.draw_run(ctx, frame, p),
             At::Summary(s) => self.draw_summary(ctx, frame, s),
         }
-        ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
+        ui::quit_hold(frame, ctx, self.flow.quit_progress(ctx.now));
     }
 
     fn stage(&self, ctx: &Ctx) -> Scene {

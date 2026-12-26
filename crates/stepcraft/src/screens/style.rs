@@ -270,7 +270,7 @@ impl StyleScreen {
             pal().faint,
             Align::Right,
         );
-        ui::quit_hold(frame, f, self.flow.quit_progress(ctx.now));
+        ui::quit_hold(frame, ctx, self.flow.quit_progress(ctx.now));
     }
 }
 

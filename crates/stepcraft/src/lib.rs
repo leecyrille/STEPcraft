@@ -5,6 +5,7 @@
 //! - [`app`]: SDL3 window, renderer, audio and input wiring plus the screen
 //!   state machine and main loop.
 //! - [`screens`]: main-menu preset picker, song wheel, gameplay, results.
+//! - [`kiosk`]: `--kiosk`, a public cabinet where everyone is a Guest.
 //! - [`library`]: song library scanning (StepMania folder layouts) with an
 //!   on-disk cache.
 //! - [`songart`]: banners, row / text colours and step counts for the wheel.
@@ -22,7 +23,7 @@
 //!   PNG and autoplay MP4 per preset).
 //! - [`console`]: the log file and, on Windows, the console window.
 //! - [`scan`]: song scanning in the background at start-up.
-//! - [`shortcuts`]: `stepcraft shortcuts` (Locked / Unlocked launchers).
+//! - [`shortcuts`]: `stepcraft shortcuts` (Locked / Unlocked / Kiosk launchers).
 //! - [`update`]: automatic updates from the GitHub releases.
 //! - [`ui`]: shared drawing helpers (cards, buttons, keycaps, difficulty strips).
 
@@ -36,6 +37,7 @@ pub mod coinops;
 pub mod console;
 pub mod fps;
 pub mod images;
+pub mod kiosk;
 pub mod launcher_logo;
 pub mod library;
 pub mod lights;

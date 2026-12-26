@@ -12,10 +12,12 @@ Getting started
    %APPDATA%\STEPcraft\config\Songs, or add your StepMania / ITGmania / OutFox
    Songs folder in Settings > Songs.
 3. Double-click "STEPcraft Unlocked" the first time to reach Settings
-   (controls, song folders, audio offset). "STEPcraft Locked" is the kiosk
-   mode for everyday play: presets only, nothing to break.
-4. Optional: run "stepcraft.exe shortcuts" (or right-click either launcher >
-   Send to > Desktop) to put both in the Start menu and on the desktop.
+   (controls, song folders, audio offset). "STEPcraft Locked" is for
+   everyday play: presets only, nothing to break. "STEPcraft Kiosk" is for a
+   public cabinet: everyone plays as Guest, no button on the cabinet closes it
+   (Alt+F4 does), and it starts over when nobody plays.
+4. Optional: run "stepcraft.exe shortcuts" (or right-click a launcher >
+   Send to > Desktop) to put them in the Start menu and on the desktop.
 
 Keyboard: arrows or WASD to step, Enter = Start, Esc = Back. F11 = fullscreen.
 In a song: tap Start to pause, hold Start for 3 s to leave the song.
