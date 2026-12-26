@@ -177,7 +177,7 @@ struct Player {
     rating: (f64, f64, f64),
     /// The same for the chart being played.
     playing_rating: (f64, f64, f64),
-    /// STEPcraft's Overall rating of the chart being played, for the 1P
+    /// StepStream's Overall rating of the chart being played, for the 1P
     /// panel (`None`: too few steps to rate). Follows a drop.
     calculated: Option<f64>,
     /// The rater's model inputs for that chart (play log).
@@ -4133,7 +4133,7 @@ fn stand_in(frame: &mut Frame<'_>, beat: f64, brightness: f32, look: &BgLook) {
 }
 
 /// A gold wash added over the background (a combo milestone).
-fn gold_glow(frame: &mut Frame<'_>, strength: f32) {
+pub(super) fn gold_glow(frame: &mut Frame<'_>, strength: f32) {
     if strength <= 0.001 {
         return;
     }

@@ -1,6 +1,6 @@
 [package]
 name = "stepcraft"
-description = "STEPcraft dance game"
+description = "StepStream dance game"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

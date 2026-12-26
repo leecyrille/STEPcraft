@@ -1,4 +1,4 @@
-//! STEPcraft: the game binary's code (screens, flow and wiring).
+//! StepStream: the game binary's code (screens, flow and wiring).
 //! See docs/SPEC.md.
 //!
 //! - [`cli`]: command line (`stepcraft [--profile NAME] ...`, `export`, `import`, `mcp`).

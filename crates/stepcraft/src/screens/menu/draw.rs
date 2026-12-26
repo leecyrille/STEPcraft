@@ -1070,7 +1070,7 @@ impl MenuScreen {
             let skills = look::shown_skill(l, skill, *keyboard);
             if l.guest() {
                 for (line, cy) in GUEST_LINES.iter().zip([794.0, 850.0]) {
-                    text(frame, f, line, gx, cy, 40.0, c.ink, Align::Left);
+                    text(frame, f, line, gx, cy, 40.0, Color::WHITE, Align::Left);
                 }
             } else {
                 look::gauge(frame, f, "Fitness", skills[0], gx, 794.0, size, FITNESS);
@@ -1294,7 +1294,7 @@ impl MenuScreen {
                 if l.guest() {
                     let line = GUEST_LINES[usize::from(cy > 830.0)];
                     let cx = lean_x(x, cy);
-                    text(frame, f, line, cx, cy, 34.0, c.ink, Align::Center);
+                    text(frame, f, line, cx, cy, 34.0, Color::WHITE, Align::Center);
                     continue;
                 }
                 let gx = lean_x(x, cy) - size.total() * 0.5;

@@ -221,7 +221,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "noteskins_list",
         "List note skins",
-        "Every note skin that can be picked, by name: STEPcraft's procedural flat and classic, the bundled cyber (default), StepMania 5 / ITGmania / OutFox dance skins in <config>/NoteSkins/dance/<name>/ and in the folders of settings.library.noteskin_dirs (e.g. an ITGmania install). Also which skin each player uses and the folders searched. Set one with theme_set {noteskin} or settings_set settings.gameplay.noteskin (noteskin_p2..p4 per player).",
+        "Every note skin that can be picked, by name: StepStream's procedural flat and classic, the bundled cyber (default), StepMania 5 / ITGmania / OutFox dance skins in <config>/NoteSkins/dance/<name>/ and in the folders of settings.library.noteskin_dirs (e.g. an ITGmania install). Also which skin each player uses and the folders searched. Set one with theme_set {noteskin} or settings_set settings.gameplay.noteskin (noteskin_p2..p4 per player).",
         RO,
         none,
     ),
@@ -430,7 +430,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "optimizer_start",
         "Optimize a pack",
-        "Start making a smaller copy of a pack in the background: audio to Opus (every #OFFSET corrected so sync holds), videos kept / stripped / re-encoded to H.264 or AV1, images to WebP. FFmpeg runs as a separate program (next to STEPcraft, STEPCRAFT_FFMPEG or PATH). The pack itself is not touched: the copy goes to .stepcraft-optimizer beside it. One job at a time. Poll optimizer_status; then optimizer_apply or optimizer_discard.",
+        "Start making a smaller copy of a pack in the background: audio to Opus (every #OFFSET corrected so sync holds), videos kept / stripped / re-encoded to H.264 or AV1, images to WebP. FFmpeg runs as a separate program (next to StepStream, STEPCRAFT_FFMPEG or PATH). The pack itself is not touched: the copy goes to .stepcraft-optimizer beside it. One job at a time. Poll optimizer_status; then optimizer_apply or optimizer_discard.",
         WRITE,
         crate::optimizer::start_schema,
     ),
@@ -465,7 +465,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "coinops_export",
         "CoinOps export",
-        "For each launcher preset (all, or those in profiles) write a front-end logo \"STEPcraft <preset>.png\" (1200x450, transparent: the STEPcraft logo with the speed mod and MIN-MAX range) and a \"STEPcraft <preset>.mp4\" of the preset playing a song on autoplay (H.264 / yuv420p with the song's audio from its preview point; default 30 s, 30 fps, 1920x1080), rendered offscreen at a fixed frame rate. Videos need FFmpeg (next to STEPcraft, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer; logos_only writes just the logos. Runs `stepcraft coinops` and waits for it to finish (each video takes up to about as long as it plays). Existing files of the same name are replaced.",
+        "For each launcher preset (all, or those in profiles) write a front-end logo \"StepStream <preset>.png\" (1200x450, transparent: the StepStream logo with the speed mod and MIN-MAX range) and a \"StepStream <preset>.mp4\" of the preset playing a song on autoplay (H.264 / yuv420p with the song's audio from its preview point; default 30 s, 30 fps, 1920x1080), rendered offscreen at a fixed frame rate. Videos need FFmpeg (next to StepStream, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer; logos_only writes just the logos. Runs `stepcraft coinops` and waits for it to finish (each video takes up to about as long as it plays). Existing files of the same name are replaced.",
         WRITE_IDEM,
         || {
             obj(
@@ -499,7 +499,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "clip_record",
         "Record a song clip",
-        "Record a video of one song from any point, offline on autoplay: any play mode, a speed mod and modifiers per player, one chart for everyone, with or without the song background and music. Frames are exact (the song clock is stepped by hand), so clips of the same song and start time line up frame for frame. Intended for agents to rapidly make song previews for chart authors and promo or training material, e.g. a speed mod comparison: mode 4P with speeds [\"1X\", \"3X\", \"C450\", \"M500\"], one chart, background none, mute, then crop the four fields. Needs FFmpeg (next to STEPcraft, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer. Runs `stepcraft clip` and waits (about as long as the clip plays, or less). Replaces an existing file.",
+        "Record a video of one song from any point, offline on autoplay: any play mode, a speed mod and modifiers per player, one chart for everyone, with or without the song background and music. Frames are exact (the song clock is stepped by hand), so clips of the same song and start time line up frame for frame. Intended for agents to rapidly make song previews for chart authors and promo or training material, e.g. a speed mod comparison: mode 4P with speeds [\"1X\", \"3X\", \"C450\", \"M500\"], one chart, background none, mute, then crop the four fields. Needs FFmpeg (next to StepStream, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer. Runs `stepcraft clip` and waits (about as long as the clip plays, or less). Replaces an existing file.",
         WRITE_IDEM,
         || {
             obj(

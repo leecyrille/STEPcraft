@@ -22,7 +22,7 @@ use stepcraft_sync::check::Fix;
 /// v3 (Lee, Dec 20: "include the early and late stats per note ... help
 /// you recognize patterns which people fail more often"): every event adds
 /// its chart row `r` (so its quantization and the pattern around it can be
-/// rebuilt), and the record adds `rating` (STEPcraft's chart rating with
+/// rebuilt), and the record adds `rating` (StepStream's chart rating with
 /// the rater's model inputs), `skill` (the prediction before the song and
 /// whether it counted), `nonstop` (run and fatigue) and `setup.play_style`.
 /// v4 (Lee, Dec 24: abandoned songs): results add `away` and `abandoned`.
@@ -120,7 +120,7 @@ impl StepLog {
     }
 }
 
-/// STEPcraft's rating of the chart as written (before mods).
+/// StepStream's rating of the chart as written (before mods).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct RatingLog {
     /// `stepcraft_chart::rating::ALGORITHM_VERSION`.

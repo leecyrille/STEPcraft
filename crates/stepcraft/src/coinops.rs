@@ -13,8 +13,8 @@
 //! after a short unrecorded pre-roll, so the field is already busy on the
 //! first frame.
 //!
-//! Files are named after the preset, `STEPcraft <preset>.png` and
-//! `STEPcraft <preset>.mp4`, for a front-end entry of the same name (the
+//! Files are named after the preset, `StepStream <preset>.png` and
+//! `StepStream <preset>.mp4`, for a front-end entry of the same name (the
 //! launcher runs `stepcraft --profile <preset>`).
 
 use std::io::Write;
@@ -123,7 +123,7 @@ pub fn parse_size(s: &str) -> Result<[u32; 2]> {
     Ok([w, h])
 }
 
-/// The base file name for a preset: `STEPcraft <name>`, with characters
+/// The base file name for a preset: `StepStream <name>`, with characters
 /// Windows doesn't allow in file names replaced by `_`.
 pub fn file_stem(preset: &str) -> String {
     let clean: String = preset
@@ -138,9 +138,9 @@ pub fn file_stem(preset: &str) -> String {
         .collect();
     let clean = clean.trim().trim_end_matches(['.', ' ']);
     if clean.is_empty() {
-        "STEPcraft".into()
+        "StepStream".into()
     } else {
-        format!("STEPcraft {clean}")
+        format!("StepStream {clean}")
     }
 }
 
@@ -605,6 +605,9 @@ pub struct TrainingFilm {
     /// The player's speed limit, steps a second.
     pub limit: Option<f64>,
     pub keys: bool,
+    /// projectM behind the run: it has a clock of its own, so this goes no
+    /// faster than real time.
+    pub visualizer: bool,
 }
 
 /// Plays training offline: `<out>/<course>-<seconds>.png` and
@@ -622,6 +625,11 @@ pub fn training_film(store: ConfigStore, o: &TrainingFilm) -> Result<()> {
         PlayMode::Solo,
         vec![ctx.store.default_launcher().clone()],
     ));
+    // Kept until the end: projectM's window belongs to it.
+    let sdl = o.visualizer.then(sdl3::init).transpose()?;
+    if let Some(sdl) = &sdl {
+        ctx.visualizer = crate::visualizer::Visualizer::new(Some(sdl.video()?));
+    }
     let mut screen = crate::screens::TrainingScreen::new(ctx);
     screen.rehearse(ctx, &o.course, o.keys, o.limit)?;
     let end = o
@@ -657,6 +665,10 @@ pub fn training_film(store: ConfigStore, o: &TrainingFilm) -> Result<()> {
     }
     let mut shots = o.shots.clone();
     shots.sort_by(f64::total_cmp);
+    // Real time starts a little before the first picture, once a preset shows.
+    let first = shots.first().copied().into_iter().chain(o.from);
+    let paced_from = first.fold(f64::INFINITY, f64::min) - 8.0;
+    let mut paced: Option<(Instant, f64)> = None;
     let mut shots = shots.into_iter().peekable();
     for i in 0..=(end * f64::from(FPS)).ceil() as u64 {
         let t = i as f64 * dt;
@@ -666,11 +678,18 @@ pub fn training_film(store: ConfigStore, o: &TrainingFilm) -> Result<()> {
         if let Some(s) = screen.take_kept() {
             stream = Some(s);
         }
+        if sdl.is_some() && t >= paced_from {
+            let (start, at) = *paced.get_or_insert_with(|| (Instant::now(), t));
+            let due = Duration::from_secs_f64(t - at);
+            std::thread::sleep(due.saturating_sub(start.elapsed()));
+            screen.show_visualizer(ctx, r);
+        }
         let filmed = film.is_some_and(|(a, b)| (a..b).contains(&t));
         if let Some(s) = &mut stream {
             let mut buf = vec![0.0; (RATE / FPS) as usize * 2];
             let pos = (ctx.audio.song_time() * f64::from(RATE)).round() as i64;
             s.render(pos, &mut buf);
+            ctx.audio.feed_pcm(&buf);
             if filmed {
                 pcm.extend_from_slice(&buf);
             }
@@ -1076,10 +1095,10 @@ mod tests {
 
     #[test]
     fn file_names() {
-        assert_eq!(file_stem("C450"), "STEPcraft C450");
-        assert_eq!(file_stem("Lee: 1/2"), "STEPcraft Lee_ 1_2");
-        assert_eq!(file_stem("dots..."), "STEPcraft dots");
-        assert_eq!(file_stem(" "), "STEPcraft");
+        assert_eq!(file_stem("C450"), "StepStream C450");
+        assert_eq!(file_stem("Lee: 1/2"), "StepStream Lee_ 1_2");
+        assert_eq!(file_stem("dots..."), "StepStream dots");
+        assert_eq!(file_stem(" "), "StepStream");
     }
 
     #[test]
@@ -1119,7 +1138,7 @@ mod tests {
             seconds: 30.0,
             size: [1920, 1080],
             audio: Some((PathBuf::from("song.ogg"), 42.5)),
-            out: PathBuf::from("out/STEPcraft C450.mp4"),
+            out: PathBuf::from("out/StepStream C450.mp4"),
         };
         let a = e.args().join(" ");
         assert!(
@@ -1135,7 +1154,7 @@ mod tests {
         assert!(a.contains("-c:a aac"), "{a}");
         assert!(a.contains("afade=t=out:st=28.500:d=1.5"), "{a}");
         assert!(
-            a.ends_with("-t 30.000 -movflags +faststart out/STEPcraft C450.mp4"),
+            a.ends_with("-t 30.000 -movflags +faststart out/StepStream C450.mp4"),
             "{a}"
         );
 

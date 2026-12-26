@@ -462,6 +462,12 @@ impl AudioEngine {
         PcmTap::from_rings(vec![self.shared.pcm.clone()])
     }
 
+    /// Hands the visualizer sound that this engine doesn't play itself (a
+    /// film made offline, on [`AudioEngine::null`]).
+    pub fn feed_pcm(&self, interleaved: &[f32]) {
+        self.shared.pcm.push(interleaved);
+    }
+
     /// A preview is sounding.
     pub fn preview_playing(&self) -> bool {
         self.shared.preview_playing.load(Ordering::Relaxed)

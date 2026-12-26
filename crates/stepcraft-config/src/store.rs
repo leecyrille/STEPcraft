@@ -275,7 +275,8 @@ impl ConfigStore {
         let mut dirty = false;
         match file {
             ConfigFile::Settings => {
-                let s: Settings = parse_toml(&text).map_err(parse_err)?;
+                let mut s: Settings = parse_toml(&text).map_err(parse_err)?;
+                dirty |= s.theme.players.update_old_stock();
                 self.settings = s;
                 if !self.settings.machine.contains_key(&self.platform) {
                     self.settings.machine_mut(&self.platform.clone());

@@ -1,5 +1,5 @@
 //! Checks every song under the given folders with FFmpeg as the decoder and
-//! prints a JSON line per song, without touching any STEPcraft config.
+//! prints a JSON line per song, without touching any StepStream config.
 //! `check_songs OUT_DIR FOLDER...`
 
 use std::path::{Path, PathBuf};

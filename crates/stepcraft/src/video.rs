@@ -311,7 +311,7 @@ impl VideoPlayer {
         let Some(ffmpeg) = ffmpeg_path() else {
             if !NO_FFMPEG_LOGGED.swap(true, Ordering::Relaxed) {
                 log::warn!(
-                    "video backgrounds: FFmpeg not found (put ffmpeg next to STEPcraft, on \
+                    "video backgrounds: FFmpeg not found (put ffmpeg next to StepStream, on \
                      PATH, or set STEPCRAFT_FFMPEG); showing the fallback background"
                 );
             }

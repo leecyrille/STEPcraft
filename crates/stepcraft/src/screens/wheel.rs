@@ -282,7 +282,7 @@ enum FolderArt {
     Banner(ImgKey),
     /// Slices of a few of the pack's song banners.
     Collage(Vec<ImgKey>),
-    /// A drawn STEPcraft card (ALL, Nonstop, Favorites..., or a pack with
+    /// A drawn StepStream card (ALL, Nonstop, Favorites..., or a pack with
     /// no art at all).
     Card,
 }
@@ -858,7 +858,7 @@ impl WheelScreen {
         }
     }
 
-    /// How chart `c` fits player `p` (from STEPcraft's rating, else the
+    /// How chart `c` fits player `p` (from StepStream's rating, else the
     /// pack meter, against their learned Overall). Nobody knows for Guest.
     fn fit(&self, p: usize, c: &stepcraft_gameplay::ChartSummary) -> Option<Fit> {
         if self.is_guest(p) {
@@ -1859,7 +1859,7 @@ impl WheelScreen {
             .filter_map(|k| self.logo_colors.get(k)?.as_ref())
             .collect();
         let logo = match (keys.len(), known.as_slice()) {
-            // A drawn STEPcraft card, or a song without art: our own colours.
+            // A drawn StepStream card, or a song without art: our own colours.
             (0, _) => Some(LogoColors::plain(
                 &ui::hot_colors().map(|c| [c.r, c.g, c.b].map(srgb_to_linear)),
             )),
@@ -2942,7 +2942,7 @@ impl WheelScreen {
             // [name 1fr][level 60][slots 300], 16 apart, 8 px right padding.
             let slots_x = x + w - 2.0 - 8.0 - 300.0;
             let level_r = slots_x - 16.0;
-            // STEPcraft's own rating, bright, then how it fits the first
+            // StepStream's own rating, bright, then how it fits the first
             // player and the pack's meter, dimmer (Lee, Dec 24). A chart
             // with no rating has only its meter, bright.
             let calculated = rating_text(c);
@@ -3567,7 +3567,7 @@ impl WheelScreen {
             }
         };
         // Level chips, one per player, left of the banner: the player's
-        // fit face over a dark strip, then on their colour STEPcraft's
+        // fit face over a dark strip, then on their colour StepStream's
         // rating and (1-2 players) the pack's meter, smaller and dimmer.
         let face = if ctx.fit_faces.is_empty() {
             0.0
@@ -4407,7 +4407,7 @@ pub fn style_name(s: ChartStyle) -> &'static str {
     }
 }
 
-/// STEPcraft's rating of a chart with one decimal (None: not rated).
+/// StepStream's rating of a chart with one decimal (None: not rated).
 pub(super) fn rating_text(c: &stepcraft_gameplay::ChartSummary) -> Option<String> {
     c.rating_x10
         .map(|r10| format!("{:.1}", f64::from(r10) / 10.0))

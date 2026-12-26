@@ -1523,7 +1523,7 @@ impl ModifiersScreen {
                     ui::text_on(theme::difficulty_color(ch.difficulty), 0.5),
                     Align::Center,
                 );
-                // STEPcraft's rating follows the song speed as it is changed.
+                // StepStream's rating follows the song speed as it is changed.
                 let mut d = capitalize(ch.difficulty.as_str());
                 let rated = crate::skill::chart_at(ch, self.song_speed);
                 if let Some(r) = super::wheel::rating_text(&rated) {

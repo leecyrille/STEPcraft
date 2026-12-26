@@ -1,8 +1,11 @@
-# Notes for AI agents working on STEPcraft
+# Notes for AI agents working on StepStream
 
-STEPcraft is developed almost entirely by AI coding agents. Start with
+StepStream (called STEPcraft before December 2026) is developed almost entirely by AI coding agents. Start with
 [docs/SPEC.md](docs/SPEC.md): it is the source of truth for how everything is
 meant to work, and it should be updated in the same change as the code.
+
+Write StepStream in anything people read. Crates, programs, the data folder, release files and
+the repository keep the old name on purpose: see "Names" in the spec.
 
 ## Checks before every commit
 

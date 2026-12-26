@@ -1234,7 +1234,7 @@ impl SettingsScreen {
                     ),
                     row(
                         RowId::UpdateNow,
-                        &format!("STEPcraft {}", stepcraft_config::version_label()),
+                        &format!("StepStream {}", stepcraft_config::version_label()),
                         Kind::Button {
                             label: crate::update::button_label(&status),
                         },
@@ -1244,7 +1244,7 @@ impl SettingsScreen {
                         "",
                         Kind::Info {
                             value: format!(
-                                "{}. New versions come from the STEPcraft releases on GitHub, are checked against their published checksums, and install the next time the game starts; your settings, scores and songs are never touched.",
+                                "{}. New versions come from the StepStream releases on GitHub, are checked against their published checksums, and install the next time the game starts; your settings, scores and songs are never touched.",
                                 crate::update::status_line(&status)
                             ),
                         },
@@ -1681,7 +1681,7 @@ impl SettingsScreen {
         ));
         match &self.opt.waiting {
             Some((path, _, true)) if *path == p.path => v.push(info(
-                "Another STEPcraft is optimizing this pack right now.".into(),
+                "Another StepStream is optimizing this pack right now.".into(),
             )),
             Some((path, true, _)) if *path == p.path => v.push(button(
                 RowId::OptAdopt,
@@ -3485,7 +3485,7 @@ impl SettingsScreen {
             ),
         };
         let source = info.as_ref().map_or("", |k| match k.source {
-            assets::SkinSource::Builtin => "STEPcraft",
+            assets::SkinSource::Builtin => "StepStream",
             assets::SkinSource::Bundled => "Bundled",
             assets::SkinSource::User => "Your NoteSkins folder",
             assets::SkinSource::Folder => "Extra skin folder",

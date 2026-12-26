@@ -1,6 +1,6 @@
 //! What identifies a chart's steps, whatever the song or file is called.
 //!
-//! * [`ChartHashes::steps`] is STEPcraft's own: the notes and their timing
+//! * [`ChartHashes::steps`] is StepStream's own: the notes and their timing
 //!   and nothing else. **Scores are matched by it, so it must never change.**
 //!   The tests pin it; a different recipe needs a new prefix beside this one.
 //! * [`ChartHashes::groovestats`] is the id GrooveStats knows a chart by

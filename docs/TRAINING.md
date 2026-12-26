@@ -52,6 +52,8 @@ over 92% hit, slower under 75%), then the last test. Its result is the new speed
 **Music.** Each stage of a lesson starts from a fuller band and the key rises in the second half
 and again for the last test. Doing well adds layers. See "Training music" in SPEC.md.
 
+**Background.** The visualizer plays along: see "Behind the lessons" in SPEC.md.
+
 **Stuck.** Two phrases under 75% in a row: `Phrase::shake` (a change of exercise and of track). Past
 it, or a new record: `Phrase::through` (the breakthrough fanfare).
 

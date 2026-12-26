@@ -1,4 +1,4 @@
-# STEPcraft spec (v1)
+# StepStream spec (v1)
 
 Source of truth: the "Dance game engine: architecture and spec" doc
 (https://claude.ai/artifact/A9ED1UaJRnQ3ATht6fnCcy) and the controls report
@@ -138,7 +138,7 @@ screens").
 
 ## Song wheel
 Difficulty range: each preset sets MIN, NOMINAL and MAX levels (MIN <= NOMINAL <= MAX).
-A chart's level here is STEPcraft's rating, else the pack's meter where it can't be rated
+A chart's level here is StepStream's rating, else the pack's meter where it can't be rated
 (`ChartSummary::pick_x10`, the one place to change it back; since Dec 24, after Lee made
 the calculated rating the main number everywhere). It is in the range when it is to the
 nearest whole level, so MAX 5 shows up to 5.4.
@@ -191,7 +191,7 @@ its own banner, found StepMania style in the pack folder (an image named "banner
 the pack. A pack with none shows a collage of up to four of its songs' banners (real
 banners first, then backgrounds), and a pack with no art at all a drawn card with its
 name. ALL, the Nonstop modes, Favorites, Most/Recently Played and collections get drawn
-STEPcraft cards (ALL: the logo; Nonstop: the mode's pattern as bars; others an icon
+StepStream cards (ALL: the logo; Nonstop: the mode's pattern as bars; others an icon
 and name). No folder icons.
 Start menu (Lee, Dec 24: "possible to do everything with the dance pad controls (arrows +
 back + start, that is it)"): holding Start 0.5 s on a song list or the group list opens a
@@ -350,7 +350,7 @@ speed, "When you fail" (Lee, Dec 25) and FAST / SLOW (Lee, Dec 26). Code: `scree
   rows stacked; with 2-4 each player has a line (level, fail) and a place on the FAST / SLOW
   line, and all share the speed row, where
   P chips show who is on it (as on the Modifiers screen).
-- Level: difficulty, STEPcraft rating (at the song speed), pack level; any level the song has
+- Level: difficulty, StepStream rating (at the song speed), pack level; any level the song has
   in this style. No row when the song has one level, or for a player whose song is over
   (fail "Immediately").
 - Song speed: 5% steps, with the original and new BPM. It stays for the next songs, like the
@@ -507,7 +507,7 @@ accident; on the launcher a tap shows "Hold BACK to quit".
       inside where it fits.
     - Each missed row is a thin red line through TIMING and LIFE.
   - Bottom: YOUR BEST, STRICT SCORE (EX), MAX COMBO, HOLDS, SCORE.
-  - OFFICIAL is the meter the song pack gives the chart. CALCULATED is STEPcraft's
+  - OFFICIAL is the meter the song pack gives the chart. CALCULATED is StepStream's
     Overall rating, one decimal, at the music rate being played (`skill::at_rate`; — for
     a chart too short to rate). After a "Drop level" both are the easier chart's.
   - YOUR BEST: the saved best % for this preset and chart (— when none).
@@ -558,12 +558,12 @@ them: 🥱 Snooze, 😌 Comfy, 😀 Solid, 🥵 Spicy, 💀 Long Shot (Twemoji, 
 `assets/fit`, built into the binary). The fit is the chart's level minus the player's
 learned Overall skill (their nominal until they have played): Snooze below -3.5,
 Comfy to -1.5, Solid to +0.5, Spicy to +2.5, Long Shot above. The chart's level is
-STEPcraft's Overall rating (`ChartSummary::rating_x10`; on the ITG scale, fitted to
+StepStream's Overall rating (`ChartSummary::rating_x10`; on the ITG scale, fitted to
 official ITG and DDR charts, and raised when a long section is much harder than the
 rest of the song, see docs/RATING.md), else its pack meter. The chart
-list on the left shows STEPcraft's rating (one decimal, bright), P1's face, then the pack
+list on the left shows StepStream's rating (one decimal, bright), P1's face, then the pack
 meter, smaller and dimmer (Lee, Dec 24). The chips on the rows do the same with 1-2
-players; with 3-4 there is only room for STEPcraft's rating. A chart without a rating
+players; with 3-4 there is only room for StepStream's rating. A chart without a rating
 shows its pack meter in the bright spot.
 Ratings are made when a simfile is read and kept in `song-cache.json` with the rating
 algorithm version; a new version re-reads every simfile in the background scan (the
@@ -583,11 +583,12 @@ pick theirs at the same time. Code: `crates/stepcraft/src/screens/menu.rs` and `
 The look: slabs leaning 10 degrees in the player colours, turning darker near the bottom,
 in Barlow Condensed ExtraBold Italic. The visualizer runs behind them and shows through
 every slab that isn't chosen; the header and footer are nearly black. The four stock player
-colours have hand-picked slab shades; another colour is darkened until white text reads on
-it (light warm ones get dark text).
+colours have hand-picked slab shades: white text on pink, dark text on cyan, lime and amber,
+white text on the darker band below. Another colour is darkened until white text reads on it
+(light ones get dark text).
 Every profile has a colour of its own and keeps it when it is chosen (Lee, Dec 26: they were
 all pink then). `Shade::profile` gives them out in list order: the four player colours,
-purple, orange and teal, then again from the start, never the same for two neighbours.
+purple, orange and blue, then again from the start, never the same for two neighbours.
 
 **How many players?** One slab per player count (1-4) that has a visible mode; the chosen
 one is wide. Left/Right pick it (wrapping). Up/Down pick between its modes: Solo / Doubles
@@ -662,11 +663,14 @@ Audio > Player select music): the last song played, from its preview part to its
 random songs. The visualizer follows it, so with the music off it idles.
 
 ## Player colours
-P1 pink `#EC008C`, P2 blue `#3FA9FF`, P3 green `#2ED18A`, P4 amber `#FFB21A`, used
+P1 pink `#EC008C`, P2 cyan `#3BC6F3`, P3 lime `#A6E64A`, P4 amber `#FFB547`, used
 everywhere a player is marked: launcher slabs and pad diagrams, wheel chart tags and
-step-count panels, notefield receptors of STEPcraft's own flat / classic skins
+step-count panels, notefield receptors of StepStream's own flat / classic skins
 (StepMania skins such as Cyber keep their own untinted receptors) and a colour bar on each multiplayer
 field, HUD labels and results. Configurable as `settings.theme.players.p1`..`p4`.
+The order is Lee's (Dec 26): the common arcade one, the same as PactoTech's. Settings that still
+hold the four stock colours from before (pink, blue, green, amber) get the new ones when they
+load (`PlayerColors::update_old_stock`); colours somebody picked stay.
 
 ## Theme colours
 Every major theme colour lives in `settings.toml` under `[theme.colors]` as a
@@ -697,7 +701,7 @@ stored as the folder's spelling). All colour arrows by rhythm quantization.
 unchanged in `assets/noteskins/cyber/` with `CREDITS.md`; see `NOTICE`. ITGmania's
 README says "All of our source code is under the MIT license" and credits
 "LightningXCE (Cyber NoteSkin)"; ITGmania moved to GPLv3 on 2024-09-20, after this
-skin was added, and the skin folder has no licence file of its own. STEPcraft
+skin was added, and the skin folder has no licence file of its own. StepStream
 renders it with its own sprite renderer: the tap MilkShape model is rasterized the
 way StepMania draws a model note (orthographic onto the XY plane, depth buffer and
 alpha test, so the tap is a hollow neon outline whose scrolling fill only shows
@@ -714,7 +718,7 @@ receptors and the 4th / 8th / 12th / 16th taps against a screenshot of the real 
 until it finishes. Not used: the skin's lift notes and the "common" HitMine
 explosion (not part of the fetched folder).
 
-**Flat** is STEPcraft's own flat look drawn procedurally: a bold swept-back arrow
+**Flat** is StepStream's own flat look drawn procedurally: a bold swept-back arrow
 with a thick dark outline, a flat fill and one lighter highlight band, with matching
 receptors, hold / roll bodies and caps, and mine (4th red, 8th blue, 12th purple,
 16th yellow, 24th pink, 32nd orange, 48th cyan, 64th green, finer grey). **Classic**
@@ -862,7 +866,8 @@ coach's moments and the lesson list are in [TRAINING.md](TRAINING.md); in short:
   the next time a skill it is built on, each over another music track; then it goes back. Getting
   past it, or beating the record, sets off the music's breakthrough. At most twice a lesson.
 - **The stage** (`stepcraft-render`, `scene.wgsl`) is drawn by one shader: sun, hills, grid
-  and lights move with the music's layers. A dance pad with a pair of feet acts out what is
+  and lights move with the music's layers. It is behind the hub and the summary, where the city
+  stands; a run has the visualizer instead ("Behind the lessons"). In a run, a dance pad with a pair of feet acts out what is
   taught; on a keyboard it shows the arrow keys instead, except in the Intro.
 - **Intro on a keyboard or gamepad** (Lee, Dec 26): everyone is taught the pad. Someone who isn't on
   one also sees YOUR KEYS or YOUR BUTTONS, their own bindings laid out like the pad, and hears once
@@ -889,7 +894,32 @@ coach's moments and the lesson list are in [TRAINING.md](TRAINING.md); in short:
   Full, Less (teaching and results only) or Off (captions only).
 - **Pictures** without a window or sound: `stepcraft training-film --out DIR --course intro
   --shots 5,60 [--from 20 --seconds 15] [--limit 4]` (hidden command; a simulated player who can
-  do `--limit` steps a second).
+  do `--limit` steps a second). `--visualizer` puts projectM behind it where it is installed: that
+  needs a desktop, and a computer that keeps up, since projectM runs on its own clock.
+
+### Behind the lessons
+Lee, Dec 26: "your synthwave background in the lessons get's old. We should use the normal
+visualizer", and "switch colors patterns or brightness based on the events, intensity or step
+changes". Code: `screens/training/backdrop.rs`.
+
+- **Brightness follows the lesson**: dim while the coach talks or shows something, brighter while
+  the player steps and the better it goes, brightest for the last test and the song. It eases over
+  about a second. The profile's background brightness scales all of it.
+- **Every hit pushes the picture** the way its arrow points: left and right turn the colours,
+  up and down zoom a little, with a small pulse of light (16% at most, so fast steps glow and never
+  strobe). Streaks and breakthroughs add a short gold light.
+- **A new part brings other colours and another pattern**. So do a change of exercise, a
+  breakthrough and streaks of 50 and more. A pattern stays 8 s at least; after 40 s the next phrase
+  changes it. The lane, the pad and the light bars take the same colours, one of eight sets.
+- **Misses do nothing**: no flash, no red. The light settles back.
+- **Handpicked presets** (`assets/visualizer/lessons.txt`, names only): `[calm]` ones for talking
+  and trying out, `[steady]` for practice, `[big]` for the last test, the song and drops. The Intro
+  shows them in the order listed, best first; lessons shuffle. A `lessons.txt` in a preset folder
+  replaces the list. Without any of them installed, the presets of the settings play.
+- **Without projectM** (not installed, no presets, a lower tier such as on a Pi) the synthwave stage
+  and the line backdrop take turns, with the same light, colours and pushes.
+- A soft dark patch behind the title and the instruction keeps them readable; the steps have
+  their dark lane.
 
 ## Training music
 The training mode's soundtrack is original music written as note data
@@ -1123,12 +1153,12 @@ profile(s) (the launcher; left out without one). The highlighted tile is wider a
 border, and UP NEXT sits beside it with an arrow pointing at it. Each song tile has a
 fit strip (face + COMFY / SOLID / SPICY in cyan / green / orange), title over artist,
 the banner (the whole logo, never cut off, on black), and one level chip per player
-(STEPcraft's rating, then the pack's meter, dimmer, where it fits; Try again's too).
+(StepStream's rating, then the pack's meter, dimmer, where it fits; Try again's too).
 
 - Picks aim at the most advanced player. A player's rating `m` is their learned Overall,
   for Fixed profiles too (Lee, Dec 25: Fixed at 11, Solid songs were ones they fail), and
   their preset's nominal for the first 5 songs; the wheel's range shift moves it along. A chart's level is
-  STEPcraft's rating, else the pack's meter, as in the wheel's range. Bands: Comfy
+  StepStream's rating, else the pack's meter, as in the wheel's range. Bands: Comfy
   `[m−3.5, m−1.5)`, Solid `[m−1.5, m+0.5)`, Spicy `[m+0.5, m+2.5)`. Other players get
   their chart in range closest to their nominal, else the closest no harder than
   their max, else the closest. A song that would be a Long Shot (3+ over the rating)
@@ -1222,7 +1252,7 @@ in `screens/gameplay/replay.rs`):
 #### What identifies a chart
 `chart.hash` is of the whole simfile, so a new title changes it. For matching scores there are
 two more, one per chart (`stepcraft_chart::ChartHashes`, `hash.rs`):
-- `steps`: STEPcraft's own, `s1:` and a SHA-256 of the notes and their timing (BPMs, stops,
+- `steps`: StepStream's own, `s1:` and a SHA-256 of the notes and their timing (BPMs, stops,
   delays, warps, fakes). A renamed song, new artwork, another difficulty or meter, a file saved
   again or as .sm and .ssc, and a new `#OFFSET` (a sync fix) keep it; moving a single arrow
   changes it. **It must never change**, or scores stop matching: tests pin it, and another
@@ -1273,10 +1303,15 @@ a player's (scores, skill, play log, the Results analysis) and the AUTOPLAY tag 
 hidden. The hidden `--record PATH` writes the window at 30 fps with the game's own
 sound (the mix before the master volume, delayed by the output latency) muxed in.
 
+`scripts/screenshots.py` retakes the pictures in `docs/screenshots` (the README's, and for use elsewhere):
+one scripted run of the real game per picture, always the same scene, with made-up players in a
+throwaway config and the Starter songs. A change to a screen retakes its pictures; how is in
+`docs/screenshots/README.md`.
+
 ## Song folder layout
 Same as StepMania / ITGmania / OutFox: `Songs/<Pack>/<Song>/` with the .ssc/.sm,
 audio, banner, background and video side by side, so packs move between those games
-and STEPcraft unchanged. STEPcraft never writes into song folders except via the
+and StepStream unchanged. StepStream never writes into song folders except via the
 optimizer (its copy in `.stepcraft-optimizer`, and `.stepcraft-originals` when a copy
 replaces a pack); its own data (cache, scores) lives in the config dir.
 
@@ -1302,7 +1337,7 @@ display's own resolution (Lee, Dec 2026: "keep everything crisp"):
 
 ## Backgrounds and visualizer
 Song background image/video, or a projectM visualizer (MilkDrop-compatible, C++,
-LGPL-2.1), dynamically loaded and optional so STEPcraft stays MIT. PC (High tier)
+LGPL-2.1), dynamically loaded and optional so StepStream stays MIT. PC (High tier)
 only; Pi and Fire TV use static images. Default to a curated set of lighter presets.
 Video backgrounds (High tier, unless `video.song_background = visualizer_only`):
 - The song's video is the first `#BGCHANGES` entry naming a video file in the song
@@ -1334,7 +1369,7 @@ How it works (`crates/stepcraft/src/visualizer/`):
   `stepcraft.exe` on Windows, `libprojectM-4.so` / `.so.4` next to the binary on
   Linux; `STEPCRAFT_PROJECTM=<file>` overrides the path. projectM 4.2 finds
   OpenGL by itself; a 4.1 DLL that a user puts there reaches it through GLEW, and
-  then STEPcraft calls `glewInit` of the `glew32.dll` it loaded on the render thread.
+  then StepStream calls `glewInit` of the `glew32.dll` it loaded on the render thread.
 - projectM draws with OpenGL; the renderer is wgpu. A hidden SDL OpenGL 3.3 core
   window and context are made on the main thread and handed to a `projectM` thread
   that renders at the quality plan's size (see "Visualizer quality" below) into the
@@ -1367,7 +1402,7 @@ How it works (`crates/stepcraft/src/visualizer/`):
   and cyan. `visualizer/tint.rs`.
 - Logo colours (Lee, Dec 24): on the wheel, the visualizer (or the line stand-in) turns
   to colours picked from the highlighted song's logo (the art its row shows; for a pack
-  its banner, or the main colour of each banner in its collage; STEPcraft's pink, violet
+  its banner, or the main colour of each banner in its collage; StepStream's pink, violet
   and cyan where there is no art). Not an average: pixels are grouped by hue into up to
   four colours, each kept as a gradient from its darker to its lighter shades, and small
   accents count for more than their area. Black, grey and white only count when the logo
@@ -1399,7 +1434,8 @@ uses one (0.6 s each with 9,795 presets in the way).
 per line: a file name with or without `.milk`, a path below the folder, or
 `Folder/` for a whole folder; `#` lines are comments), or without one the lighter
 half (smallest files: fewer custom shapes, waves and shaders, so cheaper to
-render). The projectM "Cream of the Crop" pack drops straight in. Settings (Settings
+render). The projectM "Cream of the Crop" pack drops straight in. Training runs have a list of
+their own ("Behind the lessons"). Settings (Settings
 > Display, and MCP via the config API):
 - `settings.video.visualizer`: `projectm` (default) or `built_in`.
 - `settings.video.visualizer_presets`: `curated` (default) or `all`.
@@ -1481,8 +1517,8 @@ builds it for Windows and Linux; every release carries that commit's source as
 `projectm-*-src.tar.gz`. Why not a release (Lee, Dec 2026): 4.2 isn't out yet, but it
 needs less than half the GPU time of 4.1.8 and frees the memory 4.1.8 leaks on every
 preset. Move to the 4.2.0 tag once it exists. Users may replace the DLL with their own projectM 4 build
-(the LGPL's relinking right: STEPcraft only uses the public C API). The exe never
-links it, so STEPcraft stays MIT; leaving the DLLs out just gives the built-in
+(the LGPL's relinking right: StepStream only uses the public C API). The exe never
+links it, so StepStream stays MIT; leaving the DLLs out just gives the built-in
 visualizer. See `NOTICE`.
 
 ## Menu sounds
@@ -1508,23 +1544,38 @@ clipping it. Mines are parsed, drawn (the skin's mine),
 judged (hit when the panel is held as the mine passes) and scored (life -0.16,
 dance points -8 ITG / -2 DDR, EX -2), with "mines hit / avoided" counted.
 
+## Names
+The game was called STEPcraft before December 2026. People see StepStream everywhere;
+these keep the old name, because installs, scores, links or older versions depend on it:
+- The data folder: `%APPDATA%\STEPcraft`, `~/.config/stepcraft`, and on Batocera
+  `system/configs/stepcraft`, `roms/stepcraft` and `roms/ports/.data/STEPcraft`.
+- Release files (`STEPcraft-<os>-<arch>.zip`, `STEPcraft-batocera-<arch>.zip`) and the
+  `STEPcraft/` folder inside them: older versions look for exactly these to update.
+- `stepcraft.exe` / `stepcraft` and its companion programs: shortcuts and front ends
+  start them by name. Also the crates, `STEPCRAFT_*` variables, `.stepcraft` bundles,
+  `stepcraft-mcp`, the shortcut file names on Linux and the sACN source name `STEPcraft`.
+- The GitHub repository, and the STEPcraft Starter songs download.
+An update adds the `StepStream ...` launchers beside the game and leaves the
+STEPcraft ones in place: they still work, and shortcuts may point at them. The same goes
+for shortcuts and front-end logos made earlier.
+
 ## Branding
 Brand art lives in `brand/out` (DesignCraft exports; the sources stay on the
 designer's PC):
-- `STEPcraft-logo.png`: the wide logo (arrows, "STEP", the pink script "craft" in the
+- `StepStream-logo.png`: the wide logo (arrows, "STEP", the pink script "stream" in the
   rounded pink-bordered dark frame). In the launcher's header (84 px), big on the Style screen; small
   (about 46-56 px tall, full opacity, never tinted) at the right end of the Settings
   title line and the Results header, in the song wheel's bottom-right corner next to
   the in-song hint, and above the title of the pause card. Never on the playfield
   itself (notefields, HUD, song backgrounds).
-- `icons/STEPcraft.ico` (16-256 px) and `icons/STEPcraft-icon-1024.png`: the app icon
-  ("STEP" over the pink "craft" in the same rounded square). `build.rs` embeds the ICO
-  in `stepcraft.exe` as icon 1 with version info (product name STEPcraft, the crate
+- `icons/StepStream.ico` (16-256 px) and `icons/StepStream-icon-1024.png`: the app icon
+  ("STEP" over the pink "stream" in the same rounded square). `build.rs` embeds the ICO
+  in `stepcraft.exe` as icon 1 with version info (product name StepStream, the crate
   version), using `windres` (mingw-w64, also when cross-compiling from Linux) or the
   Windows SDK's `rc.exe` (MSVC). SDL takes the exe's icon for the window on Windows;
   elsewhere (or an exe built without a resource compiler) the window icon is the
   PNG at 256 px.
-- `icons/favicon.ico` and `icons/STEPcraft-favicon-1024.png`: the four arrows alone in
+- `icons/favicon.ico` and `icons/StepStream-favicon-1024.png`: the four arrows alone in
   the same square, for web pages and other tiny uses.
 Shortcuts: Windows `.lnk` files take the exe's embedded icon (`stepcraft.exe,0`);
 Linux `.desktop` files point `Icon=` at the app icon installed as a 256 px PNG next to
@@ -1545,14 +1596,14 @@ load the system's libstdc++, and mixing the two crashed projectM at start up to
 Packages:
 - `STEPcraft-linux-x64.zip` / `STEPcraft-linux-arm64.zip` (`scripts/package.sh`,
   the zip the in-game updater installs): `STEPcraft/` with `stepcraft`, the
-  `STEPcraft Locked` / `STEPcraft Unlocked` launchers, `stepcraft-pack-optimizer`,
+  `StepStream Locked` / `StepStream Unlocked` launchers, `stepcraft-pack-optimizer`,
   `stepcraft-visualizer`, `libprojectM-4.so`, `assets/`, `fonts/`, `images/`,
   licences (`LICENSE`, `NOTICE`, and `THIRD-PARTY-LICENSES.txt` for the libraries compiled
   in, made by `scripts/third-party-licenses.py`). Config in `~/.config/stepcraft`. (v0.1.0 had `.tar.gz` packages
   instead.)
 - `STEPcraft-batocera-<arch>.zip` (`packaging/linux/package.sh`): the contents of `/userdata/roms/ports`:
-  `STEPcraft.sh`, `STEPcraft (Unlocked).sh`, `STEPcraft (1 Pad + Profiles).sh`,
-  `STEPcraft (2 Pads + Profiles).sh` and three `STEPcraft (Kiosk ...).sh`, a `.keys`
+  `StepStream.sh`, `StepStream (Unlocked).sh`, `StepStream (1 Pad + Profiles).sh`,
+  `StepStream (2 Pads + Profiles).sh` and three `StepStream (Kiosk ...).sh`, a `.keys`
   file for each but the kiosks (evmapy: Hotkey + Start sends SIGTERM, which SDL turns into a
   normal quit), and the game in `.data/STEPcraft` (hidden from EmulationStation).
   The launcher sets `STEPCRAFT_HOME=/userdata/system/configs/stepcraft`, adds
@@ -1606,14 +1657,14 @@ screen with 3D acceleration off.
 
 ## Locked and Unlocked launchers
 One launcher UI, two shortcuts with the same icon and logo:
-- **STEPcraft Locked** (everyday play): picking the play mode and profiles only. No new preset,
+- **StepStream Locked** (everyday play): picking the play mode and profiles only. No new preset,
   no settings, no edit. Runs `stepcraft --locked`.
-- **STEPcraft Unlocked**: the same screens plus a "New profile" slab at the end of the
+- **StepStream Unlocked**: the same screens plus a "New profile" slab at the end of the
   one-player row, Edit / Delete buttons there for the mouse (hold Start also edits) and a
   Settings button in the header, reached with Up (controls, audio/video, offset tester, library, pack optimizer, edit/delete
   presets). Runs `stepcraft --unlocked`.
 Release folders ship both ready to double-click, with no typed flags:
-`STEPcraft Locked` and `STEPcraft Unlocked` (`.exe` on Windows, with the app
+`StepStream Locked` and `StepStream Unlocked` (`.exe` on Windows, with the app
 icon), copies of one tiny launcher (`src/bin/stepcraft-launcher.rs`) that starts
 the game beside it with `--unlocked` when its file name says "unlocked", else
 `--locked`, passing other arguments on (on Linux it `exec`s the game). Updates
@@ -1623,7 +1674,7 @@ The in-game Unlocked screens replace the separate Tauri GUI; everything stays re
 from MCP too.
 
 ## Launchers for one and two pads
-**STEPcraft 1 Pad + Profiles** and **STEPcraft 2 Pads + Profiles** (Lee, Dec 26: "like the
+**StepStream 1 Pad + Profiles** and **StepStream 2 Pads + Profiles** (Lee, Dec 26: "like the
 more unlocked versions, but adding profiles", "hiding the 3 and 4 pad things"): Unlocked
 (`--unlocked --pads 1` or `2`) for a machine that never has more pads. `--pads` works with
 `--locked` and `--kiosk` too. Code: `crates/stepcraft/src/pads.rs`.
@@ -1637,9 +1688,9 @@ more unlocked versions, but adding profiles", "hiding the 3 and 4 pad things"): 
 A public cabinet where whoever walks up plays as Guest (Lee, Dec 26: "an executable to jump
 into guest mode for kiosk setup cabs", then "3 executables"). Full screen unless
 `--windowed`. Code: `crates/stepcraft/src/kiosk.rs`.
-- **STEPcraft Kiosk 1 Pad** (`--kiosk --pads 1`): Solo only, opens right on the song wheel.
-- **STEPcraft Kiosk 2 Pad** (`--kiosk --pads 2`): "How many players?" with Solo, Doubles and 2P.
-- **STEPcraft Kiosk All Pads** (`--kiosk`): "How many players?" with every play mode.
+- **StepStream Kiosk 1 Pad** (`--kiosk --pads 1`): Solo only, opens right on the song wheel.
+- **StepStream Kiosk 2 Pad** (`--kiosk --pads 2`): "How many players?" with Solo, Doubles and 2P.
+- **StepStream Kiosk All Pads** (`--kiosk`): "How many players?" with every play mode.
 - The launcher decides the play modes; `launcher.hidden_modes` doesn't count. The cursor
   starts on `default_mode` where it is offered. Start goes straight to the song
   wheel with everyone a Guest. "The start" below is the wheel with 1 Pad. No profile pickers, also when Guest is hidden in
@@ -1649,7 +1700,7 @@ into guest mode for kiosk setup cabs", then "3 executables"). Full screen unless
   kiosk a Guest's changes last until the game closes.)
 - No pad or controller button closes the game. What quits elsewhere (hold Back, Back + Start)
   goes back to the start; on the start screen it does nothing. The owner closes it with
-  Alt+F4 on a keyboard, and opens STEPcraft Unlocked for Settings.
+  Alt+F4 on a keyboard, and opens StepStream Unlocked for Settings.
 - Nobody there: after `launcher.kiosk_idle_seconds` (default 60, 0 = never; Settings > Game
   menus > "Kiosk starts over after") without a press it goes back to the start. The last 10 s
   count down ("STILL THERE?"); the press that answers does nothing else. With 1 Pad the time runs only
@@ -1662,7 +1713,7 @@ into guest mode for kiosk setup cabs", then "3 executables"). Full screen unless
 - The release folders have the three (`.exe` on Windows): the same small launcher under
   names with "kiosk" and "1 pad" or "2 pad" (neither: every play mode; "profiles" or
   "unlocked" without "kiosk": `--unlocked`). Batocera has
-  `STEPcraft (Kiosk 1 Pad).sh` and so on, without `.keys` files so Hotkey + Start isn't set
+  `StepStream (Kiosk 1 Pad).sh` and so on, without `.keys` files so Hotkey + Start isn't set
   up for them. `stepcraft shortcuts` adds shortcuts for every launcher.
 
 ## Mouse
@@ -1935,11 +1986,11 @@ Launcher GUI (Tauri, later): presets, controls (press-to-bind), settings, offset
 MCP tool `coinops_export` (runs that command) and Settings > Display "CoinOps logos
 and 30 s videos" (every preset into `<config>/CoinOps`, in the background, with
 `export.log`). For each preset (all by default):
-- `STEPcraft <preset>.png`: 1200x450, transparent; the STEPcraft logo on the left,
+- `StepStream <preset>.png`: 1200x450, transparent; the StepStream logo on the left,
   the speed mod (pink) and MIN-MAX range with the footprint (white) on the right,
-  ink outlines, the layout of `brand/stepcraft_brand.py` drawn on the CPU (fontdue,
+  ink outlines, the layout of `brand/stepstream_brand.py` drawn on the CPU (fontdue,
   Titan One), so it needs no GPU or FFmpeg.
-- `STEPcraft <preset>.mp4`: SOLO autoplay of a song in the preset's range (picked
+- `StepStream <preset>.mp4`: SOLO autoplay of a song in the preset's range (picked
   by the preset's name, stable between runs; `--song` picks one by id or title),
   starting at the song's `#SAMPLESTART` (moved earlier to fit, never before 0) after
   2 s of unrecorded pre-roll. Rendered with a headless renderer (no window) at a
@@ -2053,7 +2104,7 @@ Modifiers screen, a row on the pause card, and what "Slow down 20%" turns down. 
   of the speed are counted in (`Score::beats`), so 90% at 120% beats 95% at 80%. A pass
   still beats a fail.
 - A faster song is a harder one and a slower one an easier one everywhere (Lee, Dec 25:
-  "playing a song faster should actually increase the ranking too"): STEPcraft's rating
+  "playing a song faster should actually increase the ranking too"): StepStream's rating
   moves by 6·log2(speed) levels, +1.6 at 120%, -1.9 at 80% (`skill::chart_at`). The wheel's
   ratings, fit faces, difficulty range, chart picks and suggested songs, Up Next, Results'
   level chips, Nonstop's picks and the ratings at the top of Modifiers all use it; the pack's
@@ -2185,7 +2236,7 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
   (`STEPcraft-<os>-<arch>.zip`) and `SHA256SUMS.txt`; a zip whose SHA-256 doesn't
   match is thrown away. A good one is unpacked into `<config>/updates/<version>`
   (the zip's top `STEPcraft/` folder dropped, Unix permissions kept). The install
-  isn't touched yet; a corner line says "STEPcraft X downloaded: it installs at
+  isn't touched yet; a corner line says "StepStream X downloaded: it installs at
   the next start". Downloads never pause or slow a song.
 - Install, at the next start before anything loads (or from Settings > Updates
   "Restart to install X"): every staged file replaces the one in the folder the
@@ -2196,10 +2247,12 @@ updater says "No release is built for this system" there. Code: `crates/stepcraf
   scores, songs) is touched. Any error puts every file back. The new game then
   starts with the same arguments in the old one's place (Unix `exec`; Windows runs
   it and waits, so front ends and EmulationStation keep waiting for the game), deletes the `.old` files, and says "Updated to
-  STEPcraft X (was Y)" in the corner.
+  StepStream X (was Y)" in the corner.
 - Batocera: the game in `/userdata/roms/ports/.data/STEPcraft` updates itself in
   place from the matching `STEPcraft-linux-*.zip` like any Linux install (the
-  Ports `.sh` launchers outside it don't change); `install.sh` still works too.
+  Ports `.sh` launchers outside it don't change, so they keep the name they were
+  installed with); `install.sh` still works too, and swaps STEPcraft launchers for
+  StepStream ones unless `batocera.conf` starts an old one.
 - Never installs over a development build (the exe sits in a Cargo `target`
   folder) or into a folder it can't write to (Program Files, a distro package):
   Settings then shows the new version with the reason, and the update is

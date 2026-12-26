@@ -1,4 +1,4 @@
-//! stepcraft-render: the wgpu renderer for STEPcraft. See docs/SPEC.md.
+//! stepcraft-render: the wgpu renderer for StepStream. See docs/SPEC.md.
 //!
 //! * Window-agnostic [`Renderer`] (anything with raw-window-handle handles; or headless).
 //! * Everything is drawn on a fixed virtual canvas (1920x1080 by default) that is
@@ -18,7 +18,7 @@
 //! let font = r.load_font("brand/fonts/TitanOne-Regular.ttf")?;
 //! let mut frame = r.begin_frame();
 //! frame.rect(Rect::new(0.0, 0.0, 1920.0, 80.0), Color::hex(0x202030));
-//! frame.text(font, "STEPcraft", [960.0, 10.0], &TextStyle::new(56.0).align(Align::Center));
+//! frame.text(font, "StepStream", [960.0, 10.0], &TextStyle::new(56.0).align(Align::Center));
 //! frame.end()?;
 //! # Ok(()) }
 //! ```

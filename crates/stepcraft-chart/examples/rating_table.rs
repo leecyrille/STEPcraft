@@ -1,4 +1,4 @@
-//! Prints STEPcraft's rating for simple made-up patterns, to see what the
+//! Prints StepStream's rating for simple made-up patterns, to see what the
 //! formula does with streams, jumps, crossovers and so on (docs/RATING.md).
 //! Usage: rating_table
 use stepcraft_chart::parse_sm;
