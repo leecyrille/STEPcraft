@@ -47,6 +47,23 @@ pub fn utc_offset_secs() -> i64 {
     0
 }
 
+/// The local date of a Unix time, to read: "Dec 26, 2026".
+pub fn date_text(unix: u64) -> String {
+    let local = i64::try_from(unix).unwrap_or(0) + utc_offset_secs();
+    readable(&civil_from_days(local.div_euclid(86_400)))
+}
+
+fn readable(ymd: &str) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut parts = ymd.split('-').map(|p| p.parse::<usize>().unwrap_or(0));
+    let mut next = || parts.next().unwrap_or(0);
+    let (y, m, d) = (next(), next(), next());
+    let m = MONTHS.get(m.wrapping_sub(1)).unwrap_or(&"?");
+    format!("{m} {d}, {y}")
+}
+
 /// `YYYY-MM-DD` of a day count since 1970-01-01 (Howard Hinnant's
 /// algorithm).
 fn civil_from_days(z: i64) -> String {
@@ -72,6 +89,7 @@ mod tests {
         assert_eq!(civil_from_days(0), "1970-01-01");
         assert_eq!(civil_from_days(20_807), "2026-12-20");
         assert_eq!(civil_from_days(11_016), "2000-02-29");
+        assert_eq!(readable("2026-12-06"), "Dec 6, 2026");
     }
 
     #[test]
