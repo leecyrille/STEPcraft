@@ -1878,9 +1878,10 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 ctx.skins.preview = None;
                 mouse.spinner.stop();
                 screen = Screen::enter(other, &mut ctx, &mut renderer);
-                pipeline.resolver.set_layer(screen.layer());
             }
         }
+        // Training goes from its menu to playing without a change of screen.
+        pipeline.resolver.set_layer(screen.layer());
         for req in std::mem::take(&mut ctx.requests) {
             match req {
                 Request::Fullscreen(on) => {

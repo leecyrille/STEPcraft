@@ -3481,6 +3481,7 @@ impl SettingsScreen {
                             tier: 0,
                             age: if len > 0.0 { done } else { age },
                             bright: false,
+                            grey: false,
                         });
                         lane.glow = (1.0 - done * 4.0).clamp(0.0, 1.0);
                     }

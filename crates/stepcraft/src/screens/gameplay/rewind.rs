@@ -52,6 +52,7 @@ impl GameplayScreen {
             pl.log_pause(at, self.song_time, ctx.now - self.paused_at);
             // These would show again as the song passes them.
             pl.judgment = None;
+            pl.uncounted = None;
             pl.hold = None;
             let ev = pl.session.rewind(self.song_time);
             self.apply_events(p, ev);
@@ -62,6 +63,9 @@ impl GameplayScreen {
     pub(super) fn update_rewind(&mut self) {
         if self.rewind.is_some_and(|at| self.song_time >= at) {
             self.rewind = None;
+            for pl in &mut self.players {
+                pl.uncounted = None;
+            }
         }
     }
 

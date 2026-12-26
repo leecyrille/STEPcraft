@@ -153,6 +153,8 @@ pub struct Explosion {
     pub age: f32,
     /// Bright explosions (high combo).
     pub bright: bool,
+    /// Without its colours: the press didn't count.
+    pub grey: bool,
 }
 
 impl LaneView {
@@ -842,7 +844,7 @@ pub fn build_skinned(view: &NotefieldView<'_>, t: &SkinTable, out: &mut DrawList
                     let r = if t.explosion_rotates { rot(lane) } else { 0.0 };
                     out.push(
                         parts,
-                        Instance::new(c, [w * z, h * z], r, p.uv, col, Blend::Alpha),
+                        Instance::new(c, [w * z, h * z], r, p.uv, col, Blend::Alpha).greyed(e.grey),
                     );
                 }
             }

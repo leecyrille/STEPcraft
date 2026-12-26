@@ -15,6 +15,7 @@ use stepcraft_music::{Role, SectionKind, Segment, Session, Stream, Track};
 use stepcraft_render::Quant;
 
 use super::feet::{Feet, Move};
+use crate::screens::uncounted::{counted, nearest};
 
 /// Silence before the first beat (s).
 pub const LEAD_IN: f64 = 2.0;
@@ -27,6 +28,9 @@ const TRY_LEAD: f64 = 2.2;
 /// run pauses.
 const IDLE_STEPS: f64 = 10.0;
 const IDLE_WAIT: f64 = 60.0;
+/// This long after the player's last step (s) a press is no longer one more
+/// step but one while there is nothing to hit.
+const STEPPING: f64 = 1.5;
 /// Combos worth a word.
 const STREAKS: [u32; 3] = [25, 50, 100];
 
@@ -65,6 +69,9 @@ pub enum Cue {
     /// A hold was kept (or let go).
     Hold(bool, u8),
     Bomb(u8),
+    /// A press while there is nothing to hit: its arrow, and how far off it
+    /// was from a step only shown, or from the beat.
+    Uncounted(u8, Option<f64>),
     /// One of the arrows to find was found.
     Found(u8),
     /// All of them were.
@@ -654,15 +661,17 @@ impl Run {
         self.last_press = t;
         if self.back_to.is_some() {
             // Getting in position: only steps still open count.
-            let ev = self.judge.press(column, t);
-            return self.take(ev);
+            return self.hit(column, t, true);
         }
+        let mut finding = false;
         let i = self.lives.partition_point(|l| l.start <= t);
         if let Some(k) = i.checked_sub(1) {
             // The offsets count for the phrase the press falls in.
             let base = self.log.phrases.len() - self.lives.len();
             self.log.phrases[base + k].presses += 1;
             let l = &mut self.lives[k];
+            // An arrow found, or another one than the one looked for.
+            finding = !l.left.is_empty();
             if l.left.front() == Some(&column) {
                 l.left.pop_front();
                 l.since = t;
@@ -688,8 +697,50 @@ impl Run {
                 }
             }
         }
+        self.hit(column, t, !finding);
+    }
+
+    /// The press goes to the judge. One that hits nothing while nothing can
+    /// be hit is answered too, if `answer`; the log doesn't hear of it.
+    fn hit(&mut self, column: u8, t: f64, answer: bool) {
         let ev = self.judge.press(column, t);
+        if answer && !counted(&ev, column) && !self.stepping(t) {
+            self.cues
+                .push(Cue::Uncounted(column, self.off_beat(column, t)));
+        }
         self.take(ev);
+    }
+
+    /// The player has steps to hit about now.
+    fn stepping(&self, t: f64) -> bool {
+        let window = self.windows.boo_window();
+        self.back_to.is_none()
+            && self.arrows.iter().any(|a| {
+                !a.shown
+                    && a.kind != NoteKind::Mine
+                    && a.time <= t + window
+                    && a.end >= t - STEPPING
+            })
+    }
+
+    /// How far a press at `t` is off a step going by in its column that
+    /// isn't to be hit, or with no steps around off the music's beat.
+    fn off_beat(&self, column: u8, t: f64) -> Option<f64> {
+        let window = self.windows.boo_window();
+        let steps = || self.arrows.iter().filter(|a| a.kind != NoteKind::Mine);
+        if self.back_to.is_some() || steps().any(|a| (a.time - t).abs() < 1.0) {
+            let lane = steps().filter(|a| a.column == column).map(|a| a.time);
+            return nearest(lane, t, window);
+        }
+        let s = &self.segments;
+        let i = s.partition_point(|s| s.start_time <= t).max(1);
+        let s = s.get(i - 1)?;
+        let beat = 60.0 / s.bpm;
+        let k = ((t - s.start_time) / beat).round();
+        // Before the music there is no beat to be on.
+        (k >= 0.0)
+            .then_some(t - (s.start_time + k * beat))
+            .filter(|o| o.abs() <= window)
     }
 
     pub fn release(&mut self, column: u8, t: f64) {
@@ -1083,5 +1134,91 @@ mod tests {
         }
         run.wake();
         assert!(!run.is_idle());
+    }
+
+    /// Presses while there is nothing to hit are answered, and change
+    /// nothing but the count of presses.
+    #[test]
+    fn presses_before_the_first_step_are_answered_only() {
+        let know = Know::default();
+        let course = Course::Lessons(Auto::new(know, Some(Lesson::Timing), 1));
+        let mut run = Run::new(course, false, TimingWindows::ITG, 8000, 3);
+        let answers = |run: &mut Run| -> Vec<Cue> {
+            let cues = std::mem::take(&mut run.cues);
+            let is = |c: &Cue| matches!(c, Cue::Uncounted(..));
+            cues.into_iter().filter(is).collect()
+        };
+        // Before the music: no beat to be timed by.
+        run.update(-1.0);
+        run.press(2, -1.0);
+        run.release(2, -0.9);
+        assert_eq!(answers(&mut run), [Cue::Uncounted(2, None)]);
+        // The lesson begins with steps to watch: timed by those.
+        let first = run.arrows.iter().find(|a| !a.shown).unwrap().time;
+        let shown = run.arrows.iter().find(|a| a.shown).cloned().unwrap();
+        assert!(shown.time < first - 1.0, "{} {first}", shown.time);
+        run.update(shown.time);
+        run.press(shown.column, shown.time + 0.02);
+        let got = answers(&mut run);
+        let [Cue::Uncounted(c, Some(off))] = got[..] else {
+            panic!("{got:?}");
+        };
+        assert_eq!(c, shown.column);
+        assert!((off - 0.02).abs() < 1e-6, "{off}");
+        assert_eq!((run.log.steps(), run.combo), (0, 0));
+        assert!(run.log.phrases.iter().all(|o| o.offsets.is_empty()));
+        // The first step counts and isn't answered in grey; one more press
+        // among the steps isn't either.
+        let a = run.arrows.iter().find(|a| !a.shown).cloned().unwrap();
+        let mut t = shown.time;
+        while t < a.time - 0.05 {
+            run.update(t);
+            t += 1.0 / 30.0;
+        }
+        run.cues.clear();
+        run.press(a.column, a.time);
+        run.press((a.column + 1) % 4, a.time + 0.01);
+        assert_eq!(answers(&mut run), []);
+    }
+
+    /// With no steps around at all, the music's beat is what there is.
+    #[test]
+    fn with_no_steps_around_the_beat_times_a_press() {
+        let course = Course::Intro(Intro::new(false, 1));
+        let mut run = Run::new(course, false, TimingWindows::ITG, 8000, 3);
+        let beat = 60.0 / run.segments[0].bpm;
+        assert!(run.arrows.iter().all(|a| a.time > beat + 1.0));
+        run.update(beat);
+        run.cues.clear();
+        run.press(0, beat + 0.05);
+        let [Cue::Uncounted(0, Some(off))] = run.cues[..] else {
+            panic!("{:?}", run.cues);
+        };
+        assert!((off - 0.05).abs() < 1e-6, "{off}");
+    }
+
+    /// On the way back to a pause the grey steps are timed, not judged.
+    #[test]
+    fn grey_steps_are_timed_but_not_judged() {
+        let know = Know::default();
+        let course = Course::Lessons(Auto::new(know, Some(Lesson::Timing), 1));
+        let mut run = Run::new(course, false, TimingWindows::ITG, 8000, 3);
+        let first = run.arrows.iter().find(|a| !a.shown).cloned().unwrap();
+        let mut t = -LEAD_IN;
+        while t < first.time + 1.0 {
+            t += 1.0 / 30.0;
+            run.update(t);
+        }
+        let before = (run.log.phrases.clone(), run.combo, run.form);
+        run.rewind().expect("it was stepping");
+        run.update(first.time);
+        run.cues.clear();
+        run.press(first.column, first.time + 0.03);
+        let [Cue::Uncounted(c, Some(off))] = run.cues[..] else {
+            panic!("{:?}", run.cues);
+        };
+        assert_eq!(c, first.column);
+        assert!((off - 0.03).abs() < 1e-6, "{off}");
+        assert_eq!(before, (run.log.phrases.clone(), run.combo, run.form));
     }
 }

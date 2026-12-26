@@ -31,6 +31,9 @@ const LEAD_IN: f64 = 0.6;
 pub struct OffsetScreen {
     /// Errors in seconds (tap - beat), newest last.
     taps: Vec<f64>,
+    /// The last tap: when (app clock), and what was wrong with it if it
+    /// doesn't count.
+    last: Option<(f64, Option<&'static str>)>,
     current_ms: f64,
     start_down: Option<f64>,
     applied: Option<f64>,
@@ -48,6 +51,7 @@ impl OffsetScreen {
         }));
         OffsetScreen {
             taps: Vec::new(),
+            last: None,
             current_ms: ctx.store.machine().audio.global_offset_ms,
             start_down: None,
             applied: None,
@@ -76,11 +80,24 @@ impl OffsetScreen {
     }
 
     fn tap(&mut self, song_time: f64) {
-        if let Some(e) = Self::error(song_time) {
+        let e = Self::error(song_time);
+        self.last = Some((self.now, Self::why_not(song_time)));
+        if let Some(e) = e {
             self.taps.push(e);
             if self.taps.len() > KEEP {
                 self.taps.remove(0);
             }
+        }
+    }
+
+    /// What to say to a tap that doesn't count.
+    fn why_not(t: f64) -> Option<&'static str> {
+        if Self::error(t).is_some() {
+            None
+        } else if t < LEAD_IN {
+            Some("NOT COUNTED YET: WAIT FOR THE FIRST CLICK")
+        } else {
+            Some("NOT COUNTED: TOO FAR FROM A CLICK")
         }
     }
 
@@ -235,6 +252,31 @@ impl OffsetScreen {
             pal().border,
             2.0,
         );
+        // Every tap is answered; one that doesn't count in grey.
+        if let Some((at, why)) = self.last {
+            let edge = (1.0 - (ctx.now - at) / 0.25).clamp(0.0, 1.0) as f32;
+            let color = if why.is_some() {
+                pal().muted
+            } else {
+                pal().text
+            };
+            if edge > 0.0 {
+                frame.round_border(area, 24.0, 6.0, color.with_alpha(edge));
+            }
+            let words = (1.0 - (ctx.now - at - 0.8) / 0.4).clamp(0.0, 1.0) as f32;
+            if let Some(why) = why.filter(|_| words > 0.0) {
+                ui::label(
+                    frame,
+                    f.bold,
+                    why,
+                    area.x + area.w * 0.5,
+                    area.y + 235.0,
+                    22.0,
+                    pal().muted.with_alpha(words),
+                    Align::Center,
+                );
+            }
+        }
         let beat = ((song - LEAD_IN) / Self::period()).floor();
         let phase = ((song - LEAD_IN) / Self::period()) - beat;
         let lit = if beat >= 0.0 {
@@ -382,5 +424,9 @@ mod tests {
         assert!((e + 0.02).abs() < 1e-9);
         assert!(OffsetScreen::error(LEAD_IN + 2.5 * p).is_none());
         assert!(OffsetScreen::error(0.0).is_none());
+        // Those two say why; a tap that counts has nothing to say.
+        assert!(OffsetScreen::why_not(LEAD_IN + 2.5 * p).is_some());
+        assert!(OffsetScreen::why_not(0.0).is_some_and(|w| w.contains("YET")));
+        assert!(OffsetScreen::why_not(LEAD_IN).is_none());
     }
 }

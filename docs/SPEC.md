@@ -393,6 +393,25 @@ rewind and show the previous steps, with some grey and a message". Every resume 
   until the rewind is over.
 - A background video holds its picture until the song has caught up with it.
 
+#### Presses that don't count
+Lee, Dec 26: "If you are ignoring inputs, you should still show the arrows pulse when you hit, and
+it should show the timing, but just grey out with a message. Same for the pause resume". A press
+must never look lost. Code: `screens/uncounted.rs` (shared), `Player::show_uncounted`, and `Run::hit`
+for training.
+- When: before the first step of a song or practice pass, on the way back to a pause, and in
+  training while there is nothing to hit (the lead-in, talk, steps only shown). Pressing one more
+  arrow among the steps is not answered this way.
+- The arrow flashes and explodes without its colours, and the judgment word shows in grey with
+  NOT COUNTED YET over it, FAST / SLOW too if it is on. During the rewind and in practice the word
+  stands below the message there; the rewind's own GREY STEPS DON'T COUNT says the rest.
+- Timed by the nearest grey (or only shown) step on that arrow; with no steps around, by the
+  music's beat. Before the music begins, or too far from either, there is no word, only the flash
+  and the message. Hide Blind hides the words, as always.
+- While a song loads the arrows glow on a press; there is nothing to time it by yet.
+- Only drawn. Score, life, combo, skill, the training log's results and the play log's `events`
+  know nothing of it. The replay's raw `presses` have them, as they always had.
+- The offset tester lights its frame on every tap and says why one doesn't count.
+
 Nobody stepping (Lee, Dec 24): once steps have gone by missed for 10 s with no arrow
 pressed by any player, the song pauses by itself. That card says "Hold BACK to exit song"
 and "Press any other button to continue": there Back must be held (2 s, as mid-song), and
