@@ -99,6 +99,7 @@ NEON = "Tripgnosis - Firesticks --- Isosceles edit07"
 GLOW = "EoS - glowsticks v2 03 music shifter edit b"
 SPACE = "suksma - pen space"
 LIQUID = "suksma - phat_Phenethylamine + mrt,flx - incompatability by design"
+LESSONS = "lessons"  # the ones the game picks for lessons
 POOL = "Goody's Molten Wavepool"
 
 ONE = press("3:start")  # one player, on "Who's playing?"
@@ -210,7 +211,7 @@ SHOTS = [
     Shot("settings-theme", "Settings: theme and colours", settings(8), 11, kind="png"),
     Shot("settings-lights", "Settings: lights", settings(9), 9, kind="png"),
     Shot("training", "The training city: a tower for each skill", ["--course", "hub"], 6, film=True),
-    Shot("training-intro", "The first lesson: which foot goes where", ["--course", "intro"], 30, film=True),
+    Shot("training-intro", "The first lesson: which foot goes where", ["--course", "intro", "--visualizer"], 30, LESSONS, film=True),
 ]
 
 
@@ -245,6 +246,12 @@ def fetch(url, folder):
 def song_folders(root):
     """{song folder name: folder} below `root`."""
     return {f.parent.name: f.parent for f in sorted(root.rglob("*.ssc"))}
+
+
+def lesson_presets():
+    """The presets the game shows behind lessons, as paths below the preset folder."""
+    lines = (REPO / "assets/visualizer/lessons.txt").read_text(encoding="utf-8").splitlines()
+    return [Path(line) for line in lines if line.endswith(".milk")]
 
 
 # ---- made-up history ---------------------------------------------------------
@@ -547,8 +554,14 @@ def config_folder(work, base, shot, songs, presets):
     settings += f'\n[machine.{MACHINE}.video]\nresolution = "1920x1080"\nquality = "high"\n'
     (config / "settings.toml").write_text(settings, encoding="utf-8")
     if shot.preset:
-        (config / "Visualizer").mkdir()
-        shutil.copy(presets[shot.preset], config / "Visualizer")
+        folder = config / "Visualizer"
+        if shot.preset == LESSONS:
+            for path in lesson_presets():
+                (folder / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(presets[path.stem], folder / path)
+        else:
+            folder.mkdir()
+            shutil.copy(presets[shot.preset], folder)
     return config
 
 
@@ -631,7 +644,7 @@ def main():
         sys.exit(f"{game} isn't there: build it, or point --game at a release")
     songs = song_folders(fetch(SONGS_URL, CACHE / "songs"))
     presets = {p.stem: p for p in fetch(PRESETS_URL, CACHE / "presets").rglob("*.milk")}
-    if missing := {s.preset for s in SHOTS} - {"", *presets}:
+    if missing := ({s.preset for s in SHOTS} - {"", LESSONS} | {p.stem for p in lesson_presets()}) - presets.keys():
         sys.exit(f"these presets aren't in the pack: {missing}")
     args.out.mkdir(parents=True, exist_ok=True)
     failed = 0
