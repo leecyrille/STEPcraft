@@ -140,7 +140,7 @@ So far only in virtual machines, on x86_64, with a simulated Xbox controller (De
 
 On a real **Raspberry Pi 4** (4 GB, Batocera 43.1, overclocked to 2.1 GHz with the GPU at 750 MHz, passively
 cooled in a FLIRC case): installing, menus, songs, sound,
-a simulated dance pad and updating itself work, at 60 fps at 1280x720.
+a simulated dance pad and updating itself work. Frame rates: [Raspberry Pi 4: 60 and 120 fps](#raspberry-pi-4-60-and-120-fps).
 
 Not tested yet: other real Linux and Batocera machines, real dance pads and arcade encoders on
 Linux, audio timing there, and arm64 boards other than the Pi 4.
@@ -149,6 +149,45 @@ Linux, audio timing there, and arm64 boards other than the Pi 4.
 [issue](https://github.com/leecyrille/STEPcraft/issues): which machine and graphics card, which
 Linux or Batocera version, which pad, and the log (`~/.config/stepcraft/logs/stepcraft.log`, on
 Batocera `/userdata/system/configs/stepcraft/logs/stepcraft.log`).
+
+### Raspberry Pi 4: 60 and 120 fps
+
+A dance game needs a steady frame rate, so STEPcraft aims for your display's own refresh rate and sets itself up
+for it. On a Pi 4 there is nothing to change: it starts at **1280x720**, Quality **High**, with the
+built-in visualizer behind the songs.
+
+Measured in December 2026 on a **Pi 4 with 4 GB, overclocked** (processor 2.1 GHz, graphics
+750 MHz) in a **passively cooled FLIRC case**, on Batocera 43.1. It stayed at or below 50 °C in these short
+tests and never slowed down from heat. A Pi 4 at its stock speed is slower and hasn't been measured.
+
+| Display | Songs, visualizer on | Song wheel and launcher |
+|---|---|---|
+| 1280x720, 60 Hz | 60 | 60 |
+| 1280x720, 75 Hz | 75 | not measured |
+| 1280x720, 90 Hz | 90 | not measured |
+| 1280x720, 120 Hz | 119 to 120 | 108 to 114, loading included |
+| 1920x1080, 60 Hz | 60 | 57 to 58, loading included |
+
+The 75, 90 and 120 Hz rows used a simulated display on the Pi's second HDMI port, not a real monitor.
+In a 50 second song at 120 Hz, at most 5 frames in 600 came late. Without the display's limit the same
+songs ran at 211 fps at 720p and 120 at 1080p.
+
+**How it holds the rate** (Settings > Display > Hold the frame rate, on by default):
+
+- It keeps the Pi's processor from slowing down between frames, which was what made it drop to 56 to 59.
+- If songs still run slow, the background gives way one step at a time: first the song's video, then a softer
+  visualizer, then a still picture. Notes, judgments and timing never change. It remembers
+  what your machine needs, so a faster board keeps everything on.
+
+**For 120 fps on a Pi 4:** use a display with a 1280x720 120 Hz mode, and choose that mode in Batocera, which
+usually picks 60 Hz by itself. The steps are in [docs/BATOCERA.md](docs/BATOCERA.md#75-90-or-120-hz). Songs with a video ran at
+about 105 to 113 there until the video was switched off, which happens by itself after a few seconds.
+At 60 Hz a 720p video held 60.
+
+**Availability:** the arm64 packages above run on a Pi 4. The steady frame rate and these settings are newer than
+version 0.3.0. If you already had STEPcraft on a Pi, your saved settings stay as they are: set the
+resolution to 1280x720 and Quality to High yourself. A Pi 5 and other arm64 boards should run
+the same package but are untested; they start at 1080p and step down if they need to.
 
 ## What we're aiming for
 

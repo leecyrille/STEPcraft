@@ -1859,6 +1859,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
             time: frame_start,
             in_song: playing,
             playing: matches!(&screen, Screen::Gameplay(g) if g.moving()),
+            video: matches!(&screen, Screen::Gameplay(g) if g.plays_video()),
             in_use: frame_start - last_used < IN_USE_S,
             target: paced,
             // A recording costs frames itself.

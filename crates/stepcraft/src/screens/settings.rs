@@ -654,6 +654,7 @@ impl SettingsScreen {
                     "Hold the frame rate",
                     v(match (s.video.auto_detail, ctx.pace.detail()) {
                         (false, _) => "Off".into(),
+                        (true, Detail::Full) if !ctx.pace.videos() => "On: no videos".into(),
                         (true, Detail::Full) => "On: lighter backgrounds if needed".into(),
                         (true, Detail::Light) => "On: softer visualizer".into(),
                         (true, Detail::Still) => "On: still backgrounds".into(),

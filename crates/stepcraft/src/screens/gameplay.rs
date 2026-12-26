@@ -1016,7 +1016,8 @@ impl GameplayScreen {
         let quality = ctx.quality();
         let use_video = allow_video
             && s.video.song_background != SongBackground::VisualizerOnly
-            && quality == Quality::High;
+            && quality == Quality::High
+            && ctx.pace.videos();
         let video_source = use_video
             .then(|| crate::video::find_video(&meta.dir, &song, &song.timing))
             .flatten();
@@ -2217,9 +2218,9 @@ impl GameplayScreen {
     }
 
     /// The background video's frame for the song clock.
-    fn update_video(&mut self, detail: crate::pace::Detail, r: &mut Renderer) {
+    fn update_video(&mut self, allowed: bool, r: &mut Renderer) {
         let t = self.song_time - self.visual_offset;
-        if detail == crate::pace::Detail::Still {
+        if !allowed {
             // Too much for this machine.
             if let Some(v) = self.video.take() {
                 v.stop(r);
@@ -2299,7 +2300,7 @@ impl GameplayScreen {
             self.repeat_arrow(ctx.now);
             self.update_busiest(ctx);
         }
-        self.update_video(ctx.pace.detail(), r);
+        self.update_video(ctx.pace.videos(), r);
         if matches!(self.state, State::Playing) {
             self.beat_signals();
         }
@@ -2688,6 +2689,10 @@ impl GameplayScreen {
     /// The song runs (not loading, paused or over).
     pub fn moving(&self) -> bool {
         matches!(self.state, State::Playing)
+    }
+
+    pub fn plays_video(&self) -> bool {
+        self.video.is_some()
     }
 
     pub fn draw(&self, ctx: &Ctx, frame: &mut Frame<'_>) {

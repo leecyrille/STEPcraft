@@ -7,8 +7,8 @@
 //!    60 Hz display, from a machine that draws 140 when allowed to. A thread
 //!    that only runs when nothing else wants the processor ([`KeepAwake`])
 //!    keeps the clock up, and the same songs hold 60.0.
-//! 2. **The background** ([`Detail`]), one step at a time, where the machine
-//!    really is too slow.
+//! 2. **The background**, one step at a time, where the machine really is too
+//!    slow: first the song's video, then the visualizer ([`Detail`]).
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -75,6 +75,15 @@ struct Learned {
     key: String,
     version: String,
     detail: Detail,
+    #[serde(default)]
+    no_video: bool,
+}
+
+/// What a song's background may show.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Allowed {
+    detail: Detail,
+    no_video: bool,
 }
 
 /// Watches the frame rate in songs and steps down to hold it.
@@ -82,9 +91,9 @@ struct Learned {
 pub struct Pace {
     path: Option<PathBuf>,
     key: String,
-    detail: Detail,
-    /// The detail the current song started with.
-    before: Detail,
+    now: Allowed,
+    /// What the current song started with.
+    before: Allowed,
     strikes: u32,
     in_song: bool,
     settle_until: f64,
@@ -103,6 +112,8 @@ pub struct Now {
     pub in_song: bool,
     /// Its notes are moving: the frame rate counts.
     pub playing: bool,
+    /// It plays a video.
+    pub video: bool,
     /// Somebody is playing or using the menus.
     pub in_use: bool,
     /// Frames per second to hold.
@@ -122,7 +133,12 @@ impl Pace {
     }
 
     pub fn detail(&self) -> Detail {
-        self.detail
+        self.now.detail
+    }
+
+    /// Whether songs may play their videos.
+    pub fn videos(&self) -> bool {
+        !self.now.no_video && self.now.detail != Detail::Still
     }
 
     /// The machine and what it's asked to do; another one starts over with
@@ -134,16 +150,19 @@ impl Pace {
         }
         self.key = key;
         self.strikes = 0;
-        self.detail = self
+        self.now = self
             .path
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice::<Learned>(&b).ok())
             .filter(|l| l.key == self.key && l.version == env!("CARGO_PKG_VERSION"))
-            .map_or(Detail::Full, |l| l.detail);
-        self.before = self.detail;
-        if self.detail != Detail::Full {
-            log::info!("background detail: {:?} (learned before)", self.detail);
+            .map_or(Allowed::default(), |l| Allowed {
+                detail: l.detail,
+                no_video: l.no_video,
+            });
+        self.before = self.now;
+        if self.now != Allowed::default() {
+            log::info!("background: {:?} (learned before)", self.now);
         }
     }
 
@@ -152,14 +171,14 @@ impl Pace {
         if now.in_song != self.in_song {
             self.in_song = now.in_song;
             if now.in_song {
-                self.before = self.detail;
+                self.before = self.now;
             } else {
                 self.song_over();
             }
         }
-        if !now.auto && self.detail != Detail::Full {
-            self.detail = Detail::Full;
-            self.before = Detail::Full;
+        if !now.auto && self.now != Allowed::default() {
+            self.now = Allowed::default();
+            self.before = self.now;
             self.strikes = 0;
         }
         self.awake
@@ -198,8 +217,11 @@ impl Pace {
         if !self.needs_awake && KeepAwake::useful() {
             self.needs_awake = true;
             log::info!("{fps:.0} fps of {target:.0}: keeping the processor awake");
-        } else if let Some(less) = self.detail.less().filter(|_| now.auto) {
-            self.detail = less;
+        } else if now.auto && now.video && self.videos() {
+            self.now.no_video = true;
+            log::info!("{fps:.0} fps of {target:.0}: no videos behind songs");
+        } else if let Some(less) = self.now.detail.less().filter(|_| now.auto) {
+            self.now.detail = less;
             log::info!("{fps:.0} fps of {target:.0}: background detail now {less:?}");
         }
     }
@@ -207,19 +229,20 @@ impl Pace {
     /// A step down lasts for the song; the second song to need one makes it
     /// stay (until the machine, screen, frame rate or game version changes).
     fn song_over(&mut self) {
-        if self.detail == self.before {
+        if self.now == self.before {
             return;
         }
         self.strikes += 1;
         if self.strikes < STRIKES {
-            self.detail = self.before;
+            self.now = self.before;
             return;
         }
         self.strikes = 0;
         let learned = Learned {
             key: self.key.clone(),
             version: env!("CARGO_PKG_VERSION").into(),
-            detail: self.detail,
+            detail: self.now.detail,
+            no_video: self.now.no_video,
         };
         let (Some(path), Ok(bytes)) = (&self.path, serde_json::to_vec_pretty(&learned)) else {
             return;
@@ -357,6 +380,7 @@ mod tests {
     struct Run {
         pace: Pace,
         t: f64,
+        video: bool,
     }
 
     impl Run {
@@ -365,7 +389,11 @@ mod tests {
             // As if it was already tried: these tests are about the detail.
             pace.needs_awake = true;
             pace.set_machine("GPU", [1280, 720], 60.0);
-            Run { pace, t: 0.0 }
+            Run {
+                pace,
+                t: 0.0,
+                video: false,
+            }
         }
 
         fn play(&mut self, fps: f64, seconds: f64) {
@@ -379,6 +407,7 @@ mod tests {
                     time: self.t,
                     in_song: song,
                     playing: song,
+                    video: self.video && self.pace.videos(),
                     in_use: false,
                     target: 60.0,
                     auto,
@@ -428,6 +457,25 @@ mod tests {
         r.pace.set_machine("GPU", [1920, 1080], 60.0);
         assert_eq!(r.pace.detail(), Detail::Full);
         r.pace.set_machine("GPU", [1280, 720], 120.0);
+        assert_eq!(r.pace.detail(), Detail::Full);
+    }
+
+    #[test]
+    fn a_song_video_goes_before_the_visualizer() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = Run::new(dir.path());
+        r.video = true;
+        for _ in 0..2 {
+            r.menu();
+            assert!(r.pace.videos());
+            r.play(50.0, 6.0);
+            assert!(!r.pace.videos());
+            r.play(60.0, 10.0);
+        }
+        r.menu();
+        // Remembered, and other songs keep their full visualizer.
+        let r = Run::new(dir.path());
+        assert!(!r.pace.videos());
         assert_eq!(r.pace.detail(), Detail::Full);
     }
 

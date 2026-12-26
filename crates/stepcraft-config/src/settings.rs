@@ -846,10 +846,14 @@ impl MachineSettings {
 
     /// Defaults for the machine the game is running on, stored under
     /// `platform`: like [`default_for`](Self::default_for), but a small board
-    /// (see [`small_board`]) also starts at 720p / Low.
+    /// (see [`small_board`]) also starts at 720p; one older than a Pi 4 at Low too.
     pub fn default_here(platform: &str) -> Self {
-        let small = platform == crate::current_platform() && board_model().is_some_and(small_board);
-        Self::defaults(platform == "android" || small)
+        let board = board_model().filter(|_| platform == crate::current_platform());
+        let mut s = Self::defaults(platform == "android" || board.is_some_and(small_board));
+        if board.is_some_and(pi_4) {
+            s.video.quality = Quality::High;
+        }
+        s
     }
 
     fn defaults(low: bool) -> Self {
@@ -890,15 +894,20 @@ pub fn on_small_board() -> bool {
     board_model().is_some_and(small_board)
 }
 
-/// Boards whose GPU can't hold 60 fps at 1080p: the Raspberry Pi 4 family and
-/// older. Measured on a Pi 4 (Dec 2026): 27 fps in menus and 34 to 46 in songs at
-/// 1080p, 60 at 720p. The Pi 5 and other boards are not measured and keep
-/// the normal defaults.
+/// Boards that start at 720p: the Raspberry Pi 4 family and older. Measured on
+/// an overclocked Pi 4 (Dec 2026): 1080p is close to its limit, 720p leaves room
+/// for a stock one and for 120 Hz displays. The Pi 5 and other boards are not
+/// measured and keep the normal defaults.
 fn small_board(model: &str) -> bool {
     model.starts_with("Raspberry Pi")
         && !model.starts_with("Raspberry Pi 5")
         && !model.starts_with("Raspberry Pi 500")
         && !model.starts_with("Raspberry Pi Compute Module 5")
+}
+
+/// The small boards measured to hold 120 fps with the built-in visualizer.
+fn pi_4(model: &str) -> bool {
+    model.starts_with("Raspberry Pi 4") || model.starts_with("Raspberry Pi Compute Module 4")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1096,6 +1105,8 @@ mod tests {
         assert!(!small_board("Raspberry Pi 500 Rev 1.0"));
         assert!(!small_board("Raspberry Pi Compute Module 5 Rev 1.0"));
         assert!(!small_board("Radxa ROCK 5B"));
+        assert!(pi_4("Raspberry Pi 400 Rev 1.0"));
+        assert!(!pi_4("Raspberry Pi 3 Model B Plus Rev 1.3"));
         // Another platform's block never depends on this machine.
         assert_eq!(
             MachineSettings::default_here("other"),

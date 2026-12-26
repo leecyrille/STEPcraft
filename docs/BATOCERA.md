@@ -22,13 +22,12 @@ STEPcraft writes is under `/userdata`, so Batocera upgrades keep it.
 - **x86_64** PC: supported. Needs a GPU with Vulkan or OpenGL 3.3 (anything from
   the last ten years; Nvidia users stay on the standard x86_64 image).
   Tested on Batocera 43.1 in a virtual machine: see [What has been tested](../README.md#what-has-been-tested-on-linux).
-- **aarch64**: tested on a **Raspberry Pi 4** (4 GB, Batocera 43.1), at 60 fps at
-  1280x720, which is what Batocera uses on a Pi 4 unless you change it. At
-  1920x1080 the Pi's graphics chip can't keep up. STEPcraft starts with Quality set to
-  Low there. The projectM visualizer needs more than a Pi 4 has, so the built-in one is
-  used; `--no-presets` in the installer below saves downloading presets for it. Other
-  boards (Raspberry Pi 5, Rockchip, etc.) are untested; they need working Vulkan or
-  OpenGL ES 3.
+- **aarch64**: tested on a **Raspberry Pi 4** (4 GB, overclocked, Batocera 43.1). It holds
+  60 fps, and 120 on a 120 Hz display, at 1280x720 with the built-in visualizer, which is
+  how STEPcraft starts there: see [Raspberry Pi 4: 60 and 120 fps](../README.md#raspberry-pi-4-60-and-120-fps).
+  The projectM visualizer needs more than a Pi 4 has; `--no-presets` in the installer below saves
+  downloading presets for it. Other boards (Raspberry Pi 5, Rockchip, etc.) are untested; they
+  need working Vulkan or OpenGL ES 3.
 - A dance pad, a controller or a keyboard.
 
 ## Install (one command, recommended)
@@ -116,6 +115,18 @@ The release includes projectM (`libprojectM-4.so`, LGPL, loaded at run time).
 It needs MilkDrop presets in `/userdata/system/configs/stepcraft/Visualizer`;
 the installer puts Cream of the Crop there. It also needs both Vulkan and desktop
 OpenGL. Without those, or without presets, STEPcraft uses its built-in visualizer.
+
+## 75, 90 or 120 Hz
+
+STEPcraft follows the refresh rate Batocera uses, and Batocera usually uses 60 Hz. To play faster:
+
+1. Over SSH, list what your display offers: `batocera-resolution listModes`. Pick a line such as
+   `1280x720.120000:1280x720 120 Hz`.
+2. Choose that mode as the video mode for Ports in Batocera's menu, or add it to
+   `/userdata/system/batocera.conf`: `ports.videomode=1280x720.120000`
+
+The first step was checked on a Raspberry Pi 4. The second follows Batocera's own format
+but hasn't been tried with a real 120 Hz display yet.
 
 ## Troubleshooting
 

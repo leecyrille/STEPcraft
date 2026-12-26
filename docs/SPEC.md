@@ -38,9 +38,9 @@ Timing: notes are positioned from the audio clock, not frame time; input events
 are timestamped at poll time. Global offset and visual offset are separate.
 Quality tiers: High (1080p, animated visualizer, projectM where installed, video
 backgrounds and effects), Low (720p, still backgrounds; never plays video). New
-settings start at Low with a 1280x720 resolution on Android and on a Raspberry Pi 4 or
-older (by the board's name in `/proc/device-tree/model`), at High elsewhere; saved
-settings are never changed.
+settings start at Low with a 1280x720 resolution on Android and on a Raspberry Pi 3 or
+older (by the board's name in `/proc/device-tree/model`), at High with 1280x720 on a Raspberry
+Pi 4, and at High with 1920x1080 elsewhere; saved settings are never changed.
 
 ## Crates
 | crate | role |
@@ -1294,7 +1294,7 @@ display's own resolution (Lee, Dec 2026: "keep everything crisp"):
   above 1.25x.
 - `--screenshot-path` pictures are what is on the screen, pixel for pixel. Recordings
   and clips stay 1920x1080.
-- Except on the Low tier on Linux, full screen on a display bigger than
+- Except on Linux on the Low tier, and on a Raspberry Pi 4 or older on any tier, full screen on a display bigger than
   `settings.video.resolution`: the game draws at that resolution. SDL switches the
   display's mode, or on Wayland has the compositor stretch the picture.
 - Song pictures are kept at up to 1920 px and background videos at 720p. The
@@ -1407,13 +1407,30 @@ render). The projectM "Cream of the Crop" pack drops straight in. Settings (Sett
   name order.
 - `settings.video.visualizer_preset_seconds`: 5-600, default 30 (2.5 s blends).
 
+### Holding the frame rate
+Lee, Dec 2026: "we really need a lock on the 60FPS", at the display's own rate up to 120 and beyond.
+`crates/stepcraft/src/pace.rs`, `settings.video.auto_detail` (Settings > Display > Hold the frame
+rate, on by default). The target is `target_fps`, at most the display's rate with vsync on.
+- Keep awake (ARM Linux only): a thread in the kernel's idle class spins while a song plays or someone
+  uses the menus (20 s after the last input), so the processor's clock doesn't drop between
+  frames. From the start on a Raspberry Pi 4 or older, elsewhere once a song runs slow. Not with
+  the `performance` governor. Nothing on the system is changed.
+- Step down: 3 seconds under 97% of the target out of 5 take one step, with 2 s to settle after each.
+  First keep awake; then the song's video stops; then the visualizer is drawn at half the width and height with
+  half its frame budget; then no visualizer or video, as on the Low tier. Notes, judging and timing are
+  never touched. Recordings don't step down.
+- A step lasts for the song. The second song to need one makes it stay, saved in
+  `<config>/performance.json` for that GPU, screen size, frame rate and game version; a new version
+  tries everything again. "No videos" is remembered apart from the visualizer's steps.
+- The log (debug) says every 5 s how many frames came late and the longest one.
+
 ### Visualizer quality
 Decided with Lee (Dec 2026); the reasons are kept in
 `crates/stepcraft/src/visualizer/quality.rs`.
 - Gameplay is never degraded: only the visualizer gives way.
 - Frame budget: one projectM frame may take a third of the frame period at the
   target frame rate. `settings.video.target_fps`: `display` (default, the
-  display's refresh rate), `60`, `90`, `120`, `144`.
+  display's refresh rate), `60`, `75`, `90`, `120`, `144`.
 - Its own render size, apart from the interface's (see "Interface resolution").
   `settings.video.visualizer_resolution`: `auto` (default), `2160p`, `1440p`, `1080p`,
   `720p`, `540p`. Auto picks the largest size, up to the window's, where at most 30%
@@ -1551,24 +1568,33 @@ Packages:
   Windows-made zips (backslash paths) extract correctly.
 User steps: docs/BATOCERA.md.
 
-**Tested on a Raspberry Pi 4** (4 GB, Batocera 43.1, Dec 2026, release 20261225_2320; CPU
-overclocked to 2.1 GHz and GPU to 750 MHz, so a stock Pi is slower; passively cooled in a FLIRC case). No monitor was
-attached: the kernel was given a stand-in 1080p60 display, so the frames went through
-the real display output. The renderer uses Vulkan (V3DV).
+**Tested on a Raspberry Pi 4** (4 GB, Batocera 43.1, Dec 2026; CPU overclocked to 2.1 GHz and
+GPU to 750 MHz, so a stock Pi is slower; passively cooled in a FLIRC case). Vulkan (V3DV) through sway.
+60 Hz at 1080p also ran on the real output into a NanoKVM; the rows below used a stand-in
+display (an EDID given to the kernel for the unused HDMI port), so the frames went through the real
+display output. High, built-in visualizer, fps:
 
-| | 1280x720 | 1920x1080 |
-|---|---|---|
-| Launcher | 60 fps | 27 fps |
-| Song wheel, High / Low | 50 / 60 fps | 27 / 27 fps |
-| Song, High with the built-in visualizer | 60 fps | 34 fps |
-| Song, Low | 60 fps | 45 fps |
-| Song, 4 players | 60 fps | not measured |
+| | before | now | now, vsync off |
+|---|---|---|---|
+| Song, 720p60 / 75 / 90 / 120 | 59 / - / - / 77 | 60 / 75 / 90 / 119 to 120 | 211 |
+| Song, 1080p60 | 34 | 60 | 120 |
+| Song wheel, 1080p60 | 27 to 39 | 57 (with loading) | 90 |
+| Launcher, 1080p60 | 27 to 43 | 58 (with loading) | 85 |
+| Song wheel / launcher, 720p120 | 79 / 90 | 108 / 114 (with loading) | - |
+| Song with a 720p video, 60 / 120 | - | 60 / 105 to 113, then 120 without it | - |
 
-About 230 MB of memory, 46 C at most, never throttled. projectM doesn't start: the driver
+"Before" mixes builds of the same day. About 230 MB of memory, 50 C at most in runs of up to a
+minute, never throttled. projectM doesn't start: the driver
 offers OpenGL 3.1 and projectM wants 3.3. Forced with Mesa's version override it draws
-properly, at about 15 ms a frame at 540p, which takes songs to 28 fps and the wheel to 16
+properly, at about 15 ms a frame at 540p, which took songs to 28 fps and the wheel to 16
 at 720p, so the built-in visualizer stays the right one there. (That driver also
 answers GPU timer queries with 0, so the quality plan would think every preset is free.)
+
+What made the difference, for the next slow GPU: the processor's clock dropping between
+frames (see "Holding the frame rate"); the tone layer drawn at canvas size on a 720p screen; one
+shader for everything, where each branch costs on every pixel (now one for pictures, one for
+boxes, one for leaning panels, one for the rest); big rounded cards shading their whole middle as an
+edge; leaning panels shading the empty corners beside them.
 
 **Tested in VMs** (Dec 2026, VirtualBox, x86_64, a simulated Xbox 360 pad): Batocera 43.1 and an
 Ubuntu 26.04 desktop (GNOME on Wayland). What was covered is listed in the README. A virtual
