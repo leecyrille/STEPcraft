@@ -357,7 +357,7 @@ impl Profile {
     }
 
     /// Every best under the timing in use.
-    fn bests(&self) -> &Vec<ScoreEntry> {
+    pub fn bests(&self) -> &Vec<ScoreEntry> {
         self.timed.of(self.timing).unwrap_or(&self.scores)
     }
 
