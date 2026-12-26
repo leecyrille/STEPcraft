@@ -2,6 +2,7 @@
 //! screen can show how it is done. Arrows are numbered left 0, down 1, up 2,
 //! right 3; times are beats from the start of the phrase.
 
+use super::footwork::Stance;
 use super::{Lesson, Rng};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,8 @@ pub struct Pattern {
     pub steps: Vec<Step>,
     /// Bombs: beat and arrow.
     pub bombs: Vec<(f64, u8)>,
+    /// The feet aren't chosen yet ([`dance`](super::footwork::dance) does).
+    pub open: bool,
 }
 
 /// Steps per beat used, slowest first.
@@ -66,39 +69,49 @@ pub fn tempo_for(speed: f64, now: f64, triplets: bool) -> (f64, f64) {
         .map_or((now, 1.0), |(_, bpm, g)| (bpm, g))
 }
 
-/// Walks a pair of feet over the pad, one after the other, never crossing.
+/// Walks a pair of feet over the pad, one after the other, crossing only to
+/// get out of a crossover.
 struct Walk {
-    /// Where each foot is.
-    at: [u8; 2],
+    feet: Stance,
     next: Foot,
 }
 
 impl Walk {
-    fn new(rng: &mut Rng) -> Self {
-        Walk {
-            at: [0, 3],
-            next: if rng.chance(0.5) {
-                Foot::Left
-            } else {
-                Foot::Right
+    fn new(feet: Stance, rng: &mut Rng) -> Self {
+        let next = feet.last.map_or_else(
+            || {
+                if rng.chance(0.5) {
+                    Foot::Left
+                } else {
+                    Foot::Right
+                }
             },
-        }
+            Foot::other,
+        );
+        Walk { feet, next }
     }
 
-    /// Where `foot` may go: on its own side or the middle, not onto the
-    /// other foot.
-    fn choices(&self, foot: Foot) -> impl Iterator<Item = u8> {
+    /// Where `foot` may go: on its own side or the middle, wherever the body
+    /// can turn.
+    fn choices(&self, foot: Foot) -> Vec<u8> {
         let own = [[0, 1, 2], [3, 1, 2]][foot.index()];
-        let other = self.at[foot.other().index()];
-        own.into_iter().filter(move |c| *c != other)
+        own.into_iter()
+            .filter(|c| self.feet.reaches(foot, *c))
+            .collect()
     }
 
     /// The next step: `new` arrows are likelier than the one the foot is on,
     /// and from down straight to up (or back) with one foot is a long way.
     fn step(&mut self, rng: &mut Rng, easy: bool) -> (u8, Foot) {
+        self.step_off(rng, easy, None)
+    }
+
+    /// The next step, not onto the arrow `off` if there is another.
+    fn step_off(&mut self, rng: &mut Rng, easy: bool, off: Option<u8>) -> (u8, Foot) {
         let foot = self.next;
-        let here = self.at[foot.index()];
+        let here = self.feet.at[foot.index()];
         let weigh = |c: u8| match (here, c) {
+            (_, c) if off == Some(c) => 0.0,
             (a, b) if a == b => 0.25,
             (1, 2) | (2, 1) => {
                 if easy {
@@ -109,10 +122,14 @@ impl Walk {
             }
             _ => 1.0,
         };
-        let options: Vec<(u8, f64)> = self.choices(foot).map(|c| (c, weigh(c))).collect();
+        let options: Vec<(u8, f64)> = self
+            .choices(foot)
+            .into_iter()
+            .map(|c| (c, weigh(c)))
+            .collect();
         let total: f64 = options.iter().map(|o| o.1).sum();
         let mut pick = rng.unit() * total;
-        let mut to = options[0].0;
+        let mut to = options.first().map_or(here, |o| o.0);
         for (c, w) in &options {
             if *w > 0.0 {
                 to = *c;
@@ -122,14 +139,40 @@ impl Walk {
                 break;
             }
         }
-        self.at[foot.index()] = to;
-        self.next = foot.other();
+        self.put(foot, to);
         (to, foot)
     }
 
     fn put(&mut self, foot: Foot, arrow: u8) {
-        self.at[foot.index()] = arrow;
+        self.feet.put(foot, arrow);
         self.next = foot.other();
+    }
+
+    /// A jump both feet can get to, one of the first `of` in [`JUMPS`], other
+    /// than `last` if there is a choice.
+    fn jump(&mut self, rng: &mut Rng, of: usize, last: Option<usize>) -> usize {
+        let can: Vec<usize> = (0..of).filter(|k| self.feet.jumps_to(JUMPS[*k])).collect();
+        let new: Vec<usize> = can.iter().copied().filter(|k| Some(*k) != last).collect();
+        let from = if new.is_empty() { &can } else { &new };
+        // From facing sideways there is still a way to a diagonal jump.
+        let k = match from.len() {
+            0 => (0..JUMPS.len())
+                .find(|k| self.feet.jumps_to(JUMPS[*k]))
+                .unwrap_or(0),
+            n => from[rng.below(n)],
+        };
+        self.feet.jump(JUMPS[k]);
+        k
+    }
+}
+
+fn jump(beat: f64, k: usize, quick: bool) -> Step {
+    let [l, r] = JUMPS[k];
+    Step {
+        beat,
+        arrows: vec![(l, Foot::Left), (r, Foot::Right)],
+        hold: 0.0,
+        quick,
     }
 }
 
@@ -143,13 +186,33 @@ fn tap(beat: f64, arrow: (u8, Foot), quick: bool) -> Step {
 }
 
 /// The pairs of arrows a jump uses, the left foot's first.
-const JUMPS: [(u8, u8); 5] = [(0, 3), (0, 2), (0, 1), (1, 3), (2, 3)];
+const JUMPS: [[u8; 2]; 5] = [[0, 3], [0, 2], [0, 1], [1, 3], [2, 3]];
 
 impl Pattern {
+    /// Rows of arrows at these beats, for [`dance`](super::footwork::dance) to
+    /// find the feet: all a new lesson has to write.
+    pub fn of(rows: &[(f64, &[u8])]) -> Pattern {
+        let mut p = Pattern {
+            open: true,
+            ..Pattern::default()
+        };
+        let mut last = f64::NEG_INFINITY;
+        for (beat, arrows) in rows {
+            p.steps.push(Step {
+                beat: *beat,
+                arrows: arrows.iter().map(|a| (*a, Foot::Left)).collect(),
+                hold: 0.0,
+                quick: beat - last < 0.75,
+            });
+            last = *beat;
+        }
+        p
+    }
+
     /// Gives every step a new arrow, one foot after the other (after steps
     /// were taken out). For patterns of single steps.
-    pub fn walk_again(&mut self, rng: &mut Rng) {
-        let mut w = Walk::new(rng);
+    pub fn walk_again(&mut self, feet: Stance, rng: &mut Rng) {
+        let mut w = Walk::new(feet, rng);
         for s in &mut self.steps {
             s.arrows = vec![w.step(rng, true)];
         }
@@ -171,19 +234,21 @@ impl Pattern {
     }
 
     /// `beats` beats for `lesson` with `grid` steps a beat, from beat
-    /// `from`. `busy` (0-1) mixes in more of what makes it hard.
+    /// `from`, starting with the feet at `feet`. `busy` (0-1) mixes in more
+    /// of what makes it hard.
     pub fn drill(
         lesson: Lesson,
         from: f64,
         beats: f64,
         grid: f64,
         busy: f64,
+        feet: Stance,
         rng: &mut Rng,
     ) -> Pattern {
         let gap = 1.0 / grid;
         let slots = (beats * grid).round() as usize;
         let at = |i: usize| from + i as f64 * gap;
-        let mut w = Walk::new(rng);
+        let mut w = Walk::new(feet, rng);
         let easy = busy < 0.5;
         let mut p = Pattern::default();
         // Groups of `n` quick steps, then a rest up to a whole beat.
@@ -221,7 +286,7 @@ impl Pattern {
                 }
             }
             Lesson::Jumps => {
-                let mut last = 0;
+                let mut last = None;
                 for i in 0..slots {
                     // Single steps between the jumps once it gets busy.
                     if busy > 0.6 && i % 4 == 2 {
@@ -229,59 +294,62 @@ impl Pattern {
                         p.steps.push(tap(at(i), s, true));
                         continue;
                     }
-                    let mut k = if easy && i % 2 == 0 {
-                        0
-                    } else {
-                        rng.below(JUMPS.len())
-                    };
-                    if k == last && !easy {
-                        k = (k + 1) % JUMPS.len();
-                    }
-                    last = k;
-                    let (l, r) = JUMPS[k];
-                    w.at = [l, r];
-                    p.steps.push(Step {
-                        beat: at(i),
-                        arrows: vec![(l, Foot::Left), (r, Foot::Right)],
-                        hold: 0.0,
-                        quick: true,
-                    });
+                    let of = if easy && i % 2 == 0 { 1 } else { JUMPS.len() };
+                    let k = w.jump(rng, of, last.filter(|_| !easy));
+                    last = Some(k);
+                    p.steps.push(jump(at(i), k, true));
                 }
             }
             Lesson::Crossovers => {
-                // One foot leads across: left, down, right (left foot, in
-                // front), up; or its mirror image.
+                // One foot leads across and back while the other stays in
+                // the middle to turn on: left, down, right (left foot, in
+                // front), down; or its mirror image. Going on to up from
+                // there instead would be a spin.
                 let bar = ((4.0 * grid) as usize).max(4);
-                let mut mirrored = rng.chance(0.5);
                 let mut i = 0;
+                // Out of the crossover before this, if any.
+                while i < slots && w.feet.crossed() {
+                    let s = w.step(rng, true);
+                    p.steps.push(tap(at(i), s, true));
+                    i += 1;
+                }
+                let mut lead = w.next;
                 while i < slots {
-                    let lead = if mirrored { Foot::Right } else { Foot::Left };
-                    let side = |c: u8| if mirrored { 3 - c } else { c };
-                    let (mid, back) = if rng.chance(0.5) { (1, 2) } else { (2, 1) };
-                    w.next = lead;
-                    // Coming from the other lead leaves a foot where this
-                    // one starts only if both sides match: start clean.
-                    let across = [side(0), mid, side(3), back];
-                    let plain = [side(0), mid, side(0), back];
+                    let side = |c: u8| if lead == Foot::Right { 3 - c } else { c };
+                    // Over the back arrow first; behind the front one turns
+                    // the hips further, so that comes later.
+                    let (mid, other) = if !easy && rng.chance(0.5) {
+                        (2, 1)
+                    } else {
+                        (1, 2)
+                    };
+                    let across = [side(0), mid, side(3), mid];
+                    let plain = [side(0), side(3), other, side(3)];
                     let mut k = 0;
                     while k < bar && i < slots {
+                        if slots - i < 4 && k % 4 == 0 {
+                            // Too short to get across and back.
+                            while i < slots {
+                                let s = w.step(rng, true);
+                                p.steps.push(tap(at(i), s, true));
+                                i += 1;
+                            }
+                            break;
+                        }
                         let four = if busy > 0.6 || k < 4 { across } else { plain };
-                        let c = four[k % 4];
                         let f = if k % 2 == 0 { lead } else { lead.other() };
-                        w.put(f, c);
-                        p.steps.push(tap(at(i), (c, f), true));
+                        w.put(f, four[k % 4]);
+                        p.steps.push(tap(at(i), (four[k % 4], f), true));
                         i += 1;
                         k += 1;
                     }
                     if busy > 0.4 && rng.chance(0.5) && i < slots {
-                        // Swap the lead: the last foot down is the other
-                        // one, on down or up, so a step of the lead home
-                        // and one across the pad turn it round.
-                        let c = side(0);
-                        w.put(lead, c);
-                        p.steps.push(tap(at(i), (c, lead), true));
+                        // Swap the lead: one step home, then the other foot
+                        // goes first.
+                        w.put(lead, side(0));
+                        p.steps.push(tap(at(i), (side(0), lead), true));
                         i += 1;
-                        mirrored = !mirrored;
+                        lead = lead.other();
                     }
                 }
             }
@@ -300,9 +368,18 @@ impl Pattern {
                     let n = (2.0 * grid) as usize;
                     let first = if easy { n } else { 1 };
                     for k in first..=n {
-                        let to: Vec<u8> = w.choices(free).collect();
-                        let to = to[rng.below(to.len())];
-                        w.at[free.index()] = to;
+                        // One foot alone: the same arrow in quick taps, and
+                        // a whole beat to get to another one.
+                        let whole = (grid as usize).max(1);
+                        if !easy && k > whole && k < n {
+                            continue;
+                        }
+                        let mut to = w.feet.at[free.index()];
+                        if easy || k == 1 || k == n {
+                            let can = w.choices(free);
+                            to = can.get(rng.below(can.len().max(1))).copied().unwrap_or(to);
+                        }
+                        w.feet.put(free, to);
                         p.steps
                             .push(tap(from + b + k as f64 * gap, (to, free), k > 1));
                     }
@@ -340,17 +417,17 @@ impl Pattern {
             Lesson::Bombs => {
                 // The arrow a foot is on blows up just as the other foot
                 // lands: it has to be in the air by then.
+                let mut off = None;
                 for i in 0..slots {
-                    let before = w.at;
-                    let (c, f) = w.step(rng, true);
+                    let before = w.feet.at;
+                    let (c, f) = w.step_off(rng, true, off.take());
                     p.steps.push(tap(at(i), (c, f), true));
                     let other = before[f.other().index()];
                     let often = if easy { 4 } else { 2 };
                     if i > 0 && i % often == often - 1 && other != c && i + 1 < slots {
                         p.bombs.push((at(i) + gap * 0.5, other));
                         // It lands somewhere else next.
-                        let safe: Vec<u8> = w.choices(w.next).filter(|k| *k != other).collect();
-                        w.at[w.next.index()] = safe[rng.below(safe.len())];
+                        off = Some(other);
                     }
                 }
             }
@@ -369,6 +446,7 @@ impl Pattern {
         min_gap: f64,
         holds: bool,
         jumps: bool,
+        feet: Stance,
         rng: &mut Rng,
     ) -> Pattern {
         // Strongest first; equal ones in time order.
@@ -388,7 +466,7 @@ impl Pattern {
             }
         }
         picked.sort_by(|a, b| a.beat.total_cmp(&b.beat));
-        let mut w = Walk::new(rng);
+        let mut w = Walk::new(feet, rng);
         let mut p = Pattern::default();
         let mut busy_until = f64::NEG_INFINITY;
         let mut last: Option<(&Hint, u8)> = None;
@@ -401,15 +479,9 @@ impl Pattern {
                 && after.min(before) >= 1.0 - 1e-6
                 && h.beat >= busy_until
             {
-                let (l, r) = JUMPS[rng.below(JUMPS.len())];
-                w.at = [l, r];
-                p.steps.push(Step {
-                    beat: h.beat,
-                    arrows: vec![(l, Foot::Left), (r, Foot::Right)],
-                    hold: 0.0,
-                    quick: before < 1.0,
-                });
-                last = Some((h, r));
+                let k = w.jump(rng, JUMPS.len(), None);
+                p.steps.push(jump(h.beat, k, before < 1.0));
+                last = Some((h, JUMPS[k][1]));
                 continue;
             }
             let foot = w.next;
@@ -418,13 +490,13 @@ impl Pattern {
             let line = [0u8, 1, 2, 3];
             let here = last.map_or(1, |(_, c)| c) as i32;
             let want = (here + i32::from(up)).clamp(0, 3);
-            let mut options: Vec<u8> = w.choices(foot).collect();
+            let mut options = w.choices(foot);
             options.sort_by_key(|c| {
                 let away = (i32::from(line[usize::from(*c)]) - want).abs() * 2;
-                let same = i32::from(*c == w.at[foot.index()]) * 2;
+                let same = i32::from(*c == w.feet.at[foot.index()]) * 2;
                 away + same + rng.below(2) as i32
             });
-            let c = options[0];
+            let c = options.first().copied().unwrap_or(w.feet.at[foot.index()]);
             w.put(foot, c);
             let hold = if holds && h.length >= 1.5 && h.beat >= busy_until && after >= 1.0 {
                 (h.length.min(4.0)).min(after - 0.5)
@@ -455,6 +527,7 @@ impl Pattern {
 
     /// These steps and then those of `other`.
     pub fn and(mut self, other: Pattern) -> Pattern {
+        self.open |= other.open;
         self.steps.extend(other.steps);
         self.bombs.extend(other.bombs);
         self.steps.sort_by(|a, b| a.beat.total_cmp(&b.beat));
@@ -510,7 +583,15 @@ mod tests {
                 for grid in [1.0, 2.0, 3.0, 4.0] {
                     for seed in 1..40 {
                         let mut rng = Rng::new(seed);
-                        let p = Pattern::drill(lesson, 4.0, 16.0, grid, busy, &mut rng);
+                        let p = Pattern::drill(
+                            lesson,
+                            4.0,
+                            16.0,
+                            grid,
+                            busy,
+                            Stance::default(),
+                            &mut rng,
+                        );
                         let tag = format!("{lesson:?} {busy} {grid} {seed}");
                         assert!(p.steps.len() >= 4, "{tag}");
                         for s in &p.steps {
@@ -536,7 +617,15 @@ mod tests {
     fn streams_walk_one_foot_then_the_other_without_crossing() {
         for seed in 1..60 {
             let mut rng = Rng::new(seed);
-            let p = Pattern::drill(Lesson::Streams, 0.0, 16.0, 4.0, 1.0, &mut rng);
+            let p = Pattern::drill(
+                Lesson::Streams,
+                0.0,
+                16.0,
+                4.0,
+                1.0,
+                Stance::default(),
+                &mut rng,
+            );
             assert_eq!(p.steps.len(), 64);
             assert!(feet_alternate(&p));
             let mut at = [0u8, 3];
@@ -554,7 +643,15 @@ mod tests {
     fn crossovers_cross() {
         let mut rng = Rng::new(3);
         for busy in [0.0, 1.0] {
-            let p = Pattern::drill(Lesson::Crossovers, 0.0, 16.0, 2.0, busy, &mut rng);
+            let p = Pattern::drill(
+                Lesson::Crossovers,
+                0.0,
+                16.0,
+                2.0,
+                busy,
+                Stance::default(),
+                &mut rng,
+            );
             assert!(p
                 .steps
                 .iter()
@@ -591,12 +688,12 @@ mod tests {
             })
             .collect();
         let mut rng = Rng::new(5);
-        let p = Pattern::from_hints(&hints, 1.0, true, true, &mut rng);
+        let p = Pattern::from_hints(&hints, 1.0, true, true, Stance::default(), &mut rng);
         assert_eq!(p.steps.len(), 16);
         assert!(p.steps.iter().all(|s| s.beat.fract() == 0.0));
         assert!(p.steps.iter().any(|s| s.arrows.len() == 2));
         assert!(p.steps.windows(2).all(|w| w[1].beat - w[0].beat >= 1.0));
-        let none = Pattern::from_hints(&[], 1.0, true, true, &mut rng);
+        let none = Pattern::from_hints(&[], 1.0, true, true, Stance::default(), &mut rng);
         assert!(none.steps.is_empty());
     }
 }

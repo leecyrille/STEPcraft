@@ -1,6 +1,6 @@
 //! What happened in each phrase, and what it shows about the player.
 
-use super::Lesson;
+use super::{Lesson, Stance};
 
 /// One phrase as it went. Fills up while the phrase plays.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -200,6 +200,8 @@ impl Finding {
 #[derive(Debug, Clone, Default)]
 pub struct Log {
     pub phrases: Vec<Outcome>,
+    /// Where the feet are when the next phrase starts.
+    pub feet: Stance,
 }
 
 impl Log {

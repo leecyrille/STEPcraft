@@ -24,6 +24,7 @@ well enough, else Assessment. Everything works with the four arrows, Start and B
 - Show it, don't explain it. The feet on the pad act out the technique: move from arrow to
   arrow, wait where you landed and not in the middle (they show that wrong once, marked with a
   cross). The one reason to step off is a bomb, and that lesson only comes to faster players.
+- Every step is one a body can do from where the feet are (below).
 - No hype. The coach says what helps, then lets the music play.
 
 ## Shape of a run
@@ -49,6 +50,33 @@ and again for the last test. Doing well adds layers. See "Training music" in SPE
 
 **Stuck.** Two phrases under 75% in a row: `Phrase::shake` (a change of exercise and of track). Past
 it, or a new record: `Phrase::through` (the breakthrough fanfare).
+
+## Footwork
+Lee, Dec 25: crossovers are fine, "but the path to get there needs to be possible", and later
+lessons should get this by themselves. So a lesson never decides that alone: every phrase, songs
+too, goes through `dance` (`training/footwork.rs`) before it is played. It searches all ways two
+feet can do the arrows, from where the phrase before left them, and takes the one with the least
+effort (distance, hip turn, one foot twice in a row). A new lesson only has to list its arrows
+(`Pattern::of`); feet a lesson does choose are kept where they are possible, and an arrow no foot
+can get to is swapped for one in reach. The limits:
+
+- Feet take turns. One foot does two different arrows in a row only with 0.33 s for it
+  (`MOVE_TWICE`); repeats of one arrow are fine. No two feet on one arrow; a foot on a hold stays.
+- The hips turn at most a quarter turn a step, and never to face away from the screen.
+- So a crossover goes left, down, right, *down*, left: in over the front or back arrow and out
+  the way it came ("resolved", as step authors say). Left, down, right, *up* is a spin, and never
+  comes up. Over the back arrow is taught first; round the front one turns the hips further.
+- Jumps land uncrossed.
+
+The feet on screen (`screens/training/feet.rs`) add the way between two steps: the edge of the
+arrow nearest to the next one, a swing round the other foot if it is in the way, time in the air
+by distance, and hips and both feet turning along. The tests `every_lesson_can_be_danced` and
+`feet_move_like_a_body` check all lessons in `Lesson::ALL`, so a new one is covered at once.
+
+Sources: the crossover chapter of a community step authoring guide
+(https://docs.google.com/document/d/1sFWIYyPK1UaaJSzQVV3JQLohetHIkuxgNMW8HMtj4IM) and StepLab's
+description of its footwork settings (https://github.com/Alexc99xd/DanceDanceRevolutionStepLab).
+Ideas only, no code. The limits' numbers are estimates.
 
 ## The city
 Each lesson is a tower, as tall as the song level the skill is good for: the speed limit over

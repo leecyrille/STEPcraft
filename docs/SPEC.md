@@ -759,6 +759,9 @@ coach's moments and the lesson list are in [TRAINING.md](TRAINING.md); in short:
   Start pauses (Continue, Skip this part, Leave), holding Back leaves, 10 s of missed steps
   pauses by itself. Resuming in the middle of steps goes back 3 s, as in a song ("Coming back
   from a pause"); during a demonstration or words it just carries on.
+- **Footwork**: every phrase goes through a planner that knows where both feet are and what a body
+  can do (turn-taking, hip turn, holds) and finds the easiest way; nothing impossible can come
+  up, in later lessons either (TRAINING.md "Footwork").
 - **Stuck?** After two poor phrases in a row the exercise changes: first sparser and slower,
   the next time a skill it is built on, each over another music track; then it goes back. Getting
   past it, or beating the record, sets off the music's breakthrough. At most twice a lesson.

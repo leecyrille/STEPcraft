@@ -6,6 +6,8 @@
 //! training screen plays the phrases and fills in the log.
 //!
 //! - [`pattern`]: the steps, with the foot each one is for.
+//! - [`footwork`]: the best way for both feet through them, within what a body
+//!   can do.
 //! - [`belief`]: how fast a player can go at one thing, learned step by step.
 //! - [`log`]: what happened in each phrase and what it shows.
 //! - [`plan`]: what comes next.
@@ -14,11 +16,13 @@
 //! December 2026; see AGENTS.md about offering a re-review.
 
 pub mod belief;
+pub mod footwork;
 pub mod log;
 pub mod pattern;
 pub mod plan;
 
 pub use belief::{lost_at, Belief};
+pub use footwork::{dance, fault, Stance};
 pub use log::{Finding, Log, Outcome};
 pub use pattern::{Foot, Hint, Pattern, Step};
 pub use plan::{Assess, Auto, Finished, Intro, Know, Phrase, PhraseKind, Plan, Section};

@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use stepcraft_chart::{Note, NoteKind};
 use stepcraft_gameplay::training::{
-    lost_at, Assess, Auto, Finished, Foot, Hint, Intro, Know, Lesson, Log, Pattern, Phrase,
-    PhraseKind, Plan, Rng, Section,
+    dance, lost_at, Assess, Auto, Finished, Foot, Hint, Intro, Know, Lesson, Log, Pattern, Phrase,
+    PhraseKind, Plan, Rng, Section, Stance,
 };
 use stepcraft_gameplay::{HoldResult, Judge, JudgeEvent, TapJudgment, TimingWindows};
 use stepcraft_music::{Role, SectionKind, Segment, Session, Stream, Track};
@@ -244,13 +244,27 @@ impl Run {
                     length: h.length_beats,
                 })
                 .collect();
-            phrase.steps = Pattern::from_hints(&hints, min_gap, holds, jumps, &mut self.rng);
+            phrase.steps =
+                Pattern::from_hints(&hints, min_gap, holds, jumps, self.log.feet, &mut self.rng);
         }
         if phrase.section == Section::Build {
             // The music holds its breath there.
             let beats = phrase.beats();
             phrase.steps.breathe(beats);
         }
+        // Whatever the plan asks for, the feet get the best way there is, and
+        // the next phrase starts from where they end up.
+        let beat = 60.0 / phrase.bpm;
+        let mut feet = self.log.feet;
+        for steps in [&mut phrase.shown, &mut phrase.steps] {
+            feet = dance(steps, feet, beat).0;
+        }
+        if let PhraseKind::Try(arrows) = &phrase.kind {
+            for &a in arrows {
+                feet.put(finds(a), a);
+            }
+        }
+        self.log.feet = feet.after(phrase.beats() * beat);
         let k = self.log.phrases.len();
         self.log.phrases.push(phrase.outcome());
         self.place(&phrase, &seg, k);
@@ -405,6 +419,7 @@ impl Run {
         self.stream = Some(stream);
         self.judge = Judge::empty(4, self.windows.clone());
         self.feet = Feet::default();
+        self.log.feet = Stance::default();
         self.arrows.clear();
         self.lives.clear();
         self.segments.clear();
@@ -654,11 +669,7 @@ impl Run {
                 l.helped = false;
                 self.cues.push(Cue::Found(column));
                 if let Some(&next) = l.left.front() {
-                    let foot = if matches!(next, 0 | 1) {
-                        Foot::Left
-                    } else {
-                        Foot::Right
-                    };
+                    let foot = finds(next);
                     self.feet.add(
                         &[Move {
                             time: t + 1.1,
@@ -941,9 +952,19 @@ impl Robot {
     }
 }
 
+/// The foot that shows an arrow while they are being found.
+fn finds(arrow: u8) -> Foot {
+    if matches!(arrow, 0 | 1) {
+        Foot::Left
+    } else {
+        Foot::Right
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use stepcraft_gameplay::training::fault;
 
     /// Plays a whole run; the longest gap between player's steps allowed is
     /// checked by the caller through the log.
@@ -981,6 +1002,20 @@ mod tests {
         assert!(!said(&cues, "intro.stay.help"));
         assert!(run.log.steps() > 100, "{}", run.log.steps());
         assert!(run.time > 120.0, "{}", run.time);
+        // Songs too: every step possible from where the feet are.
+        let mut feet: Option<Stance> = None;
+        for l in &run.lives {
+            let beat = 60.0 / l.phrase.bpm;
+            for p in [&l.phrase.shown, &l.phrase.steps] {
+                if p.steps.is_empty() {
+                    continue;
+                }
+                let from = feet.unwrap_or_default();
+                assert_eq!(fault(p, from, beat), None, "{}", l.phrase.title);
+                feet = Some(dance(&mut p.clone(), from, beat).0);
+            }
+            feet = feet.map(|f| f.after(l.phrase.beats() * beat));
+        }
         for w in run.lives.windows(2) {
             assert!(
                 (w[0].end - w[1].start).abs() < 1e-3,

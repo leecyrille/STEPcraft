@@ -7,8 +7,9 @@
 
 use std::collections::{btree_map::Entry, BTreeMap};
 
+use super::footwork::fault;
 use super::pattern::{tempo_for, GRIDS, TEMPO};
-use super::{Belief, Foot, Lesson, Log, Outcome, Pattern, Rng, Step};
+use super::{Belief, Foot, Lesson, Log, Outcome, Pattern, Rng, Stance, Step};
 use crate::moments::level_of_load;
 
 /// What the music does under a phrase.
@@ -253,7 +254,15 @@ impl Intro {
         }
     }
 
-    fn pattern(&mut self, stage: usize, rung: usize, from: f64, beats: f64, grid: f64) -> Pattern {
+    fn pattern(
+        &mut self,
+        stage: usize,
+        rung: usize,
+        beats: f64,
+        grid: f64,
+        feet: Stance,
+    ) -> Pattern {
+        let from = 0.0;
         let one = |arrows: &[(u8, Foot)]| {
             let mut p = Pattern::default();
             let n = (beats * grid).round() as usize;
@@ -283,10 +292,10 @@ impl Intro {
                 (0, l),
                 (3, r),
             ]),
-            "jump" => Pattern::drill(Lesson::Jumps, from, beats, grid, 0.0, rng),
-            "hold" => Pattern::drill(Lesson::Holds, from, beats, grid.max(1.0), 0.0, rng),
+            "jump" => Pattern::drill(Lesson::Jumps, from, beats, grid, 0.0, feet, rng),
+            "hold" => Pattern::drill(Lesson::Holds, from, beats, grid.max(1.0), 0.0, feet, rng),
             "double_time" => {
-                let mut p = Pattern::drill(Lesson::Streams, from, beats, grid, 0.0, rng);
+                let mut p = Pattern::drill(Lesson::Streams, from, beats, grid, 0.0, feet, rng);
                 p.steps.retain(|s| {
                     let half = ((s.beat - from) * 2.0).round() as i64 % 8;
                     match rung {
@@ -297,20 +306,22 @@ impl Intro {
                     }
                 });
                 // One foot after the other still.
-                p.walk_again(rng);
+                p.walk_again(feet, rng);
                 p
             }
-            _ => Pattern::drill(Lesson::Streams, from, beats, grid, 0.0, rng),
+            _ => Pattern::drill(Lesson::Streams, from, beats, grid, 0.0, feet, rng),
         }
     }
 
-    fn show(&mut self, k: usize, help: bool) -> Phrase {
+    fn show(&mut self, k: usize, help: bool, feet: Stance) -> Phrase {
         let s = &STAGES[k];
         let grid = s.ladder[0];
         let bpm = self.bpm;
         let mut p = Phrase::new(PhraseKind::Show, 4, bpm, Section::Groove);
         // Seen and done are the same steps.
-        let a = self.pattern(k, 0, 0.0, 8.0, grid);
+        let a = twice(feet, 8.0, 60.0 / bpm, |feet| {
+            self.pattern(k, 0, 8.0, grid, feet)
+        });
         p.steps = a.moved(8.0);
         p.shown = a;
         p.speed = grid * bpm / 60.0;
@@ -322,12 +333,12 @@ impl Intro {
         p.say(format!("intro.{}{m}", s.id)).words(s.title, text)
     }
 
-    fn drill(&mut self, k: usize, rung: usize) -> Phrase {
+    fn drill(&mut self, k: usize, rung: usize, feet: Stance) -> Phrase {
         let s = &STAGES[k];
         let grid = s.ladder[rung.min(s.ladder.len() - 1)];
         let mut p = Phrase::new(PhraseKind::Drill, 4, self.bpm, Section::Groove);
         p.stage = (rung + 1) as f64 / s.ladder.len() as f64;
-        p.steps = self.pattern(k, rung, 0.0, 16.0, grid);
+        p.steps = self.pattern(k, rung, 16.0, grid, feet);
         p.speed = grid * self.bpm / 60.0;
         let text = if self.keys { s.keys } else { s.text };
         p.words(s.title, text)
@@ -344,7 +355,7 @@ impl Intro {
             return self.song(0).say("intro.song");
         }
         self.at = IntroAt::Show(k);
-        self.show(k, false)
+        self.show(k, false, log.feet)
     }
 
     fn song(&mut self, n: u32) -> Phrase {
@@ -449,7 +460,7 @@ impl Plan for Intro {
             }
             IntroAt::Show(k) => {
                 self.at = IntroAt::Drill(k, 0);
-                self.drill(k, 0)
+                self.drill(k, 0, log.feet)
             }
             IntroAt::Drill(k, rung) => {
                 let (clean, sharp) = self.going(log).unwrap_or((0.8, 0.0));
@@ -464,14 +475,14 @@ impl Plan for Intro {
                 if returns && !self.helped {
                     self.helped = true;
                     self.at = IntroAt::Show(k);
-                    return self.show(k, true);
+                    return self.show(k, true, log.feet);
                 }
                 if clean < 0.6 && !self.helped && tried < 5 {
                     self.helped = true;
                     self.easy = 0;
                     self.bpm = (self.bpm - 6.0).max(INTRO_BPM.0);
                     self.at = IntroAt::Show(k);
-                    return self.show(k, true);
+                    return self.show(k, true, log.feet);
                 }
                 if clean < 0.7 && !self.shaken && tried >= 3 {
                     return self.shake();
@@ -479,12 +490,12 @@ impl Plan for Intro {
                 if clean < 0.78 && self.shaken && tried < 6 {
                     // Back to it, as slow as it goes.
                     self.stuck = true;
-                    return self.drill(k, 0);
+                    return self.drill(k, 0, log.feet);
                 }
                 // Never stuck: after a few tries it goes on anyway.
                 if clean < 0.78 && tried < 4 {
                     self.stuck = true;
-                    return self.drill(k, rung).say("struggle");
+                    return self.drill(k, rung, log.feet).say("struggle");
                 }
                 let last = rung + 1 >= STAGES[k].ladder.len();
                 if clean >= 0.95 && sharp >= 0.5 {
@@ -497,7 +508,7 @@ impl Plan for Intro {
                 self.stuck = false;
                 if !last && clean >= 0.78 {
                     self.at = IntroAt::Drill(k, rung + 1);
-                    let mut p = self.drill(k, rung + 1).say("praise.good");
+                    let mut p = self.drill(k, rung + 1, log.feet).say("praise.good");
                     p.through = through;
                     return p;
                 }
@@ -762,7 +773,8 @@ fn drill(
     speed: f64,
     bars: u32,
     busy: f64,
-    now: f64,
+    // The tempo and the feet as they are.
+    (now, feet): (f64, Stance),
     rng: &mut Rng,
 ) -> Phrase {
     let (bpm, grid) = pace(lesson, speed, now);
@@ -772,11 +784,27 @@ fn drill(
     let beats = p.beats();
     if p.kind == PhraseKind::Show {
         let half = beats / 2.0;
-        let a = Pattern::drill(lesson, 0.0, half, grid, busy, rng);
+        let a = twice(feet, half, 60.0 / bpm, |feet| {
+            Pattern::drill(lesson, 0.0, half, grid, busy, feet, rng)
+        });
         p.steps = a.moved(half);
         p.shown = a;
     } else {
-        p.steps = Pattern::drill(lesson, 0.0, beats, grid, busy, rng);
+        p.steps = Pattern::drill(lesson, 0.0, beats, grid, busy, feet, rng);
+    }
+    p
+}
+
+/// Steps of `beats` beats that can be danced twice over: the feet end where
+/// they can start again.
+fn twice(feet: Stance, beats: f64, beat: f64, mut make: impl FnMut(Stance) -> Pattern) -> Pattern {
+    let mut p = make(feet);
+    for _ in 0..60 {
+        let whole = p.clone().and(p.moved(beats));
+        if fault(&whole, feet, beat).is_none() {
+            break;
+        }
+        p = make(feet);
     }
     p
 }
@@ -878,7 +906,7 @@ impl Assess {
             speed,
             4,
             0.5,
-            self.bpm,
+            (self.bpm, log.feet),
             &mut self.rng,
         );
         self.bpm = p.bpm;
@@ -1083,14 +1111,14 @@ impl Auto {
         }
     }
 
-    fn phrase(&mut self, kind: PhraseKind, bars: u32, busy: f64) -> Phrase {
+    fn phrase(&mut self, kind: PhraseKind, bars: u32, busy: f64, log: &Log) -> Phrase {
         let mut p = drill(
             kind,
             self.lesson,
             self.speed,
             bars,
             busy,
-            self.bpm,
+            (self.bpm, log.feet),
             &mut self.rng,
         );
         self.bpm = p.bpm;
@@ -1118,7 +1146,7 @@ impl Auto {
         self.beaten = false;
         self.record = self.know.best.get(&self.lesson).copied().unwrap_or(0.0);
         self.at = LessonAt::Warm;
-        let mut p = self.phrase(PhraseKind::Show, 4, 0.2);
+        let mut p = self.phrase(PhraseKind::Show, 4, 0.2, log);
         p.text = self.lesson.about().into();
         p.section = Section::Break;
         p.say(format!("lesson.{}.intro", self.lesson.id()))
@@ -1126,7 +1154,7 @@ impl Auto {
 
     /// Stuck: first another way of doing the same (sparser and slower),
     /// then something it is built on.
-    fn shake(&mut self) -> Phrase {
+    fn shake(&mut self, log: &Log) -> Phrase {
         self.shaken += 1;
         self.slowed += 1;
         self.speed *= 0.8;
@@ -1137,7 +1165,7 @@ impl Auto {
             _ => Lesson::Streams,
         };
         let mut p = if self.shaken == 1 {
-            self.phrase(PhraseKind::Drill, 4, 0.0)
+            self.phrase(PhraseKind::Drill, 4, 0.0, log)
         } else {
             let speed = (self.know.belief(other).limit() * 0.7).max(1.0);
             let mut p = drill(
@@ -1146,7 +1174,7 @@ impl Auto {
                 speed,
                 4,
                 0.3,
-                self.bpm,
+                (self.bpm, log.feet),
                 &mut self.rng,
             );
             self.bpm = p.bpm;
@@ -1164,7 +1192,7 @@ impl Auto {
         self.at = LessonAt::Boss;
         self.boss_at = log.phrases.len();
         self.speed = self.best.max(self.belief(log).limit() * 0.95);
-        let mut p = self.phrase(PhraseKind::Boss, 8, 1.0);
+        let mut p = self.phrase(PhraseKind::Boss, 8, 1.0, log);
         p.section = Section::Drop;
         p.stage = 1.0;
         p.title = format!("{} \u{b7} LAST TEST", self.lesson.name().to_uppercase());
@@ -1179,7 +1207,7 @@ impl Plan for Auto {
             LessonAt::Warm => {
                 self.at = LessonAt::Climb(0);
                 self.speed = (self.before * 0.8).max(1.0);
-                self.phrase(PhraseKind::Drill, 4, 0.3)
+                self.phrase(PhraseKind::Drill, 4, 0.3, log)
                     .say(format!("lesson.{}.tip", self.lesson.id()))
             }
             LessonAt::Climb(n) => {
@@ -1197,7 +1225,7 @@ impl Plan for Auto {
                 // else, over other music, and then back.
                 if self.stuck >= 2 && self.shaken < 2 && n < CLIMB {
                     self.at = LessonAt::Climb(n + 1);
-                    return self.shake();
+                    return self.shake(log);
                 }
                 if went >= 0.92 {
                     self.best = self.best.max(self.speed);
@@ -1238,7 +1266,7 @@ impl Plan for Auto {
                 }
                 self.at = LessonAt::Climb(n + 1);
                 let busy = 0.3 + 0.7 * f64::from(n) / f64::from(CLIMB);
-                let mut p = self.phrase(PhraseKind::Drill, 4, busy);
+                let mut p = self.phrase(PhraseKind::Drill, 4, busy, log);
                 p.section = match n % 4 {
                     2 => Section::Build,
                     3 => Section::Drop,
@@ -1326,6 +1354,7 @@ impl Auto {
 #[cfg(test)]
 mod tests {
     use super::super::belief::lost_at;
+    use super::super::footwork::dance;
     use super::*;
 
     /// Plays a plan with someone whose limit in each lesson is
@@ -1341,6 +1370,22 @@ mod tests {
             if let Some(full) = half.take() {
                 *log.phrases.last_mut().unwrap() = full;
             }
+            // Every step can be danced from where the feet are.
+            let beat = 60.0 / p.bpm;
+            for steps in [&p.shown, &p.steps] {
+                assert_eq!(
+                    fault(steps, log.feet, beat),
+                    None,
+                    "{} {:?}",
+                    p.title,
+                    p.kind
+                );
+                let mut same = steps.clone();
+                let (feet, changed) = dance(&mut same, log.feet, beat);
+                assert_eq!((changed, &same), (0, steps), "{}", p.title);
+                log.feet = feet;
+            }
+            log.feet = log.feet.after(p.beats() * beat);
             let mut o = p.outcome();
             let mut mid = o.clone();
             let n = if matches!(p.kind, PhraseKind::Song { .. }) {
@@ -1462,6 +1507,30 @@ mod tests {
                     assert!((TEMPO.0..=TEMPO.1).contains(&w[1].bpm), "{}", w[1].bpm);
                 }
             }
+        }
+    }
+
+    /// Every lesson, for good and struggling players, step by step (checked
+    /// in `play`).
+    #[test]
+    fn every_lesson_can_be_danced() {
+        for lesson in Lesson::ALL {
+            for limit in [1.5, 4.0, 9.0, 13.0] {
+                for seed in 1..12 {
+                    let mut know = Know::default();
+                    for l in Lesson::ALL {
+                        know.limits.insert(l, (limit * l.usual_share(), 0.1));
+                    }
+                    // As good as measured, or not at all.
+                    let real = if seed % 3 == 0 { limit * 0.6 } else { limit };
+                    play(&mut Auto::new(know, Some(lesson), seed), real, 25.0, seed);
+                }
+            }
+        }
+        for seed in 1..40 {
+            let limit = 1.0 + seed as f64 * 0.3;
+            play(&mut Intro::new(false, seed), limit, 25.0, seed);
+            play(&mut Assess::new(Know::default(), seed), limit, 25.0, seed);
         }
     }
 
