@@ -1054,7 +1054,7 @@ the banner (the whole logo, never cut off, on black), and one level chip per pla
 
 Every play by every player (not autoplay) is also appended, in full, to
 `<config>/plays/YYYY-MM.jsonl`, one JSON object per line (`playlog.rs`, format `v`
-8), as raw material for tuning the chart rating, skill, fatigue and outlier checks
+9), as raw material for tuning the chart rating, skill, fatigue and outlier checks
 later (Lee, Dec 20): time, local day, profile and session number; the chart (song
 id, title, artist, pack, simfile hash, length, style, difficulty, meter, chart
 index, step counts); the setup (mode, player, players, speed mod, modifiers, music
@@ -1075,7 +1075,54 @@ song timing correction in use), `audio_device` and `audio_latency_ms`. Since v6 
 has `level_changes` when the level was changed on the pause card. Since v7 it has
 `rate_changes` (`{t, rate}`, song time) when the song's speed changed after steps were
 judged; `setup.music_rate` is the speed it started at. Since v8 songs left before their end are
-logged too, once 5 moments (about 30 s) were played: `left_early` is the song time. Lines are only ever appended.
+logged too: `left_early` is the song time (since v9 however little was played; the skill rating
+still needs 5 moments, about 30 s). Lines are only ever appended.
+
+Since v9 (Lee, Dec 26: "make sure your results are logging EVERYTHING") a line has all it
+takes to judge the play again later by ITG, DDR or any other rules, and to check who may be
+compared with whom. It all stays on the player's PC; nothing is sent anywhere. New are `game`
+(the version, so the rules and constants in force), `chart.steps` and `chart.groovestats`
+(below), `replay` (below), and in `setup`: `devices` (kind, name, USB id and presses of
+everything used, by any player), `windows` (the judge's timing windows, seconds),
+`debounce_ms`, `noteskin` and `background_brightness`.
+
+#### Replays
+`replay` is what the player's feet did (`PressLog` and its neighbours in `playlog.rs`, recorded
+in `screens/gameplay/replay.rs`):
+- `presses`: every press and release of an arrow, also those that hit nothing, in the order the
+  judge got them: `[t, column, kind]`, `t` in song time (s, to 10 µs) and `kind` 1 = down,
+  0 = up. While paused, 3 = down and 2 = up: the panel moved, but it is no step. They are what
+  is left after the release debounce.
+- `t` is the device's own time stamp. The judge doesn't go back in time, so a press stamped
+  before the last frame counts as made at that frame; then a fourth number says how much later.
+  With it added, the presses give exactly the judgments in `events`.
+- `charts`: the chart played, and any switched to mid-song ("Drop level", pause card) from song
+  time `t` on: its index, hashes, `#OFFSET`, the song timing correction on it (`fix`) and the
+  `seed` of the shuffle modifiers.
+- `pauses`: the song went back from `t` to `to` before press number `i`, after `seconds`.
+- To judge a play again: find the chart by `steps`, apply `fix`, `setup.mods` and the seed, and
+  feed the presses to a judge. Speed changes are in `result.rate_changes`.
+
+#### What identifies a chart
+`chart.hash` is of the whole simfile, so a new title changes it. For matching scores there are
+two more, one per chart (`stepcraft_chart::ChartHashes`, `hash.rs`):
+- `steps`: STEPcraft's own, `s1:` and a SHA-256 of the notes and their timing (BPMs, stops,
+  delays, warps, fakes). A renamed song, new artwork, another difficulty or meter, a file saved
+  again or as .sm and .ssc, and a new `#OFFSET` (a sync fix) keep it; moving a single arrow
+  changes it. **It must never change**, or scores stop matching: tests pin it, and another
+  recipe would be an `s2:` beside it.
+- `groovestats`: the id GrooveStats knows the chart by. Checked on Dec 26 against 22 charts of
+  In The Groove 2 in a public list (all equal). It leaves out stops, so `steps` is the one to
+  trust. Written from what the id is known to cover, without Simply Love's (GPL) code.
+
+#### How exact press times are (Dec 26)
+- Dance pads read by raw HID (`settings.input.raw_hid`) are stamped as each report arrives, on
+  their own thread.
+- Keyboard: SDL stamps keys with Windows' message time, which moves in steps of 15.6 ms
+  (measured on Lee's PC). A key's stamp is 0 to 16 ms early, 8 on average. The judge moves it
+  up to the last frame at least, so what it judges is at most a frame early.
+- Gamepads and arcade encoders (XInput, DirectInput): SDL reads them once a frame and stamps
+  them then, so they are up to a frame late.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve. Showcase recordings in a

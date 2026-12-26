@@ -3,7 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::song::{parse_simfile, SimfileFormat, Song};
+use crate::hash::ChartHashes;
+use crate::song::{chart_hashes, parse_simfile, SimfileFormat, Song};
 use crate::ChartError;
 
 /// A song found on disk.
@@ -39,6 +40,17 @@ fn decode(bytes: &[u8]) -> String {
 
 /// Reads and parses one `.sm` / `.ssc` file.
 pub fn load_song_file(path: &Path) -> Result<Song, ChartError> {
+    let (text, format) = read_text(path)?;
+    parse_simfile(&text, format)
+}
+
+/// [`chart_hashes`] of a simfile.
+pub fn hash_song_file(path: &Path) -> Result<Vec<ChartHashes>, ChartError> {
+    let (text, format) = read_text(path)?;
+    chart_hashes(&text, format)
+}
+
+fn read_text(path: &Path) -> Result<(String, SimfileFormat), ChartError> {
     let format = path
         .extension()
         .and_then(|e| e.to_str())
@@ -48,7 +60,7 @@ pub fn load_song_file(path: &Path) -> Result<Song, ChartError> {
         path: path.to_path_buf(),
         source,
     })?;
-    parse_simfile(&decode(&bytes), format)
+    Ok((decode(&bytes), format))
 }
 
 /// Picks the simfile in a song folder: an `.ssc` if any, else an `.sm`

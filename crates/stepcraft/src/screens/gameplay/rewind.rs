@@ -49,6 +49,7 @@ impl GameplayScreen {
         self.rewind = Some(at);
         for p in 0..self.players.len() {
             let pl = &mut self.players[p];
+            pl.log_pause(at, self.song_time, ctx.now - self.paused_at);
             // These would show again as the song passes them.
             pl.judgment = None;
             pl.hold = None;

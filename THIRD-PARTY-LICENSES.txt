@@ -273,6 +273,8 @@ serde_spanned 0.6.9  (MIT OR Apache-2.0)
     https://github.com/toml-rs/toml
 serialport 4.10.1  (MPL-2.0)
     https://github.com/serialport/serialport-rs
+sha1 0.10.7  (MIT OR Apache-2.0)
+    https://github.com/RustCrypto/hashes
 sha2 0.10.9  (MIT OR Apache-2.0)
     https://github.com/RustCrypto/hashes
 simd-adler32 0.3.10  (MIT)
@@ -2227,7 +2229,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-For: block-buffer 0.10.4, cpufeatures 0.2.17, crypto-common 0.1.7, digest 0.10.7, sha2 0.10.9
+For: block-buffer 0.10.4, cpufeatures 0.2.17, crypto-common 0.1.7, digest 0.10.7, sha1 0.10.7, sha2 0.10.9
 ==============================================================================
 
 Apache License
@@ -6076,7 +6078,7 @@ This Source Code Form is subject to the terms of the Mozilla Public License, v. 
 the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 ==============================================================================
-For: sha2 0.10.9
+For: sha1 0.10.7, sha2 0.10.9
 ==============================================================================
 
 Copyright (c) 2006-2009 Graydon Hoare

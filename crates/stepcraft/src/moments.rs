@@ -191,7 +191,11 @@ fn read(line: &str, windows: &TimingWindows) -> Option<(String, Logged)> {
     };
     let time = v["time"].as_u64()?;
     let mods: Modifiers = serde_json::from_value(setup["mods"].clone()).unwrap_or_default();
+    let moments: stepcraft_config::Moments = measure(&steps, columns);
+    // Left after a few steps: logged, but too little to learn from.
+    let enough = result["left_early"].is_null() || moments.moments.len() >= LEFT_EARLY_MOMENTS;
     let changed = (rates.len() > 1 || !list("level_changes").is_empty())
+        && enough
         && !result["abandoned"].as_bool().unwrap_or(false)
         && !mods.changes_difficulty();
     let axis = |k: &str| f(&v["rating"][k]).or(f(&chart["meter"])).unwrap_or(0.0);
@@ -216,7 +220,7 @@ fn read(line: &str, windows: &TimingWindows) -> Option<(String, Logged)> {
             _ => on("play_style") == "keyboard",
         },
         weight: crate::skill::rate_weight(rate),
-        moments: Some(measure(&steps, columns).into()),
+        moments: Some(moments.into()),
         ..SkillPlay::default()
     };
     let name = v["profile"].as_str()?.to_string();

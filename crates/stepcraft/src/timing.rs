@@ -7,7 +7,7 @@ use std::path::Path;
 use serde::Serialize;
 use stepcraft_audio::Sound;
 use stepcraft_chart::Song;
-use stepcraft_sync::check::ALGORITHM_VERSION;
+use stepcraft_sync::check::{Fix, ALGORITHM_VERSION};
 use stepcraft_sync::{Check, Checker, Counts, Hits, Item, SongTiming, Verdict};
 
 use crate::library::{SongLibrary, SongMeta};
@@ -54,28 +54,19 @@ pub fn start(checker: &Checker, library: &SongLibrary) -> usize {
 }
 
 /// Moves the steps onto the music if the song has a correction in use.
-/// Returns how far, ms mid-song.
-pub fn correct(checker: &Checker, meta: &SongMeta, song: &mut Song) -> f64 {
+/// Returns the correction and how far that is, ms mid-song.
+pub fn correct(checker: &Checker, meta: &SongMeta, song: &mut Song) -> Option<(Fix, f64)> {
     checker.refresh();
-    let Some(bytes) = meta
-        .music
-        .as_ref()
-        .and_then(|m| std::fs::metadata(m).ok())
-        .map(|m| m.len())
-    else {
-        return 0.0;
-    };
+    let music = std::fs::metadata(meta.music.as_ref()?).ok()?;
     let timing = checker.timing();
-    let Some((fix, check)) = timing.fix(&meta.hash, bytes) else {
-        return 0.0;
-    };
+    let (fix, check) = timing.fix(&meta.hash, music.len())?;
     fix.apply(song);
     log::info!(
         "song timing: {} steps moved {:+.1} ms",
         meta.summary.id,
         check.lag_ms
     );
-    check.lag_ms
+    Some((fix, check.lag_ms))
 }
 
 /// A song that isn't on time.
