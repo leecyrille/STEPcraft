@@ -1138,7 +1138,12 @@ so up to a frame late.
 Measured with SDL 3.4.22 and a virtual controller pressed 150 times at known times, on
 Windows 11 at 144 frames a second: 3.4 ms late on average before (95% under 6.5), 0.7 ms
 after (95% under 1.5). `tests/sdl_own_thread.rs` runs the same test at 60 frames a second in
-Linux: about 8.5 ms before, 0.5 ms after. The keyboard is still to be measured the same way.
+Linux: about 8.5 ms before, 0.5 ms after. The keyboard on the same PC, with
+injected keys: before, 48 presses in 4 short runs were judged between 5 ms early and 7 ms
+late, about 0 on average; SDL lines the message time up with its own clock as it goes, and
+the longer the game runs, the earlier the stamps get, up to the limits above. After, 12
+presses with the focus were 0.5 to 1.1 ms late (0.7 on average), and 150 more read in the
+background gave the same average (95% under 1.0).
 
 `setup.devices[].stamp` in the play log says how each device was timed (`arrival`, `polled`,
 `system`, `message`, `frame`). Saved plays aren't rewritten, and lines before v10 have no
