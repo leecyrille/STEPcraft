@@ -114,8 +114,8 @@ Suno. Each has five levels from Beginner to Challenge, and a sixth, Edit, for ex
 | Useful Engine | Electronic rock, with vocals | 3:46 |
 
 **[Get just the songs](https://github.com/leecyrille/stepstream-songs)**. You're welcome to use them: play them,
-share them, edit them, and use them in your videos and your own games, with credit to "PactoTech. Made with Suno."
-Ask first if you want to sell them, and don't use the music to train AI ([licence](https://github.com/leecyrille/stepstream-songs/blob/main/StepStream%20Song%20Pack/LICENSE.txt)).
+share them, edit them, sell them, and use them in your videos and your own games. You don't need to ask, just give
+credit: "PactoTech. Made with Suno." Only training AI with the music isn't allowed ([licence](https://github.com/leecyrille/stepstream-songs/blob/main/StepStream%20Song%20Pack/LICENSE.txt)).
 
 They are in a separate repository because the music isn't MIT like the game and the steps:
 Suno's terms also apply to it. It also keeps the game's repository small.

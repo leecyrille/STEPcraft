@@ -1334,8 +1334,8 @@ Lee, Dec 26: "let's include our songs we did in the main download".
 - They have their own repository because the music isn't MIT, and to keep this one small. The README links to it, says
   the songs were made with Suno and that people are welcome to use them (Lee, Dec 26).
 - The steps are MIT; the music and pictures aren't, because Suno's terms still apply to them. People may share and
-  edit them and use them in videos and their own games, with the credit "PactoTech. Made with Suno."; selling them needs
-  a yes, and AI training isn't allowed. Both licences are in `StepStream Song Pack/LICENSE.txt` in the songs' repository.
+  edit them, use them in videos and their own games, and sell them, all without asking (Lee, Dec 26), with the credit
+  "PactoTech. Made with Suno." AI training isn't allowed, because of Suno's terms. Both licences are in `StepStream Song Pack/LICENSE.txt` in the songs' repository.
 - Settings > Songs > "Find more songs" opens `docs/SONGS.md`, a list of places with song packs. Links only:
   StepStream doesn't ship those packs or claim any connection. An empty song list says where to add songs.
 
