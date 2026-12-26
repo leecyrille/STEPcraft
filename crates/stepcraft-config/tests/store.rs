@@ -664,7 +664,18 @@ fn display_settings_accuracy_and_background() {
     store
         .set("settings.video.song_background", json!("videos_or_images"))
         .unwrap();
+    assert_eq!(
+        store.get("settings.video.fast_slow").unwrap(),
+        json!("perfect")
+    );
+    store
+        .set("settings.video.fast_slow", json!("great"))
+        .unwrap();
+    assert!(store
+        .set("settings.video.fast_slow", json!("miss"))
+        .is_err());
     let v = &store.settings().video;
+    assert_eq!(v.fast_slow, stepcraft_config::FastSlow::Great);
     assert_eq!(v.accuracy_position, AccuracyPosition::Below);
     assert_eq!(v.song_background, SongBackground::VideosOrImages);
     assert!(store

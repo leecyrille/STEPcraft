@@ -64,6 +64,8 @@ pub struct VideoSettings {
     pub vsync: bool,
     /// Where each player's pace % sits during a song.
     pub accuracy_position: AccuracyPosition,
+    /// Which judgments say FAST or SLOW during a song.
+    pub fast_slow: FastSlow,
     /// What plays behind the notefields during a song.
     pub song_background: SongBackground,
     /// Which visualizer draws song and wheel backdrops (High tier).
@@ -94,6 +96,7 @@ impl Default for VideoSettings {
             fullscreen: true,
             vsync: true,
             accuracy_position: AccuracyPosition::Above,
+            fast_slow: FastSlow::Perfect,
             song_background: SongBackground::VideosOrVisualizer,
             visualizer: VisualizerKind::Projectm,
             visualizer_presets: VisualizerPresets::Curated,
@@ -117,6 +120,19 @@ pub enum AccuracyPosition {
     /// Near the bottom of the field, below the arrows.
     Below,
     /// Not shown.
+    Hidden,
+}
+
+/// Which judgments say FAST or SLOW (Settings > Display "FAST / SLOW on steps").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FastSlow {
+    /// Perfect and below: all but Marvelous (default).
+    #[default]
+    Perfect,
+    /// Great and below.
+    Great,
+    /// Never.
     Hidden,
 }
 

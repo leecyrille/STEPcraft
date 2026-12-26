@@ -20,9 +20,9 @@ use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
 use stepcraft_config::{
-    assets, AccuracyPosition, CoachVoice, HeavyPresets, LightsDriver, MenuStyle, OptimizerVideo,
-    Quality, Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps, ThemeColors, UpdateMode,
-    VisualizerKind, VisualizerPresets, VisualizerResolution,
+    assets, AccuracyPosition, CoachVoice, FastSlow, HeavyPresets, LightsDriver, MenuStyle,
+    OptimizerVideo, Quality, Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps,
+    ThemeColors, UpdateMode, VisualizerKind, VisualizerPresets, VisualizerResolution,
 };
 use stepcraft_input::{control_name, known_device, DeviceInfo};
 use stepcraft_pack_optimizer::job::{self, Phase};
@@ -157,6 +157,8 @@ enum RowId {
     /// Run the visualizer benchmark.
     VisBench,
     AccuracyPosition,
+    /// `video.fast_slow`.
+    FastSlow,
     /// CoinOps export (logos and attract videos for every preset).
     CoinOps,
     /// `launcher.menu_style`.
@@ -624,6 +626,15 @@ impl SettingsScreen {
                         AccuracyPosition::Above => "Above arrows".into(),
                         AccuracyPosition::Below => "Below arrows".into(),
                         AccuracyPosition::Hidden => "Hidden".into(),
+                    }),
+                ),
+                row(
+                    RowId::FastSlow,
+                    "FAST / SLOW on steps",
+                    v(match s.video.fast_slow {
+                        FastSlow::Perfect => "Perfect and below".into(),
+                        FastSlow::Great => "Great and below".into(),
+                        FastSlow::Hidden => "Hidden".into(),
                     }),
                 ),
                 row(
@@ -1959,6 +1970,16 @@ impl SettingsScreen {
                 };
                 let next = ALL[(i + dir).rem_euclid(3) as usize];
                 self.set(ctx, "settings.video.accuracy_position", json!(next));
+            }
+            RowId::FastSlow => {
+                const ALL: [&str; 3] = ["perfect", "great", "hidden"];
+                let i = match s.video.fast_slow {
+                    FastSlow::Perfect => 0,
+                    FastSlow::Great => 1,
+                    FastSlow::Hidden => 2,
+                };
+                let next = ALL[(i + dir).rem_euclid(3) as usize];
+                self.set(ctx, "settings.video.fast_slow", json!(next));
             }
             RowId::CtlSlot => {
                 self.slot = ((i32::from(self.slot) - 1 + dir).rem_euclid(4) + 1) as u8;

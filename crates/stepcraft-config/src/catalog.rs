@@ -221,6 +221,13 @@ pub(crate) const SHARED: &[Desc] = &[
         "Pace % (the final score the player is on course for) in game: \"above\" the arrows at the top of each player's field (default), \"below\" the arrows near the bottom, or \"hidden\".",
     ),
     d(
+        "video.fast_slow",
+        || ValueKind::Choice {
+            values: vec!["perfect".into(), "great".into(), "hidden".into()],
+        },
+        "FAST / SLOW over the judgment when a step was early or late: \"perfect\" (Perfect and below, so all but Marvelous; default), \"great\" (Great and below) or \"hidden\". A lean all of a player's steps share (screen or sound delay) isn't called out.",
+    ),
+    d(
         "video.song_background",
         || ValueKind::Choice {
             values: vec![

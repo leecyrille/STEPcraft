@@ -387,6 +387,18 @@ accident; on the launcher a tap shows "Hold BACK to quit".
     neither is known. After a "Drop level" it still compares with the chart picked.
 - Judgment, combo and OK / NG: the same neon look (white letters lit in the judgment's
   colour), no plate, mid-field. The letters are blurred once, while the song loads.
+- FAST / SLOW (Lee, Dec 26: each step says whether it was early or late; code in
+  `screens/gameplay/fastslow.rs`): a small word just over the judgment, FAST lit blue and
+  left of the middle, SLOW lit orange and right of it, coming and going with the judgment.
+  `video.fast_slow` = `perfect` (default: Perfect and below) / `great` (Great and below) /
+  `hidden`. Never on Marvelous or Miss; a jump goes by its latest step, as its judgment
+  does. Not shown with Blind, or with a judgment sheet that has a late column of its own.
+  - A lean that all the steps share isn't called out, because it nearly always is screen or
+    sound delay: once there are 20 hits, a step within the Marvelous window of the median
+    of the last 40 says nothing. That needs a median of at least 10 ms with three in four
+    of those hits on its side (scattered steps aren't a lean), and at most 50 ms is
+    forgiven. The judgment itself doesn't change, and the 1P timing verdict still shows
+    the lean.
 - Life bars are vertical: on the outside edge of each field in 2P, on the left of each
   field in 3P / 4P (and 1P).
 - 3P / 4P (and 2P doubles): a bottom bar per player: P tag in the player colour, small

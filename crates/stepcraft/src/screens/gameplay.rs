@@ -24,6 +24,7 @@ use stepcraft_render::{
     PathPoint, Rect, Renderer, TextureId,
 };
 
+mod fastslow;
 mod panel;
 pub(super) use panel::{ComboRun, Graphs, Plot};
 mod pause;
@@ -130,6 +131,8 @@ struct Player {
     lanes: Vec<LaneView>,
     /// Last row judgment, when (song time) and whether its last step was late.
     judgment: Option<(TapJudgment, f64, bool)>,
+    /// FAST or SLOW with it.
+    side: Option<fastslow::Side>,
     /// Offset of the last judged step (negative = early).
     last_offset: f64,
     /// Last OK/NG and when.
@@ -829,6 +832,7 @@ impl GameplayScreen {
                 }),
                 lanes: hud.lanes(f),
                 judgment: None,
+                side: None,
                 last_offset: 0.0,
                 offsets_ms: Vec::new(),
                 steps: 0,
@@ -1121,6 +1125,11 @@ impl GameplayScreen {
                 } => {
                     pl.running = panel::count_row(&mut pl.runs, pl.running, time, judgment, notes);
                     pl.judgment = Some((judgment, time, pl.last_offset > 0.0));
+                    // The row's judgment is its latest step's, the newest hit.
+                    let w = pl.session.judge.windows();
+                    let marvelous = ((w.marvelous + w.add) * 1000.0 / rate) as f32;
+                    pl.side = fastslow::side(&pl.offsets_ms, marvelous)
+                        .filter(|_| judgment != TapJudgment::Miss);
                     pl.away.row(time, judgment == TapJudgment::Miss, rate);
                     if judgment == TapJudgment::Miss {
                         self.idle.miss(time, rate);
@@ -3138,6 +3147,12 @@ impl GameplayScreen {
                     let word = j.label().to_uppercase();
                     style.draw(frame, f.heavy, &word, [cx, top + jpx * 0.5]);
                 }
+                // A sheet with a late column says it in its own way.
+                let own = self.judge_sheet.as_ref().is_some_and(|s| s.cols > 1);
+                let setting = ctx.store.settings().video.fast_slow;
+                if let Some(side) = pl.side.filter(|_| !own && fastslow::wanted(setting, j)) {
+                    fastslow::draw(frame, f.heavy, side, [cx, top], big, a);
+                }
             }
         }
         let combo = s.score.combo();
@@ -3668,6 +3683,7 @@ fn warm_hud_text(frame: &mut Frame<'_>, font: stepcraft_render::FontId, big: boo
     word_neon(cpx, 0.0, white, 1.0).warm(frame, font, "0123456789");
     word_neon(18.0, 0.0, white, 1.0).warm(frame, font, "COMB");
     word_neon(34.0, 0.0, white, 1.0).warm(frame, font, "OKNG");
+    fastslow::warm(frame, font, big);
 }
 
 /// A stable pick from `list` for `name` (the same song always gets the

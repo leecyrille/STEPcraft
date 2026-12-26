@@ -63,7 +63,7 @@ pub use profile::{
     SpeedTier, SKILL_PLAYS,
 };
 pub use settings::{
-    AccuracyPosition, CoachVoice, DeviceRole, DeviceRule, HeavyPresets, InputSettings,
+    AccuracyPosition, CoachVoice, DeviceRole, DeviceRule, FastSlow, HeavyPresets, InputSettings,
     LauncherSettings, MachineSettings, MachineVisualizerApp, MenuStyle, OptimizerSettings,
     OptimizerVideo, Quality, Resolution, Settings, SongBackground, SpinAxis, SpinDevice, TargetFps,
     UpdateMode, UpdateSettings, VisualizerKind, VisualizerPresets, VisualizerResolution,

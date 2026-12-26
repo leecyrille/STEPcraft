@@ -547,6 +547,7 @@ numbers = "Bebas-Regular.ttf"       # speeds and big numbers (Titan One by defau
 [video]
 song_background = "videos_or_visualizer"  # or "videos_or_images", "visualizer_only"
 accuracy_position = "above"               # or "below", "hidden"
+fast_slow = "perfect"                     # FAST / SLOW from this judgment down; or "great", "hidden"
 
 [theme.players]
 p1 = "#EC008C"            # pink
