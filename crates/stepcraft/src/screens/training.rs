@@ -968,6 +968,7 @@ impl Playing {
                 self.shake = Some(now);
                 coach.say("shake", now);
             }
+            Cue::Mash => coach.say("mash", now),
             Cue::Streak(n) => self.streak = Some((n, now)),
         }
     }

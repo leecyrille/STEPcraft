@@ -33,6 +33,10 @@ pub struct Outcome {
     pub jump_gaps: Vec<f32>,
     /// Arrows pressed.
     pub presses: u32,
+    /// Presses while there were steps to do (the second half of a double tap
+    /// left out), and how many of them came in a hurry and hit nothing.
+    pub tries: u32,
+    pub stray: u32,
     /// Slow steps, and how many of them came with no foot left on an arrow
     /// just before: the player had gone back to the middle (or steps very
     /// lightly, so it is only ever a hint).
@@ -77,6 +81,19 @@ impl Outcome {
     /// Nobody there: steps went by and nothing was pressed.
     pub fn away(&self) -> bool {
         self.due >= 6 && self.presses == 0
+    }
+
+    /// Hammering the arrows, whatever comes: far more presses than steps,
+    /// many of them for nothing. A stray step, a double tap, stepping on
+    /// every beat or missing a fast run is none of that.
+    pub fn mashing(&self) -> bool {
+        let asked: u32 = self.arrow_due.iter().sum();
+        self.stray >= 5 && f64::from(self.tries) >= 1.6 * f64::from(asked)
+    }
+
+    /// It says something about what the player can do.
+    pub fn counts(&self) -> bool {
+        !self.away() && !self.mashing()
     }
 
     fn mean(&self) -> Option<f64> {

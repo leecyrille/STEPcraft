@@ -3408,6 +3408,37 @@ text = "Right back on it."
 secs = 0.84
 
 [[moment]]
+id = "mash"
+kind = "diag"
+priority = 60
+cooldown_s = 9
+chance = 1
+
+[[line]]
+id = "mash.01"
+moment = "mash"
+text = "One step at a time. Wait for the arrow."
+secs = 0
+
+[[line]]
+id = "mash.02"
+moment = "mash"
+text = "Easy. One arrow, one step."
+secs = 0
+
+[[line]]
+id = "mash.03"
+moment = "mash"
+text = "Slow down. Listen for the beat."
+secs = 0
+
+[[line]]
+id = "mash.04"
+moment = "mash"
+text = "Only the arrows you see. Nothing extra."
+secs = 0
+
+[[moment]]
 id = "struggle"
 kind = "react"
 priority = 30

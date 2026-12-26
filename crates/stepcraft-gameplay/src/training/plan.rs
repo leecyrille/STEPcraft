@@ -233,6 +233,8 @@ pub struct Intro {
     shaken: bool,
     /// It was hard going in this stage.
     stuck: bool,
+    /// Phrases of this stage spent hammering the arrows.
+    mashed: u32,
 }
 
 const SONG_PHRASES: u32 = 5;
@@ -251,6 +253,7 @@ impl Intro {
             song_from: 0,
             shaken: false,
             stuck: false,
+            mashed: 0,
         }
     }
 
@@ -348,6 +351,7 @@ impl Intro {
         self.helped = false;
         self.shaken = false;
         self.stuck = false;
+        self.mashed = 0;
         self.from = log.phrases.len();
         if k >= STAGES.len() {
             self.at = IntroAt::Song(0);
@@ -415,6 +419,7 @@ impl Intro {
         let recent: Vec<&Outcome> = log.phrases[self.from.min(log.phrases.len())..]
             .iter()
             .rev()
+            .filter(|o| !o.mashing())
             .take(2)
             .collect();
         let due: u32 = recent.iter().map(|o| o.due).sum();
@@ -463,8 +468,22 @@ impl Plan for Intro {
                 self.drill(k, 0, log.feet)
             }
             IntroAt::Drill(k, rung) => {
+                // Hammering the arrows doesn't get anyone further. It asks
+                // for the same again, and shows it again now and then.
+                let skipped = self.from == usize::MAX;
+                if !skipped && log.last().is_some_and(Outcome::mashing) {
+                    self.mashed += 1;
+                    if self.mashed.is_multiple_of(3) {
+                        self.at = IntroAt::Show(k);
+                        return self.show(k, true, log.feet);
+                    }
+                    return self.drill(k, rung, log.feet).say("mash");
+                }
                 let (clean, sharp) = self.going(log).unwrap_or((0.8, 0.0));
-                let tried = log.phrases.len().saturating_sub(self.from);
+                let tried = log.phrases[self.from.min(log.phrases.len())..]
+                    .iter()
+                    .filter(|o| !o.mashing())
+                    .count();
                 // Going back to the middle between steps: shown once more
                 // how it's done, whatever was hit.
                 let returns = STAGES[k].id == "stay"
@@ -699,7 +718,7 @@ impl Know {
             let of: Vec<&Outcome> = log
                 .phrases
                 .iter()
-                .filter(|o| o.lesson == Some(lesson) && !o.away())
+                .filter(|o| o.lesson == Some(lesson) && o.counts())
                 .collect();
             if of.iter().map(|o| o.quick).sum::<u32>() < 12 {
                 continue;
@@ -713,14 +732,19 @@ impl Know {
             let best = log
                 .phrases
                 .iter()
-                .filter(|o| o.lesson.is_none() && o.due >= 6 && o.clean() >= 0.85)
+                .filter(|o| o.lesson.is_none() && o.due >= 6 && o.counts() && o.clean() >= 0.85)
                 .map(|o| o.speed)
                 .fold(0.0, f64::max);
             if best > 0.0 {
                 streams.insert((best * 1.2, 0.5));
             }
         }
-        let mut spreads: Vec<f64> = log.phrases.iter().filter_map(Outcome::spread).collect();
+        let mut spreads: Vec<f64> = log
+            .phrases
+            .iter()
+            .filter(|o| o.counts())
+            .filter_map(Outcome::spread)
+            .collect();
         if spreads.len() >= 3 {
             spreads.sort_by(f64::total_cmp);
             let s = spreads[spreads.len() / 2];
@@ -1096,7 +1120,7 @@ impl Auto {
     fn belief(&self, log: &Log) -> Belief {
         let of: Vec<&Outcome> = log.phrases[self.from.min(log.phrases.len())..]
             .iter()
-            .filter(|o| o.lesson == Some(self.lesson) && !o.away())
+            .filter(|o| o.lesson == Some(self.lesson) && o.counts())
             .collect();
         seen(self.know.belief(self.lesson), &of)
     }
@@ -1209,6 +1233,10 @@ impl Plan for Auto {
                 self.speed = (self.before * 0.8).max(1.0);
                 self.phrase(PhraseKind::Drill, 4, 0.3, log)
                     .say(format!("lesson.{}.tip", self.lesson.id()))
+            }
+            LessonAt::Climb(_) if log.last().is_some_and(Outcome::mashing) => {
+                // That showed nothing: the same again.
+                self.phrase(PhraseKind::Drill, 4, 0.3, log).say("mash")
             }
             LessonAt::Climb(n) => {
                 let last = log.phrases.iter().rev().find(|o| o.enough() && !o.away());

@@ -27,6 +27,12 @@ const TRY_LEAD: f64 = 2.2;
 /// run pauses.
 const IDLE_STEPS: f64 = 10.0;
 const IDLE_WAIT: f64 = 60.0;
+/// Presses closer together than this are in a hurry (s).
+const HURRY: f64 = 0.35;
+/// How far back it looks for hammering (s).
+const MASH: f64 = 1.5;
+/// Steps this near make a press count as a try (s).
+const NEAR: f64 = 1.5;
 /// Combos worth a word.
 const STREAKS: [u32; 3] = [25, 50, 100];
 
@@ -73,6 +79,8 @@ pub enum Cue {
     Through,
     /// Something else comes now.
     Shake,
+    /// Hammering the arrows began: nothing counts until it stops.
+    Mash,
     /// A combo worth lights.
     Streak(u32),
 }
@@ -153,6 +161,10 @@ pub struct Run {
     idle: f64,
     last_miss: Option<f64>,
     last_press: f64,
+    /// The latest presses: when, which arrow, and whether it was for
+    /// nothing.
+    recent: VecDeque<(f64, u8, bool)>,
+    mashing: bool,
     pub time: f64,
     /// Played up to here before a pause; it is on its way back there.
     pub back_to: Option<f64>,
@@ -191,6 +203,8 @@ impl Run {
             idle: 0.0,
             last_miss: None,
             last_press: 0.0,
+            recent: VecDeque::new(),
+            mashing: false,
             time: -LEAD_IN,
             back_to: None,
         };
@@ -431,6 +445,8 @@ impl Run {
         self.time = -LEAD_IN;
         self.back_to = None;
         self.last_press = 0.0;
+        self.recent.clear();
+        self.mashing = false;
         self.go_on();
     }
 
@@ -515,6 +531,7 @@ impl Run {
                 o.empty += u32::from(!held);
             }
         }
+        self.mashing &= self.hammered(t);
         let ev = self.judge.update(t);
         self.take(ev);
         self.begin(t);
@@ -662,8 +679,16 @@ impl Run {
             // The offsets count for the phrase the press falls in.
             let base = self.log.phrases.len() - self.lives.len();
             self.log.phrases[base + k].presses += 1;
+            let wanted = self.lives[k].left.front() == Some(&column);
+            let looking = !self.lives[k].left.is_empty();
+            // One arrow at a time, on purpose.
+            let lately = |s: f64| self.recent.iter().filter(move |p| t - p.0 < s);
+            let calm = lately(HURRY).all(|p| p.1 == column) && lately(MASH).count() < 4;
+            if looking && !calm && lately(MASH).count() >= 5 {
+                self.cues.push(Cue::Say("mash".into()));
+            }
             let l = &mut self.lives[k];
-            if l.left.front() == Some(&column) {
+            if wanted && calm {
                 l.left.pop_front();
                 l.since = t;
                 l.helped = false;
@@ -689,7 +714,56 @@ impl Run {
             }
         }
         let ev = self.judge.press(column, t);
+        self.watch(column, t, &ev);
         self.take(ev);
+    }
+
+    /// Looks out for hammering: is this press for a step, or one of many for
+    /// nothing?
+    fn watch(&mut self, column: u8, t: f64, ev: &[JudgeEvent]) {
+        let hit = ev.iter().any(|e| {
+            matches!(e, JudgeEvent::Tap { column: c, judgment, .. }
+                if *c == column && *judgment != TapJudgment::Miss)
+        });
+        let before = self.recent.back().copied();
+        let hurried = before.is_some_and(|b| t - b.0 < HURRY);
+        // A foot that bounces once after its step.
+        let bounce = !hit && hurried && before.is_some_and(|b| b.1 == column && !b.2);
+        let stray = !hit && hurried && !bounce;
+        // `true` for a bounce too: the next one is no bounce any more.
+        self.recent.push_back((t, column, !hit));
+        while self.recent.front().is_some_and(|p| t - p.0 > MASH) {
+            self.recent.pop_front();
+        }
+        // Only while there are steps to do: anyone may stamp along with a
+        // demonstration.
+        let near = self
+            .arrows
+            .iter()
+            .find(|a| !a.shown && a.kind != NoteKind::Mine && (a.time - t).abs() < NEAR)
+            .map(|a| a.phrase);
+        let Some(k) = near else {
+            return;
+        };
+        let o = &mut self.log.phrases[k];
+        o.tries += u32::from(!bounce);
+        o.stray += u32::from(stray);
+        if !self.mashing && self.hammered(t) {
+            self.mashing = true;
+            self.cues.push(Cue::Mash);
+        }
+    }
+
+    /// The last moments were far more presses than steps, mostly for nothing.
+    fn hammered(&self, t: f64) -> bool {
+        let of = || self.recent.iter().filter(|p| t - p.0 < MASH);
+        let asked = self
+            .arrows
+            .iter()
+            .filter(|a| !a.shown && a.kind != NoteKind::Mine)
+            .filter(|a| a.time > t - MASH && a.time <= t)
+            .count();
+        of().filter(|p| p.2).count() >= 5 && of().count() as f64 >= 1.6 * asked as f64 + 2.0
     }
 
     pub fn release(&mut self, column: u8, t: f64) {
@@ -714,7 +788,7 @@ impl Run {
                     let c = usize::from(column);
                     o.arrow_due[c] += 1;
                     o.arrow_lost[c] += u32::from(lost(judgment));
-                    if judgment != TapJudgment::Miss {
+                    if judgment != TapJudgment::Miss && !self.mashing {
                         o.offsets.push((offset * 1000.0) as f32);
                         match r.first {
                             Some(f) => o.jump_gaps.push(((offset - f).abs() * 1000.0) as f32),
@@ -732,6 +806,9 @@ impl Run {
                         continue;
                     };
                     let o = &mut self.log.phrases[r.phrase];
+                    // Hammering hits some of them: that is luck.
+                    let luck = self.mashing && judgment != TapJudgment::Miss;
+                    let judgment = if luck { TapJudgment::Miss } else { judgment };
                     let bad = lost(judgment);
                     o.due += 1;
                     o.lost += u32::from(bad);
@@ -742,7 +819,9 @@ impl Run {
                         o.quick_lost += u32::from(bad);
                     }
                     self.row(time, judgment);
-                    self.cues.push(Cue::Row(judgment, r.columns));
+                    if !luck {
+                        self.cues.push(Cue::Row(judgment, r.columns));
+                    }
                 }
                 JudgeEvent::Hold {
                     column,
@@ -839,7 +918,7 @@ impl Run {
             .into_iter()
             .filter(|l| {
                 let of = self.log.phrases.iter();
-                of.filter(|o| o.lesson == Some(*l) && !o.away())
+                of.filter(|o| o.lesson == Some(*l) && o.counts())
                     .map(|o| o.quick)
                     .sum::<u32>()
                     >= 12
@@ -1069,6 +1148,119 @@ mod tests {
         }
         // Past every stage, at the song.
         assert!(matches!(run.lives[0].phrase.kind, PhraseKind::Song { .. }));
+    }
+
+    /// Plays `secs` seconds: the arrows are found properly, then `press` says
+    /// what is pressed each thirtieth of a second.
+    fn hammer(course: Course, secs: f64, mut press: impl FnMut(&Run, u32) -> Vec<u8>) -> Run {
+        let mut run = Run::new(course, false, TimingWindows::ITG, 8000, 3);
+        let mut robot = Robot::new(f64::INFINITY, 5.0, 1);
+        let mut t = -LEAD_IN;
+        for frame in 0.. {
+            t += 1.0 / 30.0;
+            if t > secs || run.over() {
+                break;
+            }
+            let finding = run.at(t).is_some_and(|l| !l.left.is_empty());
+            for (at, c, down) in robot.due(&run, t) {
+                if finding && down {
+                    run.press(c, at);
+                    run.release(c, at);
+                }
+            }
+            if !finding && t > 0.0 {
+                for c in press(&run, frame) {
+                    run.press(c, t);
+                    run.release(c, t);
+                }
+            }
+            run.update(t);
+        }
+        run
+    }
+
+    #[test]
+    fn hammering_the_arrows_gets_nobody_further() {
+        let mut rng = Rng::new(4);
+        let any = |every: u32| {
+            let mut rng = rng.clone();
+            rng.unit();
+            move |_: &Run, f: u32| {
+                if f.is_multiple_of(every) {
+                    vec![rng.below(4) as u8]
+                } else {
+                    vec![]
+                }
+            }
+        };
+        let intro = || Course::Intro(Intro::new(false, 1));
+        for every in [3, 4, 5, 6] {
+            let run = hammer(intro(), 240.0, any(every));
+            let title = &run.at(run.time).unwrap().phrase.title;
+            assert_eq!(title, "STEP ON THE BEAT", "every {every}");
+            assert!(said(&run.cues, "mash") && run.cues.contains(&Cue::Mash));
+            assert!(run.combo < 8 && run.know(&Know::default()).limits.is_empty());
+        }
+        // Only the arrow that is asked for, as fast as it goes, and all four
+        // at once.
+        let one = |_: &Run, f: u32| if f % 4 == 0 { vec![0] } else { vec![] };
+        let all = |_: &Run, f: u32| if f % 8 == 0 { vec![0, 1, 2, 3] } else { vec![] };
+        for run in [hammer(intro(), 200.0, one), hammer(intro(), 200.0, all)] {
+            let title = &run.at(run.time).unwrap().phrase.title;
+            assert_eq!(title, "STEP ON THE BEAT");
+        }
+        // It teaches the assessment and the lessons nothing either.
+        let run = hammer(
+            Course::Assess(Assess::new(Know::default(), 2)),
+            120.0,
+            any(4),
+        );
+        assert!(run.measured().is_empty(), "{:?}", run.measured());
+        let mut know = Know::default();
+        know.limits.insert(Lesson::Streams, (2.5, 0.2));
+        let auto = Auto::new(know, Some(Lesson::Streams), 4);
+        let run = hammer(Course::Lessons(auto), 120.0, any(4));
+        assert!(run.measured().is_empty() && run.finished().is_empty());
+        // Nor are the arrows found that way.
+        let mut run = Run::new(intro(), false, TimingWindows::ITG, 8000, 3);
+        for f in 0..1800u32 {
+            let t = f64::from(f) / 30.0;
+            if f % 5 == 0 {
+                run.press(rng.below(4) as u8, t);
+            }
+            run.update(t);
+        }
+        assert!(run.wanted().is_some() && said(&run.cues, "mash"));
+    }
+
+    #[test]
+    fn honest_beginners_are_not_taken_for_hammering() {
+        // Every step twice, as a foot that bounces; and stamping along on the
+        // beats between two steps.
+        for (what, later) in [("bounces", 0.18), ("stamps", 0.55)] {
+            let press = |run: &Run, _: u32| -> Vec<u8> {
+                let t = run.time + 1.0 / 30.0;
+                let at = |x: f64| (0.0..1.0 / 30.0).contains(&(t - x));
+                let mine = || run.arrows.iter().filter(|a| !a.shown);
+                let step = mine().find(|a| at(a.time));
+                let more = mine()
+                    .find(|a| at(a.time + later))
+                    .filter(|a| !mine().any(|b| b.time > a.time && b.time < t + 0.4));
+                step.or(more).map(|a| a.column).into_iter().collect()
+            };
+            let run = hammer(Course::Intro(Intro::new(false, 1)), 100.0, press);
+            assert!(!run.cues.contains(&Cue::Mash), "{what}");
+            assert!(!run.log.phrases.iter().any(|o| o.mashing()), "{what}");
+            let title = &run.at(run.time).unwrap().phrase.title;
+            assert_ne!(title, "STEP ON THE BEAT", "{what}");
+        }
+        // Way over their head, but trying.
+        for limit in [0.8, 1.5, 3.0] {
+            let robot = Robot::new(limit, 60.0, 5);
+            let (run, cues) = play(Course::Intro(Intro::new(false, 1)), robot, 500.0);
+            assert!(!cues.contains(&Cue::Mash), "{limit}");
+            assert!(!run.log.phrases.iter().any(|o| o.mashing()), "{limit}");
+        }
     }
 
     #[test]
