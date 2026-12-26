@@ -381,14 +381,37 @@ impl Badge {
 /// visit, so scrolling never searches the scores.
 type Badges = HashMap<String, Vec<(String, Badge)>>;
 
+/// The badges of everyone in `session`, for the steps `ctx.library` has now.
+fn all_badges(ctx: &Ctx, session: &Session, style: ChartStyle) -> Vec<Badges> {
+    let songs: HashMap<&str, &SongMeta> = ctx
+        .library
+        .songs
+        .iter()
+        .map(|m| (m.summary.id.as_str(), m))
+        .collect();
+    let current = |k: &ScoreKey| {
+        k.steps.is_empty()
+            || songs
+                .get(k.song.as_str())
+                .is_some_and(|m| m.steps_on(&k.style, &k.difficulty).any(|s| s == k.steps))
+    };
+    let of = |p| badges_of(ctx.store.profile(), p, style_name(style), current);
+    session.presets.iter().map(of).collect()
+}
+
 /// `player`'s badges in `style`, from the bests of the side in use at any scroll speed and
-/// the normal song speed.
-fn badges_of(profile: &stepcraft_config::Profile, player: &Launcher, style: &str) -> Badges {
+/// the normal song speed. `current`: whether a best is of the steps as they are now.
+fn badges_of(
+    profile: &stepcraft_config::Profile,
+    player: &Launcher,
+    style: &str,
+    current: impl Fn(&ScoreKey) -> bool,
+) -> Badges {
     let mut all = Badges::new();
     for e in profile.bests() {
         let k = &e.key;
         let mine = e.profile == player.name && k.side == Some(player.play_style);
-        if !mine || k.style != style || k.rate_mod || !k.speed.is_any() {
+        if !mine || k.style != style || k.rate_mod || !k.speed.is_any() || !current(k) {
             continue;
         }
         if let Some(b) = Badge::of(&e.score) {
@@ -587,11 +610,7 @@ impl WheelScreen {
             .map(|(p, s)| s.map_or(f64::from(p.nominal), |(s, _)| s.overall))
             .collect();
         let style = ChartStyle::for_mode(session.mode);
-        let badges = session
-            .presets
-            .iter()
-            .map(|p| badges_of(ctx.store.profile(), p, style_name(style)))
-            .collect();
+        let badges = all_badges(ctx, &session, style);
         let range = ctx
             .wheel_memory
             .range
@@ -1314,6 +1333,7 @@ impl WheelScreen {
             ctx.library
                 .wheel_library(ctx.store.profile(), ctx.song_speed),
         );
+        self.badges = all_badges(ctx, &self.session, self.style);
         let index_of = |w: &Wheel, id: Option<String>| -> Option<usize> {
             let id = id?;
             w.library().songs.iter().position(|s| s.id == id)
@@ -3155,6 +3175,7 @@ impl WheelScreen {
                 rate_mod: false,
                 speed: SpeedTier::Any,
                 side: Some(self.session.presets[p].play_style),
+                steps: m.chart_steps(*c).into(),
             });
             let preset = &self.session.presets[p].name;
             // The tier this player's speed counts in most narrowly is
@@ -4489,6 +4510,7 @@ mod tests {
             rate_mod: false,
             speed: SpeedTier::Any,
             side: Some(PlayStyle::Pad),
+            steps: String::new(),
         };
         let score = Score {
             percent: 91.0,
@@ -4515,12 +4537,24 @@ mod tests {
             ..key("c", "Hard")
         };
         p.record_score("Lee", slowed, score.clone());
+        let edited = ScoreKey {
+            steps: "old".into(),
+            ..key("e", "Hard")
+        };
+        p.record_score("Lee", edited, score.clone());
         p.record_score("Kids", key("d", "Hard"), score);
         let lee = Launcher::new("Lee", stepcraft_config::SpeedMod::C(450), 7, 9, 11);
+        let badges_of = |p: &Profile, who: &Launcher, style: &str| {
+            super::badges_of(p, who, style, |k| k.steps != "old")
+        };
         let b = badges_of(&p, &lee, "dance-single");
         let keys = lee.on(PlayStyle::Keyboard);
         assert!(badges_of(&p, &keys, "dance-single").is_empty());
-        assert_eq!(b.len(), 1, "no fails, other speeds or other players");
+        assert_eq!(
+            b.len(),
+            1,
+            "no fails, other speeds, other players or old steps"
+        );
         let of = |d: &str| {
             b["a"]
                 .iter()
