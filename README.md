@@ -217,6 +217,39 @@ usually picks 60 Hz by itself. The steps are in [docs/BATOCERA.md](docs/BATOCERA
 about 105 to 113 there until the video was switched off, which happens by itself after a few seconds.
 At 60 Hz a 720p video held 60.
 
+#### Next to OutFox, ITGmania and StepMania on the same Pi
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/charts/pi4-compare-dark.svg">
+  <img src="docs/charts/pi4-compare-light.svg" alt="Bar chart of average frame rates on a Raspberry Pi 4. The same numbers are in the table below." width="100%">
+</picture>
+
+<details>
+<summary>The numbers as a table</summary>
+
+Average fps in a song, normal chart / chart full of mines:
+
+| | StepStream | OutFox | ITGmania | StepMania |
+|---|---|---|---|---|
+| 1280x720, 60 Hz | 60.0 / 60.0 | 60.0 / 52.9 | 41.4 / 45.5 | 39.7 / 36.6 |
+| 1920x1080, 60 Hz | 60.0 / 60.0 | 25.8 / 23.3 | 25.9 / 27.9 | 22.6 / 21.0 |
+| 1280x720, simulated 120 Hz | 119.7 / 118.8 | 61.5 / 55.5 | 45.6 / 50.4 | 40.1 / 37.3 |
+
+</details>
+
+We measured this ourselves in December 2026 on the overclocked Pi 4 described above, so read it with these in mind:
+
+- **Same for all four:** the songs, charts, arrow speed, a still picture behind the notes, and autoplay. We counted
+  the frames that reached the display, over 20 seconds of each song. ITGmania's 20 seconds began about 8 seconds
+  earlier in the song, and its arrows were spaced a little wider.
+- **Different:** each game drew its own default theme with its default settings, so they don't draw the same
+  things, and some may have settings that make them faster. StepStream was tuned on this very Pi.
+- **Versions:** StepStream's main branch of December 26, 2026; OutFox alpha 0.5.0 pre-043, its official Pi build; ITGmania
+  1.3.0 and StepMania 5.1.0 (source of November 8, 2026), which have no Pi build, so we compiled them from their official source.
+- **The processor slowing down between frames** costs the others speed too; StepStream prevents it by itself. With the
+  processor kept awake, the mines chart at 720p and 60 Hz rose to 56.7 in ITGmania and 46.1 in StepMania. OutFox
+  gained about 1 fps.
+
 **Availability:** the arm64 packages above run on a Pi 4. The steady frame rate and these settings are newer than
 version 0.3.0. If you already had StepStream on a Pi, your saved settings stay as they are: set the
 resolution to 1280x720 and Quality to High yourself. A Pi 5 and other arm64 boards should run
