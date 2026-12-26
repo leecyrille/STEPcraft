@@ -1,6 +1,6 @@
 //! Finding and running the external FFmpeg and FFprobe programs.
 //!
-//! FFmpeg is run as a separate process and never linked, so STEPcraft stays
+//! FFmpeg is run as a separate process and never linked, so StepStream stays
 //! MIT-licensed whichever FFmpeg build ships next to it.
 
 use std::collections::HashSet;
@@ -56,7 +56,7 @@ pub fn command(program: &Path) -> Command {
 }
 
 /// Finds the FFmpeg program in this order: the explicit path,
-/// `STEPCRAFT_FFMPEG`, next to the running program (where STEPcraft bundles
+/// `STEPCRAFT_FFMPEG`, next to the running program (where StepStream bundles
 /// it, also in an `ffmpeg` subfolder), then `PATH`. Only looks for the file:
 /// nothing is run. The game uses this for video backgrounds and the CoinOps
 /// export, the optimizer through [`Ffmpeg::locate`].
@@ -79,7 +79,7 @@ pub fn find_ffmpeg(explicit: Option<&Path>) -> Result<PathBuf> {
     }
     candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
         anyhow!(
-            "FFmpeg was not found. Put ffmpeg next to STEPcraft, add it to PATH \
+            "FFmpeg was not found. Put ffmpeg next to StepStream, add it to PATH \
              or set STEPCRAFT_FFMPEG (the optimizer also takes --ffmpeg)"
         )
     })

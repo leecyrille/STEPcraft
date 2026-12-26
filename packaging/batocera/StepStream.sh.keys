@@ -4,7 +4,7 @@
             "trigger": ["hotkey", "start"],
             "type": "exec",
             "target": "killall -TERM stepcraft",
-            "description": "Quit STEPcraft (Back + Start in the game does the same)"
+            "description": "Quit StepStream (Back + Start in the game does the same)"
         }
     ]
 }

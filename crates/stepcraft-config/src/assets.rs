@@ -19,10 +19,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-/// Note skins drawn by STEPcraft itself (no folder).
+/// Note skins drawn by StepStream itself (no folder).
 pub const PROCEDURAL_SKINS: [(&str, &str); 2] = [
-    ("flat", "Flat (STEPcraft, outlined)"),
-    ("classic", "Classic (STEPcraft, gradient)"),
+    ("flat", "Flat (StepStream, outlined)"),
+    ("classic", "Classic (StepStream, gradient)"),
 ];
 
 /// The default note skin.
@@ -32,7 +32,7 @@ pub const DEFAULT_SKIN: &str = "cyber";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkinSource {
-    /// Drawn by STEPcraft (flat, classic).
+    /// Drawn by StepStream (flat, classic).
     Builtin,
     /// Shipped in `assets/noteskins` (cyber).
     Bundled,

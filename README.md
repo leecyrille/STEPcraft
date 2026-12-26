@@ -1,9 +1,13 @@
 <p align="center">
-  <img src="brand/out/STEPcraft-logo.png" alt="STEPcraft" width="460">
+  <img src="brand/out/StepStream-logo.png" alt="StepStream" width="460">
 </p>
 
 <p align="center">
   <b>Free, open-source</b> dance game that <b>rates every chart</b> and <b>learns each player's skill</b>, so the right songs come to you.
+</p>
+
+<p align="center">
+  <sub>StepStream was called STEPcraft before. Existing installs keep working and updating, with all their scores and settings.</sub>
 </p>
 
 <p align="center">
@@ -60,7 +64,7 @@ https://github.com/user-attachments/assets/777e310e-2f03-48c7-8af4-66986d71416b
 
 Remember Winamp and its legendary MilkDrop visualizer? It lives on today as
 [projectM](https://github.com/projectM-visualizer/projectm), an open-source reimplementation that
-runs MilkDrop presets, and STEPcraft uses it live behind the song wheel, the songs themselves and
+runs MilkDrop presets, and StepStream uses it live behind the song wheel, the songs themselves and
 the results. It reacts to the music in real time, is toned down automatically so the arrows always
 stay readable, and shuffles through the thousands of free MilkDrop presets the community has
 made. Songs with their own video or background art can show those instead (Settings > Display >
@@ -68,7 +72,7 @@ Song background), and slower machines get a lighter built-in visualizer.
 
 It never costs you frames: the game measures how heavy each preset is on your graphics card
 (a 30-second test it offers on first run) and quietly lightens or skips the few heavy ones,
-aiming at your display's refresh rate. And the release includes **STEPcraft Visualizer**, the
+aiming at your display's refresh rate. And the release includes **StepStream Visualizer**, the
 same projectM visualizer on its own, full screen, reacting to whatever your PC is playing or hearing.
 
 <p align="center">
@@ -78,8 +82,8 @@ same projectM visualizer on its own, full screen, reacting to whatever your PC i
 ## Download and play (Windows)
 
 1. Download **`STEPcraft-windows-x64.zip`** from the [latest release](https://github.com/leecyrille/STEPcraft/releases/latest) and unzip it anywhere.
-2. Optional: download [**`STEPcraft-Starter-Songs.zip`**](https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip) and unzip it into `%APPDATA%\STEPcraft\config\Songs`. You can also point STEPcraft at your existing StepMania, ITGmania or OutFox `Songs` folder in Settings > Songs.
-3. Double-click **STEPcraft Unlocked** in the folder the first time to reach Settings (controls, song folders, audio offset). **STEPcraft Locked** is for everyday play: presets only, nothing to break. **STEPcraft 1 Pad + Profiles** and **2 Pads + Profiles** are like Unlocked, without what needs more pads. The **STEPcraft Kiosk** ones are for a public cabinet (see [Kiosk for a cabinet](#kiosk-for-a-cabinet)). Optionally run `stepcraft.exe shortcuts` to put them all in the Start menu and on the desktop. (Releases before 0.2.0 have no launchers: run `stepcraft.exe --unlocked`.)
+2. Optional: download [**`STEPcraft-Starter-Songs.zip`**](https://github.com/leecyrille/STEPcraft/releases/download/v0.1.0/STEPcraft-Starter-Songs.zip) and unzip it into `%APPDATA%\STEPcraft\config\Songs`. You can also point StepStream at your existing StepMania, ITGmania or OutFox `Songs` folder in Settings > Songs.
+3. Double-click **StepStream Unlocked** in the folder the first time to reach Settings (controls, song folders, audio offset). **StepStream Locked** is for everyday play: presets only, nothing to break. **StepStream 1 Pad + Profiles** and **2 Pads + Profiles** are like Unlocked, without what needs more pads. The **StepStream Kiosk** ones are for a public cabinet (see [Kiosk for a cabinet](#kiosk-for-a-cabinet)). Optionally run `stepcraft.exe shortcuts` to put them all in the Start menu and on the desktop. (Releases before 0.2.0 have no launchers: run `stepcraft.exe --unlocked`.)
 4. Plug in a dance pad and play. Keyboard: arrows or WASD to step, Enter is Start, Esc is Back.
 
 For the music visualizer, add MilkDrop presets (`.milk` files, for example projectM's
@@ -87,7 +91,7 @@ For the music visualizer, add MilkDrop presets (`.milk` files, for example proje
 `%APPDATA%\STEPcraft\config\Visualizer`. The projectM library ships in the zip; the presets don't.
 For the song pack optimizer, put FFmpeg (`ffmpeg.exe` and `ffprobe.exe`) next to the game or on `PATH`.
 
-STEPcraft updates itself: it checks the releases here when it starts and every 12 hours,
+StepStream updates itself: it checks the releases here when it starts and every 12 hours,
 downloads a new version in the background, verifies its checksum and installs it the next
 time it starts. Your settings, scores and songs are never touched. Settings > Updates can
 switch this to "Tell me only" or "Off". Keep the game in a folder you own (not Program Files)
@@ -96,16 +100,16 @@ so it can update.
 
 Pick the one that fits the cabinet:
 
-- **STEPcraft Kiosk 1 Pad** opens right on the songs, for one player.
-- **STEPcraft Kiosk 2 Pad** asks first: Solo, Doubles or 2 players.
-- **STEPcraft Kiosk All Pads** offers every play mode, up to 4 players.
+- **StepStream Kiosk 1 Pad** opens right on the songs, for one player.
+- **StepStream Kiosk 2 Pad** asks first: Solo, Doubles or 2 players.
+- **StepStream Kiosk All Pads** offers every play mode, up to 4 players.
 
 Everyone plays as Guest, no button on the cabinet closes the game, and after a minute without a press it goes back
 to the start for the next players (Settings > Game menus changes the time).
 
-1. Set up the pads, songs and sound in **STEPcraft Unlocked** first.
+1. Set up the pads, songs and sound in **StepStream Unlocked** first.
 2. To start it with Windows: press Win + R, type `shell:startup`, and put a shortcut to
-   your **STEPcraft Kiosk** launcher in the folder that opens. On Batocera, see
+   your **StepStream Kiosk** launcher in the folder that opens. On Batocera, see
    [docs/BATOCERA.md](docs/BATOCERA.md#kiosk-for-a-public-cabinet).
 3. To get out: Alt + F4 on a keyboard.
 
@@ -115,7 +119,7 @@ to the start for the next players (Settings > Game menus changes the time).
 ```
 curl -fsSL https://raw.githubusercontent.com/leecyrille/STEPcraft/main/packaging/batocera/install.sh | bash
 ```
-then Start > Game settings > Update gamelists, and STEPcraft is in **Ports**. It installs the game,
+then Start > Game settings > Update gamelists, and StepStream is in **Ports**. It installs the game,
 the starter songs and the visualizer presets; songs go in `/userdata/roms/stepcraft`. No SSH? Unzip
 **`STEPcraft-batocera-x86_64.zip`** into `roms\ports` on the `\\BATOCERA\share` network share.
 Full steps, Raspberry Pi notes and troubleshooting: [docs/BATOCERA.md](docs/BATOCERA.md).
@@ -123,7 +127,7 @@ Full steps, Raspberry Pi notes and troubleshooting: [docs/BATOCERA.md](docs/BATO
 **Other Linux (x86_64, or arm64 such as a Raspberry Pi 4/5 with a 64-bit OS):** download
 **`STEPcraft-linux-x64.zip`** (or **`STEPcraft-linux-arm64.zip`**) from the
 [latest release](https://github.com/leecyrille/STEPcraft/releases/latest), unzip it somewhere you own
-and open **STEPcraft Unlocked** (or **STEPcraft Locked** for everyday play, a **STEPcraft Kiosk** one for a public cabinet). Settings and songs live in
+and open **StepStream Unlocked** (or **StepStream Locked** for everyday play, a **StepStream Kiosk** one for a public cabinet). Settings and songs live in
 `~/.config/stepcraft`; `./stepcraft shortcuts` adds menu entries. Linux, Batocera and Windows
 builds all update themselves the same way. (The v0.1.0 release has `.tar.gz` Linux packages
 without the launchers: run `./stepcraft --unlocked` there.)
@@ -165,7 +169,7 @@ about most. When reports compete for attention, this is the order.
 - **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the PactoTech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
 - **Song selection that knows each player.** Every player keeps their own speed and difficulty range, and the wheel only shows songs they can play. Learning profiles keep a skill rating per person that updates after every song and keeps the filter matched to how they actually play. *(Built.)*
 - **Guest for parties.** Anyone can jump in: Guest shows every song, starts at an easy C150 and keeps no scores or skill, only how each song went. Settings can hide it.
-- **One difficulty scale for every song.** Packs rate their charts on different scales, so STEPcraft computes its own rating for every chart, on the In The Groove scale, and shows it beside the pack's number. *(Built; see [below](#one-difficulty-scale-for-every-pack).)*
+- **One difficulty scale for every song.** Packs rate their charts on different scales, so StepStream computes its own rating for every chart, on the In The Groove scale, and shows it beside the pack's number. *(Built; see [below](#one-difficulty-scale-for-every-pack).)*
 - **Learn to play, or get better.** Training mode teaches brand-new players from their first step to a first song, finds out what you can do, and gives lessons on what holds you back, at your pace, over music that builds as you improve. *(Built; see [below](#training-mode).)*
 - **Continuous play.** Nonstop runs (Cruise, Redline, Intervals) pick the next song for you from your skill and estimated fatigue, so you can just keep dancing. *(Built.)*
 
@@ -190,7 +194,7 @@ so an old DDR "9" and a DDR A "9" are very different charts. If you already know
 song in your collection that's fine, but a player who is still progressing can't tell
 which song is their next step up.
 
-So STEPcraft rates every chart itself, blind, from its steps alone, on the In The Groove
+So StepStream rates every chart itself, blind, from its steps alone, on the In The Groove
 1-20 scale. It was trained only on officially rated charts (In The Groove 1 and 2, DDR A
 era songs and DDR SuperNOVA), never on community packs. Every row of steps gets a cost
 learned from those charts: a plain step costs 1, a jump a bit more and a jump right after
@@ -214,7 +218,7 @@ How it's built and tested: [docs/RATING.md](docs/RATING.md).
 
 Dance pads and Xbox (XInput) controllers work together out of the box, with no setup. With a
 single dance pad, three friends can play along on controllers while everyone takes turns on the
-pad. STEPcraft plays up to four players on one screen, singles or doubles, each with their own
+pad. StepStream plays up to four players on one screen, singles or doubles, each with their own
 speed, difficulty and colour.
 
 ## See every modifier before you pick it
@@ -239,10 +243,10 @@ arrow if you want one. Hold Start on a song, or pick "Practice this part" when p
 section on a time bar as wide as the screen, from the pad or by dragging it with a mouse.
 
 <p align="center">
-  <img src="docs/screenshots/home/song-speed.png" alt="Waveforms of the same moment of a song at 120%, 100% and 80% speed. Each drum hit keeps its length; the sound between hits is 0.75 times as long at 120% and 1.37 times as long at 80%. Below, one drum hit at 80% speed: it starts clean and on the beat in STEPcraft, and starts early and blurred when everything is stretched the same." width="100%">
+  <img src="docs/screenshots/home/song-speed.png" alt="Waveforms of the same moment of a song at 120%, 100% and 80% speed. Each drum hit keeps its length; the sound between hits is 0.75 times as long at 120% and 1.37 times as long at 80%. Below, one drum hit at 80% speed: it starts clean and on the beat in StepStream, and starts early and blurred when everything is stretched the same." width="100%">
 </p>
 
-STEPcraft finds the drum hits and other sharp attacks first, and plays the 35 ms on either side of
+StepStream finds the drum hits and other sharp attacks first, and plays the 35 ms on either side of
 each one at the original speed (less where hits are very close together). The sound in between
 makes up the time, so every hit stays sharp and lands on its arrow. The stretching itself is a
 [phase vocoder](https://arxiv.org/abs/2202.07382), which carries each note on smoothly at its own
@@ -251,13 +255,13 @@ keep cymbals crisp.
 
 How others do it:
 
-- **StepMania 5** keeps the pitch too. It [cuts the song into 30 ms slices](https://github.com/stepmania/stepmania/blob/master/src/RageSoundReader_SpeedChange.cpp), looks for the spot where the next slice fits best and crossfades. Drums and notes get the same treatment. STEPcraft's first version also spliced slices, but sustained chords came out a little rough.
+- **StepMania 5** keeps the pitch too. It [cuts the song into 30 ms slices](https://github.com/stepmania/stepmania/blob/master/src/RageSoundReader_SpeedChange.cpp), looks for the spot where the next slice fits best and crossfades. Drums and notes get the same treatment. StepStream's first version also spliced slices, but sustained chords came out a little rough.
 - **SoundTouch**, a widely used audio library, [splices in a similar way](https://allstar.jhuapl.edu/repo/p4/i386/soundstretch/doc/README.html).
-- **Rubber Band**, another audio library, is the closest to STEPcraft: [a phase vocoder that starts fresh at each drum hit](https://breakfastquay.com/rubberband/technical.html) and varies the stretch in between.
+- **Rubber Band**, another audio library, is the closest to StepStream: [a phase vocoder that starts fresh at each drum hit](https://breakfastquay.com/rubberband/technical.html) and varies the stretch in between.
 
-<sub>The top half of the picture is a real second of "Into My Dream" by Lagoona / Andreas Viklund ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), from the Starter songs, run through STEPcraft's own code. The close-up is a generated drum hit over a chord. The code is in [`crates/stepcraft-audio/src/stretch/`](crates/stepcraft-audio/src/stretch/).</sub>
+<sub>The top half of the picture is a real second of "Into My Dream" by Lagoona / Andreas Viklund ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), from the Starter songs, run through StepStream's own code. The close-up is a generated drum hit over a chord. The code is in [`crates/stepcraft-audio/src/stretch/`](crates/stepcraft-audio/src/stretch/).</sub>
 
-## Why STEPcraft
+## Why StepStream
 
 - **Opens instantly, even with a huge song library.** The wheel opens with the songs from the last run straight away while the song folders are checked in the background. New songs pop in as they're found, a small "Scanning songs" tag shows in the corner until it's done, and the scan pauses while you play so it can't cause a stutter. Measured with 1,000 songs on our test PC (Windows, RTX 2080 Ti): the song list is ready 20 ms after launch and the game is on screen in about 1.3 seconds; reading 1,000 new songs the first time takes 1.5 seconds, and it now happens in the background instead of holding up the start.
 - **Clean launch for front ends.** No console window, so it starts cleanly from CoinOps, LaunchBox or a desktop shortcut. The log goes to `%APPDATA%\STEPcraft\config\logs\stepcraft.log`.
@@ -298,16 +302,16 @@ We also left it running to look for leaks, watching all the memory the game had 
 
 <a href="https://store.pactotech.com"><img src="brand/out/pactotech-logo.png" alt="PactoTech" width="280"></a>
 
-STEPcraft is made and supported by the owner of [PactoTech](https://store.pactotech.com),
+StepStream is made and supported by the owner of [PactoTech](https://store.pactotech.com),
 which builds arcade encoders and LED controllers for home arcade cabinets. Go check them out:
 
 - **Control interfaces (arcade encoders):** the [4000T](https://store.pactotech.com/products/copy-of-pacto-tech-4000t-4-player-control-interface-for-arcade-cabinets-supports-xinput-protocol) (4 players), [2000T](https://store.pactotech.com/products/pacto-tech-2000t-2-player-control-interface-for-arcade-cabinets-supports-xinput-protocol) (2 players) and [1000T](https://store.pactotech.com/products/products-pacto-tech-1000t-1-player-twinstick-control-interface-for-arcade-cabinets-supports-xinput-protocol) (1 player twin-stick), all XInput.
-- **Trackball encoders:** [ATLAS1](https://store.pactotech.com/products/pacto-tech-atlas1) (trackball and keyboard) and [ATLAS0](https://store.pactotech.com/products/pacto-tech-atlas0-trackball-encoder) (trackball). STEPcraft can use a trackball or spinner to fly through the song wheel.
+- **Trackball encoders:** [ATLAS1](https://store.pactotech.com/products/pacto-tech-atlas1) (trackball and keyboard) and [ATLAS0](https://store.pactotech.com/products/pacto-tech-atlas0-trackball-encoder) (trackball). StepStream can use a trackball or spinner to fly through the song wheel.
 - **[SpecVision](https://store.pactotech.com/products/accessory-pacto-xinput-status-display)** status display and the **[DongleMaster](https://store.pactotech.com/products/donglemaster-xbox-wireless-adapter-controller)** Xbox wireless adapter module.
 - **Wiring kits** for HAPP and Sanwa controls, mode switches and accessories.
-- **LED controllers (in development):** an LED board with deep STEPcraft integration (pads, judgments, beats and music on your cabinet's lights).
+- **LED controllers (in development):** an LED board with deep StepStream integration (pads, judgments, beats and music on your cabinet's lights).
 
-STEPcraft stays highly compatible with everyone else's hardware too: any dance pad, any
+StepStream stays highly compatible with everyone else's hardware too: any dance pad, any
 gamepad or encoder, keyboards, WLED strips, E1.31 controllers and the SextetStream boards
 that StepMania supports (LitBoard, Arduino sketches).
 
@@ -326,9 +330,9 @@ AI coding agents (and the people driving them): read [AGENTS.md](AGENTS.md) firs
 
 ## Credits and thanks
 
-STEPcraft is written from scratch, but it stands on a lot of other people's work. Its author,
+StepStream is written from scratch, but it stands on a lot of other people's work. Its author,
 Lee, is a long-time fan of StepMania and OutFox and has been playing StepMania since around
-2006. STEPcraft wouldn't exist without them.
+2006. StepStream wouldn't exist without them.
 
 **StepMania 5** (MIT, [stepmania/stepmania](https://github.com/stepmania/stepmania)), by the StepMania team:
 - The simfile format and its parsing rules (`.sm` / `.ssc`, the MSD tokenizer), timing data (BPM changes, stops, delays, warps, fakes), judging, hold and roll rules, the StepMania step timing, mines and the "Normal" life bar all follow StepMania 5's behaviour.
@@ -342,7 +346,7 @@ The default **Cyber** note skin is by **LightningXCE**, bundled from ITGmania wh
 MIT licensed ([commit 9737482f](https://github.com/itgmania/itgmania/tree/9737482f7c50dccd52ea36aecad7127fbbf942f4/NoteSkins/dance/cyber); details in [its credits](assets/noteskins/cyber/CREDITS.md)).
 
 **Project OutFox:** inspiration for a modern, multi-player engine, and the
-[OutFox Serenity](https://github.com/TeamRizu/OutFox-Serenity) packs, which STEPcraft was tested
+[OutFox Serenity](https://github.com/TeamRizu/OutFox-Serenity) packs, which StepStream was tested
 with. The free **STEPcraft Starter** songs download is 16 Serenity songs whose music, art and
 charts are under free licences (CC BY / CC BY-SA). Their artists and chart authors are credited
 in the `CREDITS.md` inside that zip.
@@ -350,7 +354,7 @@ in the `CREDITS.md` inside that zip.
 **Also bundled or used:**
 - [projectM](https://github.com/projectM-visualizer/projectm) (LGPL 2.1, shipped as a separate library with its source), and the MilkDrop preset format by Ryan Geiss.
 - Menu sounds from [Kenney](https://kenney.nl)'s Interface Sounds (CC0); the mine explosion is qubodup's [Synthesized Explosion](https://opengameart.org/content/synthesized-explosion) (CC0).
-- The training music is original, written for STEPcraft as note data and played by its own synths ([crates/stepcraft-music](crates/stepcraft-music)). No samples; MIT like the rest.
+- The training music is original, written for StepStream as note data and played by its own synths ([crates/stepcraft-music](crates/stepcraft-music)). No samples; MIT like the rest.
 - The Training mode coach is an original voice, not a real person, made with [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS) by the Qwen team at Alibaba Cloud (Apache 2.0). Only the finished recordings are in the game ([credits](assets/coach/CREDITS.md)).
 - The fit faces (Snooze, Comfy, Solid, Spicy, Long Shot) are [Twemoji](https://github.com/jdecked/twemoji) graphics by Twitter, Inc and other contributors (CC BY 4.0; [credits](assets/fit/CREDITS.md)).
 - Fonts: [Inter](https://rsms.me/inter/) (OFL), [Titan One](https://fonts.google.com/specimen/Titan+One) (OFL), [Barlow Condensed](https://fonts.google.com/specimen/Barlow+Condensed) (OFL) and [Yellowtail](https://fonts.google.com/specimen/Yellowtail) (Apache 2.0).
@@ -433,9 +437,9 @@ stepcraft coinops --out DIR [--profile C450 ...] [--seconds 30] [--fps 30|60]
                   [--size 1920x1080|1280x720] [--song "Pack/Song"] [--logos-only]
 ```
 `stepcraft coinops` writes, for every launcher preset (or those given with
-`--profile`), a front-end logo `STEPcraft <preset>.png` (1200x450, transparent: the
-logo with the speed mod and MIN-MAX range, the layout of `brand/stepcraft_brand.py`)
-and `STEPcraft <preset>.mp4`: 30 s of the preset playing a song on autoplay from its
+`--profile`), a front-end logo `StepStream <preset>.png` (1200x450, transparent: the
+logo with the speed mod and MIN-MAX range, the layout of `brand/stepstream_brand.py`)
+and `StepStream <preset>.mp4`: 30 s of the preset playing a song on autoplay from its
 preview point, H.264 / yuv420p with the song's audio. The video is rendered offscreen
 (no window; needs a GPU or a software Vulkan / GL driver) at a fixed frame rate, so it
 is smooth whatever the machine's speed, and encoded by FFmpeg (next to `stepcraft`, on
@@ -456,7 +460,7 @@ written to `<config>/logs/stepcraft.log` (the run before is kept as
 `stepcraft.prev.log`); started from a terminal it prints there too, and `--console`
 opens a console window for it.
 
-`stepcraft shortcuts` makes the launchers with the STEPcraft icon that run the game
+`stepcraft shortcuts` makes the launchers with the StepStream icon that run the game
 with `--locked`, `--unlocked` or `--kiosk`, some with `--pads` (plus `--config-dir` if you gave one): `.lnk` files on
 the desktop and in the Start menu on Windows (via PowerShell), `.desktop` files in
 the applications menu and on the desktop elsewhere.
@@ -514,7 +518,7 @@ bindings). Back + Start quits from anywhere.
   for) floats over their arrows, with how far that is above or below their best, or
   the result expected of them if they have no best yet (Settings > Display can move
   it below the arrows or hide it). In 1 player the
-  right panel shows the chart's CALCULATED (STEPcraft) and OFFICIAL (pack) ratings,
+  right panel shows the chart's CALCULATED (StepStream) and OFFICIAL (pack) ratings,
   score, PACE (the % you are on course for), BEST (your best for
   this preset) and EX (ITG-style score), judgment counts, combo, holds and life.
 - **Results:** Left / Right picks what's next (a suggested song, Browse, Try again,
@@ -606,10 +610,10 @@ life_normal = "#4AD8FF"
 ```
 The default "cyber" skin is LightningXCE's Cyber note skin from ITGmania, bundled
 unchanged in `assets/noteskins/cyber/` (credits and licence notes in its
-`CREDITS.md` and in [NOTICE](NOTICE)); STEPcraft renders its MilkShape models and
+`CREDITS.md` and in [NOTICE](NOTICE)); StepStream renders its MilkShape models and
 animated textures itself the way StepMania does (depth buffer and alpha test: hollow
 neon outlines, untinted silver receptors), baking them into sprite atlases at
-startup, and a test compares the result with a screenshot of the real skin. "flat" is STEPcraft's own procedural, flat design (thick dark outline,
+startup, and a test compares the result with a screenshot of the real skin. "flat" is StepStream's own procedural, flat design (thick dark outline,
 flat quantization colour, one highlight band) and "classic" its gradient variant.
 `cargo run -p stepcraft-render --example noteskin_sheet -- out.png` renders all
 three. The `assets/` folder is found next to the executable (or in the repo when
@@ -686,7 +690,7 @@ images, kept in sync with the music (late frames are dropped, early ones held) a
 looped if shorter than the song. Low quality tier never plays video; without FFmpeg,
 or for a video that won't decode, the fallback is shown (logged once).
 
-Visualizer: on the High tier STEPcraft uses projectM (MilkDrop presets) when it is
+Visualizer: on the High tier StepStream uses projectM (MilkDrop presets) when it is
 installed, else its built-in lines. projectM is optional and LGPL, so it is a
 separate download: put `projectM-4.dll` next to `stepcraft.exe`
 (Linux: `libprojectM-4.so` next to the binary, or set `STEPCRAFT_PROJECTM`), and
@@ -708,16 +712,16 @@ WebM/MKV. Opus uses libopus, built from source (needs CMake, like SDL3); it is t
 
 ## Layout
 - `crates/` Rust workspace (chart, gameplay, config, input, audio, render, mcp, lights, game)
-- `brand/` the STEPcraft logo: `STEPcraft-logo.designcraft` (DesignCraft source) and
-  its export `out/STEPcraft-logo.png`, which the game loads at runtime (found like the
+- `brand/` the StepStream logo: `StepStream-logo.designcraft` (DesignCraft source) and
+  its export `out/StepStream-logo.png`, which the game loads at runtime (found like the
   fonts: next to the executable in `images/` or `brand/out/`, else the repo) for the
   launcher header and the small logo on the wheel, Settings, Results and pause
   screens, drawn from Lanczos mip levels so it stays crisp at any size. The app icon
   and favicon are in `out/icons/` (see "Branding" in docs/SPEC.md): `build.rs` embeds
-  `STEPcraft.ico` in `stepcraft.exe` (needs `windres` from mingw-w64, or `rc.exe`
+  `StepStream.ico` in `stepcraft.exe` (needs `windres` from mingw-w64, or `rc.exe`
   from the Windows SDK for MSVC; without one the exe just has no icon), and the
-  window and Linux shortcut icons use `STEPcraft-icon-1024.png`. A packaged build
-  ships `brand/out` as `images/` (with `images/icons/`) next to the executable. `stepcraft_brand.py` makes front-end
+  window and Linux shortcut icons use `StepStream-icon-1024.png`. A packaged build
+  ships `brand/out` as `images/` (with `images/icons/`) next to the executable. `stepstream_brand.py` makes front-end
   (CoinOps) launcher logos from it (`stepcraft coinops` draws the same layout). Bauhaus 93 and Freestyle Script are Microsoft
   fonts and are never committed.
   The UI font is Inter (`brand/fonts/Inter-*.otf`, Regular to Black, Latin / Greek /

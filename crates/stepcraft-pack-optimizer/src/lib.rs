@@ -31,7 +31,7 @@ pub use sync::Mp3Reference;
 #[serde(rename_all = "kebab-case")]
 pub enum AudioMode {
     /// Opus: the smallest for its quality. Needs an Opus-capable engine
-    /// (STEPcraft); StepMania 5 cannot play it.
+    /// (StepStream); StepMania 5 cannot play it.
     Opus,
     /// Ogg Vorbis: larger than Opus but plays in StepMania 5 and ITGmania.
     Vorbis,

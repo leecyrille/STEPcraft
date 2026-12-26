@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds projectM (the optional visualizer library, LGPL-2.1, never linked
-# into STEPcraft) from a pinned commit, unmodified.
+# into StepStream) from a pinned commit, unmodified.
 #
 # Usage: packaging/projectm/build.sh linux|windows|source <out-dir>
 #   linux    out-dir gets libprojectM-4.so (built for this machine)
@@ -80,9 +80,9 @@ $file: projectM $VERSION (LGPL-2.1, LICENSE-projectM.txt), an unmodified
 development version of projectM 4.2, built from
 https://github.com/projectM-visualizer/projectm commit
 $COMMIT by packaging/projectm/build.sh in
-https://github.com/leecyrille/STEPcraft. STEPcraft loads it at run time and
+https://github.com/leecyrille/STEPcraft. StepStream loads it at run time and
 never links it; replace it with your own projectM 4 build (same file name) if
 you like. Source: the commit above, or projectm-$VERSION-src.tar.gz
-beside this STEPcraft release on GitHub.
+beside this StepStream release on GitHub.
 EOF
 ls -l "$out"

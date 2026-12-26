@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs or updates STEPcraft on Batocera. Run it on the Batocera machine
+# Installs or updates StepStream on Batocera. Run it on the Batocera machine
 # (SSH as root, or a terminal there with Ctrl+Alt+F5 on x86_64):
 #
 #   curl -fsSL https://raw.githubusercontent.com/leecyrille/STEPcraft/main/packaging/batocera/install.sh | bash
@@ -10,8 +10,8 @@
 #   --version TAG   install a given release (e.g. 20270105_0907 or v0.3.0) instead of the latest
 #
 # What goes where:
-#   /userdata/roms/ports/STEPcraft.sh, "STEPcraft (Unlocked).sh"
-#   and the other "STEPcraft (...).sh"                              launchers (Ports system)
+#   /userdata/roms/ports/StepStream.sh, "StepStream (Unlocked).sh"
+#   and the other "StepStream (...).sh"                              launchers (Ports system)
 #   /userdata/roms/ports/.data/STEPcraft                            the game
 #   /userdata/roms/stepcraft                                        your songs
 #   /userdata/system/configs/stepcraft                              settings, scores, presets, log
@@ -41,7 +41,7 @@ done
 case "$(uname -m)" in
     x86_64) arch=x86_64 ;;
     aarch64|arm64) arch=aarch64 ;;
-    *) echo "STEPcraft has no build for $(uname -m) yet (x86_64 and aarch64 only)." >&2; exit 1 ;;
+    *) echo "StepStream has no build for $(uname -m) yet (x86_64 and aarch64 only)." >&2; exit 1 ;;
 esac
 
 if [ ! -d /userdata ]; then
@@ -109,10 +109,25 @@ rm -rf "$PORTS/.data/STEPcraft.old"
 [ -d "$PORTS/.data/STEPcraft" ] && mv "$PORTS/.data/STEPcraft" "$PORTS/.data/STEPcraft.old"
 mv "$tmp/game/.data/STEPcraft" "$PORTS/.data/STEPcraft"
 rm -rf "$PORTS/.data/STEPcraft.old"
+# The game was called STEPcraft before, and older releases still bring launchers
+# with that name. Clear the other set so Ports doesn't list both, unless Batocera
+# starts an old launcher by itself ("Launch at start").
+old_names="STEPcraft StepStream"
+if grep -qs "^[^#]*ports/STEPcraft" /userdata/system/batocera.conf; then
+    old_names="StepStream"
+fi
+for n in $old_names; do
+    for kind in "" " (Unlocked)" " (1 Pad + Profiles)" " (2 Pads + Profiles)" \
+        " (Kiosk 1 Pad)" " (Kiosk 2 Pad)" " (Kiosk All Pads)"; do
+        rm -f "$PORTS/$n$kind.sh" "$PORTS/$n$kind.sh.keys"
+    done
+done
 for f in "$tmp/game/"*.sh "$tmp/game/"*.keys; do
     cp "$f" "$PORTS/"
 done
-chmod +x "$PORTS"/STEPcraft*.sh \
+name=StepStream
+[ -f "$PORTS/StepStream.sh" ] || name=STEPcraft
+chmod +x "$PORTS/$name"*.sh \
     "$PORTS/.data/STEPcraft/stepcraft" "$PORTS/.data/STEPcraft/stepcraft-pack-optimizer" \
     "$PORTS/.data/STEPcraft/stepcraft-visualizer"
 mkdir -p "$SONGS" "$CONFIG"
@@ -145,13 +160,13 @@ if [ "$want_presets" = 1 ]; then
     fi
 fi
 
-cat <<'DONE'
+cat <<DONE
 
-STEPcraft is installed. On the TV: Start > Game settings > Update gamelists,
-then open Ports and pick STEPcraft (Unlocked) once to set up your pad
-(Settings > Controls). After that, STEPcraft is the everyday launcher.
-Back + Start quits to EmulationStation. With one or two pads, STEPcraft
+$name is installed. On the TV: Start > Game settings > Update gamelists,
+then open Ports and pick $name (Unlocked) once to set up your pad
+(Settings > Controls). After that, $name is the everyday launcher.
+Back + Start quits to EmulationStation. With one or two pads, $name
 (1 Pad + Profiles) and (2 Pads + Profiles) hide what needs more. For a public cabinet use
-STEPcraft (Kiosk 1 Pad), (Kiosk 2 Pad) or (Kiosk All Pads): everyone plays as
+$name (Kiosk 1 Pad), (Kiosk 2 Pad) or (Kiosk All Pads): everyone plays as
 Guest and no button quits it.
 DONE

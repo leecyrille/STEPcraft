@@ -14,7 +14,7 @@ use stepcraft_gameplay::{ChartSummary, TimingWindows};
 use crate::moments;
 use crate::playlog::StepLog;
 
-/// A chart's (Overall, Fitness, Technical): STEPcraft's own rating, else
+/// A chart's (Overall, Fitness, Technical): StepStream's own rating, else
 /// the pack meter for all three.
 pub fn chart_rating(song: &Song, chart: &Chart) -> (f64, f64, f64) {
     match stepcraft_chart::rating::rate(song, chart) {
@@ -36,7 +36,7 @@ pub fn at_rate(r: (f64, f64, f64), rate: f64) -> (f64, f64, f64) {
     (r.0 + d, r.1 + d, r.2 + d)
 }
 
-/// A chart as the song pickers see it at music rate `rate`: STEPcraft's
+/// A chart as the song pickers see it at music rate `rate`: StepStream's
 /// rating moved like [`at_rate`], the pack's meter as it is.
 pub fn chart_at(c: &ChartSummary, rate: f64) -> ChartSummary {
     let moved = |x10: i32| {

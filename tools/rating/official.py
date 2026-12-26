@@ -1,4 +1,4 @@
-"""Fit STEPcraft's chart rating on officially rated charts only.
+"""Fit StepStream's chart rating on officially rated charts only.
 
 Training data: In The Groove 1 and 2 (the ITG scale itself), DDR A-era songs
 on the modern 1-19 scale (Pack 1148) and DDR SuperNOVA (old 1-10 scale).

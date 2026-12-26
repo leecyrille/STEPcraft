@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""STEPcraft front-end launcher logos (MIT licensed).
+"""StepStream front-end launcher logos (MIT licensed).
 
-Renders front-end (CoinOps etc.) launcher logos: the STEPcraft logo
-(out/STEPcraft-logo.png, the DesignCraft export also used by the game) on the
+Renders front-end (CoinOps etc.) launcher logos: the StepStream logo
+(out/StepStream-logo.png, the DesignCraft export also used by the game) on the
 left, the launcher's speed mod and difficulty range on the right.
 
 Usage:
-  python stepcraft_brand.py                         # sample launcher logos
-  python stepcraft_brand.py --mod C450 --range 7-11 # one launcher logo
+  python stepstream_brand.py                         # sample launcher logos
+  python stepstream_brand.py --mod C450 --range 7-11 # one launcher logo
 
 Requires Pillow. Fonts live in ./fonts (SIL Open Font License).
 """
@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONTS = os.path.join(HERE, "fonts")
-LOGO = os.path.join(HERE, "out", "STEPcraft-logo.png")
+LOGO = os.path.join(HERE, "out", "StepStream-logo.png")
 
 WHITE = (255, 255, 255, 255)
 PINK = (236, 0, 140, 255)
@@ -37,7 +37,7 @@ def finish(im):
 
 
 def make_launcher(mod, rng, width=1200, height=450):
-    """Front-end logo: the STEPcraft logo on the left, mod/range on the right."""
+    """Front-end logo: the StepStream logo on the left, mod/range on the right."""
     logo = Image.open(LOGO).convert("RGBA")
     S_W, S_H = width * SS, height * SS
     im = Image.new("RGBA", (S_W, S_H), (0, 0, 0, 0))
@@ -112,11 +112,11 @@ def main():
 
     if a.mod:
         im = make_launcher(a.mod, a.rng or "")
-        im.save(os.path.join(a.out, f"stepcraft-{a.mod}-{a.rng or 'all'}.png"))
+        im.save(os.path.join(a.out, f"stepstream-{a.mod}-{a.rng or 'all'}.png"))
         return
 
     for mod, rng in [("C450", "7-11"), ("1X", "3-5"), ("C150", "1-3")]:
-        make_launcher(mod, rng).save(os.path.join(a.out, f"stepcraft-{mod}-{rng}.png"))
+        make_launcher(mod, rng).save(os.path.join(a.out, f"stepstream-{mod}-{rng}.png"))
 
 
 if __name__ == "__main__":

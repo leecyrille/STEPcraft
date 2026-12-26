@@ -1,7 +1,7 @@
 //! MilkDrop preset discovery and rotation for projectM.
 //!
 //! Presets are user-installed (their licences vary, so none ship with
-//! STEPcraft): `*.milk` files anywhere under `<config>/Visualizer` or a
+//! StepStream): `*.milk` files anywhere under `<config>/Visualizer` or a
 //! `Visualizer` folder next to the executable. "Curated" mode uses the
 //! names listed in a `curated.txt` at the root of either folder; without
 //! one it picks the lighter half (smallest files: fewer custom shapes,

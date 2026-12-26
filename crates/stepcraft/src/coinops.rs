@@ -13,8 +13,8 @@
 //! after a short unrecorded pre-roll, so the field is already busy on the
 //! first frame.
 //!
-//! Files are named after the preset, `STEPcraft <preset>.png` and
-//! `STEPcraft <preset>.mp4`, for a front-end entry of the same name (the
+//! Files are named after the preset, `StepStream <preset>.png` and
+//! `StepStream <preset>.mp4`, for a front-end entry of the same name (the
 //! launcher runs `stepcraft --profile <preset>`).
 
 use std::io::Write;
@@ -123,7 +123,7 @@ pub fn parse_size(s: &str) -> Result<[u32; 2]> {
     Ok([w, h])
 }
 
-/// The base file name for a preset: `STEPcraft <name>`, with characters
+/// The base file name for a preset: `StepStream <name>`, with characters
 /// Windows doesn't allow in file names replaced by `_`.
 pub fn file_stem(preset: &str) -> String {
     let clean: String = preset
@@ -138,9 +138,9 @@ pub fn file_stem(preset: &str) -> String {
         .collect();
     let clean = clean.trim().trim_end_matches(['.', ' ']);
     if clean.is_empty() {
-        "STEPcraft".into()
+        "StepStream".into()
     } else {
-        format!("STEPcraft {clean}")
+        format!("StepStream {clean}")
     }
 }
 
@@ -1076,10 +1076,10 @@ mod tests {
 
     #[test]
     fn file_names() {
-        assert_eq!(file_stem("C450"), "STEPcraft C450");
-        assert_eq!(file_stem("Lee: 1/2"), "STEPcraft Lee_ 1_2");
-        assert_eq!(file_stem("dots..."), "STEPcraft dots");
-        assert_eq!(file_stem(" "), "STEPcraft");
+        assert_eq!(file_stem("C450"), "StepStream C450");
+        assert_eq!(file_stem("Lee: 1/2"), "StepStream Lee_ 1_2");
+        assert_eq!(file_stem("dots..."), "StepStream dots");
+        assert_eq!(file_stem(" "), "StepStream");
     }
 
     #[test]
@@ -1119,7 +1119,7 @@ mod tests {
             seconds: 30.0,
             size: [1920, 1080],
             audio: Some((PathBuf::from("song.ogg"), 42.5)),
-            out: PathBuf::from("out/STEPcraft C450.mp4"),
+            out: PathBuf::from("out/StepStream C450.mp4"),
         };
         let a = e.args().join(" ");
         assert!(
@@ -1135,7 +1135,7 @@ mod tests {
         assert!(a.contains("-c:a aac"), "{a}");
         assert!(a.contains("afade=t=out:st=28.500:d=1.5"), "{a}");
         assert!(
-            a.ends_with("-t 30.000 -movflags +faststart out/STEPcraft C450.mp4"),
+            a.ends_with("-t 30.000 -movflags +faststart out/StepStream C450.mp4"),
             "{a}"
         );
 

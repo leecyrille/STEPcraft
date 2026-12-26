@@ -110,7 +110,7 @@ struct State {
     window: Arc<Window>,
     renderer: Renderer,
     font: Option<FontId>,
-    /// The STEPcraft logo (brand/out/STEPcraft-logo.png).
+    /// The StepStream logo (brand/out/StepStream-logo.png).
     logo: Option<TextureId>,
     start: Instant,
     mode: Mode,
@@ -332,7 +332,7 @@ impl ApplicationHandler for App {
             return;
         }
         let attrs = Window::default_attributes()
-            .with_title("STEPcraft notefield demo")
+            .with_title("StepStream notefield demo")
             .with_inner_size(LogicalSize::new(1280.0, 720.0));
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
         let size = window.inner_size();
@@ -350,7 +350,7 @@ impl ApplicationHandler for App {
         let logo = renderer
             .load_png(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../brand/out/STEPcraft-logo.png"
+                "/../../brand/out/StepStream-logo.png"
             ))
             .ok();
         let now = Instant::now();

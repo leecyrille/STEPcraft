@@ -458,7 +458,7 @@ impl Visualizer {
             sv::SDL_GL_SetAttribute(A::DOUBLEBUFFER, 1);
             sv::SDL_GL_SetAttribute(A::ALPHA_SIZE, 8);
             let w = video
-                .window("STEPcraft visualizer", size[0], size[1])
+                .window("StepStream visualizer", size[0], size[1])
                 .opengl()
                 .hidden()
                 .build();

@@ -3226,13 +3226,13 @@ fn countdown_dial(
 /// A chart's two ratings, for the level chips.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Level {
-    /// STEPcraft's rating, one decimal (None: not rated).
+    /// StepStream's rating, one decimal (None: not rated).
     calculated: Option<String>,
     /// The pack's meter.
     meter: i32,
 }
 
-/// A chart's ratings (0 if it's gone), STEPcraft's at song speed `speed`.
+/// A chart's ratings (0 if it's gone), StepStream's at song speed `speed`.
 fn level_of(m: &SongMeta, chart: usize, speed: f64) -> Level {
     m.summary
         .charts
@@ -3244,7 +3244,7 @@ fn level_of(m: &SongMeta, chart: usize, speed: f64) -> Level {
         })
 }
 
-/// A level chip's ratings at the right of `cr`: STEPcraft's, bright, then
+/// A level chip's ratings at the right of `cr`: StepStream's, bright, then
 /// the pack's meter, smaller and dimmer, as on the wheel (Lee, Dec 24).
 /// `extra` px stay free for arrows or a tick; the pack's meter is left out
 /// where it would also push out `tag` px of player tag. Returns the left end.

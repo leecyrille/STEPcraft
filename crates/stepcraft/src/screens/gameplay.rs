@@ -177,7 +177,7 @@ struct Player {
     rating: (f64, f64, f64),
     /// The same for the chart being played.
     playing_rating: (f64, f64, f64),
-    /// STEPcraft's Overall rating of the chart being played, for the 1P
+    /// StepStream's Overall rating of the chart being played, for the 1P
     /// panel (`None`: too few steps to rate). Follows a drop.
     calculated: Option<f64>,
     /// The rater's model inputs for that chart (play log).

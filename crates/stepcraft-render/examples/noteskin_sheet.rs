@@ -1,5 +1,5 @@
 //! Renders every note skin headless into one PNG (Cyber from assets/noteskins/cyber): arrows in all nine
-//! quantizations, receptors (STEPcraft skins tint them P1-P4; StepMania skins such
+//! quantizations, receptors (StepStream skins tint them P1-P4; StepMania skins such
 //! as Cyber never take the player colour), a hold, a roll and a mine.
 //! Extra StepMania note skin folders given after the output path get a row
 //! each (loaded like the game does, Cyber as the last fallback).

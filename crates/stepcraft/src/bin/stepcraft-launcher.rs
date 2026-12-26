@@ -1,7 +1,7 @@
 // A GUI program on Windows: no console window when double-clicked.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-//! The double-click launchers in a release folder, `STEPcraft Locked`,
-//! `STEPcraft Unlocked`, `STEPcraft 1 Pad + Profiles`, `STEPcraft Kiosk 2 Pad`
+//! The double-click launchers in a release folder, `StepStream Locked`,
+//! `StepStream Unlocked`, `StepStream 1 Pad + Profiles`, `StepStream Kiosk 2 Pad`
 //! and so on (`.exe` on Windows): this one small program, copied under each
 //! name by `scripts/package.sh`. It starts the game next to it (`stepcraft` /
 //! `stepcraft.exe`) with the options its own file name stands for ([`flags`]),
@@ -69,8 +69,8 @@ mod tests {
     #[test]
     fn flags_follow_the_file_name() {
         for (name, want) in [
-            ("C:/STEPcraft/STEPcraft Unlocked.exe", "--unlocked"),
-            ("/home/pi/STEPcraft/STEPcraft Locked", "--locked"),
+            ("C:/StepStream/StepStream Unlocked.exe", "--unlocked"),
+            ("/home/pi/StepStream/StepStream Locked", "--locked"),
             ("D:/Any Name 1 Pad + Profiles.exe", "--unlocked --pads=1"),
             ("D:/Any Name 2 Pads + Profiles.exe", "--unlocked --pads=2"),
             ("D:/Any Name Kiosk 1 Pad.exe", "--kiosk --pads=1"),

@@ -1,4 +1,4 @@
-//! The "flat" note skin (formerly called "cel"): STEPcraft's own flat look, drawn from
+//! The "flat" note skin (formerly called "cel"): StepStream's own flat look, drawn from
 //! geometry here (no traced or bundled art). A bold swept-back arrow with a
 //! thick dark outline, a flat fill in the quantization colour and one lighter
 //! highlight band; receptors, hold/roll bodies and mines in the same style.

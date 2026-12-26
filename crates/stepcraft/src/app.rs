@@ -402,7 +402,7 @@ pub struct Ctx {
     pub scripted: bool,
     /// Presets changed on disk since the last frame (hot reload).
     pub launchers_changed: bool,
-    /// The STEPcraft logo (brand/out/STEPcraft-logo.png), if found.
+    /// The StepStream logo (brand/out/StepStream-logo.png), if found.
     pub logo: Option<crate::logo::Logo>,
     /// The PactoTech logo for the launcher's "Brought to you by" note, if found.
     pub sponsor_logo: Option<crate::logo::Logo>,
@@ -620,7 +620,7 @@ impl Ctx {
         if status != self.update_seen {
             if let crate::update::Status::Ready(v) = &status {
                 self.vis_tag = Some((
-                    format!("STEPcraft {v} downloaded: it installs at the next start"),
+                    format!("StepStream {v} downloaded: it installs at the next start"),
                     false,
                     self.now + 8.0,
                 ));
@@ -1410,7 +1410,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let res = machine.video.resolution;
     let fullscreen = (args.kiosk || store.settings().video.fullscreen) && !args.windowed;
     let mut window = video
-        .window("STEPcraft", res.width, res.height)
+        .window("StepStream", res.width, res.height)
         .position_centered()
         .resizable()
         .high_pixel_density()
@@ -1461,7 +1461,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         if let Some(from) = crate::update::take_updated_from(&config) {
             ctx.vis_tag = Some((
                 format!(
-                    "Updated to STEPcraft {} (was {from})",
+                    "Updated to StepStream {} (was {from})",
                     stepcraft_config::version_label()
                 ),
                 false,

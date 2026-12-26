@@ -25,10 +25,10 @@ pub const UI_FONTS: [&str; 6] = [
 pub const DISPLAY_FONT: &str = "BarlowCondensed-ExtraBoldItalic.ttf";
 /// The rest of the same face (accented Latin letters beyond Latin-1).
 pub const DISPLAY_FONT_EXT: &str = "BarlowCondensed-ExtraBoldItalic-Ext.ttf";
-/// The STEPcraft logo (`brand/out/STEPcraft-logo.png`, the DesignCraft
+/// The StepStream logo (`brand/out/StepStream-logo.png`, the DesignCraft
 /// export): launcher header and the small logo on the other menu screens
 /// (see [`crate::logo`]).
-pub const LOGO_IMAGE: &str = "STEPcraft-logo.png";
+pub const LOGO_IMAGE: &str = "StepStream-logo.png";
 /// The PactoTech logo (`brand/out/pactotech-logo.png`, a trademark used with
 /// permission, not MIT): the "Brought to you by" note on the launcher.
 pub const PACTO_LOGO: &str = "pactotech-logo.png";
@@ -42,14 +42,14 @@ pub const FIT_FACES: [&[u8]; 5] = [
     include_bytes!("../../../assets/fit/spicy.png"),
     include_bytes!("../../../assets/fit/longshot.png"),
 ];
-/// The app icon (`brand/out/icons/STEPcraft-icon-1024.png`: "STEP" over the
-/// pink "craft" in the rounded pink-bordered dark square): the SDL window
+/// The app icon (`brand/out/icons/StepStream-icon-1024.png`: "STEP" over the
+/// pink "stream" in the rounded pink-bordered dark square): the SDL window
 /// icon and the Linux shortcut icon.
-pub const ICON_IMAGE: &str = "icons/STEPcraft-icon-1024.png";
+pub const ICON_IMAGE: &str = "icons/StepStream-icon-1024.png";
 /// The same icon as a multi-size Windows icon (16-256 px). `build.rs`
 /// embeds it in `stepcraft.exe`; shortcuts fall back to this file when the
 /// exe has no icon resource.
-pub const ICON_ICO: &str = "icons/STEPcraft.ico";
+pub const ICON_ICO: &str = "icons/StepStream.ico";
 
 /// Candidate directories that may hold shipped fonts, most specific first.
 pub fn font_dirs() -> Vec<PathBuf> {

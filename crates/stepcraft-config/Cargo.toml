@@ -1,6 +1,6 @@
 [package]
 name = "stepcraft-config"
-description = "STEPcraft config model, config API and .stepcraft bundles"
+description = "StepStream config model, config API and .stepcraft bundles"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

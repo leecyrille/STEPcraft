@@ -613,7 +613,7 @@ impl GameplayScreen {
         };
         let name = c.difficulty.as_str().to_uppercase();
         Self::row_name(ctx, frame, r, &name, difficulty_color(c.difficulty));
-        // STEPcraft's rating first and bright, the pack's number dimmer.
+        // StepStream's rating first and bright, the pack's number dimmer.
         let (mut rx, cy) = (r.x + r.w - 52.0, r.y + r.h * 0.5);
         let mut big = c.meter.to_string();
         if let Some(x10) = c.rating_x10 {

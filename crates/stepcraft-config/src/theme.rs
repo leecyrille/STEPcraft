@@ -1,6 +1,6 @@
 //! `[theme]` in `settings.toml`: every major theme colour and the player
 //! marker colours, as `"#RRGGBB"` hex strings. The defaults are the stock
-//! STEPcraft look (ink, white and the logo's pink).
+//! StepStream look (ink, white and the logo's pink).
 //!
 //! Each colour is a settable path, e.g. `settings.theme.colors.accent` or
 //! `settings.theme.players.p2`, listed by [`crate::ConfigStore::list`] with a
@@ -92,7 +92,7 @@ pub struct ThemeSettings {
     pub colors: ThemeColors,
     pub players: PlayerColors,
     /// Judgment graphic: the name of a sheet in `<config>/Judgments`
-    /// (`Love 2x6.png` → "Love"); none = STEPcraft's text judgments.
+    /// (`Love 2x6.png` → "Love"); none = StepStream's text judgments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judgment: Option<String>,
     /// Fonts from `<config>/Fonts`.

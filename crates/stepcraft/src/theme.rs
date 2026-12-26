@@ -11,7 +11,7 @@ use stepcraft_render::{Align, Color, FontId, Frame, Rect, TextStyle};
 pub const W: f32 = 1920.0;
 pub const H: f32 = 1080.0;
 
-// Flat, hard-edged palette from the logo: ink, white and the STEPcraft pink.
+// Flat, hard-edged palette from the logo: ink, white and the StepStream pink.
 // Every colour comes from `settings.theme` (hot-reloaded): screens read the
 // live palette through [`pal`].
 

@@ -1,8 +1,8 @@
 # stepcraft-mcp
 
-A [Model Context Protocol](https://modelcontextprotocol.io) server for STEPcraft.
+A [Model Context Protocol](https://modelcontextprotocol.io) server for StepStream.
 It lets a local agent (Claude Desktop, Claude Code, ...) read and change every
-STEPcraft setting, launcher preset, input binding and profile entry, and
+StepStream setting, launcher preset, input binding and profile entry, and
 export/import `.stepcraft` bundles. It is a thin layer over the one config API
 in `stepcraft-config`, so changes are validated the same way as in the game and
 launcher GUI, saved atomically, and picked up live by a running game.
@@ -35,7 +35,7 @@ Missing config files are created with defaults.
 ```sh
 claude mcp add stepcraft -- stepcraft-mcp
 # or with an explicit config dir
-claude mcp add stepcraft -- stepcraft-mcp --config-dir "C:\Games\STEPcraft\config"
+claude mcp add stepcraft -- stepcraft-mcp --config-dir "C:\Games\StepStream\config"
 ```
 
 Use the full path to the binary if it isn't on your `PATH`.
@@ -48,8 +48,8 @@ Add to `claude_desktop_config.json` (Settings > Developer > Edit Config):
 {
   "mcpServers": {
     "stepcraft": {
-      "command": "C:\\Games\\STEPcraft\\stepcraft-mcp.exe",
-      "args": ["--config-dir", "C:\\Games\\STEPcraft\\config"]
+      "command": "C:\\Games\\StepStream\\stepcraft-mcp.exe",
+      "args": ["--config-dir", "C:\\Games\\StepStream\\config"]
     }
   }
 }
