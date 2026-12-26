@@ -96,9 +96,12 @@ fn matches_curated(p: &Preset, names: &[String]) -> bool {
         if let Some(folder) = n.strip_suffix('/') {
             rel.starts_with(&format!("{folder}/"))
         } else {
-            rel == *n
-                || file == n.as_str()
-                || (!n.ends_with(".milk") && file == format!("{n}.milk"))
+            let full = if n.ends_with(".milk") {
+                n.clone()
+            } else {
+                format!("{n}.milk")
+            };
+            rel == full || file == full
         }
     })
 }
@@ -144,6 +147,25 @@ pub fn choose(all: Vec<Preset>, dirs: &[PathBuf], mode: VisualizerPresets) -> Ve
         .filter(|(i, _)| keep.contains(i))
         .map(|(_, p)| p)
         .collect()
+}
+
+/// The presets that come with the game, drawn for it: only songs that ask for
+/// one show them.
+pub fn shipped() -> Vec<Preset> {
+    let dirs: Vec<PathBuf> = crate::assets::asset_dirs()
+        .into_iter()
+        .map(|d| d.join("visualizer").join("presets"))
+        .collect();
+    installed(&dirs)
+}
+
+/// The preset a song asks for by name (as a line in curated.txt), the
+/// player's own first.
+pub fn named<'a>(name: &str, own: &'a [Preset], shipped: &'a [Preset]) -> Option<&'a Preset> {
+    let name = [name.trim().replace('\\', "/").to_lowercase()];
+    own.iter()
+        .chain(shipped)
+        .find(|p| matches_curated(p, &name))
 }
 
 /// How much is going on in a picked preset.
@@ -513,6 +535,31 @@ mod tests {
         for (all, picks) in [(&all[1..2], Some(&picks)), (&all[..], None)] {
             let (list, energy) = line_up(all, &[], VisualizerPresets::All, picks);
             assert_eq!((list.len(), energy.len()), (all.len(), 0));
+        }
+    }
+
+    #[test]
+    fn a_song_finds_its_preset_by_name() {
+        let preset = |rel: &str| Preset {
+            path: PathBuf::from(rel),
+            rel: rel.into(),
+            size: 1,
+        };
+        let own = [preset("Mine/Rain.milk"), preset("Mine/Train.milk")];
+        let ours = [preset("Train tunnel.milk"), preset("Train.milk")];
+        let find = |name: &str, own: &[Preset]| named(name, own, &ours).map(|p| p.rel.clone());
+        assert_eq!(find("train", &own).as_deref(), Some("Mine/Train.milk"));
+        assert_eq!(find("Train", &[]).as_deref(), Some("Train.milk"));
+        assert_eq!(
+            find("Train tunnel.milk", &own).as_deref(),
+            Some("Train tunnel.milk")
+        );
+        assert_eq!(find("Mine\\Rain", &own).as_deref(), Some("Mine/Rain.milk"));
+        assert_eq!(find("gone", &own), None);
+        // The ones Useful Engine asks for come with the game.
+        let shipped = shipped();
+        for name in ["Train", "Train tunnel"] {
+            assert!(named(name, &[], &shipped).is_some(), "{name}");
         }
     }
 

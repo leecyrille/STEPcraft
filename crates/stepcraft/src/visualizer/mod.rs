@@ -66,6 +66,9 @@ pub struct Want {
     pub quality: Quality,
     pub kind: VisualizerKind,
     config: Config,
+    /// Start even without presets of the player's own: the song asks for some,
+    /// and a few come with the game.
+    cued: bool,
 }
 
 impl Want {
@@ -99,8 +102,10 @@ impl Want {
                 data_dir: store.dir().to_path_buf(),
                 lock: None,
                 picks: None,
+                cue: None,
                 budget_share: quality::BUDGET_SHARE,
             },
+            cued: false,
         }
     }
 
@@ -118,6 +123,13 @@ impl Want {
     /// usual presets show.
     pub fn picked(mut self, picks: Arc<presets::Picks>) -> Self {
         self.config.picks = Some(picks);
+        self
+    }
+
+    /// For a song that asks for presets: the one it wants now, if any.
+    pub fn cue(mut self, preset: Option<&str>) -> Self {
+        self.cued = true;
+        self.config.cue = preset.map(str::to_string);
         self
     }
 
@@ -183,6 +195,8 @@ pub struct Visualizer {
     tint_mix: f32,
     tint_at: f64,
     wanted: bool,
+    /// The last [`Want`] was for a song that asks for presets.
+    cued: bool,
     logged: Vec<&'static str>,
 }
 
@@ -200,6 +214,7 @@ impl Visualizer {
             tint_mix: 0.0,
             tint_at: 0.0,
             wanted: false,
+            cued: false,
             logged: Vec::new(),
         }
     }
@@ -300,6 +315,15 @@ impl Visualizer {
         if matches!(&self.state, State::Live(l) if want.config.window_res() < l.largest) {
             self.state = State::Idle { retry_at: now };
         }
+        // Such a song can start it where nothing else could: don't wait.
+        if want.cued && !self.cued {
+            if let State::Idle { retry_at } = &mut self.state {
+                if retry_at.is_finite() {
+                    *retry_at = retry_at.min(now);
+                }
+            }
+        }
+        self.cued = want.cued;
         match &self.state {
             State::Off => return,
             State::Idle { retry_at } => {
@@ -350,6 +374,8 @@ impl Visualizer {
                             .join(" or ")
                     )
                 });
+                // The stand-in again, without a moment of the last frame.
+                self.last_frame = f64::NEG_INFINITY;
             }
             Status::Starting | Status::Running => {}
         }
@@ -454,7 +480,7 @@ impl Visualizer {
             });
             return Err(None);
         };
-        if !want.config.dirs.iter().any(|d| d.is_dir()) {
+        if !want.cued && !want.config.dirs.iter().any(|d| d.is_dir()) {
             let dirs = want.config.dirs.clone();
             self.log_once("no-preset-dir", || {
                 format!(

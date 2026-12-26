@@ -1328,6 +1328,7 @@ Facts about a song that StepMania has no tag for go in the .ssc or .sm itself, s
 | Tag | Value | Meaning |
 |---|---|---|
 | `#STEPSTREAMLYRICS` | `YES` or `NO` | Whether the music has words in it, sung or spoken. Wordless voices don't count. Missing or anything else: unknown. |
+| `#STEPSTREAMPRESETS` | `beat=preset` entries with commas between | Visualizer presets to show from those beats on. An empty name goes back to the usual rotation. See "Presets a song asks for". |
 
 ### Lyrics and menu music
 Lee, Dec 26: "I should never have songs with lyrics in the menus." So when the game picks the music in a menu
@@ -1475,7 +1476,7 @@ How it works (`crates/stepcraft/src/visualizer/`):
   designed at the default 0.5 and above and darker below.
 
 Presets: MilkDrop `.milk` files are user-installed (their licences are unclear,
-so none ship): anywhere under `<config>/Visualizer/` or a `Visualizer` folder next
+so none ship but our own, see "Presets a song asks for"): anywhere under `<config>/Visualizer/` or a `Visualizer` folder next
 to the executable. Images for presets are found in any folder below those; projectM only
 gets the folders that hold images, because it searches them again for every preset that
 uses one (0.6 s each with 9,795 presets in the way).
@@ -1491,6 +1492,35 @@ their own ("Behind the lessons"). Settings (Settings
 - `settings.video.visualizer_shuffle`: random order without repeats (default) or
   name order.
 - `settings.video.visualizer_preset_seconds`: 5-600, default 30 (2.5 s blends).
+
+### Presets a song asks for
+Lee, Dec 26: "Can we add info to influence the visualizer, without breaking stepmania compatibility? Is there a
+train style preset we can trigger a few times in the song?"
+
+`#STEPSTREAMPRESETS` in the song's header ("StepStream's own song tags") lists `beat=preset` entries with commas
+between:
+
+```
+#STEPSTREAMPRESETS:128=Train,
+160=,
+256=Train tunnel,
+288=;
+```
+
+- From that beat on the visualizer holds that preset, until the next entry. An empty name goes back to the usual
+  rotation. Entries can be in any order. A preset name with a comma in it can't be used.
+- Names work like a line in `curated.txt` (a file name or a path below the preset folder, with or
+  without `.milk`). The player's own presets come first, then the ones that come with the game. A name nobody has changes
+  nothing.
+- It follows the song's position, so practice loops, rewinds and song speed all land right. Blends take 1 s and
+  start 0.5 s early, so the picture is half there on the beat.
+- A combo milestone doesn't switch away from it. One too heavy for the computer is drawn lighter, not skipped.
+- It shows wherever the visualizer would: not over a song's video, not with `visualizer = "built_in"` and not on
+  the Low tier. Without any presets of the player's own, the song's still show, with the line stand-in between.
+- Our own presets are in `assets/visualizer/presets` (MIT, drawn for the game), and only show when a song asks:
+  **Train** (a steam train from the side; steam and lamps follow the bass) and **Train tunnel** (the view from
+  the cab). Useful Engine uses both.
+- Code: `preset_cues` in `stepcraft-chart/src/song.rs`, `presets::named` and the cue in `visualizer/worker.rs`.
 
 ### Holding the frame rate
 Lee, Dec 2026: "we really need a lock on the 60FPS", at the display's own rate up to 120 and beyond.
