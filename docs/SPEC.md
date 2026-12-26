@@ -976,8 +976,11 @@ Built from the final Results board (Lee approved it Dec 20). Code: `screens/resu
   LIFE at the bottom of each board. 3P / 4P: only LIFE, in the player colour.
 - **Profile panel** beside each board with 1-2 players (1P: right of the board; 2P:
   outside each board): VS YOUR EXPECTED (the five verdicts WEAK / SUBPAR / TYPICAL /
-  STRONG / PEAK, the reached one lit; each segment is one level wide and a vertical line
-  marks the exact result, stopping at the ends, Lee, Dec 25), PLAYER SKILL with
+  STRONG / PEAK, the reached one lit, and a vertical line
+  marks the exact result, stopping at the ends, Lee, Dec 25). Over the expected score
+  the percent points decide: PEAK is 10 points over (Lee, Dec 26), or half of what was
+  left to 100% where that is less (expected 90%: from 95%), and STRONG starts halfway
+  there. Under it, SUBPAR starts half a level down and WEAK a level and a half. PLAYER SKILL has
   OVERALL / TECHNICAL / FITNESS stacked (this song and the profile), the OVERALL SKILL ·
   LAST 15 SONGS graph, then STEPS TODAY and the song's timing. Plays that don't count (autoplay, chart-changing mods) say so instead
   of showing skill. With 3-4 players STEPS TODAY sits beside the LIFE label.
