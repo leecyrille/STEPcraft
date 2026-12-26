@@ -5,6 +5,10 @@
 #
 #   scripts/package.sh <platform> <bin dir> [extras dir]
 #
+# With SONGS_DIR set (a folder holding "StepStream Song Pack", see scripts/songs.sh) it
+# also builds dist/StepStream-<platform>.zip: the same with the songs, for people to
+# download. The updater takes the first one, so updates don't fetch the songs again.
+#
 # platform: windows-x64, linux-x64 or linux-arm64. bin dir: where cargo put
 # stepcraft, stepcraft-launcher and stepcraft-pack-optimizer (and
 # stepcraft-visualizer, if built). extras dir: more files to copy into the top
@@ -60,5 +64,12 @@ mkdir -p dist
 out="$PWD/dist/STEPcraft-$platform.zip"
 rm -f "$out"
 (cd "$stage" && zip -r -X -q "$out" STEPcraft)
-rm -rf "$stage"
 echo "$out"
+if [[ -n "${SONGS_DIR:-}" ]]; then
+  cp -r "$SONGS_DIR" "$root/Songs"
+  full="$PWD/dist/StepStream-$platform.zip"
+  rm -f "$full"
+  (cd "$stage" && zip -r -X -q "$full" STEPcraft)
+  echo "$full"
+fi
+rm -rf "$stage"

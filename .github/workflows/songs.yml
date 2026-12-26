@@ -1,0 +1,26 @@
+# Checks that a release can get the song pack and that every song in it is complete
+# (docs/SPEC.md "Songs in the download"). Run it by hand (Actions > Songs) after changing the songs.
+name: Songs
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/songs.yml
+      - scripts/songs.sh
+
+permissions:
+  contents: read
+
+jobs:
+  songs:
+    name: Song pack for releases
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: leecyrille/stepstream-songs
+          path: songs-repo
+          persist-credentials: false
+      - run: scripts/songs.sh songs-repo "$RUNNER_TEMP/songs"

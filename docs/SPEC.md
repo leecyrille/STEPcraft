@@ -552,6 +552,7 @@ Jukebox: with no input at all (pad, keyboard, mouse, spinner) for 5 minutes the 
 jumps to a random song (as R3 Random does) and plays it once from the top, then the
 next random song when it ends, each capped at 5 minutes. Any input stops the jukebox.
 On the group list it stays on the highlighted group and plays random songs from it.
+Neither the jukebox nor the group list picks a song with lyrics: see "Lyrics and menu music".
 A "show all songs" toggle turns the range filter off and on (keyboard Tab, XInput L3,
 Left+Right together on any device). Songs outside the range are dimmed.
 
@@ -663,7 +664,8 @@ Code: `screens/profile.rs`.
 
 Music (`settings.audio.launcher_music_volume`, percent, default 40, 0 = off; Settings >
 Audio > Player select music): the last song played, from its preview part to its end, then
-random songs. The visualizer follows it, so with the music off it idles.
+random songs, only ones marked as having no lyrics ("Lyrics and menu music"). The visualizer
+follows it, so with the music off it idles.
 
 ## Player colours
 P1 pink `#EC008C`, P2 cyan `#3BC6F3`, P3 lime `#A6E64A`, P4 amber `#FFB547`, used
@@ -1323,6 +1325,54 @@ and StepStream unchanged. StepStream never writes into song folders except via t
 optimizer (its copy in `.stepcraft-optimizer`, and `.stepcraft-originals` when a copy
 replaces a pack); its own data (cache, scores) lives in the config dir.
 
+### StepStream's own song tags
+Facts about a song that StepMania has no tag for go in the .ssc or .sm itself, so they travel with the song:
+- They are ordinary tags in the song's header, before the first `#NOTEDATA` or `#NOTES`. One tag per fact, and
+  every name starts with `STEPSTREAM`.
+- StepMania and ITGmania skip .ssc header tags they don't know (checked in their loaders, Dec 2026); OutFox is
+  expected to do the same (its source isn't public). Saving a song in their editors drops the tags.
+- They never change the steps, so scores and step hashes stay the same.
+
+| Tag | Value | Meaning |
+|---|---|---|
+| `#STEPSTREAMLYRICS` | `YES` or `NO` | Whether the music has words in it, sung or spoken. Wordless voices don't count. Missing or anything else: unknown. |
+| `#STEPSTREAMPRESETS` | `beat=preset` entries with commas between | Visualizer presets to show from those beats on. An empty name goes back to the usual rotation. See "Presets a song asks for". |
+
+### Lyrics and menu music
+Lee, Dec 26: "I should never have songs with lyrics in the menus." So when the game picks the music in a menu
+itself, it goes by `#STEPSTREAMLYRICS`:
+- Player select music only plays songs marked `NO`, the last song played included. With no such song in the
+  library it stays quiet.
+- Group list previews and the jukebox play songs marked `NO` when the list they pick from has any. When it has
+  none (other packs carry no tag) they play unmarked ones, which may turn out to have words. They never play a
+  song marked `YES`; with nothing else to pick they stay quiet.
+- A song a player highlights still previews, whatever its tag says, as do the songs Up Next offers. The Random row
+  and R3 still pick from every song.
+
+### Songs in the download
+Lee, Dec 26: "let's include our songs we did in the main download".
+- `StepStream-<os>-<arch>.zip` is the game with the StepStream Song Pack in `STEPcraft/Songs/`; it is the file
+  people are sent to. `STEPcraft-<os>-<arch>.zip` is the same without the songs, and is what
+  the updater fetches (older versions look for that name too), so an update doesn't download 32 MB of songs
+  each time. The updater leaves files alone that a new version doesn't have, so the songs stay; deleting the `Songs`
+  folder removes them for good. Someone who updates an older install doesn't get the songs by updating.
+  The Batocera zips have the songs too.
+- The game reads `Songs` beside the program after every other song folder (`assets::included_songs`), so a
+  player's own copy of a song wins and the other is hidden as a duplicate. Settings > Songs lists it as "Songs that came with
+  StepStream", without buttons. The optimizer only offers the player's own folders.
+- The songs come with the release download, not as a separate release (Lee, Dec 26: "include the songs with the
+  release download, not separate"). They live in their own public repository, `leecyrille/stepstream-songs`, which
+  `release.yml` checks out; it stops if a song is incomplete. The `Songs` workflow checks the same without a release. A
+  release takes the newest songs there, so changed steps or a new song only need a push to that repository. Keep the
+  song folders' names: scores go by them.
+- They have their own repository because the music isn't MIT, and to keep this one small. The README links to it, says
+  the songs were made with Suno and that people are welcome to use them (Lee, Dec 26).
+- The steps are MIT; the music and pictures aren't, because Suno's terms still apply to them. People may share and
+  edit them, use them in videos and their own games, and sell them, all without asking (Lee, Dec 26), with the credit
+  "PactoTech. Made with Suno." AI training isn't allowed, because of Suno's terms. Both licences are in `StepStream Song Pack/LICENSE.txt` in the songs' repository.
+- Settings > Songs > "Find more songs" opens `docs/SONGS.md`, a list of places with song packs. Links only:
+  StepStream doesn't ship those packs or claim any connection. An empty song list says where to add songs.
+
 ## Interface resolution
 Screens are laid out on a 1920x1080 canvas, but everything on them is drawn at the
 display's own resolution (Lee, Dec 2026: "keep everything crisp"):
@@ -1434,7 +1484,7 @@ How it works (`crates/stepcraft/src/visualizer/`):
   designed at the default 0.5 and above and darker below.
 
 Presets: MilkDrop `.milk` files are user-installed (their licences are unclear,
-so none ship): anywhere under `<config>/Visualizer/` or a `Visualizer` folder next
+so none ship but our own, see "Presets a song asks for"): anywhere under `<config>/Visualizer/` or a `Visualizer` folder next
 to the executable. Images for presets are found in any folder below those; projectM only
 gets the folders that hold images, because it searches them again for every preset that
 uses one (0.6 s each with 9,795 presets in the way).
@@ -1450,6 +1500,35 @@ their own ("Behind the lessons"). Settings (Settings
 - `settings.video.visualizer_shuffle`: random order without repeats (default) or
   name order.
 - `settings.video.visualizer_preset_seconds`: 5-600, default 30 (2.5 s blends).
+
+### Presets a song asks for
+Lee, Dec 26: "Can we add info to influence the visualizer, without breaking stepmania compatibility? Is there a
+train style preset we can trigger a few times in the song?"
+
+`#STEPSTREAMPRESETS` in the song's header ("StepStream's own song tags") lists `beat=preset` entries with commas
+between:
+
+```
+#STEPSTREAMPRESETS:128=Train,
+160=,
+256=Train tunnel,
+288=;
+```
+
+- From that beat on the visualizer holds that preset, until the next entry. An empty name goes back to the usual
+  rotation. Entries can be in any order. A preset name with a comma in it can't be used.
+- Names work like a line in `curated.txt` (a file name or a path below the preset folder, with or
+  without `.milk`). The player's own presets come first, then the ones that come with the game. A name nobody has changes
+  nothing.
+- It follows the song's position, so practice loops, rewinds and song speed all land right. Blends take 1 s and
+  start 0.5 s early, so the picture is half there on the beat.
+- A combo milestone doesn't switch away from it. One too heavy for the computer is drawn lighter, not skipped.
+- It shows wherever the visualizer would: not over a song's video, not with `visualizer = "built_in"` and not on
+  the Low tier. Without any presets of the player's own, the song's still show, with the line stand-in between.
+- Our own presets are in `assets/visualizer/presets` (MIT, drawn for the game), and only show when a song asks:
+  **Train** (a steam train from the side; steam and lamps follow the bass) and **Train tunnel** (the view from
+  the cab). Useful Engine uses both.
+- Code: `preset_cues` in `stepcraft-chart/src/song.rs`, `presets::named` and the cue in `visualizer/worker.rs`.
 
 ### Holding the frame rate
 Lee, Dec 2026: "we really need a lock on the 60FPS", at the display's own rate up to 120 and beyond.
@@ -1557,8 +1636,9 @@ The game was called STEPcraft before December 2026. People see StepStream everyw
 these keep the old name, because installs, scores, links or older versions depend on it:
 - The data folder: `%APPDATA%\STEPcraft`, `~/.config/stepcraft`, and on Batocera
   `system/configs/stepcraft`, `roms/stepcraft` and `roms/ports/.data/STEPcraft`.
-- Release files (`STEPcraft-<os>-<arch>.zip`, `STEPcraft-batocera-<arch>.zip`) and the
-  `STEPcraft/` folder inside them: older versions look for exactly these to update.
+- The release files the updater and the Batocera installer fetch (`STEPcraft-<os>-<arch>.zip`,
+  `STEPcraft-batocera-<arch>.zip`) and the `STEPcraft/` folder inside every zip: older versions look for
+  exactly these to update.
 - `stepcraft.exe` / `stepcraft` and its companion programs: shortcuts and front ends
   start them by name. Also the crates, `STEPCRAFT_*` variables, `.stepcraft` bundles,
   `stepcraft-mcp`, the shortcut file names on Linux and the sACN source name `STEPcraft`.
@@ -2300,7 +2380,7 @@ push the tag `scripts/version.sh tag` prints. `.github/workflows/release.yml` ch
 version (else the updated game would think it is still old and update forever),
 builds the three updater zips (`scripts/package.sh`; Windows is cross-built with
 mingw-w64; projectM comes from `packaging/projectm/build.sh`, for Windows in a job of its
-own on a Windows runner) and the two Batocera zips, writes `SHA256SUMS.txt` over all of them and
+own on a Windows runner) and the two Batocera zips, and the zips with the songs ("Songs in the download"), writes `SHA256SUMS.txt` over all of them and
 publishes them, with `docs/releases/<label>.md` as the notes when it exists. Other
 assets (starter songs, videos) are added to the release by hand.
 `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux and the Windows

@@ -1,0 +1,179 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+// A steam train at full speed. Drawn for StepStream; MIT licence, like the game.
+fRating=5.000
+fGammaAdj=1.000
+fDecay=1.000
+fVideoEchoZoom=1.000
+fVideoEchoAlpha=0.000
+nWaveMode=0
+bTexWrap=0
+fWaveAlpha=0.000
+zoom=1.000
+rot=0.000
+warp=0.000
+sx=1.000
+sy=1.000
+ob_a=0.000
+ib_a=0.000
+nMotionVectorsX=0.000
+nMotionVectorsY=0.000
+mv_a=0.000
+per_frame_1=dt = min(max(time - was, 0.001), 0.1);
+per_frame_2=was = time;
+per_frame_3=loud = loud + (min(bass_att, 2) - loud) * min(1, dt * 2);
+per_frame_4=turn = turn + dt * 6.2832 * (0.85 + 0.35 * loud);
+per_frame_5=turn = if(above(turn, 6283.2), turn - 6283.2, turn);
+per_frame_6=q1 = turn;
+per_frame_7=q2 = turn * 0.105;
+per_frame_8=q3 = pow(abs(sin(turn)), 6) * (0.5 + 0.5 * min(bass, 2));
+per_frame_9=q4 = dt * 60;
+per_frame_10=kick = max(kick * exp(-dt * 7), min(max(bass - 1, 0), 1));
+per_frame_11=q5 = kick;
+per_frame_12=q6 = sin(turn * 2) * 0.0022 + kick * 0.004;
+warp_1=`shader_body
+warp_2=`{
+warp_3=`  // The picture kept from frame to frame is only the steam: it streams back,
+warp_4=`  // rises, spreads and thins.
+warp_5=`  float2 p = (uv - 0.5) * float2(1.7778, 1);
+warp_6=`  float age = saturate((0.66 - p.x) * 0.9);
+warp_7=`  float2 n = tex2D(sampler_noise_hq, uv * 0.9 + float2(time * 0.21, time * 0.03)).xy - 0.5;
+warp_8=`  float2 m = tex2D(sampler_noise_hq, uv * 0.35 + float2(time * 0.10, 0.3 - time * 0.02)).xy - 0.5;
+warp_9=`  float2 v = float2(0.0066 - 0.0012 * age, 0.0016 * (1 - age) + 0.0002) + (n * 0.0022 + m * 0.0030) * (0.4 + age);
+warp_10=`  float2 u = uv + v * q4;
+warp_11=`  float d = 0.0016;
+warp_12=`  float s = tex2D(sampler_main, u).x * 0.52;
+warp_13=`  s += (tex2D(sampler_main, u + float2(d, 0)).x + tex2D(sampler_main, u - float2(d, 0)).x) * 0.12;
+warp_14=`  s += (tex2D(sampler_main, u + float2(0, d * 1.8)).x + tex2D(sampler_main, u - float2(0, d * 1.8)).x) * 0.12;
+warp_15=`  s = s * pow(0.9950, q4) - 0.0009 * q4;
+warp_16=`  float2 c = p - float2(0.575, -0.262);
+warp_17=`  s += smoothstep(0.052, 0.012, length(c * float2(1, 0.8))) * (0.05 + 0.40 * q3) * q4;
+warp_18=`  ret = saturate(s) * step(u.x, 0.995);
+warp_19=`}
+comp_1=`float box(float2 p, float2 c, float2 h) { float2 d = abs(p - c) - h; return length(max(d, 0)) + min(max(d.x, d.y), 0); }
+comp_2=`float rod(float2 p, float2 a, float2 b) { float2 d = b - a; float t = saturate(dot(p - a, d) / dot(d, d)); return length(p - a - d * t); }
+comp_3=`float wheel(float2 p, float2 c, float r, float a) {
+comp_4=`  p -= c;
+comp_5=`  float l = length(p);
+comp_6=`  float rim = abs(l - r * 0.90) - r * 0.10;
+comp_7=`  float k = 0.6283;
+comp_8=`  float g = atan2(p.y, p.x) + a;
+comp_9=`  g = abs(g - k * floor(g / k + 0.5)) * l;
+comp_10=`  float spoke = max(g - r * 0.035, l - r * 0.9);
+comp_11=`  return min(min(rim, spoke), l - r * 0.22);
+comp_12=`}
+comp_13=`float hill(float x) { return sin(x * 1.3) * 0.5 + sin(x * 2.9 + 1.7) * 0.28 + sin(x * 6.1 + 0.4) * 0.12; }
+comp_14=`shader_body
+comp_15=`{
+comp_16=`  float2 p = (uv - 0.5) * float2(1.7778, -1);
+comp_17=`  float3 pink = float3(1.0, 0.16, 0.56), cyan = float3(0.12, 0.85, 1.0), violet = float3(0.42, 0.14, 0.95), gold = float3(1.0, 0.72, 0.28);
+comp_18=`
+comp_19=`  // Sky, stars and a low sun.
+comp_20=`  float up = saturate(p.y + 0.5);
+comp_21=`  float3 c = lerp(float3(0.95, 0.22, 0.42), float3(0.20, 0.06, 0.42), smoothstep(0.25, 0.75, up));
+comp_22=`  c = lerp(c, float3(0.03, 0.03, 0.16), smoothstep(0.65, 1.05, up));
+comp_23=`  c += pow(tex2D(sampler_noise_lq, uv * float2(1.7, 1)).x, 18) * smoothstep(0.6, 1.0, up) * 1.5;
+comp_24=`  float2 sp = p - float2(0.12, 0.10);
+comp_25=`  float sd = length(sp);
+comp_26=`  float bars = smoothstep(0.0, 0.004, abs(frac(sp.y * 16) - 0.5) / 16 - 0.022 * saturate(0.35 - sp.y * 2.6));
+comp_27=`  float3 sun = lerp(float3(1.0, 0.15, 0.50), float3(1.0, 0.85, 0.35), saturate(sp.y * 2 + 0.5));
+comp_28=`  c += sun * 0.45 * exp(-max(sd - 0.27, 0) * 7) * (0.8 + 0.5 * q5);
+comp_29=`  c = lerp(c, sun * 1.1, smoothstep(0.272, 0.268, sd) * bars);
+comp_30=`
+comp_31=`  // Hills far and near, at their own speeds.
+comp_32=`  float h1 = -0.05 + 0.070 * hill(p.x * 1.6 + q2 * 0.10);
+comp_33=`  float h2 = -0.15 + 0.055 * hill(p.x * 2.6 + q2 * 0.32 + 4);
+comp_34=`  c = lerp(c, float3(0.34, 0.08, 0.46), smoothstep(0.003, -0.003, p.y - h1));
+comp_35=`  c += pink * 0.5 * exp(-abs(p.y - h1) * 160);
+comp_36=`  c = lerp(c, float3(0.10, 0.03, 0.24), smoothstep(0.003, -0.003, p.y - h2));
+comp_37=`  c += violet * 0.7 * exp(-abs(p.y - h2) * 160);
+comp_38=`
+comp_39=`  // Telegraph poles and their sagging wires.
+comp_40=`  float px = p.x + q2;
+comp_41=`  float cell = (frac(px / 1.15) - 0.5) * 1.15;
+comp_42=`  float pole = min(box(float2(cell, p.y), float2(0, 0), float2(0.007, 0.34)), box(float2(cell, p.y), float2(0, 0.27), float2(0.060, 0.006)));
+comp_43=`  float sag = 0.28 - 0.075 * (1 - pow(abs(abs(cell) - 0.575) / 0.575, 2));
+comp_44=`  c = lerp(c, float3(0.04, 0.01, 0.12), smoothstep(0.0015, -0.0015, pole));
+comp_45=`  c = lerp(c, float3(0.04, 0.01, 0.12), 0.8 * smoothstep(0.0030, 0.0012, min(abs(p.y - sag), abs(p.y - sag - 0.022))));
+comp_46=`
+comp_47=`  // Steam, lit from below by the sun.
+comp_48=`  float s = tex2D(sampler_main, uv).x;
+comp_49=`  float e = tex2D(sampler_main, uv + float2(0.006, 0.014)).x;
+comp_50=`  float3 steam = lerp(float3(0.62, 0.20, 0.70), float3(1.0, 0.86, 0.82), saturate(0.45 + (s - e) * 2.2 + s * 0.35));
+comp_51=`  float puff = tex2D(sampler_noise_hq, uv * float2(1.4, 0.8) + float2(time * 0.40, -0.04 * time)).x;
+comp_52=`  c = lerp(c, steam * (0.75 + 0.5 * puff), saturate(s * 1.5 - 0.30 * (1 - puff)) * 0.92);
+comp_53=`
+comp_54=`  // Ground: ballast rushing by, sleepers and the rail.
+comp_55=`  if (p.y < -0.300) {
+comp_56=`    float depth = (-0.300 - p.y);
+comp_57=`    float streak = tex2D(sampler_noise_hq, float2((p.x + q2) * 0.35 / (1 + depth * 3), depth * 1.6)).x;
+comp_58=`    c = float3(0.05, 0.02, 0.13) + violet * 0.35 * streak * streak;
+comp_59=`    float tie = abs(frac((p.x + q2) / 0.105) - 0.5) * 0.105;
+comp_60=`    c = lerp(c, float3(0.42, 0.14, 0.46), smoothstep(0.026, 0.022, tie) * step(abs(depth - 0.032), 0.010));
+comp_61=`  }
+comp_62=`  c = lerp(c, lerp(cyan, float3(1, 1, 1), 0.4) * 0.9, smoothstep(0.0055, 0.0035, abs(p.y + 0.305)));
+comp_63=`
+comp_64=`  // The train. b is everything solid, w the lit windows.
+comp_65=`  float2 t = p - float2(0, q6);
+comp_66=`  float b = box(t, float2(0.335, 0.010), float2(0.315, 0.088)) - 0.008;
+comp_67=`  b = min(b, box(t, float2(0.625, 0.010), float2(0.035, 0.100)) - 0.006);
+comp_68=`  b = min(b, box(t, float2(0.575, 0.170), float2(0.026 + 0.10 * max(t.y - 0.19, 0), 0.075)));
+comp_69=`  b = min(b, box(t, float2(0.575, 0.245), float2(0.044, 0.010)));
+comp_70=`  b = min(b, length((t - float2(0.390, 0.105)) * float2(1, 0.8)) - 0.040);
+comp_71=`  b = min(b, length((t - float2(0.200, 0.105)) * float2(1, 0.8)) - 0.034);
+comp_72=`  b = min(b, box(t, float2(0.690, 0.135), float2(0.028, 0.026)) - 0.003);
+comp_73=`  b = min(b, box(t, float2(0.290, -0.115), float2(0.400, 0.010)));
+comp_74=`  b = min(b, box(t, float2(0.625, -0.172), float2(0.050, 0.034)) - 0.006);
+comp_75=`  b = min(b, box(t, float2(0.680, -0.135), float2(0.035, 0.016)));
+comp_76=`  b = min(b, max(max(-0.292 - t.y, t.y + 0.145), max(t.x - 0.800 - (t.y + 0.292) * -0.65, 0.660 - t.x)));
+comp_77=`  b = min(b, box(t, float2(-0.090, 0.040), float2(0.105, 0.155)));
+comp_78=`  b = min(b, box(t, float2(-0.095, 0.212), float2(0.145, 0.011)) - 0.005);
+comp_79=`  b = min(b, box(t, float2(-0.385, -0.075), float2(0.140, 0.120)) - 0.004);
+comp_80=`  b = min(b, box(t, float2(-0.385, -0.225), float2(0.150, 0.012)));
+comp_81=`  float coal = 0.050 + 0.030 * sin((t.x + 0.385) * 9 + 1.57) + 0.006 * sin(t.x * 130);
+comp_82=`  b = min(b, max(t.y - coal, box(t, float2(-0.385, 0.030), float2(0.125, 0.08))));
+comp_83=`  b = min(b, box(t, float2(-0.55, -0.215), float2(0.36, 0.007)));
+comp_84=`  float cx = (frac((t.x + 0.570) / 0.78) - 1) * 0.78;
+comp_85=`  float coach = max(t.x + 0.570, max(box(float2(cx, t.y), float2(-0.39, -0.045), float2(0.365, 0.165)) - 0.008, -1));
+comp_86=`  b = min(b, coach);
+comp_87=`  float wx = (frac((cx + 0.045) / 0.115) - 0.5) * 0.115;
+comp_88=`  float w = max(max(coach + 0.03, box(float2(wx, t.y), float2(0, 0.020), float2(0.034, 0.045)) - 0.006), t.x + 0.570);
+comp_89=`  w = min(w, box(t, float2(-0.075, 0.105), float2(0.055, 0.050)) - 0.006);
+comp_90=`
+comp_91=`  // Wheels stay on the rail; the rods join their crank pins.
+comp_92=`  float a = q1;
+comp_93=`  float2 crank = float2(cos(a), -sin(a)) * 0.052;
+comp_94=`  float o = wheel(p, float2(0.030, -0.195), 0.103, a);
+comp_95=`  o = min(o, wheel(p, float2(0.245, -0.195), 0.103, a));
+comp_96=`  o = min(o, wheel(p, float2(0.460, -0.195), 0.103, a));
+comp_97=`  o = min(o, wheel(p, float2(0.625, -0.252), 0.047, a * 2.2));
+comp_98=`  o = min(o, wheel(p, float2(-0.305, -0.248), 0.051, a * 2.0));
+comp_99=`  o = min(o, wheel(p, float2(-0.465, -0.248), 0.051, a * 2.0));
+comp_100=`  float bogie = wheel(float2(cx < -0.39 ? cx + 0.63 : cx + 0.15, p.y), float2(0, -0.248), 0.051, a * 2.0);
+comp_101=`  o = min(o, p.x < -0.570 ? bogie : 1);
+comp_102=`  float r = rod(p, float2(0.030, -0.195) + crank, float2(0.460, -0.195) + crank) - 0.0065;
+comp_103=`  float2 slide = float2(0.520 + crank.x, -0.180);
+comp_104=`  r = min(r, rod(p, float2(0.245, -0.195) + crank, slide) - 0.005);
+comp_105=`
+comp_106=`  float3 body = float3(0.050, 0.015, 0.110) + float3(0.16, 0.05, 0.26) * smoothstep(-0.10, 0.12, t.y) * step(b, 0);
+comp_107=`  float rim = exp(-abs(b) * 210);
+comp_108=`  c = lerp(c, body, smoothstep(0.0015, -0.0015, b));
+comp_109=`  c += lerp(violet, pink, smoothstep(-0.15, 0.15, t.y)) * rim * (0.75 + 0.6 * q5);
+comp_110=`  float band = min(abs(t.x - 0.115), min(abs(t.x - 0.290), abs(t.x - 0.480)));
+comp_111=`  c += pink * 0.55 * smoothstep(0.006, 0.003, band) * step(abs(t.y - 0.010), 0.088) * step(b, 0);
+comp_112=`  c = lerp(c, gold * (1.0 + 0.5 * q5), smoothstep(0.002, -0.002, w));
+comp_113=`  c += gold * 0.30 * exp(-max(w, 0) * 26);
+comp_114=`  c = lerp(c, float3(0.10, 0.04, 0.22), smoothstep(0.0015, -0.0015, o));
+comp_115=`  c += cyan * (0.8 + 0.6 * q5) * exp(-abs(o) * 260);
+comp_116=`  c = lerp(c, lerp(cyan, float3(1, 1, 1), 0.65), smoothstep(0.0015, -0.0015, r));
+comp_117=`  c += cyan * 0.35 * exp(-max(r, 0) * 70);
+comp_118=`
+comp_119=`  // The lamp and its beam.
+comp_120=`  float2 l = t - float2(0.720, 0.135);
+comp_121=`  float beam = smoothstep(0.32, 0.0, abs(l.y + l.x * 0.12) / max(l.x + 0.03, 0.001)) * step(0, l.x);
+comp_122=`  c += float3(1.0, 0.92, 0.70) * (beam * (0.40 + 0.35 * q5) + 0.020 / (dot(l, l) * 26 + 0.018) * (0.5 + 0.6 * q5));
+comp_123=`  ret = c;
+comp_124=`}

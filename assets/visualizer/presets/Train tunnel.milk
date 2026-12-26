@@ -1,0 +1,107 @@
+MILKDROP_PRESET_VERSION=201
+PSVERSION=3
+PSVERSION_WARP=3
+PSVERSION_COMP=3
+[preset00]
+// The view from the cab, through a tunnel. Drawn for StepStream; MIT licence, like the game.
+fRating=5.000
+fGammaAdj=1.000
+fDecay=1.000
+fVideoEchoZoom=1.000
+fVideoEchoAlpha=0.000
+nWaveMode=0
+bTexWrap=0
+fWaveAlpha=0.000
+zoom=1.000
+rot=0.000
+warp=0.000
+sx=1.000
+sy=1.000
+ob_a=0.000
+ib_a=0.000
+nMotionVectorsX=0.000
+nMotionVectorsY=0.000
+mv_a=0.000
+per_frame_1=dt = min(max(time - was, 0.001), 0.1);
+per_frame_2=was = time;
+per_frame_3=loud = loud + (min(bass_att, 2) - loud) * min(1, dt * 2);
+per_frame_4=turn = turn + dt * 6.2832 * (0.85 + 0.35 * loud);
+per_frame_5=turn = if(above(turn, 6283.2), turn - 6283.2, turn);
+per_frame_6=q1 = turn;
+per_frame_7=q2 = turn * 0.105;
+per_frame_8=q3 = pow(abs(sin(turn)), 6) * (0.5 + 0.5 * min(bass, 2));
+per_frame_9=q4 = dt * 60;
+per_frame_10=kick = max(kick * exp(-dt * 7), min(max(bass - 1, 0), 1));
+per_frame_11=q5 = kick;
+per_frame_12=q6 = sin(turn * 2) * 0.0022 + kick * 0.004;
+warp_1=`shader_body
+warp_2=`{
+warp_3=`  ret = tex2D(sampler_main, uv).xyz * 0.5;
+warp_4=`}
+comp_1=`shader_body
+comp_2=`{
+comp_3=`  float3 pink = float3(1.0, 0.16, 0.56), cyan = float3(0.12, 0.85, 1.0), violet = float3(0.42, 0.14, 0.95), gold = float3(1.0, 0.72, 0.28);
+comp_4=`  float go = q2 * 5;
+comp_5=`  float2 p = (uv - 0.5) * float2(1.7778, -1);
+comp_6=`  p.y += q6 * 1.5;
+comp_7=`
+comp_8=`  // Where the ray meets the round wall or the ground floor; the line bends
+comp_9=`  // slowly left and right with distance.
+comp_10=`  float bend = sin(time * 0.23) * 0.035 + sin(time * 0.41 + 1) * 0.02;
+comp_11=`  float2 v = p;
+comp_12=`  float z = 1;
+comp_13=`  float2 hit = p;
+comp_14=`  float ground = 0;
+comp_15=`  float r = length(v);
+comp_16=`  z = 1.0 / max(r, 0.012);
+comp_17=`  v = p - float2(bend * z / (1 + z * 0.09) * 0.16, 0);
+comp_18=`  r = length(v);
+comp_19=`  z = 1.0 / max(r, 0.012);
+comp_20=`  hit = v * z;
+comp_21=`  if (v.y < 0) {
+comp_22=`    float zf = 0.52 / max(-v.y, 0.004);
+comp_23=`    if (zf < z) { z = zf; hit = v * z; ground = 1; }
+comp_24=`  }
+comp_25=`  float along = z * 1.6 + go;
+comp_26=`  float fog = exp(-z * 0.085);
+comp_27=`  float aa = 0.012 * z;
+comp_28=`  float3 c = 0;
+comp_29=`
+comp_30=`  if (ground < 0.5) {
+comp_31=`    // Brick rings, a bright rib every few metres, and lamps on both sides.
+comp_32=`    float an = atan2(hit.x, hit.y);
+comp_33=`    float ring = abs(frac(along / 4) - 0.5) * 4;
+comp_34=`    float n = tex2D(sampler_noise_hq, float2(an * 0.35, along * 0.06)).x;
+comp_35=`    c = lerp(float3(0.09, 0.03, 0.22), float3(0.26, 0.07, 0.40), n);
+comp_36=`    float bz = frac(along * 1.5);
+comp_37=`    float row = frac(an * 5 + step(0.5, frac(along * 0.75)) * 0.5);
+comp_38=`    c *= 0.72 + 0.28 * smoothstep(0.0, 0.10, min(min(bz, 1 - bz), min(row, 1 - row) * 1.3) + aa * 0.3);
+comp_39=`    float id = floor(along / 4);
+comp_40=`    float3 col = frac(id * 0.5) < 0.25 ? pink : cyan;
+comp_41=`    c += col * (smoothstep(0.16 + aa, 0.10, ring) * (1.0 + 0.8 * q5) + 0.55 * exp(-ring * 2.6));
+comp_42=`    float lz = abs(frac(along / 4 + 0.5) - 0.5) * 4;
+comp_43=`    float ly = abs(abs(an) - 1.25);
+comp_44=`    c += gold * (smoothstep(0.55 + aa, 0.40, lz) * smoothstep(0.045 + aa * 0.3, 0.030, ly) * 2.2 + 0.40 * exp(-lz * 1.3 - ly * 5));
+comp_45=`    float pipe = abs(abs(an) - 0.75);
+comp_46=`    c += violet * 0.9 * smoothstep(0.022 + aa * 0.3, 0.010, pipe);
+comp_47=`  } else {
+comp_48=`    // Ballast, sleepers and two shining rails.
+comp_49=`    float x = hit.x;
+comp_50=`    float n = tex2D(sampler_noise_hq, float2(x * 0.8, along * 0.25)).x;
+comp_51=`    c = float3(0.05, 0.02, 0.12) + float3(0.22, 0.09, 0.32) * n * n;
+comp_52=`    float tie = abs(frac(along * 1.25) - 0.5);
+comp_53=`    float ta = smoothstep(0.26 + aa * 0.8, 0.22, tie) * smoothstep(0.56, 0.54, abs(x));
+comp_54=`    c = lerp(c, float3(0.50, 0.17, 0.44), ta * 0.9);
+comp_55=`    float rail = abs(abs(x) - 0.36);
+comp_56=`    float3 shine = lerp(cyan, float3(1, 1, 1), 0.35 + 0.4 * exp(-z * 0.2));
+comp_57=`    c = lerp(c, shine * (1.0 + 0.7 * q5), smoothstep(0.034 + aa * 0.25, 0.022, rail));
+comp_58=`    c += cyan * 0.30 * exp(-rail * 11);
+comp_59=`    float ring = abs(frac(along / 4) - 0.5) * 4;
+comp_60=`    c += (frac(floor(along / 4) * 0.5) < 0.25 ? pink : cyan) * 0.22 * exp(-ring * 2.2);
+comp_61=`  }
+comp_62=`  c *= fog * (0.85 + 0.4 * q5);
+comp_63=`  // Daylight at the far end.
+comp_64=`  float d = length(v);
+comp_65=`  c += float3(1.0, 0.80, 0.62) * (0.0032 / (d * d + 0.0022)) * (0.55 + 0.35 * q5);
+comp_66=`  ret = c;
+comp_67=`}

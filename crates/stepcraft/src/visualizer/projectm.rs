@@ -243,6 +243,12 @@ impl<'a> Instance<'a> {
         true
     }
 
+    /// Seconds a smooth [`Self::load_preset`] takes from here on.
+    pub fn set_blend(&self, seconds: f64) {
+        // SAFETY: plain C call.
+        unsafe { (self.api.set_soft_cut_duration)(self.handle, seconds) };
+    }
+
     /// Feeds interleaved stereo samples (only the newest projectM keeps).
     pub fn add_pcm(&self, samples: &[f32]) {
         // SAFETY: plain C call.

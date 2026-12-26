@@ -260,6 +260,10 @@ enum RowId {
     ReportIdea,
     ReportLog,
     ReportPage,
+    /// The songs that came with the game (Songs tab).
+    IncludedSongs,
+    /// Open the list of places with song packs in the browser.
+    MoreSongs,
     Info,
 }
 
@@ -797,6 +801,31 @@ impl SettingsScreen {
                         folder(n0 + i + 1, extra.display().to_string(), extra.clone(), true),
                     ));
                 }
+                // The songs that came with the game: always there, always last.
+                if let Some(dir) = crate::assets::included_songs() {
+                    if let Some(i) = infos.iter().find(|i| i.path == dir) {
+                        let mut kind = "In the game's own folder".to_string();
+                        if i.duplicates > 0 {
+                            kind.push_str(&format!(
+                                " \u{b7} {} hidden",
+                                plural(i.duplicates, "duplicate")
+                            ));
+                        }
+                        rows.push(row(
+                            RowId::IncludedSongs,
+                            "",
+                            Kind::Folder {
+                                n: n0 + ctx.args.songs.len() + 1,
+                                path: "Songs that came with StepStream".into(),
+                                kind,
+                                count: plural(i.songs, "song"),
+                                status: "Up to date".into(),
+                                status_color: pal().judgment_great,
+                                fixed: true,
+                            },
+                        ));
+                    }
+                }
                 rows.push(
                     match self
                         .entry
@@ -842,6 +871,13 @@ impl SettingsScreen {
                     "Look for new and changed songs",
                     Kind::Button {
                         label: "Rescan now".into(),
+                    },
+                ));
+                rows.push(row(
+                    RowId::MoreSongs,
+                    "Places to download song packs",
+                    Kind::Button {
+                        label: "Find more songs".into(),
                     },
                 ));
                 rows
@@ -2539,6 +2575,16 @@ impl SettingsScreen {
             (RowId::Rescan, _) => {
                 ctx.requests.push(Request::Rescan);
                 self.say("Rescanning song folders", false);
+            }
+            (RowId::MoreSongs, _) => {
+                let page = format!("github.com/{}/blob/main/docs/SONGS.md", crate::update::REPO);
+                match sdl3::url::open_url(&format!("https://{page}")) {
+                    Ok(()) => self.say("Opened in your browser", false),
+                    Err(e) => {
+                        log::warn!("browser: {e}");
+                        self.say(format!("No browser here: {page}"), true);
+                    }
+                }
             }
             (RowId::CoinOps, _) => self.start_coinops(ctx),
             (RowId::DataFolder, _) => {

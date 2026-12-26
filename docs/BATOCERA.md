@@ -43,7 +43,7 @@ StepStream writes is under `/userdata`, so Batocera upgrades keep it.
    ```
    curl -fsSL https://raw.githubusercontent.com/leecyrille/StepStream/main/packaging/batocera/install.sh | bash
    ```
-   It downloads the right build for the machine, installs it into Ports, adds the
+   It downloads the right build for the machine, installs it into Ports with its own songs, adds the
    16 free starter songs to `/userdata/roms/stepcraft` and the
    [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop)
    MilkDrop presets for the visualizer. Skip either with
@@ -101,6 +101,8 @@ on it in Ports and turn on **Advanced game options > Launch at start** (names as
 38). To get out, press Alt + F4 on a keyboard, or run `killall stepcraft` over SSH.
 
 ## Songs
+
+StepStream comes with eight songs of its own, kept with the game. [Where to find more](SONGS.md).
 
 Put StepMania, ITGmania or OutFox song packs in `/userdata/roms/stepcraft`
 (`\\BATOCERA\share\roms\stepcraft`), one folder per pack with one folder per song

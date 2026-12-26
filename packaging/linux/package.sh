@@ -9,6 +9,7 @@
 #   target-dir    cargo's release dir holding stepcraft, stepcraft-pack-optimizer
 #                 and stepcraft-visualizer (e.g. target/release)
 #   projectm-dir  optional: folder with libprojectM-4.so* and LICENSE-projectM.txt
+# With SONGS_DIR set (see scripts/songs.sh) the songs that come with the game go in too.
 # Run from the repository root. See docs/BATOCERA.md.
 set -euo pipefail
 
@@ -40,6 +41,8 @@ if [ -n "$pm_dir" ] && [ -e "$pm_dir/libprojectM-4.so" ]; then
     cp "$pm_dir"/LICENSE-projectM.txt "$game/"
     [ -f "$pm_dir/README-projectM.txt" ] && cp "$pm_dir/README-projectM.txt" "$game/"
 fi
+
+[ -n "${SONGS_DIR:-}" ] && cp -r "$SONGS_DIR" "$game/Songs"
 
 mkdir -p "$dist"
 

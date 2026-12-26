@@ -24,3 +24,10 @@ The presets behind the training lessons, by name, in three kinds. The file expla
 format; the rules are in docs/SPEC.md "Behind the lessons". Chosen on 2026-12-26 from pictures of about 960
 of the pack's presets, then 65 of them watched for 10 s each. Left out: anything that jumped in
 brightness, was nearly white, cost over 1.2 ms in the table above, or had a rude name.
+
+# presets
+
+Presets drawn for StepStream, under the game's MIT licence. They stay out of the usual rotation: a song asks for one by
+name (docs/SPEC.md "Presets a song asks for"). Edit the `.milk` files directly; the picture is the `comp_` shader, and in
+Train the `warp_` shader moves the steam. projectM falls back to a plain picture without a word if a shader has an
+error, so look at the result. `flat` is one word to avoid as a variable name: it is reserved in GLSL.

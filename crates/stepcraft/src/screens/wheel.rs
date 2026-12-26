@@ -60,7 +60,7 @@ use super::menu::look;
 use super::{Next, PlayRequest, PracticeRequest};
 use crate::app::{Ctx, Input, Session, TextKey};
 use crate::images::{Decode, ImageLoader, Job, TextureCache};
-use crate::library::SongMeta;
+use crate::library::{MenuPick, SongMeta};
 use crate::logo_colors::{LogoColors, LogoFade};
 use crate::songart;
 use crate::theme::{self, pal, player_color, rgb8, H, W};
@@ -110,6 +110,8 @@ const PREVIEW_MAX: f64 = 300.0;
 /// The selection rests this long before its preview loads (scrolling past
 /// a song doesn't start it).
 const PREVIEW_REST: f64 = 0.2;
+/// How soon the jukebox looks again when it found no song it may play.
+const JUKEBOX_RETRY: f64 = 30.0;
 /// With no input for this long the wheel turns into a jukebox.
 const JUKEBOX_IDLE: f64 = 300.0;
 /// Banner textures kept around (rows scrolled past recently).
@@ -843,10 +845,17 @@ impl WheelScreen {
     fn roll_group_pick(&mut self, ctx: &mut Ctx, row: Folder, group: usize) {
         let roll = ctx.random();
         let last = self.group_pick.and_then(|p| p.song);
-        let song = self.wheel.random_in_group(group, roll, last, |s| {
+        // The game picks this one, so no song with lyrics.
+        let playable = |s: usize| {
             let m = &ctx.library.songs[s];
             m.music.is_some() && !ctx.broken_audio.contains(&m.summary.id)
-        });
+        };
+        let lyrics = |s: usize| ctx.library.songs[s].lyrics;
+        let shown = self.wheel.shown_songs(group);
+        let pick = MenuPick::among(shown.into_iter().filter(|&s| playable(s)).map(lyrics));
+        let song = self
+            .wheel
+            .random_in_group(group, roll, last, |s| playable(s) && pick.allows(lyrics(s)));
         self.group_pick = Some(GroupPick {
             row,
             group,
@@ -1263,10 +1272,32 @@ impl WheelScreen {
 
     fn select_random(&mut self, ctx: &mut Ctx) {
         let roll = ctx.random();
-        if let Some(WheelEntry::Song { song, .. }) = self.wheel.random_pick(roll) {
-            let id = self.wheel.library().songs[song].id.clone();
-            self.wheel.select_song(&id);
-        }
+        self.select_rolled(roll, |_| true);
+    }
+
+    /// The jukebox's next song: a random one without lyrics. False: none.
+    fn select_jukebox(&mut self, ctx: &mut Ctx) -> bool {
+        let roll = ctx.random();
+        let playable = |s: usize| {
+            let m = &ctx.library.songs[s];
+            m.music.is_some() && !ctx.broken_audio.contains(&m.summary.id)
+        };
+        let lyrics = |s: usize| ctx.library.songs[s].lyrics;
+        let listed = self.wheel.entries().iter().filter_map(|e| match e {
+            WheelEntry::Song { song, .. } if playable(*song) => Some(lyrics(*song)),
+            _ => None,
+        });
+        let pick = MenuPick::among(listed);
+        self.select_rolled(roll, |s| playable(s) && pick.allows(lyrics(s)))
+    }
+
+    /// Goes to a random listed song that `allowed` lets through, if any.
+    fn select_rolled(&mut self, roll: u64, allowed: impl Fn(usize) -> bool) -> bool {
+        let Some(WheelEntry::Song { song, .. }) = self.wheel.random_pick(roll, allowed) else {
+            return false;
+        };
+        let id = self.wheel.library().songs[song].id.clone();
+        self.wheel.select_song(&id)
     }
 
     /// Songs found by the background scan (or one removed): rebuild the
@@ -1518,6 +1549,10 @@ impl WheelScreen {
             self.last_input = ctx.now;
             if self.jukebox {
                 self.jukebox = false;
+                if self.preview.since > ctx.now {
+                    // It had found nothing to play: back to the song here.
+                    self.preview.song = None;
+                }
                 log::info!("wheel: jukebox off");
             }
         }
@@ -1899,7 +1934,18 @@ impl WheelScreen {
                 (Some(_), Some(p)) => self.roll_group_pick(ctx, p.row, p.group),
                 (Some(_), None) => {}
                 (None, _) => {
-                    self.select_random(ctx);
+                    if !self.select_jukebox(ctx) {
+                        // Every song here has lyrics: quiet, and look again
+                        // in a while (songs may still be loading).
+                        ctx.audio.stop_preview(1.0);
+                        self.preview = Preview {
+                            song: self.preview_song(),
+                            since: ctx.now + JUKEBOX_RETRY,
+                            started: true,
+                            ..Preview::default()
+                        };
+                        return;
+                    }
                     self.anim = 0.0;
                 }
             }
@@ -2616,7 +2662,9 @@ impl WheelScreen {
                 Align::Center,
             );
             let r = self.wheel.range();
-            let msg = if empty && self.search.is_some() {
+            let msg = if ctx.library.songs.is_empty() {
+                "Add a folder with song packs in StepStream Unlocked, under Settings > Songs. The \"Find more songs\" button there lists places to download packs.".to_string()
+            } else if empty && self.search.is_some() {
                 "No song, artist or pack matches your search.".to_string()
             } else if empty {
                 format!(

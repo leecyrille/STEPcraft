@@ -38,7 +38,7 @@ use stepcraft_gameplay::{Collection, Library, SongSummary};
 use crate::songart::{self, StepStats};
 
 /// Bump when [`SongMeta`] changes shape.
-const CACHE_VERSION: u32 = 5;
+const CACHE_VERSION: u32 = 6;
 /// Cache file name inside the config directory.
 pub const CACHE_FILE: &str = "song-cache.json";
 
@@ -70,6 +70,9 @@ pub struct SongMeta {
     pub row_color: Option<[u8; 3]>,
     /// Title colour on that row, picked for WCAG AA contrast.
     pub text_color: Option<[u8; 3]>,
+    /// Whether the music has words in it (`Song::lyrics`); `None`: unknown.
+    #[serde(default)]
+    pub lyrics: Option<bool>,
     pub sample_start: f64,
     pub sample_length: f64,
     /// Display BPM range (min, max).
@@ -86,6 +89,36 @@ pub struct SongMeta {
     /// (the wheel keeps the old ratings until then).
     #[serde(default)]
     pub rating_version: u32,
+}
+
+/// Which songs the game may play in the menus when it picks one itself
+/// (docs/SPEC.md "Lyrics and menu music").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuPick {
+    /// Only songs marked as having no lyrics.
+    Instrumental,
+    /// Songs nobody has marked, too.
+    Unmarked,
+}
+
+impl MenuPick {
+    /// For a pick out of `lyrics` ([`SongMeta::lyrics`] of the playable songs
+    /// there are to choose from): songs without lyrics when there are any.
+    pub fn among(lyrics: impl IntoIterator<Item = Option<bool>>) -> Self {
+        if lyrics.into_iter().any(|l| l == Some(false)) {
+            Self::Instrumental
+        } else {
+            Self::Unmarked
+        }
+    }
+
+    /// Never a song marked as having lyrics.
+    pub fn allows(self, lyrics: Option<bool>) -> bool {
+        match self {
+            Self::Instrumental => lyrics == Some(false),
+            Self::Unmarked => lyrics != Some(true),
+        }
+    }
 }
 
 impl SongMeta {
@@ -137,6 +170,7 @@ impl SongMeta {
             banner,
             row_color: colors.map(|c| c.0),
             text_color: colors.map(|c| c.1),
+            lyrics: song.lyrics,
             sample_start: song.sample_start,
             sample_length: song.sample_length,
             bpm,
@@ -1070,6 +1104,39 @@ mod tests {
                 "Pack D/Song 4"
             ]
         );
+    }
+
+    #[test]
+    fn songs_with_lyrics_stay_out_of_menu_picks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mk = |name: &str, tag: &str| {
+            let p = dir.path().join("Pack").join(name);
+            fs::create_dir_all(&p).unwrap();
+            fs::write(
+                p.join("song.ssc"),
+                format!("#TITLE:{name};\n{tag}#NOTES:dance-single::Easy:3::1000;"),
+            )
+            .unwrap();
+            fs::write(p.join("song.ogg"), b"").unwrap();
+        };
+        mk("A", "#STEPSTREAMLYRICS:NO;\n");
+        mk("B", "#STEPSTREAMLYRICS:YES;\n");
+        mk("C", "");
+        let cache = dir.path().join(CACHE_FILE);
+        let roots = [dir.path().to_path_buf()];
+        // The second scan reads the cache.
+        for _ in 0..2 {
+            let lib = SongLibrary::scan(&roots, Some(&cache));
+            let lyrics: Vec<_> = lib.songs.iter().map(|m| m.lyrics).collect();
+            assert_eq!(lyrics, [Some(false), Some(true), None]);
+            // Songs known to have none, when there are any.
+            let pick = MenuPick::among(lyrics.iter().copied());
+            let picked: Vec<_> = lyrics.iter().map(|&l| pick.allows(l)).collect();
+            assert_eq!(picked, [true, false, false]);
+        }
+        // Otherwise unmarked ones, never one with lyrics.
+        let pick = MenuPick::among([Some(true), None]);
+        assert!(pick.allows(None) && !pick.allows(Some(true)));
     }
 
     /// The same song in several roots (or twice in one) is listed once, from

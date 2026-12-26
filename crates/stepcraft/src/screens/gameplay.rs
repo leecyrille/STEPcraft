@@ -511,6 +511,10 @@ pub struct GameplayScreen {
     burst: (Burst, f64),
 }
 
+/// A preset the song asks for starts to blend in this long (s) before its
+/// beat, so that it is half there on it.
+const CUE_LEAD: f64 = 0.5;
+
 /// Life below which the visualizer starts turning red and brighter (Lee,
 /// Dec 20: "if you are getting near fail").
 const DANGER_LIFE: f64 = 0.3;
@@ -2059,7 +2063,13 @@ impl GameplayScreen {
         // The visualizer is the fallback: no image, and no video frame yet.
         let video_frame = self.video.as_ref().and_then(|v| v.texture()).is_some();
         if self.bg.is_none() && !video_frame {
-            ctx.update_visualizer(r);
+            if self.simfile.preset_cues.is_empty() {
+                ctx.update_visualizer(r);
+            } else {
+                let t = self.song_time + CUE_LEAD * self.music_rate;
+                let cue = self.simfile.preset_at(self.simfile.timing.beat_at_time(t));
+                ctx.update_visualizer_cued(r, cue);
+            }
         }
         let next = self.step(ctx, inputs, r);
         self.send_signals(ctx);

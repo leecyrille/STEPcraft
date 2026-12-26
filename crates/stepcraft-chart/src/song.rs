@@ -178,6 +178,33 @@ pub fn parse_bg_changes(s: &str) -> Vec<BgChange> {
         .collect()
 }
 
+/// One `#STEPSTREAMPRESETS` entry: from `beat` on, the visualizer shows
+/// `preset`, or picks for itself again with None.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PresetCue {
+    pub beat: f64,
+    /// A preset's name, or its path below the preset folder.
+    pub preset: Option<String>,
+}
+
+/// Parses `#STEPSTREAMPRESETS` (`beat=preset` entries separated by `,`, an
+/// empty name ends one), sorted by beat. Entries without a beat are skipped.
+pub fn parse_preset_cues(s: &str) -> Vec<PresetCue> {
+    let mut cues: Vec<PresetCue> = s
+        .split(',')
+        .filter_map(|item| {
+            let (beat, name) = item.split_once('=')?;
+            let name = name.trim();
+            Some(PresetCue {
+                beat: parse_f64(beat)?,
+                preset: (!name.is_empty()).then(|| name.to_string()),
+            })
+        })
+        .collect();
+    cues.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+    cues
+}
+
 /// One chart (steps) of a song.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Chart {
@@ -216,6 +243,10 @@ pub struct Song {
     pub artist_translit: String,
     pub genre: String,
     pub credit: String,
+    /// StepStream's own `#STEPSTREAMLYRICS` tag: whether the music has words
+    /// in it. `None`: the file doesn't say.
+    #[serde(default)]
+    pub lyrics: Option<bool>,
     /// Paths as written in the file, relative to the song folder.
     pub music: Option<String>,
     pub banner: Option<String>,
@@ -223,6 +254,10 @@ pub struct Song {
     /// `#BGCHANGES` (the first layer), in file order.
     #[serde(default)]
     pub bg_changes: Vec<BgChange>,
+    /// `#STEPSTREAMPRESETS`, by beat (docs/SPEC.md "StepStream's own song
+    /// tags").
+    #[serde(default)]
+    pub preset_cues: Vec<PresetCue>,
     pub sample_start: f64,
     pub sample_length: f64,
     pub display_bpm: DisplayBpm,
@@ -238,6 +273,12 @@ impl Song {
         } else {
             &self.title
         }
+    }
+
+    /// The visualizer preset the song asks for at `beat`, if any.
+    pub fn preset_at(&self, beat: f64) -> Option<&str> {
+        let after = self.preset_cues.partition_point(|c| c.beat <= beat);
+        self.preset_cues[..after].last()?.preset.as_deref()
     }
 
     /// Charts of one style.
@@ -278,6 +319,17 @@ pub fn parse_ssc(text: &str) -> Result<Song, ChartError> {
 
 fn trimmed(v: &MsdValue) -> String {
     v.joined().trim().to_string()
+}
+
+/// `YES` or `NO` in any letter case; anything else says nothing.
+fn parse_yes_no(s: &str) -> Option<bool> {
+    if s.eq_ignore_ascii_case("yes") {
+        Some(true)
+    } else if s.eq_ignore_ascii_case("no") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 fn opt_path(v: &MsdValue) -> Option<String> {
@@ -541,10 +593,12 @@ fn read(values: &[MsdValue], ssc: bool) -> (Song, TimingSegments, Vec<(PendingCh
             "ARTISTTRANSLIT" => song.artist_translit = trimmed(v),
             "GENRE" => song.genre = trimmed(v),
             "CREDIT" => song.credit = trimmed(v),
+            "STEPSTREAMLYRICS" => song.lyrics = parse_yes_no(&trimmed(v)),
             "MUSIC" => song.music = opt_path(v),
             "BANNER" => song.banner = opt_path(v),
             "BACKGROUND" => song.background = opt_path(v),
             "BGCHANGES" | "BGCHANGES1" => song.bg_changes = parse_bg_changes(&v.joined()),
+            "STEPSTREAMPRESETS" => song.preset_cues = parse_preset_cues(&v.joined()),
             "SAMPLESTART" => song.sample_start = parse_f64(v.param(1)).unwrap_or(0.0),
             "SAMPLELENGTH" => song.sample_length = parse_f64(v.param(1)).unwrap_or(0.0),
             "DISPLAYBPM" => song.display_bpm = parse_display_bpm(v),
@@ -635,6 +689,16 @@ mod tests {
     }
 
     #[test]
+    fn lyrics_tag() {
+        let lyrics = |tag: &str| parse_sm(&format!("{tag}{SM}")).unwrap().lyrics;
+        assert_eq!(lyrics("#STEPSTREAMLYRICS:YES;\n"), Some(true));
+        assert_eq!(lyrics("#stepstreamlyrics: no ;\n"), Some(false));
+        assert_eq!(lyrics("#STEPSTREAMLYRICS:;\n"), None);
+        assert_eq!(lyrics("#STEPSTREAMLYRICS:maybe;\n"), None);
+        assert_eq!(lyrics(""), None);
+    }
+
+    #[test]
     fn sm_timing_with_bpm_change_and_stop() {
         let s = parse_sm(SM).unwrap();
         let t = &s.timing;
@@ -714,6 +778,41 @@ mod tests {
     fn sm_with_notedata_is_read_as_ssc() {
         let s = parse_sm("#NOTEDATA:;#STEPSTYPE:dance-single;#METER:3;#NOTES:0001;").unwrap();
         assert_eq!(s.charts[0].meter, 3);
+    }
+
+    #[test]
+    fn parses_preset_cues() {
+        let head = "#TITLE:x;\n#BPMS:0=120;\n";
+        let steps = "#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#METER:3;\n#NOTES:\n0001\n;";
+        let cues = "#STEPSTREAMPRESETS:64=,\n32.000=Train tunnel,\n96=A = B,bad,=x;\n";
+        let s = parse_ssc(&format!("{head}{cues}{steps}")).unwrap();
+        let cue = |beat, preset: Option<&str>| PresetCue {
+            beat,
+            preset: preset.map(str::to_string),
+        };
+        assert_eq!(
+            s.preset_cues,
+            vec![
+                cue(32.0, Some("Train tunnel")),
+                cue(64.0, None),
+                cue(96.0, Some("A = B")),
+            ]
+        );
+        for (beat, preset) in [
+            (31.9, None),
+            (32.0, Some("Train tunnel")),
+            (63.9, Some("Train tunnel")),
+            (64.0, None),
+            (500.0, Some("A = B")),
+        ] {
+            assert_eq!(s.preset_at(beat), preset, "{beat}");
+        }
+        // Scores go by the steps, so the tag may come and go.
+        let hashes = |t: &str| chart_hashes(t, SimfileFormat::Ssc).unwrap();
+        assert_eq!(
+            hashes(&format!("{head}{cues}{steps}")),
+            hashes(&format!("{head}{steps}"))
+        );
     }
 
     #[test]

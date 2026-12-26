@@ -27,7 +27,7 @@ pub use scan::{
 };
 pub use song::{
     chart_hashes, chart_texts, parse_bg_changes, parse_simfile, parse_sm, parse_ssc, BgChange,
-    Chart, Difficulty, DisplayBpm, SimfileFormat, Song, StepsType,
+    Chart, Difficulty, DisplayBpm, PresetCue, SimfileFormat, Song, StepsType,
 };
 pub use timing::{BeatValue, SongPosition, TimingData, TimingSegments};
 
