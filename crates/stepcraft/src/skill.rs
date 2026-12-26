@@ -196,8 +196,9 @@ pub fn skill_of(profile: &Profile, l: &Launcher) -> Skill {
 /// A play's accuracy with its steady offset (the median of its hits) taken
 /// out: hitting a whole song 30 ms late is a matter of sync or setup, not
 /// of skill. Never lower than `accuracy`, the score as played (up to
-/// `failed_at`, song seconds, on a fail). `windows` are the real-time ones
-/// (not scaled to a music rate), like the logged offsets.
+/// `failed_at`, song seconds, on a fail). `windows` are the real-time ones it
+/// was played with (not scaled to a music rate, like the logged offsets); the
+/// result is what the [`moments::RULER`] makes of it.
 pub fn steady_accuracy(
     events: &[StepLog],
     failed_at: Option<f64>,
@@ -208,6 +209,13 @@ pub fn steady_accuracy(
     let mut rows: std::collections::BTreeMap<i32, Option<Vec<f64>>> = Default::default();
     let mut holds = 0usize;
     let end = failed_at.unwrap_or(f64::INFINITY);
+    let accuracy = if *windows == moments::RULER {
+        accuracy
+    } else {
+        // A row at a time, so the song's speed doesn't matter.
+        crate::rescore::Played::of(events, end, &[(0.0, 1.0)], windows)
+            .accuracy(accuracy, &moments::RULER)
+    };
     for e in events.iter().filter(|e| f64::from(e.t) <= end) {
         match (e.k, e.o) {
             ("Mine", _) => {}
@@ -228,7 +236,7 @@ pub fn steady_accuracy(
     }
     hits.sort_by(f64::total_cmp);
     let steady = hits[hits.len() / 2].clamp(-moments::STEADY_MAX_MS, moments::STEADY_MAX_MS);
-    let points = |ms: f64| moments::points(ms, windows);
+    let points = |ms: f64| moments::points(ms, &moments::RULER);
     // A row is judged by its last step.
     let gain: f64 = rows
         .values()
@@ -238,6 +246,64 @@ pub fn steady_accuracy(
         .sum();
     let possible = 3.0 * (rows.len() + holds) as f64;
     (accuracy + (gain / possible).max(0.0)).min(1.0)
+}
+
+/// Share of a score's points that don't hang on exact timing (holds, and
+/// steps hit dead on).
+const TIMELESS: f64 = 0.2;
+
+/// What a score of `accuracy` (0-1) by the [`moments::RULER`] would be under
+/// `windows`, for scores known only as a number: the skill rating's expected
+/// ones, and old bests. It takes the steps for spread around the beat on a
+/// bell curve.
+///
+/// An estimate by Claude Opus 5.6, Dec 26, 2026: against 39 of Lee's keyboard
+/// plays scored again step by step it was off by 0.3 points on ITG timing and
+/// 0.8 on DDR on average.
+pub fn under(accuracy: f64, windows: &TimingWindows) -> f64 {
+    convert(accuracy, &moments::RULER, windows)
+}
+
+/// The other way around: what a score under `windows` is by the ruler.
+pub fn by_ruler(accuracy: f64, windows: &TimingWindows) -> f64 {
+    convert(accuracy, windows, &moments::RULER)
+}
+
+fn convert(accuracy: f64, from: &TimingWindows, to: &TimingWindows) -> f64 {
+    let edges = |w: &TimingWindows| [w.marvelous, w.perfect, w.great].map(|e| e + w.add);
+    let (from, to) = (edges(from), edges(to));
+    if from == to || accuracy <= 0.0 || accuracy >= 1.0 {
+        return accuracy;
+    }
+    // Points (0-1) of steps spread with a standard deviation of `sd` seconds.
+    let points =
+        |w: &[f64; 3], sd: f64| w.iter().map(|e| erf(e / sd * 0.5f64.sqrt())).sum::<f64>() / 3.0;
+    let fixed = TIMELESS * accuracy;
+    let score = |w: &[f64; 3], sd: f64| fixed + (1.0 - fixed) * points(w, sd);
+    let (mut lo, mut hi) = (0.001, 100.0);
+    for _ in 0..40 {
+        let mid = f64::sqrt(lo * hi);
+        if score(&from, mid) > accuracy {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    score(&to, lo).clamp(0.0, 1.0)
+}
+
+/// The error function for `x` >= 0 (Abramowitz and Stegun 7.1.26, good to
+/// 1.5e-7).
+fn erf(x: f64) -> f64 {
+    let t = 1.0 / (1.0 + 0.327_591_1 * x);
+    let c = [
+        0.254_829_592,
+        -0.284_496_736,
+        1.421_413_741,
+        -1.453_152_027,
+        1.061_405_429,
+    ];
+    1.0 - c.iter().rev().fold(0.0, |s, c| (s + c) * t) * (-x * x).exp()
 }
 
 /// The preset as played: an adaptive profile past its first 5 songs gets
@@ -318,6 +384,59 @@ mod tests {
     }
 
     #[test]
+    fn a_score_moves_to_another_timing_and_back() {
+        close(erf(0.5), 0.520_499_9);
+        close(erf(2.0), 0.995_322_3);
+        let (itg, ddr) = (TimingWindows::ITG, TimingWindows::DDR);
+        for a in [0.0, 1.0] {
+            assert_eq!((under(a, &itg), under(a, &ddr)), (a, a));
+        }
+        assert_eq!(under(0.8, &moments::RULER), 0.8);
+        let mut last = (0.0, 0.0);
+        for k in 1..20 {
+            let a = f64::from(k) / 20.0;
+            let now = (under(a, &itg), under(a, &ddr));
+            assert!((now.0 - a).abs() < 0.02, "{a}: {now:?}");
+            assert!(now.1 < a && now.1 > a - 0.12, "{a}: {now:?}");
+            assert!(now.0 > last.0 && now.1 > last.1, "{a}: {now:?}");
+            last = now;
+        }
+        // As Lee's keyboard plays around 80% did: 0.8 and 8.9 lower.
+        assert!((under(0.8, &itg) - 0.792).abs() < 0.004);
+        assert!((under(0.8, &ddr) - 0.711).abs() < 0.012);
+        assert!((by_ruler(under(0.6, &ddr), &ddr) - 0.6).abs() < 0.005);
+    }
+
+    fn close(a: f64, b: f64) {
+        assert!((a - b).abs() < 0.002, "{a} is not {b}");
+    }
+
+    /// The skill rating sees the same play the same way, whatever timing it
+    /// was judged by.
+    #[test]
+    fn steady_accuracy_doesnt_depend_on_the_timing() {
+        let offsets = |i: i32| ((i * 37) % 121 - 50) as f64;
+        let judged = |w: &TimingWindows| -> (Vec<StepLog>, f64) {
+            let mut points = 0.0;
+            let events = (0..200)
+                .map(|i| {
+                    let j = w.judge(offsets(i) / 1000.0).unwrap();
+                    points += moments::points(offsets(i), w);
+                    StepLog::tap(f64::from(i), i, 0, j, Some(offsets(i) as f32))
+                })
+                .collect();
+            (events, points / 600.0)
+        };
+        let of = |w: &TimingWindows| {
+            let (events, acc) = judged(w);
+            steady_accuracy(&events, None, w, acc)
+        };
+        let want = of(&TimingWindows::STEPMANIA);
+        assert!((of(&TimingWindows::ITG) - want).abs() < 1e-9);
+        assert!((of(&TimingWindows::DDR) - want).abs() < 1e-9);
+    }
+
+    #[test]
     fn session_only_presets_learn_this_session_only() {
         let mut prof = Profile::default();
         let guest = Launcher {
@@ -379,7 +498,7 @@ mod tests {
     #[test]
     fn a_steady_offset_is_taken_out_of_the_accuracy() {
         use stepcraft_gameplay::TapJudgment as J;
-        let w = TimingWindows::default();
+        let w = TimingWindows::STEPMANIA;
         // 40 steps, all 35 ms late give or take 10 (Perfects): 2 of 3 points.
         let song = |late: f32| -> Vec<StepLog> {
             (0..40)

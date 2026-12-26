@@ -315,39 +315,46 @@ pub(crate) const SHARED: &[Desc] = &[
         "Show a small warning in the corner during a song when the frame rate drops below the target (default true).",
     ),
     d(
+        "gameplay.timing",
+        || ValueKind::Choice {
+            values: vec!["itg".into(), "ddr".into(), "stepmania".into()],
+        },
+        "How exact a step must be for each judgment: \"itg\" (In The Groove, default), \"ddr\" (strictest; players' measurements, Konami publishes none) or \"stepmania\". Every play is scored under all three, so best scores switch with it. The skill rating doesn't depend on it.",
+    ),
+    d(
         "gameplay.judge_windows.marvelous_ms",
         judge_k,
-        "Marvelous window in ms (null = default 22.5).",
+        "Marvelous window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.perfect_ms",
         judge_k,
-        "Perfect window in ms (null = default 45).",
+        "Perfect window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.great_ms",
         judge_k,
-        "Great window in ms (null = default 90).",
+        "Great window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.good_ms",
         judge_k,
-        "Good window in ms (null = default 135).",
+        "Good window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.boo_ms",
         judge_k,
-        "Boo window in ms (null = default 180).",
+        "Boo window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.hold_ms",
         judge_k,
-        "Hold OK window in ms (null = default 250).",
+        "Hold OK window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.judge_windows.roll_ms",
         judge_k,
-        "Roll OK window in ms (null = default 500).",
+        "Roll OK window in ms (null = the chosen timing's own).",
     ),
     d(
         "gameplay.most_played_n",

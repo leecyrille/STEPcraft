@@ -20,9 +20,9 @@ use stepcraft_config::bindings::{
     Action, Binding, BindingLayer, Control, DeviceKey, PlayerBinding,
 };
 use stepcraft_config::{
-    assets, AccuracyPosition, CoachVoice, HeavyPresets, LightsDriver, MenuStyle, OptimizerVideo,
-    Quality, Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps, ThemeColors, UpdateMode,
-    VisualizerKind, VisualizerPresets, VisualizerResolution,
+    assets, AccuracyPosition, CoachVoice, HeavyPresets, JudgeTiming, LightsDriver, MenuStyle,
+    OptimizerVideo, Quality, Resolution, SongBackground, SpinAxis, SpinDevice, TargetFps,
+    ThemeColors, UpdateMode, VisualizerKind, VisualizerPresets, VisualizerResolution,
 };
 use stepcraft_input::{control_name, known_device, DeviceInfo};
 use stepcraft_pack_optimizer::job::{self, Phase};
@@ -117,7 +117,7 @@ impl Tab {
             Tab::Theme => "Theme",
             Tab::Lights => "Lights",
             Tab::Offset => "Timing offset",
-            Tab::Menus => "Game menus",
+            Tab::Menus => "Game & menus",
             Tab::Optimize => "Optimize packs",
             Tab::Timing => "Song timing",
             Tab::Updates => "Updates",
@@ -165,6 +165,8 @@ enum RowId {
     FastSlowSpread,
     /// CoinOps export (logos and attract videos for every preset).
     CoinOps,
+    /// `gameplay.timing`.
+    JudgeTiming,
     /// `launcher.menu_style`.
     MenuStyle,
     /// `launcher.show_guest`.
@@ -1099,6 +1101,22 @@ impl SettingsScreen {
                 let traditional = l.menu_style == MenuStyle::Traditional;
                 let mut rows = vec![
                     row(
+                        RowId::JudgeTiming,
+                        "Step timing",
+                        v(match s.gameplay.timing {
+                            JudgeTiming::Itg => "ITG (In The Groove)".into(),
+                            JudgeTiming::Ddr => "DDR (approximate, strictest)".into(),
+                            JudgeTiming::Stepmania => "StepMania".into(),
+                        }),
+                    ),
+                    row(
+                        RowId::Info,
+                        "",
+                        Kind::Info {
+                            value: timing_note(&super::gameplay::windows_from(&s.gameplay)),
+                        },
+                    ),
+                    row(
                         RowId::MenuStyle,
                         "Menu style",
                         v(if traditional {
@@ -1974,6 +1992,12 @@ impl SettingsScreen {
             RowId::VisualizerSeconds => {
                 let secs = (s.video.visualizer_preset_seconds as i32 + 5 * dir).clamp(5, 600);
                 self.set(ctx, "settings.video.visualizer_preset_seconds", json!(secs));
+            }
+            RowId::JudgeTiming => {
+                let all = JudgeTiming::ALL;
+                let i = all.iter().position(|t| *t == s.gameplay.timing);
+                let next = all[(i.unwrap_or(0) as i32 + dir).rem_euclid(3) as usize];
+                self.set(ctx, "settings.gameplay.timing", json!(next.key()));
             }
             RowId::MenuStyle => {
                 let next = match s.launcher.menu_style {
@@ -4021,6 +4045,15 @@ fn video_label(v: OptimizerVideo) -> &'static str {
 }
 
 /// The always-visible XInput / DirectInput note at the bottom of Controls.
+/// What the chosen timing means, under its row.
+fn timing_note(w: &stepcraft_gameplay::TimingWindows) -> String {
+    let ms = [w.marvelous, w.perfect, w.great, w.good, w.boo].map(|s| (s + w.add) * 1000.0);
+    let [a, b, c, d, e] = ms.map(|ms| format!("{}", (ms * 10.0).round() / 10.0));
+    format!(
+        "Marvelous within {a} ms, Perfect {b}, Great {c}, Good {d}, Boo {e}. Every play is saved under all three timings, so your best scores switch too."
+    )
+}
+
 fn draw_xinput_note(ctx: &Ctx, frame: &mut Frame<'_>) {
     let f = &ctx.fonts;
     let r = Rect::new(CONTENT_X, BOTTOM - NOTE_H, CONTENT_W, NOTE_H);

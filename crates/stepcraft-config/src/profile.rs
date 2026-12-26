@@ -25,6 +25,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::JudgeTiming;
+
 /// The whole `profile.toml` file.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -46,6 +48,15 @@ pub struct Profile {
     /// ([`crate::training`]).
     #[serde(skip)]
     pub training: crate::Training,
+    /// Best scores under the other timings, from `timing-scores.json`
+    /// ([`crate::timed_scores`]); `scores` are the StepMania ones.
+    #[serde(skip)]
+    pub timed: crate::TimedScores,
+    /// The timing in use (`settings.gameplay.timing`): whose bests
+    /// [`best_for`](Self::best_for), [`record`](Self::record) and the like
+    /// are about.
+    #[serde(skip)]
+    pub timing: JudgeTiming,
 }
 
 /// A play session ends after this long without a play (2 hours, as for the
@@ -345,6 +356,26 @@ impl Profile {
         s.last_played = s.last_played.max(when);
     }
 
+    /// Every best under the timing in use.
+    pub fn bests(&self) -> &Vec<ScoreEntry> {
+        self.timed.of(self.timing).unwrap_or(&self.scores)
+    }
+
+    fn bests_mut(&mut self) -> &mut Vec<ScoreEntry> {
+        match self.timed.of_mut(self.timing) {
+            Some(b) => b,
+            None => &mut self.scores,
+        }
+    }
+
+    /// Runs `f` with `timing` in use.
+    pub fn under<R>(&mut self, timing: JudgeTiming, f: impl FnOnce(&mut Profile) -> R) -> R {
+        let before = std::mem::replace(&mut self.timing, timing);
+        let r = f(self);
+        self.timing = before;
+        r
+    }
+
     /// Store `score` as `profile`'s best on `key` if it is the first or a
     /// better one, and say whether it is a new best and a new machine record.
     pub fn record_score(&mut self, profile: &str, key: ScoreKey, score: Score) -> ScoreOutcome {
@@ -356,7 +387,7 @@ impl Profile {
             ..ScoreOutcome::default()
         };
         match self
-            .scores
+            .bests_mut()
             .iter_mut()
             .find(|e| e.key == key && e.profile == profile)
         {
@@ -368,7 +399,7 @@ impl Profile {
                 }
             }
             None => {
-                self.scores.push(ScoreEntry {
+                self.bests_mut().push(ScoreEntry {
                     profile: profile.to_string(),
                     key,
                     score,
@@ -398,6 +429,27 @@ impl Profile {
                 (t, self.record_score(profile, k, score.clone()))
             })
             .collect()
+    }
+
+    /// [`record_score_tiers`](Self::record_score_tiers) for a play scored
+    /// under every timing: what changed under the one in use.
+    pub fn record_timed_scores(
+        &mut self,
+        profile: &str,
+        key: ScoreKey,
+        scores: Vec<(JudgeTiming, Score)>,
+    ) -> Vec<(SpeedTier, ScoreOutcome)> {
+        let mut out = Vec::new();
+        for (timing, score) in scores {
+            self.timed.seen = self.timed.seen.max(score.achieved);
+            let o = self.under(timing, |p| {
+                p.record_score_tiers(profile, key.clone(), score)
+            });
+            if timing == self.timing {
+                out = o;
+            }
+        }
+        out
     }
 
     /// Copy ANY-tier scores set at 1X or another plain multiplier into the
@@ -433,7 +485,7 @@ impl Profile {
 
     /// `profile`'s best score on a chart.
     pub fn best_for(&self, profile: &str, key: &ScoreKey) -> Option<&Score> {
-        self.scores
+        self.bests()
             .iter()
             .find(|e| &e.key == key && e.profile == profile)
             .map(|e| &e.score)
@@ -442,7 +494,7 @@ impl Profile {
     /// The machine record on a chart: the best score of any profile, with the
     /// profile that set it (on a tie, whoever got there first keeps it).
     pub fn record(&self, key: &ScoreKey) -> Option<(&str, &Score)> {
-        self.scores
+        self.bests()
             .iter()
             .filter(|e| &e.key == key)
             .fold(None, |best: Option<&ScoreEntry>, e| match best {
@@ -466,7 +518,7 @@ impl Profile {
         difficulty: Option<&str>,
     ) -> Vec<&ScoreEntry> {
         let ok = |want: Option<&str>, have: &str| want.is_none_or(|w| w.eq_ignore_ascii_case(have));
-        self.scores
+        self.bests()
             .iter()
             .filter(|e| {
                 profile.is_none_or(|p| p == e.profile)
@@ -495,7 +547,7 @@ impl Profile {
         keys.into_iter()
             .filter_map(|k| {
                 let (p, _) = self.record(k)?;
-                self.scores.iter().find(|e| &e.key == k && e.profile == p)
+                self.bests().iter().find(|e| &e.key == k && e.profile == p)
             })
             .collect()
     }
@@ -544,9 +596,12 @@ impl Profile {
                 }
             }
         }
-        for e in &other.scores {
-            self.record_score(&e.profile, e.key.clone(), e.score.clone());
-        }
+        // The game works out the other timings' scores from these.
+        self.under(JudgeTiming::Stepmania, |p| {
+            for e in &other.scores {
+                p.record_score(&e.profile, e.key.clone(), e.score.clone());
+            }
+        });
     }
 }
 
@@ -554,9 +609,55 @@ impl Profile {
 mod tests {
     use super::*;
 
+    /// A profile whose bests are the ones in `profile.toml`.
+    fn stepmania() -> Profile {
+        Profile {
+            timing: JudgeTiming::Stepmania,
+            ..Profile::default()
+        }
+    }
+
+    fn read(toml: &str) -> Profile {
+        Profile {
+            timing: JudgeTiming::Stepmania,
+            ..toml::from_str(toml).unwrap()
+        }
+    }
+
+    #[test]
+    fn each_timing_has_its_own_bests() {
+        let mut p = Profile::default();
+        let s = |percent, achieved| Score {
+            percent,
+            achieved,
+            ..Score::default()
+        };
+        let play = |p: &mut Profile, [itg, ddr, sm]: [f64; 3], at| {
+            let scores = vec![
+                (JudgeTiming::Itg, s(itg, at)),
+                (JudgeTiming::Ddr, s(ddr, at)),
+                (JudgeTiming::Stepmania, s(sm, at)),
+            ];
+            p.record_timed_scores("Lee", key("a"), scores)
+        };
+        assert!(play(&mut p, [80.0, 72.0, 80.5], 5)[0].1.new_best);
+        // Better by StepMania's timing only: no best while ITG is in use.
+        let o = &play(&mut p, [79.0, 71.0, 81.0], 6)[0].1;
+        assert!(!o.new_best);
+        assert_eq!(o.previous_best.as_ref().unwrap().percent, 80.0);
+        let best = |p: &Profile| p.best_for("Lee", &key("a")).unwrap().percent;
+        assert_eq!(best(&p), 80.0);
+        assert_eq!(p.under(JudgeTiming::Ddr, |p| best(p)), 72.0);
+        assert_eq!(p.under(JudgeTiming::Stepmania, |p| best(p)), 81.0);
+        assert_eq!(p.timing, JudgeTiming::Itg);
+        // Only the StepMania ones are in profile.toml.
+        assert_eq!((p.scores.len(), p.timed.seen), (1, 6));
+        assert_eq!(read(&toml::to_string(&p).unwrap()).scores, p.scores);
+    }
+
     #[test]
     fn rate_mod_scores_are_kept_apart() {
-        let mut p = Profile::default();
+        let mut p = stepmania();
         let plain = key("a");
         let rated = ScoreKey {
             rate_mod: true,
@@ -576,7 +677,7 @@ mod tests {
         // Old files (no rate_mod) read as 1.0x.
         let t = toml::to_string(&p).unwrap();
         assert_eq!(t.matches("rate_mod").count(), 1);
-        let back: Profile = toml::from_str(&t).unwrap();
+        let back = read(&t);
         assert_eq!(back, p);
     }
 
@@ -609,7 +710,7 @@ mod tests {
         assert_eq!(SpeedTier::for_speed_mod("M600"), [Any]);
         assert_eq!(SpeedTier::for_speed_mod(""), [Any]);
 
-        let mut p = Profile::default();
+        let mut p = stepmania();
         let sc = |pct: f64, m: &str| Score {
             percent: pct,
             speed_mod: Some(m.into()),
@@ -636,7 +737,7 @@ mod tests {
 
     #[test]
     fn old_files_fill_speed_tiers() {
-        let mut p = Profile::default();
+        let mut p = stepmania();
         let s = |pct: f64, m: &str| Score {
             percent: pct,
             speed_mod: Some(m.into()),
@@ -655,7 +756,7 @@ mod tests {
         assert_eq!(p.best_for("Lee", &k).unwrap().percent, 91.0);
         let t = toml::to_string(&p).unwrap();
         assert!(t.contains("speed = \"1x\""));
-        assert_eq!(toml::from_str::<Profile>(&t).unwrap(), p);
+        assert_eq!(read(&t), p);
     }
 
     fn key(song: &str) -> ScoreKey {
@@ -677,7 +778,7 @@ mod tests {
 
     #[test]
     fn best_score_kept() {
-        let mut p = Profile::default();
+        let mut p = stepmania();
         assert!(p.record_score("C450", key("a"), pct(80.0)).new_best);
         assert!(!p.record_score("C450", key("a"), pct(70.0)).new_best);
         let failed = Score {
@@ -695,7 +796,7 @@ mod tests {
 
     #[test]
     fn bests_per_profile_and_machine_record() {
-        let mut p = Profile::default();
+        let mut p = stepmania();
         // First score on a chart: a new best and the record.
         let o = p.record_score("Lee", key("a"), pct(90.0));
         assert!(o.new_best && o.new_record && o.previous_record.is_none());
@@ -728,7 +829,7 @@ mod tests {
 
     #[test]
     fn play_lists() {
-        let mut p = Profile::default();
+        let mut p = stepmania();
         p.record_play("a", 10);
         p.record_play("b", 20);
         p.record_play("b", 30);
@@ -739,7 +840,7 @@ mod tests {
 
     #[test]
     fn toml_round_trip_and_merge() {
-        let mut p = Profile::default();
+        let mut p = stepmania();
         p.record_play("Pack/Song", 5);
         p.favorites.insert("Pack/Song".into());
         p.collections
@@ -754,10 +855,10 @@ mod tests {
             },
         );
         let text = toml::to_string_pretty(&p).unwrap();
-        let back: Profile = toml::from_str(&text).unwrap();
+        let back = read(&text);
         assert_eq!(p, back);
 
-        let mut other = Profile::default();
+        let mut other = stepmania();
         other.record_play("Pack/Song", 9);
         other.record_play("Pack/Song", 9);
         other
@@ -776,7 +877,7 @@ mod tests {
 
     #[test]
     fn player_totals_and_steps_today() {
-        let mut p = Profile::default();
+        let mut p = stepmania();
         let t0 = 1_800_000_000;
         let a = p.record_player_play("Lee", "2026-12-20", t0, 300);
         assert_eq!(
@@ -803,7 +904,7 @@ mod tests {
         assert_eq!(p.up_next("Lee"), "spicy");
         assert_eq!(p.up_next("Nobody"), "");
         let text = toml::to_string(&p).unwrap();
-        let back: Profile = toml::from_str(&text).unwrap();
+        let back = read(&text);
         assert_eq!(back, p);
     }
 }

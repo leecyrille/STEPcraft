@@ -398,6 +398,7 @@ impl ProfileScreen {
         let s = &self.view.skill;
         let y = panel(ctx, frame, r, "HOW SONGS FIT", "Usual score");
         let step = (r.y + r.h - 14.0 - y) / 5.0;
+        let windows = super::gameplay::windows_from(&ctx.store.settings().gameplay);
         for (k, fit) in Fit::ALL.into_iter().enumerate() {
             let cy = y + step * (k as f32 + 0.5);
             ui::fit_face(frame, &ctx.fit_faces, fit, r.x + PAD + 20.0, cy, 40.0, 1.0);
@@ -431,7 +432,10 @@ impl ProfileScreen {
                 Align::Left,
             );
             if let Some(m) = middle.filter(|_| s.songs > 0) {
-                let score = format!("{:.0}%", s.expected(m) * 100.0);
+                let score = format!(
+                    "{:.0}%",
+                    crate::skill::under(s.expected(m), &windows) * 100.0
+                );
                 let right = r.x + r.w - PAD;
                 text(frame, f.semi, &score, right, cy, 22.0, WHITE, Align::Right);
             }

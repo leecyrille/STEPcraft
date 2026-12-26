@@ -13,7 +13,7 @@ use crate::bindings::{BindingTable, PlayMode, PlayerBinding};
 use crate::catalog::{self, Desc, SettingInfo};
 use crate::launchers::{self, Launcher, Launchers, FALLBACK_LAUNCHER};
 use crate::profile::{Profile, Score, ScoreKey, ScoreOutcome};
-use crate::settings::{MachineSettings, Settings};
+use crate::settings::{JudgeTiming, MachineSettings, Settings};
 use crate::{atomic_write, current_platform, default_config_dir, ConfigError, Result};
 
 /// The config files in a config directory.
@@ -309,9 +309,11 @@ impl ConfigStore {
                 dirty = p.fill_speed_tiers();
                 crate::moments::attach(&self.dir, &mut p);
                 p.training = crate::Training::load(&self.dir);
+                p.timed = crate::TimedScores::load(&self.dir);
                 self.profile = p;
             }
         }
+        self.profile.timing = self.settings.gameplay.timing;
         self.stamps[file.index()] = st;
         if dirty {
             self.save(file)?;
@@ -511,6 +513,7 @@ impl ConfigStore {
             self.settings = old;
             return Err(e);
         }
+        self.profile.timing = self.settings.gameplay.timing;
         self.notify(ConfigFile::Settings, Some(path.to_string()));
         self.get(path)
     }
@@ -973,27 +976,44 @@ impl ConfigStore {
                 "percent must be 0-100",
             ));
         }
-        self.update_profile("profile.scores", |p| p.record_score(profile, key, score))
+        let o = self.update_profile("profile.scores", |p| p.record_score(profile, key, score))?;
+        self.profile.timed.save(&self.dir)?;
+        Ok(o)
     }
 
-    /// [`record_score`](Self::record_score) in every speed tier the score's
-    /// speed mod counts in (1X, X, ANY), narrowest first.
-    pub fn record_score_tiers(
+    /// A play scored under every timing: saved in every speed tier its speed
+    /// mod counts in (1X, X, ANY). Returns the tiers, narrowest first, as they
+    /// went under the timing in use.
+    pub fn record_timed_scores(
         &mut self,
         profile: &str,
         key: ScoreKey,
-        score: Score,
+        scores: Vec<(JudgeTiming, Score)>,
     ) -> Result<Vec<(crate::SpeedTier, ScoreOutcome)>> {
         check_song(&key.song)?;
-        if !(0.0..=100.0).contains(&score.percent) {
+        if scores
+            .iter()
+            .any(|(_, s)| !(0.0..=100.0).contains(&s.percent))
+        {
             return Err(ConfigError::invalid(
                 "profile.scores.percent",
                 "percent must be 0-100",
             ));
         }
-        self.update_profile("profile.scores", |p| {
-            p.record_score_tiers(profile, key, score)
-        })
+        let tiers = self.update_profile("profile.scores", |p| {
+            p.record_timed_scores(profile, key, scores)
+        })?;
+        self.profile.timed.save(&self.dir)?;
+        Ok(tiers)
+    }
+
+    /// Changes the bests under the timings `profile.toml` doesn't hold, and
+    /// saves them.
+    pub fn update_timed_scores(&mut self, f: impl FnOnce(&mut Profile)) -> Result<()> {
+        let mut new = self.profile.clone();
+        f(&mut new);
+        self.profile.timed = new.timed;
+        self.profile.timed.save(&self.dir)
     }
 
     // ----- schema --------------------------------------------------------------
@@ -1026,6 +1046,7 @@ impl ConfigStore {
         self.launchers.ensure_not_empty();
         self.bindings = bindings;
         self.profile = profile;
+        self.profile.timing = self.settings.gameplay.timing;
         self.save_all()?;
         for f in ConfigFile::ALL {
             self.notify(f, None);

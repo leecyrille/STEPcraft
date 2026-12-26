@@ -382,7 +382,7 @@ type Badges = HashMap<String, Vec<(String, Badge)>>;
 /// the normal song speed.
 fn badges_of(profile: &stepcraft_config::Profile, player: &str, style: &str) -> Badges {
     let mut all = Badges::new();
-    for e in &profile.scores {
+    for e in profile.bests() {
         let k = &e.key;
         if e.profile != player || k.style != style || k.rate_mod || !k.speed.is_any() {
             continue;

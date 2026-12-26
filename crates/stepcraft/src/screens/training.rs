@@ -21,13 +21,13 @@ use stepcraft_config::bindings::{Action, DeviceKey};
 use stepcraft_config::{now_unix, Launcher, SpeedMod};
 use stepcraft_gameplay::training::{Assess, Auto, Finished, Intro, Know, Lesson, PhraseKind};
 use stepcraft_gameplay::{
-    FlowCommand, FlowConfig, FlowController, Screen as FlowScreen, TapJudgment,
+    FlowCommand, FlowConfig, FlowController, Screen as FlowScreen, TapJudgment, TimingWindows,
 };
 use stepcraft_input::column;
 use stepcraft_music::{SectionKind, Session as Music, Stream, Track};
 use stepcraft_render::{Color, Explosion, Frame};
 
-use super::gameplay::{judgment_tier, windows_from, RECEPTOR_HELD_GLOW};
+use super::gameplay::{judgment_tier, RECEPTOR_HELD_GLOW};
 use super::Next;
 use crate::app::{Ctx, Input};
 use crate::theme::judgment_color;
@@ -278,7 +278,8 @@ impl TrainingScreen {
             Way::Assessment => Course::Assess(Assess::new(self.know.clone(), seed)),
             Way::Lessons => Course::Lessons(Auto::new(self.know.clone(), lesson, seed)),
         };
-        let windows = windows_from(&ctx.store.settings().gameplay.judge_windows);
+        // The same for everyone: what passes a lesson was tuned with it.
+        let windows = TimingWindows::ITG;
         let mut run = Run::new(course, self.keys, windows, ctx.audio.sample_rate(), seed);
         self.hub_music = None;
         if let Some(s) = run.take_stream() {

@@ -40,6 +40,9 @@ use stepcraft_sync::check::Fix;
 /// `game`, and in `setup` `devices`, `windows`, `debounce_ms`, `noteskin` and
 /// `background_brightness`. Songs left before their end are logged however
 /// little was played.
+/// Also v9 (ITG timing, with DDR and StepMania to choose from): `setup.timing`;
+/// lines without it were judged by StepMania's. `skill.expected` stays on
+/// StepMania timing, as the skill rating does.
 pub const VERSION: u32 = 9;
 
 /// One judged event in a song.
@@ -242,6 +245,9 @@ pub struct SetupLog {
     pub visual_offset_ms: f64,
     /// The profile's play style: `pad` or `keyboard`.
     pub play_style: String,
+    /// Whose timing steps were judged by: `itg`, `ddr` or `stepmania`
+    /// (what lines without it were).
+    pub timing: String,
     /// What the arrows were pressed on: `keyboard`, `pad`, `encoder`,
     /// `gamepad`, `mixed`, or empty when unknown. The profile's
     /// `play_style` is only what someone chose.
@@ -539,6 +545,7 @@ mod tests {
                 global_offset_ms: 0.0,
                 visual_offset_ms: 0.0,
                 play_style: "pad".into(),
+                timing: "itg".into(),
                 input: "keyboard".into(),
                 devices: Vec::new(),
                 song_fix_ms: 0.0,

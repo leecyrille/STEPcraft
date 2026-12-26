@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use stepcraft_chart::{Note, NoteKind, TimingData};
 
 /// Timing windows in seconds (half-widths: early or late by up to this much).
-/// Defaults are StepMania 5's.
+/// The default is [`ITG`](TimingWindows::ITG).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TimingWindows {
@@ -50,21 +50,55 @@ pub struct TimingWindows {
 
 impl Default for TimingWindows {
     fn default() -> Self {
-        Self {
-            marvelous: 0.0225,
-            perfect: 0.045,
-            great: 0.090,
-            good: 0.135,
-            boo: 0.180,
-            hold: 0.250,
-            roll: 0.500,
-            mine: 0.090,
-            add: 0.0015,
-        }
+        Self::ITG
     }
 }
 
 impl TimingWindows {
+    /// In The Groove 2's: 23 / 44.5 / 103.5 / 136.5 / 181.5 ms with `add`.
+    pub const ITG: TimingWindows = TimingWindows {
+        marvelous: 0.0215,
+        perfect: 0.043,
+        great: 0.102,
+        good: 0.135,
+        boo: 0.180,
+        hold: 0.320,
+        roll: 0.350,
+        mine: 0.070,
+        add: 0.0015,
+    };
+
+    /// Dance Dance Revolution's, approximately: 1, 2, 5.5, 8.5 and 13.5
+    /// frames at 60 fps. Konami publishes none; these are players' figures
+    /// (zenius-i-vanisher.com thread 9728). Nothing was found for holds and
+    /// mines (shock arrows), which are StepMania's.
+    pub const DDR: TimingWindows = TimingWindows {
+        marvelous: 1.0 / 60.0,
+        perfect: 2.0 / 60.0,
+        great: 5.5 / 60.0,
+        good: 8.5 / 60.0,
+        boo: 13.5 / 60.0,
+        hold: 0.2515,
+        roll: 0.5015,
+        mine: 0.0915,
+        add: 0.0,
+    };
+
+    /// StepMania 5's defaults: 24 / 46.5 / 91.5 / 136.5 / 181.5 ms with
+    /// `add`. The skill rating measures every play by these, whatever it was
+    /// played with, so they must stay as they are.
+    pub const STEPMANIA: TimingWindows = TimingWindows {
+        marvelous: 0.0225,
+        perfect: 0.045,
+        great: 0.090,
+        good: 0.135,
+        boo: 0.180,
+        hold: 0.250,
+        roll: 0.500,
+        mine: 0.090,
+        add: 0.0015,
+    };
+
     /// The windows in song seconds at a music rate: at 1.5x a song second
     /// passes in 2/3 of a real one, so every window is 1.5x as many song
     /// seconds and stays the same width in real time (as in StepMania).
@@ -819,7 +853,7 @@ mod tests {
             &parse_note_data(data, 4),
             &timing,
             4,
-            TimingWindows::default(),
+            TimingWindows::STEPMANIA,
         )
     }
 
@@ -835,7 +869,7 @@ mod tests {
 
     #[test]
     fn window_edges_include_window_add() {
-        let w = TimingWindows::default();
+        let w = TimingWindows::STEPMANIA;
         assert_eq!(w.judge(0.0), Some(TapJudgment::Marvelous));
         assert_eq!(w.judge(-0.0239), Some(TapJudgment::Marvelous));
         assert_eq!(w.judge(0.0241), Some(TapJudgment::Perfect));
@@ -844,6 +878,19 @@ mod tests {
         assert_eq!(w.judge(0.136), Some(TapJudgment::Good));
         assert_eq!(w.judge(0.181), Some(TapJudgment::Boo));
         assert_eq!(w.judge(0.182), None);
+    }
+
+    #[test]
+    fn itg_and_ddr_windows() {
+        let ends = |w: &TimingWindows| {
+            [w.marvelous, w.perfect, w.great, w.good, w.boo]
+                .map(|s| ((s + w.add) * 10_000.0).round() / 10.0)
+        };
+        let itg = TimingWindows::default();
+        assert_eq!(ends(&itg), [23.0, 44.5, 103.5, 136.5, 181.5]);
+        assert_eq!(ends(&TimingWindows::DDR), [16.7, 33.3, 91.7, 141.7, 225.0]);
+        assert_eq!(itg.judge(0.1), Some(TapJudgment::Great));
+        assert_eq!(TimingWindows::DDR.judge(0.2), Some(TapJudgment::Boo));
     }
 
     #[test]
@@ -860,7 +907,7 @@ mod tests {
 
     #[test]
     fn notes_can_come_while_it_runs() {
-        let mut j = Judge::empty(4, TimingWindows::default());
+        let mut j = Judge::empty(4, TimingWindows::STEPMANIA);
         let note = |row, column, kind| Note {
             row,
             column,
@@ -1165,7 +1212,7 @@ mod tests {
             ..Default::default()
         });
         let notes = parse_note_data("F000\n1000\n0100\n", 4);
-        let mut j = Judge::new(&notes, &timing, 4, TimingWindows::default());
+        let mut j = Judge::new(&notes, &timing, 4, TimingWindows::STEPMANIA);
         assert_eq!(j.totals().steps, 1);
         let ev = j.update(5.0);
         assert_eq!(taps(&ev), vec![TapJudgment::Miss]);
@@ -1176,7 +1223,7 @@ mod tests {
     fn eight_columns() {
         let timing = TimingData::constant(60.0, 0.0);
         let notes = parse_note_data("10000001", 8);
-        let mut j = Judge::new(&notes, &timing, 8, TimingWindows::default());
+        let mut j = Judge::new(&notes, &timing, 8, TimingWindows::STEPMANIA);
         j.press(7, 0.0);
         let ev = j.press(0, 0.0);
         assert!(matches!(

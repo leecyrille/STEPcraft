@@ -243,8 +243,34 @@ goes away when someone types on a real keyboard.
 
 ## Gameplay
 Judgments: Marvelous, Perfect, Great, Good, Boo, Miss; OK/NG for holds and rolls.
-StepMania default windows (tunable): Marvelous 22.5 ms, Perfect 45, Great 90,
-Good 135, Boo 180; hold OK window 250 ms, roll 500 ms (+ SM's 1.5 ms window add).
+Step timing (Lee, Dec 26: "let's go with ITG", "add a profile for ITG, DDR, and stepmania
+in options"): `settings.gameplay.timing`, Settings > Game & menus > Step timing. In ms either
+way:
+
+| Timing | Marvelous | Perfect | Great | Good | Boo | Hold | Roll | Mine |
+|---|---|---|---|---|---|---|---|---|
+| `itg` (default) | 23 | 44.5 | 103.5 | 136.5 | 181.5 | 321.5 | 351.5 | 71.5 |
+| `ddr` | 16.7 | 33.3 | 91.7 | 141.7 | 225 | 251.5 | 501.5 | 91.5 |
+| `stepmania` (all there was until then) | 24 | 46.5 | 91.5 | 136.5 | 181.5 | 251.5 | 501.5 | 91.5 |
+
+The ITG and StepMania rows include the 1.5 ms both games add to every window. Konami publishes
+no numbers: DDR's are players' (1, 2, 5.5, 8.5 and 13.5 frames), its hold, roll and mine
+windows StepMania's for want of any. `gameplay.judge_windows.*_ms` still overrides single
+windows. Only the timing changes: names, points, grades and the life bar are the same under all
+three. Training always uses ITG's, which its lessons' pass marks go by.
+- **Bests per timing**: every play is saved under all three, the other two worked out from its
+  steps' offsets (`rescore.rs`; misses, holds, rolls and mines count as they went), so
+  switching the timing switches the bests and records everywhere. StepMania's stay in
+  `profile.toml`, ITG's and DDR's are in `timing-scores.json`. At the first start that file is
+  made from the play log, for charts that have a best; bests the log lacks are estimated.
+  `profile.toml` isn't changed by it, and the file can be deleted.
+- **Skill doesn't depend on the timing**: it is always measured by StepMania's windows, as
+  every play before was (`moments::RULER`), so switching never moves a skill. Expected scores
+  are turned into the timing in use when shown (`skill::under`; an estimate, off by 0.3 points
+  for ITG and 0.8 for DDR on 39 of Lee's plays).
+- On those 39 plays ITG scores are 0.5 points lower on average (from +0.9 to -1.4: the wider
+  Great gives less than the slightly tighter Marvelous and Perfect take), DDR ones 8 lower.
+
 Life bar StepMania-style. "When you fail" (`fail` on each preset, also on the Modifiers
 screen; Lee, Dec 20):
 - **Drop level** (default): the first time life empties, a big FAILED band ("LEVEL 9 → 3 ·
@@ -1114,13 +1140,15 @@ has `level_changes` when the level was changed on the pause card. Since v7 it ha
 `rate_changes` (`{t, rate}`, song time) when the song's speed changed after steps were
 judged; `setup.music_rate` is the speed it started at. Since v8 songs left before their end are
 logged too: `left_early` is the song time (since v9 however little was played; the skill rating
-still needs 5 moments, about 30 s). Lines are only ever appended.
+still needs 5 moments, about 30 s). `skill.expected` stays on
+StepMania timing. Lines are only ever appended.
 
 Since v9 (Lee, Dec 26: "make sure your results are logging EVERYTHING") a line has all it
 takes to judge the play again later by ITG, DDR or any other rules, and to check who may be
 compared with whom. It all stays on the player's PC; nothing is sent anywhere. New are `game`
 (the version, so the rules and constants in force), `chart.steps` and `chart.groovestats`
-(below), `replay` (below), and in `setup`: `devices` (kind, name, USB id and presses of
+(below), `replay` (below), and in `setup`: `timing` (the step timing it was judged by: `itg`, `ddr` or `stepmania`; lines
+without it: `stepmania`), `devices` (kind, name, USB id and presses of
 everything used, by any player), `windows` (the judge's timing windows, seconds),
 `debounce_ms`, `noteskin` and `background_brightness`.
 
@@ -1870,7 +1898,7 @@ number of players, each on their own chart, share one section. Code:
   the audio offset doesn't move them.
 
 ## Traditional menu
-Settings > Game menus > Menu style (`settings.launcher.menu_style`) switches between
+Settings > Game & menus > Menu style (`settings.launcher.menu_style`) switches between
 `modern` (the preset launcher with profiles above, the default) and `traditional`,
 which works like other StepMania-style games:
 1. Style screen: pick SOLO, DOUBLES, 2P, 3P, 4P or 2P DOUBLE (the visible modes).
