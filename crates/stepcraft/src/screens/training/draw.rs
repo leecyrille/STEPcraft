@@ -2,7 +2,7 @@
 //! stage.
 
 use stepcraft_chart::NoteKind;
-use stepcraft_gameplay::training::{Foot, Know, Lesson, PhraseKind, Section};
+use stepcraft_gameplay::training::{Foot, Know, Lesson, Level, PhraseKind, Section};
 use stepcraft_gameplay::TapJudgment;
 use stepcraft_music::Layer;
 use stepcraft_render::{
@@ -126,7 +126,8 @@ impl TrainingScreen {
         s.night = 0.12;
         frame.set_scene(&s);
         frame.scene(ScenePart::Stage, Rect::new(0.0, 0.0, W, H), 1.0);
-        let focus = self.picked().filter(|_| WAYS[self.way] == Way::Lessons);
+        let lessons = self.asking.is_none() && WAYS[self.way] == Way::Lessons;
+        let focus = self.picked().filter(|_| lessons);
         self.city.draw(
             frame,
             f,
@@ -142,6 +143,9 @@ impl TrainingScreen {
             },
         );
         shade_bottom(frame);
+        if let Some(k) = self.asking {
+            return self.draw_levels(ctx, frame, k, beat_pulse(beat));
+        }
         self.header(ctx, frame, "TRAINING");
         for (k, way) in WAYS.into_iter().enumerate() {
             let on = k == self.way;
@@ -155,8 +159,8 @@ impl TrainingScreen {
             };
             let ink = WHITE.with_alpha(if on { 1.0 } else { 0.7 });
             look::text(frame, f, title, x(672.0), 672.0, 72.0, ink, Align::Left);
-            if way == Way::Lessons {
-                self.lesson_list(frame, f, on, ink);
+            if way == Way::Lessons && !self.must_ask(ctx) {
+                self.lesson_list(ctx, frame, on, ink);
             } else {
                 let (body, time) = match way {
                     Way::Intro if self.keys => (
@@ -166,6 +170,10 @@ impl TrainingScreen {
                     Way::Intro => (
                         "New to this? Learn to use the pad from zero, one step at a time. It goes as fast as you do.",
                         "About 5 minutes",
+                    ),
+                    Way::Lessons => (
+                        "One thing at a time, at your speed. Say roughly how good you are, and it adjusts as you play.",
+                        "First: pick your level",
                     ),
                     _ => (
                         "Played before? It starts easy and gets harder until it knows what you can do.",
@@ -187,9 +195,49 @@ impl TrainingScreen {
             (Cap::Text("START"), "Go"),
             (Cap::Text("BACK"), "Songs"),
         ];
-        if WAYS[self.way] == Way::Lessons && !self.offers.is_empty() {
+        if lessons && !self.offers.is_empty() && !self.must_ask(ctx) {
             items.insert(1, (Cap::UpDown, "Lesson"));
         }
+        footer(frame, f, &items);
+        self.caption(ctx, frame, 186.0);
+    }
+
+    /// The question for a Guest, on the same three slabs.
+    fn draw_levels(&self, ctx: &Ctx, frame: &mut Frame<'_>, at: usize, pulse: f32) {
+        let f = &ctx.fonts;
+        self.header(ctx, frame, "WHAT'S YOUR LEVEL?");
+        for (k, level) in Level::ALL.into_iter().enumerate() {
+            let (on, c) = (k == at, card(k));
+            slab(frame, c, on, self.hue(k), pulse);
+            let x = |y: f32| look::lean_x(c.left, y) + 34.0;
+            let ink = WHITE.with_alpha(if on { 1.0 } else { 0.7 });
+            let title = level.name().to_uppercase();
+            look::text(frame, f, &title, x(672.0), 672.0, 72.0, ink, Align::Left);
+            let body = match level {
+                Level::Beginner => {
+                    "You know the arrows, and easy songs are enough to keep up with."
+                }
+                Level::Intermediate => {
+                    "Medium songs go well: steps between the beats, jumps, a few quick ones."
+                }
+                Level::Advanced => {
+                    "Hard songs are what you play: long streams, bursts, crossovers."
+                }
+            };
+            let mut y = 742.0;
+            for line in ui::wrap(frame, f.medium, body, 26.0, 450.0) {
+                ui::label(frame, f.medium, &line, x(y), y, 26.0, ink, Align::Left);
+                y += 37.0;
+            }
+            let (y, quiet) = (916.0, ink.with_alpha(ink.a * 0.75));
+            let pace = format!("Starts around {}", speed(level.streams(self.keys).0 * 0.7));
+            ui::label(frame, f.semi, &pace, x(y), y, 22.0, quiet, Align::Left);
+        }
+        let items = [
+            (Cap::LeftRight, "Choose"),
+            (Cap::Text("START"), "OK"),
+            (Cap::Text("BACK"), "Training"),
+        ];
         footer(frame, f, &items);
         self.caption(ctx, frame, 186.0);
     }
@@ -199,10 +247,10 @@ impl TrainingScreen {
         Color::rgb(r, g, b)
     }
 
-    fn lesson_list(&self, frame: &mut Frame<'_>, f: &Fonts, on: bool, ink: Color) {
+    fn lesson_list(&self, ctx: &Ctx, frame: &mut Frame<'_>, on: bool, ink: Color) {
+        let f = &ctx.fonts;
         let c = card(2);
-        let rows = std::iter::once(None).chain(self.offers.iter().copied().map(Some));
-        for (i, l) in rows.enumerate() {
+        for i in 0..self.rows() {
             let y = 728.0 + 36.0 * i as f32;
             let x = look::lean_x(c.left, y) + 34.0;
             let hot = on && i == self.pick;
@@ -211,9 +259,17 @@ impl TrainingScreen {
                     .fill(frame, WHITE.with_alpha(0.95));
             }
             let ink = if hot { look::NEAR_BLACK } else { ink };
-            let (name, side) = match l {
+            let lesson = i.checked_sub(1).map(|i| self.offers.get(i).copied());
+            let (name, side) = match lesson {
                 None => ("Full auto".to_string(), "What helps you most".to_string()),
-                Some(l) => (
+                Some(None) => (
+                    "Change level".to_string(),
+                    match ctx.guest_training.level {
+                        Some(l) => format!("You said {}", l.name().to_lowercase()),
+                        None => "Or go by what you say".to_string(),
+                    },
+                ),
+                Some(Some(l)) => (
                     l.name().to_string(),
                     match self.know.reaches(l) {
                         Some(v) => format!("Level {v:.1}"),
@@ -232,11 +288,7 @@ impl TrainingScreen {
     fn header(&self, ctx: &Ctx, frame: &mut Frame<'_>, title: &str) {
         let f = &ctx.fonts;
         look::text(frame, f, title, 64.0, 62.0, 64.0, WHITE, Align::Left);
-        let t = ctx
-            .store
-            .profile()
-            .training
-            .of(&self.preset.name, self.keys);
+        let t = self.trained(ctx);
         let on = if self.keys { "KEYBOARD" } else { "DANCE PAD" };
         let who = format!("{}  \u{b7}  {on}", self.preset.name.to_uppercase());
         ui::spaced(
@@ -1022,6 +1074,10 @@ fn progress_line(frame: &mut Frame<'_>, k: f32, c: [f32; 3]) {
 }
 
 /// 12345 as "12,345".
+fn speed(per_second: f64) -> String {
+    format!("{per_second:.1} steps a second")
+}
+
 fn thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();

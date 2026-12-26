@@ -25,7 +25,9 @@ pub use belief::{lost_at, Belief};
 pub use footwork::{dance, fault, Stance};
 pub use log::{Finding, Log, Outcome};
 pub use pattern::{Foot, Hint, Pattern, Step};
-pub use plan::{Assess, Auto, Finished, Intro, Know, Phrase, PhraseKind, Plan, Section};
+pub use plan::{
+    together, Assess, Auto, Finished, Intro, Know, Level, Phrase, PhraseKind, Plan, Section,
+};
 
 use crate::abilities::Ability;
 

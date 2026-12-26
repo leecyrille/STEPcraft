@@ -450,6 +450,8 @@ pub struct Ctx {
     /// Guest as each player (P1 first) last set it, for as long as the game
     /// runs. Every start is back at [`Launcher::guest_default`].
     pub guests: [Launcher; 4],
+    /// What training knows of the Guest playing now ([`Self::new_players`]).
+    pub guest_training: crate::screens::GuestTraining,
     /// Song pack optimizer jobs (Settings > Optimize packs), running on a
     /// worker thread.
     pub optimizer: stepcraft_pack_optimizer::job::Manager,
@@ -538,6 +540,7 @@ impl Ctx {
             practice_clap: false,
             player_options: Default::default(),
             guests: std::array::from_fn(|_| Launcher::guest_default()),
+            guest_training: Default::default(),
             optimizer: stepcraft_pack_optimizer::job::Manager::new(),
             timing,
             visualizer: crate::visualizer::Visualizer::new(None),
@@ -818,6 +821,12 @@ impl Ctx {
             ..l.clone()
         };
         true
+    }
+
+    /// The players are being picked: whoever plays as Guest next isn't who
+    /// trained before.
+    pub fn new_players(&mut self) {
+        self.guest_training = Default::default();
     }
 
     /// Re-reads the presets by name after a config change.

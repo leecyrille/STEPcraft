@@ -4,21 +4,69 @@
 use stepcraft_config::{ConfigStore, Launcher, Trained, TrainedLimit};
 use stepcraft_gameplay::abilities::{self, Known};
 use stepcraft_gameplay::skill::Verdict;
-use stepcraft_gameplay::training::{Finished, Know, Lesson};
+use stepcraft_gameplay::training::{together, Finished, Know, Lesson, Level};
 
-/// Two estimates of the same thing: the surer one counts more.
-fn both(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
-    let (wa, wb) = (a.1.powi(-2), b.1.powi(-2));
-    (
-        ((a.0.log2() * wa + b.0.log2() * wb) / (wa + wb)).exp2(),
-        (wa + wb).powf(-0.5),
-    )
+/// A Guest's training: what the current one said and showed. Never saved,
+/// and gone when players are picked again (Lee, Dec 26).
+#[derive(Debug, Clone, Default)]
+pub struct GuestTraining {
+    /// What they picked, until the next one.
+    pub level: Option<Level>,
+    /// [`Know::said`] as play has corrected it, dance pad and keyboard.
+    said: [Option<(f64, f64)>; 2],
+    trained: [Trained; 2],
+}
+
+impl GuestTraining {
+    /// Someone at this level: starts from nothing else.
+    pub fn new(level: Level) -> Self {
+        GuestTraining {
+            level: Some(level),
+            said: [false, true].map(|keys| Some(level.streams(keys))),
+            ..Self::default()
+        }
+    }
+
+    pub fn trained(&self, keys: bool) -> &Trained {
+        &self.trained[usize::from(keys)]
+    }
+
+    pub fn trained_mut(&mut self, keys: bool) -> &mut Trained {
+        &mut self.trained[usize::from(keys)]
+    }
+
+    /// There is something to choose lessons by.
+    pub fn known(&self, keys: bool) -> bool {
+        self.level.is_some() || self.trained(keys).limits.contains_key(Lesson::Streams.id())
+    }
+
+    /// Goes by the level as `know` has it now.
+    pub fn correct(&mut self, know: &Know, keys: bool) {
+        self.said[usize::from(keys)] = know.said;
+    }
+
+    pub fn know(&self, store: &ConfigStore, l: &Launcher, keys: bool, now: u64) -> Know {
+        Know {
+            said: self.said[usize::from(keys)],
+            ..know_from(store, l, keys, now, self.trained(keys))
+        }
+    }
 }
 
 /// What is known of the player: the songs played and training so far.
 pub fn know(store: &ConfigStore, l: &Launcher, keys: bool, now: u64) -> Know {
     let none = Trained::default();
-    let trained_so_far = store.profile().training.of(&l.name, keys).unwrap_or(&none);
+    let trained = store.profile().training.of(&l.name, keys);
+    know_from(store, l, keys, now, trained.unwrap_or(&none))
+}
+
+fn know_from(
+    store: &ConfigStore,
+    l: &Launcher,
+    keys: bool,
+    now: u64,
+    trained_so_far: &Trained,
+) -> Know {
     let profile = store.profile();
     let e = crate::skill::estimate(profile, l, keys);
     let plays = crate::skill::plays_for(profile, l, now);
@@ -80,7 +128,7 @@ pub fn know(store: &ConfigStore, l: &Launcher, keys: bool, now: u64) -> Know {
         let v = match (song, trained) {
             // What was known from the songs is in it already.
             (Some(_), Some(b)) if trained_at >= last_song => b,
-            (Some(a), Some(b)) => both(a, b),
+            (Some(a), Some(b)) => together(a, b),
             (Some(a), None) | (None, Some(a)) => a,
             (None, None) => continue,
         };
@@ -127,6 +175,36 @@ pub fn finished(t: &mut Trained, f: &Finished) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guest_starts_at_the_level_picked_and_moves_from_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::open(dir.path()).unwrap();
+        let l = Launcher::guest_default();
+        assert!(!GuestTraining::default().known(false));
+        let mut g = GuestTraining::new(Level::Beginner);
+        assert!(g.known(false) && g.known(true));
+        let k = g.know(&store, &l, false, 1000);
+        assert!((k.streams() - 2.0).abs() < 0.2, "{}", k.streams());
+        assert!(k.limits.is_empty() && !k.enough());
+        // Much better at jumps than a beginner: that much is kept.
+        let said = Some((3.0, 0.3));
+        let after = Know {
+            limits: [(Lesson::Jumps, (1.6, 0.15))].into(),
+            said,
+            ..k
+        };
+        learned(g.trained_mut(false), &after, &[Lesson::Jumps], 1000);
+        g.correct(&after, false);
+        let k = g.know(&store, &l, false, 1000);
+        assert_eq!((k.said, k.limits.len()), (said, 1));
+        // The keyboard still goes by the level, and nothing was saved.
+        assert_eq!(
+            g.know(&store, &l, true, 1000).said,
+            Some(Level::Beginner.streams(true))
+        );
+        assert!(store.profile().training.profiles.is_empty());
+    }
 
     #[test]
     fn training_and_songs_come_together() {

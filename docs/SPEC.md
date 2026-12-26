@@ -1673,7 +1673,18 @@ it"; "a system profile you don't delete. You can hide it in the options").
 - Others playing next to a Guest keep their learning, bests, records and suggestions; Up
   Next aims at them. When everyone is a Guest there are no suggested songs, Up Next songs
   or Nonstop runs. In a Nonstop run a Guest never leads the choice of songs.
-- Training works for a Guest but isn't remembered.
+- Training (Lee, Dec 26: "offer the lessons in the guest mode too, but just without the
+  history ... ask them if they are a beginner, intermediate or advanced, and then maybe refine
+  after they play within a session"): Start on LESSONS first asks WHAT'S YOUR LEVEL? (Left/Right,
+  Start; Back cancels). The answer stands for a streams limit (2, 3.8 or 7 steps a second on a
+  pad, more on a keyboard) and decides which lessons are offered and how fast they start.
+  Every run then corrects it, as for a profile, and what was measured replaces it. The Intro
+  teaches from zero and the Assessment finds out by itself, so they don't ask; after an
+  Assessment, or an Intro that showed enough, the lessons don't either. The last lesson row,
+  Change level, asks again and starts over, for when someone else steps on.
+- A Guest's training is only in memory (`Ctx::guest_training`), never in `training.json`, and is
+  forgotten whenever the player picker opens (`Ctx::new_players`). Speed and modifiers stay
+  until the game closes.
 
 ### Nonstop
 Opening CRUISE, REDLINE or INTERVALS on the wheel's group list (or inside a group with

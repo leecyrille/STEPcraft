@@ -101,7 +101,8 @@ Teaching lines should be under 5 s, everything else under 2.5 s: music and steps
 `jumps`, `holds`, `offbeat`, `stamina`, `bombs`. In captions call them what players call them.
 
 ### Moments
-Hub: `hub.new` (first time ever), `hub.back`, `hub.suggest` (points at Lessons).
+Hub: `hub.new` (first time ever, and a new Guest), `hub.back` (never for a Guest), `hub.suggest`
+(points at Lessons).
 
 Intro. Teaching, always spoken; `.help` = the same idea in other words, after it went badly:
 | moment | what the player is about to do |

@@ -17,9 +17,13 @@ mod feet;
 mod progress;
 mod run;
 
+pub use progress::GuestTraining;
+
 use stepcraft_config::bindings::{Action, DeviceKey};
-use stepcraft_config::{now_unix, Launcher, SpeedMod};
-use stepcraft_gameplay::training::{Assess, Auto, Finished, Intro, Know, Lesson, PhraseKind};
+use stepcraft_config::{now_unix, Launcher, SpeedMod, Trained};
+use stepcraft_gameplay::training::{
+    Assess, Auto, Finished, Intro, Know, Lesson, Level, PhraseKind,
+};
 use stepcraft_gameplay::{
     FlowCommand, FlowConfig, FlowController, Screen as FlowScreen, TapJudgment, TimingWindows,
 };
@@ -48,6 +52,8 @@ const WAYS: [Way; 3] = [Way::Intro, Way::Assessment, Way::Lessons];
 
 /// Lessons offered by name next to FULL AUTO.
 const OFFERED: usize = 5;
+/// A Guest's last row is their level, in place of one of them.
+const OFFERED_GUEST: usize = 4;
 
 /// The pause menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +136,8 @@ pub struct TrainingScreen {
     /// 0 is FULL AUTO, then [`offers`](Self::offers).
     pick: usize,
     offers: Vec<Lesson>,
+    /// Asking a Guest for their level, with the one marked.
+    asking: Option<usize>,
     coach: Coach,
     hub_music: Option<Music>,
     flow: FlowController,
@@ -177,6 +185,7 @@ impl TrainingScreen {
             way: 0,
             pick: 0,
             offers: Vec::new(),
+            asking: None,
             coach,
             hub_music: None,
             flow: FlowController::new(FlowConfig::default()),
@@ -194,25 +203,70 @@ impl TrainingScreen {
 
     /// Reads what is known of the player.
     fn learn_about(&mut self, ctx: &Ctx) {
-        self.know = progress::know(&ctx.store, &self.preset, self.keys, now_unix());
-        let trained = ctx
-            .store
-            .profile()
-            .training
-            .of(&self.preset.name, self.keys);
-        self.city = City::new(&self.know, trained);
+        let now = now_unix();
+        self.know = if self.preset.guest() {
+            ctx.guest_training
+                .know(&ctx.store, &self.preset, self.keys, now)
+        } else {
+            progress::know(&ctx.store, &self.preset, self.keys, now)
+        };
+        self.city = City::new(&self.know, self.trained(ctx));
         self.offers = self.know.suggest(&[]);
-        self.offers.truncate(OFFERED);
+        self.offers.truncate(if self.preset.guest() {
+            OFFERED_GUEST
+        } else {
+            OFFERED
+        });
         self.pick = 0;
+    }
+
+    /// What earlier training left: a Guest's only until players are picked
+    /// again.
+    fn trained<'a>(&self, ctx: &'a Ctx) -> Option<&'a Trained> {
+        if self.preset.guest() {
+            return Some(ctx.guest_training.trained(self.keys));
+        }
+        let all = &ctx.store.profile().training;
+        all.of(&self.preset.name, self.keys)
+    }
+
+    /// Lessons need to know roughly what a Guest can do, and nothing says so.
+    fn must_ask(&self, ctx: &Ctx) -> bool {
+        self.preset.guest() && !ctx.guest_training.known(self.keys)
+    }
+
+    /// Opens the question, on the level picked last.
+    fn ask(&mut self, ctx: &Ctx) {
+        let was = ctx.guest_training.level;
+        let k = was.and_then(|l| Level::ALL.iter().position(|x| *x == l));
+        self.asking = Some(k.unwrap_or(0));
+    }
+
+    /// A Guest said what they are: someone new as far as training goes.
+    fn answer(&mut self, ctx: &mut Ctx, level: Level) {
+        ctx.guest_training = GuestTraining::new(level);
+        self.asking = None;
+        self.way = 2;
+        self.learn_about(ctx);
+        ctx.ui_sound(UiSound::Move);
+    }
+
+    /// The rows under LESSONS: FULL AUTO, the offers, and a Guest's level.
+    fn rows(&self) -> usize {
+        self.offers.len() + 1 + usize::from(self.preset.guest())
+    }
+
+    /// The last row, where a Guest changes their level.
+    fn on_level(&self) -> bool {
+        self.preset.guest() && self.pick == self.offers.len() + 1
     }
 
     /// Where someone like this should start.
     fn proposed(&self, ctx: &Ctx) -> usize {
-        let trained = ctx
-            .store
-            .profile()
-            .training
-            .of(&self.preset.name, self.keys);
+        if self.preset.guest() && ctx.guest_training.level.is_some() {
+            return 2;
+        }
+        let trained = self.trained(ctx);
         let played = crate::skill::estimate(ctx.store.profile(), &self.preset, self.keys)
             .skill
             .songs;
@@ -229,13 +283,18 @@ impl TrainingScreen {
         self.at = At::Hub;
         self.way = self.proposed(ctx);
         self.pick = 0;
+        self.asking = None;
         if first {
             let moment = match self.way {
-                0 => "hub.new",
-                2 => "hub.suggest",
-                _ => "hub.back",
+                0 => Some("hub.new"),
+                2 => Some("hub.suggest"),
+                // Who knows if a Guest was here before.
+                _ if self.preset.guest() => None,
+                _ => Some("hub.back"),
             };
-            self.coach.say(moment, ctx.now);
+            if let Some(moment) = moment {
+                self.coach.say(moment, ctx.now);
+            }
         }
         ctx.audio.stop();
         self.hub_music = None;
@@ -374,10 +433,6 @@ impl TrainingScreen {
         if p.robot.is_some() || log.steps() == 0 {
             return know;
         }
-        // A Guest's training isn't kept: the next one starts from nothing.
-        if self.preset.guest() {
-            return know;
-        }
         let mut measured = p.run.measured();
         if !p.before.contains(&Lesson::Streams)
             && know.limits.contains_key(&Lesson::Streams)
@@ -391,7 +446,7 @@ impl TrainingScreen {
             crate::localtime::play_day_before(),
         );
         let (name, keys) = (self.preset.name.clone(), self.keys);
-        let res = ctx.store.update_training(&name, keys, |t| {
+        let add = |t: &mut Trained| {
             progress::learned(t, &know, &measured, now);
             for f in p.run.finished() {
                 progress::finished(t, f);
@@ -405,8 +460,14 @@ impl TrainingScreen {
                 Way::Assessment if over => t.assessed = Some(now),
                 _ => {}
             }
-        });
-        if let Err(e) = res {
+        };
+        // A Guest's is only for as long as they stay.
+        if self.preset.guest() {
+            add(ctx.guest_training.trained_mut(keys));
+            ctx.guest_training.correct(&know, keys);
+            return know;
+        }
+        if let Err(e) = ctx.store.update_training(&name, keys, add) {
             log::warn!("training progress not saved: {e}");
         }
         // The song wheel opens on the range that fits now.
@@ -482,6 +543,10 @@ impl TrainingScreen {
                 .input(FlowScreen::Wheel, i.player, i.action, i.pressed, i.time)
             {
                 Some(FlowCommand::QuitGame) => return Next::Quit,
+                Some(FlowCommand::Back) if self.asking.is_some() => {
+                    self.asking = None;
+                    return Next::Stay;
+                }
                 Some(FlowCommand::Back) => return Next::Wheel,
                 Some(FlowCommand::PlaySong) => {
                     self.go(ctx);
@@ -501,11 +566,17 @@ impl TrainingScreen {
             self.hub_arrow(if scroll > 0 { Action::Down } else { Action::Up });
         }
         if ctx.pointer.take_right_click() {
+            if self.asking.take().is_some() {
+                return Next::Stay;
+            }
             return Next::Wheel;
         }
         if let Some(c) = ctx.pointer.take_click() {
             if let Some(k) = (0..3).find(|&k| draw::card(k).contains(c)) {
-                if k == self.way {
+                if self.asking.is_some() {
+                    self.asking = Some(k);
+                    self.go(ctx);
+                } else if k == self.way {
                     self.go(ctx);
                 } else {
                     self.way = k;
@@ -516,7 +587,15 @@ impl TrainingScreen {
     }
 
     fn hub_arrow(&mut self, a: Action) {
-        let n = self.offers.len() + 1;
+        if let Some(k) = &mut self.asking {
+            match a {
+                Action::Left | Action::Up => *k = (*k + 2) % 3,
+                Action::Right | Action::Down => *k = (*k + 1) % 3,
+                _ => {}
+            }
+            return;
+        }
+        let n = self.rows();
         match a {
             Action::Left => self.way = (self.way + 2) % 3,
             Action::Right => self.way = (self.way + 1) % 3,
@@ -535,7 +614,13 @@ impl TrainingScreen {
     }
 
     fn go(&mut self, ctx: &mut Ctx) {
+        if let Some(k) = self.asking {
+            return self.answer(ctx, Level::ALL[k]);
+        }
         let way = WAYS[self.way];
+        if way == Way::Lessons && (self.must_ask(ctx) || self.on_level()) {
+            return self.ask(ctx);
+        }
         let lesson = self.picked().filter(|_| way == Way::Lessons);
         self.start(ctx, way, lesson);
     }
@@ -727,7 +812,7 @@ impl TrainingScreen {
         if p.robot.is_some() {
             // Shown as if it counted.
             self.know = know.clone();
-            let mut t = stepcraft_config::Trained {
+            let mut t = Trained {
                 steps: u64::from(p.run.log.steps()),
                 ..Default::default()
             };
@@ -811,6 +896,13 @@ impl TrainingScreen {
             Some(After::Train) => {
                 let new = matches!(&self.at, At::Summary(s) if s.way == Way::Intro);
                 let way = if new { Way::Assessment } else { Way::Lessons };
+                if way == Way::Lessons && self.must_ask(ctx) {
+                    self.coach.hush();
+                    self.open_hub(ctx, false);
+                    self.way = 2;
+                    self.ask(ctx);
+                    return Next::Stay;
+                }
                 self.start(ctx, way, None);
             }
             Some(After::Songs) => return Next::Wheel,
