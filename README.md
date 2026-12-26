@@ -81,7 +81,7 @@ same projectM visualizer on its own, full screen, reacting to whatever your PC i
 
 ## Download and play (Windows)
 
-1. Download **`StepStream-windows-x64.zip`** from the [latest release](https://github.com/leecyrille/StepStream/releases/latest) and unzip it anywhere. It comes with [seven songs](#songs), so you can play right away. (`STEPcraft-windows-x64.zip` is the same game without the songs. Installed games use it to update themselves.)
+1. Download **`StepStream-windows-x64.zip`** from the [latest release](https://github.com/leecyrille/StepStream/releases/latest) and unzip it anywhere. It comes with [eight songs](#songs), so you can play right away. (`STEPcraft-windows-x64.zip` is the same game without the songs. Installed games use it to update themselves.)
 2. Optional: add more songs. Unzip song packs into `%APPDATA%\STEPcraft\config\Songs`, or point StepStream at your existing StepMania, ITGmania or OutFox `Songs` folder in Settings > Songs. [Where to find song packs](docs/SONGS.md).
 3. Double-click **StepStream Unlocked** in the folder the first time to reach Settings (controls, song folders, audio offset). **StepStream Locked** is for everyday play: presets only, nothing to break. **StepStream 1 Pad + Profiles** and **2 Pads + Profiles** are like Unlocked, without what needs more pads. The **StepStream Kiosk** ones are for a public cabinet (see [Kiosk for a cabinet](#kiosk-for-a-cabinet)). Optionally run `stepcraft.exe shortcuts` to put them all in the Start menu and on the desktop. (Releases before 0.2.0 have no launchers: run `stepcraft.exe --unlocked`.)
 4. Plug in a dance pad and play. Keyboard: arrows or WASD to step, Enter is Start, Esc is Back.
@@ -99,7 +99,7 @@ so it can update.
 
 ### Songs
 
-The download comes with the **StepStream Song Pack**: seven original songs by PactoTech, made with
+The download comes with the **StepStream Song Pack**: eight original songs by PactoTech, made with
 Suno. Each has five levels from Beginner to Challenge, and a sixth, Edit, for expert players.
 
 | Song | Style | Length |
@@ -111,6 +111,7 @@ Suno. Each has five levels from Beginner to Challenge, and a sixth, Edit, for ex
 | Sinister Steps | Dark synth | 1:45 |
 | Soft Shoes, Hard Feelings | Stutter house | 2:10 |
 | Trial by Arrow | Drum and bass | 2:05 |
+| Useful Engine | Electronic rock, with vocals | 3:46 |
 
 The steps are MIT, like the game. The music and pictures have
 [their own licence](packaging/songs/LICENSE.txt): you can pass them on for free and post videos with them.

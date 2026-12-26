@@ -11,7 +11,7 @@ Getting started
 ---------------
 1. Keep this folder together (the game needs assets/, fonts/ and images/ next
    to it). Put it somewhere you own, e.g. ~/StepStream, so it can update itself.
-2. Songs: StepStream-linux-*.zip comes with seven songs, in this folder's Songs
+2. Songs: StepStream-linux-*.zip comes with eight songs, in this folder's Songs
    folder. Put more song packs in ~/.config/stepcraft/Songs, or add your
    StepMania / ITGmania / OutFox Songs folder in Settings > Songs.
    "Find more songs" there lists places to download packs.

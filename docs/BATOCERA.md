@@ -102,7 +102,7 @@ on it in Ports and turn on **Advanced game options > Launch at start** (names as
 
 ## Songs
 
-StepStream comes with seven songs of its own, kept with the game. [Where to find more](SONGS.md).
+StepStream comes with eight songs of its own, kept with the game. [Where to find more](SONGS.md).
 
 Put StepMania, ITGmania or OutFox song packs in `/userdata/roms/stepcraft`
 (`\\BATOCERA\share\roms\stepcraft`), one folder per pack with one folder per song

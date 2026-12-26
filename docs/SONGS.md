@@ -1,6 +1,6 @@
 # Where to find songs
 
-StepStream comes with seven songs, and it plays song packs made for StepMania, ITGmania and
+StepStream comes with eight songs, and it plays song packs made for StepMania, ITGmania and
 Project OutFox (`.sm` and `.ssc` files).
 
 ## Places with song packs

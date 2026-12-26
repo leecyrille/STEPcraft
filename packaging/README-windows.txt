@@ -8,7 +8,7 @@ Getting started
 ---------------
 1. Keep this folder together (the game needs assets\, fonts\ and images\ next to it).
    Put it somewhere you can write to (not Program Files) so it can update itself.
-2. Songs: StepStream-windows-x64.zip comes with seven songs, in this folder's
+2. Songs: StepStream-windows-x64.zip comes with eight songs, in this folder's
    Songs folder. Put more song packs in %APPDATA%\STEPcraft\config\Songs, or add
    your StepMania / ITGmania / OutFox Songs folder in Settings > Songs.
    "Find more songs" there lists places to download packs.
