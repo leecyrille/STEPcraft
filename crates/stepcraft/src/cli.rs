@@ -185,6 +185,15 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Print a problem report (version, system and the end of the log, with
+    /// names and folders taken out) and save it as
+    /// <config>/logs/problem-report.txt. For when the game doesn't start:
+    /// the same report is in Settings > Report a problem. Sends nothing.
+    Report {
+        /// Leave the log out.
+        #[arg(long)]
+        no_log: bool,
+    },
     /// Pictures and a film of training mode, offline, with a simulated
     /// player (for the docs, and to check how it looks and sounds).
     #[command(hide = true)]
@@ -414,6 +423,19 @@ pub fn run() -> Result<()> {
                 )
                 .context("import")?;
             println!("{}", serde_json::to_string_pretty(&r)?);
+            Ok(())
+        }
+        Some(Command::Report { no_log }) => {
+            use crate::report;
+            let store = open_store(cli.play.config_dir.as_ref())?;
+            let r = report::collect(&store, &cli.play.songs, Vec::new(), !no_log);
+            println!("{}", r.text);
+            let path = report::save(&store, &r)?;
+            println!(
+                "Saved as {}\nRead it, then paste it into a report here:\n{}",
+                path.display(),
+                report::url(report::Form::Problem, &r)
+            );
             Ok(())
         }
         Some(Command::Mcp) => {

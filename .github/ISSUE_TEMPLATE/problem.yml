@@ -1,0 +1,43 @@
+name: Report a problem
+description: Something broke, looks wrong, feels off or was hard to figure out.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us! Small things count as much as crashes, and you don't need to know the cause. Write in any language, and only the first box is required.
+        **In the game:** Settings > Report a problem fills in the version and system and copies the log for you.
+        This page is public, so please leave out anything private.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you were doing, what you saw, and what you hoped would happen. Pictures and videos can be dropped right in.
+    validations:
+      required: true
+  - type: textarea
+    id: again
+    attributes:
+      label: Can you make it happen again?
+      description: If so, the steps. "It only happened once" helps too. If it's about one song, which song and pack?
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: In Settings > Updates, or the name of the download.
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Windows, Linux or Batocera, and which version.
+  - type: input
+    id: pad
+    attributes:
+      label: Pad or controller
+      description: For example L-TEK EX PRO 2, an arcade encoder, or a keyboard.
+  - type: textarea
+    id: report
+    attributes:
+      label: The report from the game
+      description: Paste it here if you have it (Ctrl+V after using Report a problem in the game).
+      render: text

@@ -2021,6 +2021,26 @@ assets (starter songs, videos) are added to the release by hand.
 `.github/workflows/ci.yml` runs fmt, clippy and the tests on Linux and the Windows
 cross-build on every pull request.
 
+## Reporting a problem
+Settings > Report a problem (Unlocked; code `crates/stepcraft/src/report.rs`). Lee, Dec 26: bug
+reports are very welcome, and the wording says so with a short explanation of what happens to them.
+- The tab puts a text together when it opens: version, system, graphics, screen, controllers
+  (known names and USB IDs only) and the end of the log: its last 25 warnings and errors and its last 25
+  lines. A run before this one that crashed adds its log too. "Recent log" leaves the logs out.
+- Folders and names are taken out first (`Scrubber`): the home, settings, game and song folders, anyone's
+  account folder, the account and computer name, the names of profiles the player made, mail and IPv4
+  addresses, and owners in device names ("Sam's headphones"). Song titles can remain, so
+  the whole text is on the same screen, a page at a time, to read first.
+- **The game sends nothing.** "Report a problem" saves the text as `<config>/logs/problem-report.txt`,
+  copies it and opens GitHub's form in the browser with only the version and system filled in; the player pastes the
+  rest and submits. "Share an idea" opens the other form. Without a browser it shows the address.
+- `stepcraft report` prints and saves the same text, for a game that doesn't start (`--no-log` leaves the
+  log out).
+- A crash is written to the log (`crashed: ...`, `console::log_panics`), as release builds on Windows have no console.
+- The forms are `.github/ISSUE_TEMPLATE/problem.yml` and `idea.yml`. The links use the field ids `version`
+  and `system`: keep them. The repository's address comes from `update::REPO`.
+- What happens to a report: [TRIAGE.md](TRIAGE.md). Release notes name the reports behind each fix.
+
 ## Milestones
 1. Input core + console tool showing which player each press maps to.
 2. Playable song: parser, audio clock, notes with xN/CN, judging, life bar. Gate: 60 fps 1080p on low-end PC.

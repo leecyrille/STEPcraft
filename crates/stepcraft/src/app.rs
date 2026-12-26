@@ -303,6 +303,8 @@ pub enum Request {
     VisualizerBench,
     /// Start / stop SDL text input (keyboard goes to [`Ctx::text`] only).
     TextInput(bool),
+    /// Put a text on the clipboard.
+    Clipboard(String),
 }
 
 /// Recent motion from one mouse (Settings' live meter).
@@ -1912,6 +1914,11 @@ pub fn run(args: PlayArgs) -> Result<()> {
                         pipeline.resolver.mode(),
                         input.devices(),
                     );
+                }
+                Request::Clipboard(text) => {
+                    if let Err(e) = video.clipboard().set_clipboard_text(&text) {
+                        log::warn!("clipboard: {e}");
+                    }
                 }
                 Request::TextInput(on) => {
                     if on {

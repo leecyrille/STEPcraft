@@ -111,7 +111,18 @@ pub fn init_logging(log_dir: Option<&Path>) -> Option<PathBuf> {
         }
     }
     b.init();
+    log_panics();
     written
+}
+
+/// Writes a crash to the log too: a release build on Windows has no console
+/// to print it to.
+fn log_panics() {
+    let print = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("{}{info}", crate::report::CRASH_MARK);
+        print(info);
+    }));
 }
 
 /// A fatal start-up error, shown in a message box on Windows (there may be

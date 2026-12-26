@@ -129,7 +129,19 @@ frame rates and audio timing there, and a Raspberry Pi or any other arm64 board.
 Linux or Batocera version, which pad, and the log (`~/.config/stepcraft/logs/stepcraft.log`, on
 Batocera `/userdata/system/configs/stepcraft/logs/stepcraft.log`).
 
-## Major objectives
+## What we're aiming for
+
+We want this to be the best dance game there is to come home to, and these are the parts we care
+about most. When reports compete for attention, this is the order.
+
+1. **Songs picked for you.** Recommendations that know your level, what you enjoy and how tired you are.
+2. **Stats worth chasing.** Progress, records and goals of your own, and online leaderboards.
+3. **Training that meets you where you are**, from a first step to the last few percent.
+4. **Plug in and dance, and tune everything when you want to.** The basics are a button away. Behind
+   them is every setting, and an MCP server so an AI agent can change them for you.
+5. **Smooth on modest machines**, with the visualizer or without.
+
+### Where that stands
 
 - **No controller conflicts on arcade cabinets.** Cabinets with XInput encoders such as the PactoTech 4000T no longer fight with your dance pad. A DirectInput pad like an L-TEK keeps a locked mapping by its USB ID, unaffected by the encoders, even while they're in XInput mode. *(Built.)*
 - **Song selection that knows each player.** Every player keeps their own speed and difficulty range, and the wheel only shows songs they can play. Learning profiles keep a skill rating per person that updates after every song and keeps the filter matched to how they actually play. *(Built.)*
@@ -280,13 +292,17 @@ STEPcraft stays highly compatible with everyone else's hardware too: any dance p
 gamepad or encoder, keyboards, WLED strips, E1.31 controllers and the SextetStream boards
 that StepMania supports (LitBoard, Arduino sketches).
 
-## Contributing
+## Found a bug? We'd love to hear about it
 
-Contributions are welcome: bug reports, pull requests, note skins, translations, and
-testing on hardware we don't have. Open an issue to talk about bigger changes first.
-Everything you contribute is under the MIT licence, and any bundled asset needs a licence
-that doesn't restrict that (no NC, ND or GPL assets). See [docs/SPEC.md](docs/SPEC.md) for how
-everything is meant to work, and the [Build](#build) section below to get started.
+Every bug is an opportunity to make the game better, and so is anything that felt confusing, slow
+or missing. Open Settings > **Report a problem** in the game: it gathers your version, system and
+recent log, shows you exactly what it says, and opens a short form in your browser. Or
+[start here](https://github.com/leecyrille/STEPcraft/issues/new/choose). One sentence is plenty.
+
+What happens next: the project's AI reads and sorts new reports, puts the same problem together, tries
+to make it happen, and prepares a fix. The maintainer approves every change, and the release notes
+name the reports that led to each fix. More in [CONTRIBUTING.md](CONTRIBUTING.md), which is also the
+place to start for pull requests, note skins, translations and testing on hardware we don't have.
 AI coding agents (and the people driving them): read [AGENTS.md](AGENTS.md) first.
 
 ## Credits and thanks

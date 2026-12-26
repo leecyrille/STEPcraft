@@ -1,0 +1,20 @@
+name: Share an idea
+description: Something you'd like the game to do, or do better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas from people who play are how this game gets better. Rough ones are welcome, in any language.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: What you'd want to do, and when it would have helped you. If another game does it well, tell us which.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: How do you play?
+      description: "Optional: pad or keyboard, alone or with others, at home or on a cabinet, new or experienced."
