@@ -110,7 +110,7 @@ pub struct SkillPlay {
     /// The chart: song id, style and difficulty (repeats count less).
     pub chart: String,
     /// The chart's Overall, Fitness and Technical ratings (ITG scale; the
-    /// pack meter for all three where the chart has no STEPcraft rating),
+    /// pack meter for all three where the chart has no StepStream rating),
     /// already adjusted for a music rate.
     pub overall: f32,
     pub fitness: f32,

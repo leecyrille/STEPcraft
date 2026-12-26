@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# System packages for building STEPcraft on Ubuntu / Debian (CI and release
+# System packages for building StepStream on Ubuntu / Debian (CI and release
 # builds): cmake and the headers SDL3 and cpal need. `windows` adds the
 # mingw-w64 cross compiler for x86_64-pc-windows-gnu.
 set -euo pipefail

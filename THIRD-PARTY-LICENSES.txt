@@ -1,6 +1,6 @@
-Libraries built into STEPcraft
+Libraries built into StepStream
 
-STEPcraft itself is MIT licensed (LICENSE). Fonts, sounds, note skins, ported
+StepStream itself is MIT licensed (LICENSE). Fonts, sounds, note skins, ported
 code and projectM are in NOTICE. These are the libraries compiled into the
 programs, on Windows or Linux, followed by their licence texts. The source of
 each one is at its address and on https://crates.io.

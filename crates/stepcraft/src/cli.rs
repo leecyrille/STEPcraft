@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use stepcraft_config::{ConfigStore, ExportOptions, ImportOptions};
 
-/// STEPcraft: a 4-panel dance game.
+/// StepStream: a 4-panel dance game.
 #[derive(Debug, Parser)]
 #[command(name = "stepcraft", version = stepcraft_config::version_label(), about)]
 pub struct Cli {
@@ -147,8 +147,8 @@ pub enum Command {
     },
     /// Run the MCP server on stdin/stdout (game-control tools are unavailable).
     Mcp,
-    /// Create "STEPcraft Locked", "STEPcraft Unlocked", the one and two
-    /// pad ones and the "STEPcraft Kiosk" ones as shortcuts (Windows:
+    /// Create "StepStream Locked", "StepStream Unlocked", the one and two
+    /// pad ones and the "StepStream Kiosk" ones as shortcuts (Windows:
     /// .lnk files on the desktop and in the Start menu; Linux and others:
     /// .desktop files in the applications menu and on the desktop).
     Shortcuts {
@@ -164,8 +164,8 @@ pub enum Command {
         no_menu: bool,
     },
     /// CoinOps export: for each launcher preset (all, or those given with
-    /// --profile) write a front-end logo `STEPcraft <preset>.png` and a
-    /// `STEPcraft <preset>.mp4` of the preset playing a song on autoplay
+    /// --profile) write a front-end logo `StepStream <preset>.png` and a
+    /// `StepStream <preset>.mp4` of the preset playing a song on autoplay
     /// (rendered offscreen at a fixed frame rate, encoded by FFmpeg with the
     /// song's audio).
     Coinops {

@@ -1,4 +1,4 @@
-//! stepcraft-mcp: a Model Context Protocol server over the STEPcraft config
+//! stepcraft-mcp: a Model Context Protocol server over the StepStream config
 //! API ([`stepcraft_config::ConfigStore`]). See docs/SPEC.md and README.md.
 //!
 //! Transport: newline-delimited JSON-RPC 2.0 over stdio. The protocol logic is
@@ -61,7 +61,7 @@ pub mod codes {
 }
 
 const INSTRUCTIONS: &str =
-    "STEPcraft dance game configuration. Use settings_list to discover every \
+    "StepStream dance game configuration. Use settings_list to discover every \
 settable path (with type, allowed values and current value), then settings_get / settings_set. \
 Launcher presets (speed mod, min / nominal / max difficulty, play mode) have launcher_* tools; input bindings \
 have bindings_list / binding_add / binding_remove. Theme colours, player colours and the note skin are \
@@ -395,7 +395,7 @@ fn capabilities() -> Value {
 }
 
 fn server_info() -> Value {
-    json!({ "name": "stepcraft-mcp", "title": "STEPcraft", "version": stepcraft_config::version_label() })
+    json!({ "name": "stepcraft-mcp", "title": "StepStream", "version": stepcraft_config::version_label() })
 }
 
 fn discover() -> Value {

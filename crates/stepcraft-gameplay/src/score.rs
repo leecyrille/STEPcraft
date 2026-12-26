@@ -380,7 +380,7 @@ impl ScoreKeeper {
         }
     }
 
-    /// EX score (`0.0..=1.0`), ITG-style weights on STEPcraft's judgments:
+    /// EX score (`0.0..=1.0`), ITG-style weights on StepStream's judgments:
     /// Marvelous 3.5, Perfect 2, Great 1, the rest 0, each held hold or roll
     /// 1, each mine hit -1; out of 3.5 per step row plus 1 per hold or roll
     /// in the whole chart (so, like the percent score, it grows over the song).

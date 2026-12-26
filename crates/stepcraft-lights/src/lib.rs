@@ -1,4 +1,4 @@
-//! STEPcraft cabinet and pad lights.
+//! StepStream cabinet and pad lights.
 //!
 //! One [`LightState`] (marquee, bass, four pads' arrows and Start) is fed
 //! by the game every frame through [`Lights::set`]; a worker thread sends

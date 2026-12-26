@@ -12,7 +12,7 @@ use crate::atlas::{AtlasRect, ShelfPacker};
 use crate::color::{Color, Quant};
 use crate::math::UvRect;
 
-/// The STEPcraft arrow outline, pointing up, in a unit box (y down).
+/// The StepStream arrow outline, pointing up, in a unit box (y down).
 pub const ARROW_POLYGON: [[f32; 2]; 7] = [
     [0.0, -1.0],
     [1.0, 0.0],
@@ -66,7 +66,7 @@ pub enum Shape {
 /// hold/roll bodies and caps, mines) are drawn in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NoteSkin {
-    /// STEPcraft's own flat arrows with a thick dark outline (was "cel").
+    /// StepStream's own flat arrows with a thick dark outline (was "cel").
     #[default]
     Flat,
     /// The original gradient arrows.

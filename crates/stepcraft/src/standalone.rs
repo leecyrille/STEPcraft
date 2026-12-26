@@ -331,7 +331,7 @@ fn draw_picker(st: &State, fonts: &Fonts, frame: &mut Frame<'_>) {
     ui::label(
         frame,
         fonts.bold,
-        "STEPcraft Visualizer",
+        "StepStream Visualizer",
         W * 0.5,
         top - 82.0,
         44.0,
@@ -805,7 +805,7 @@ pub fn run(opts: Options) -> Result<()> {
     let sdl = sdl3::init().map_err(|e| anyhow!("SDL init: {e}"))?;
     let video = sdl.video().map_err(|e| anyhow!("SDL video: {e}"))?;
     let mut window = video
-        .window("STEPcraft Visualizer", 1280, 720)
+        .window("StepStream Visualizer", 1280, 720)
         .position_centered()
         .resizable()
         .high_pixel_density()

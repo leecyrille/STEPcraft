@@ -53,7 +53,7 @@ pub const CHART_EXTENSIONS: [&str; 2] = ["sm", "ssc"];
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BundleManifest {
     pub format_version: u32,
-    /// STEPcraft version that wrote the bundle.
+    /// StepStream version that wrote the bundle.
     pub app_version: String,
     /// RFC 3339 UTC creation time.
     pub created: String,
@@ -253,7 +253,7 @@ fn manifest_of<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> Result<
         serde_json::from_slice(&text).map_err(|e| bundle_err(format!("manifest.json: {e}")))?;
     if m.format_version > FORMAT_VERSION {
         return Err(bundle_err(format!(
-            "bundle format {} is newer than this STEPcraft supports ({FORMAT_VERSION}); update STEPcraft",
+            "bundle format {} is newer than this StepStream supports ({FORMAT_VERSION}); update StepStream",
             m.format_version
         )));
     }

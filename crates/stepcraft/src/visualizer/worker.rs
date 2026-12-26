@@ -1,6 +1,6 @@
 //! The projectM render thread.
 //!
-//! projectM draws with OpenGL; STEPcraft's renderer is wgpu (DX12 / Vulkan).
+//! projectM draws with OpenGL; StepStream's renderer is wgpu (DX12 / Vulkan).
 //! The bridge: a hidden SDL OpenGL 3.3 core window and context are created
 //! on the main thread and handed to this thread, which renders projectM
 //! into the window's back buffer at the quality plan's size, reads the pixels back

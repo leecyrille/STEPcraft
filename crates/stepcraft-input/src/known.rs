@@ -3,7 +3,7 @@
 //! Known devices are always treated as raw HID button devices, even when SDL
 //! has a gamepad mapping for them, so their buttons keep stable numbers.
 
-/// A device STEPcraft knows by USB VID/PID.
+/// A device StepStream knows by USB VID/PID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KnownDevice {
     pub vid: u16,

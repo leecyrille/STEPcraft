@@ -5,7 +5,7 @@
   `9737482f7c50dccd52ea36aecad7127fbbf942f4` (2024-08-30), fetched from
   https://github.com/itgmania/itgmania/tree/9737482f7c50dccd52ea36aecad7127fbbf942f4/NoteSkins/dance/cyber
 - **Files:** copied unchanged (PNG textures, MilkShape ASCII models, Lua
-  actors, `metrics.ini`, texture `.ini` files). STEPcraft does not run the Lua;
+  actors, `metrics.ini`, texture `.ini` files). StepStream does not run the Lua;
   it reads the models, textures and metrics and draws them with its own sprite
   renderer (see `crates/stepcraft-render/src/skin.rs` for the mapping).
 

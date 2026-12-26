@@ -1,5 +1,5 @@
 #!/bin/bash
-# STEPcraft launcher for Batocera (EmulationStation > Ports).
+# StepStream launcher for Batocera (EmulationStation > Ports).
 # Lives in /userdata/roms/ports; the game is in .data/STEPcraft next to it.
 # Settings, scores and presets:  /userdata/system/configs/stepcraft
 # Songs:                         /userdata/roms/stepcraft  (plus /userdata/roms/stepmania if present)

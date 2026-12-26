@@ -14,11 +14,11 @@ pub fn hit(p: Option<[f32; 2]>, r: Rect) -> bool {
     p.is_some_and(|p| r.contains(p))
 }
 
-/// Height of the small STEPcraft logo on the screens after the launcher
+/// Height of the small StepStream logo on the screens after the launcher
 /// (song wheel footer, Settings and Results headers; docs/SPEC.md "Branding").
 pub const BRAND_LOGO_H: f32 = 46.0;
 
-/// Draws the STEPcraft logo `h` pixels high, vertically centred on `cy`,
+/// Draws the StepStream logo `h` pixels high, vertically centred on `cy`,
 /// with `x` its left edge, centre or right edge as `align` says, at `alpha`
 /// opacity. Returns the drawn width (0 when the logo isn't installed).
 pub fn brand_logo(
