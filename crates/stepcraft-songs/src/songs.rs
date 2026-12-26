@@ -649,8 +649,8 @@ fn breakwater() -> Song {
 
 // ---- dark synth ----------------------------------------------------------------------------
 
-/// Dark disco with a horror-film organ line; the riff moves up a minor third
-/// for the finish.
+/// Dark disco with a horror-film line. After the breakdown everything drops
+/// lower and turns uglier (Lee: "make the second half a little darker").
 fn black_chrome() -> Song {
     let mut s = Song::new(
         "black-chrome",
@@ -736,18 +736,25 @@ fn black_chrome() -> Song {
             ..MIX
         },
     );
+    let bells = s.track(
+        "bells",
+        Inst::Bells,
+        Mix {
+            db: -20.0,
+            duck: 0.2,
+            hall: 0.4,
+            echo: 0.3,
+            ..MIX
+        },
+    );
     s.drum_db.insert(Clap, -1.0);
 
     // Harmonic minor: the G major at the end of the line pulls everything home.
     let dark = "Cm Cm Ab Ab Fm Fm G G";
-    let run = "Cm Bb/D Eb Fm Ab Bb G G";
-    let high = "Ebm Db/F Gb Abm B Db Bb Bb";
     let riff = "C5:.5 -:.5 C5:.25 Eb5:.25 D5:.5 C5:.5 G4:.5 B4:1|C5:.5 -:.5 C5:.25 Eb5:.25 G5:.5 F5:.5 Eb5:.5 D5:1|\
         Ab5:.5 -:.5 Ab5:.25 G5:.25 F5:.5 Eb5:.5 C5:.5 Eb5:1|D5:1 Eb5:.5 F5:.5 Eb5:1 C5:1|\
         F5:.5 -:.5 F5:.25 Ab5:.25 G5:.5 F5:.5 C5:.5 Eb5:1|F5:.5 G5:.5 Ab5:.5 C6:.5 Ab5:1 F5:1|\
         G5:.5 -:.5 G5:.25 Ab5:.25 G5:.5 F5:.5 D5:.5 B4:1|D5:.5 F5:.5 G5:.5 B5:.5 D6:1 B5:1";
-    let anthem = "G5:1.5 Eb5:.5 C5:1 G5:1|F5:1.5 D5:.5 Bb4:1 F5:1|G5:1 Bb5:1 Eb6:1.5 D6:.5|C6:1.5 Ab5:.5 F5:2|\
-        C6:1 Bb5:.5 Ab5:.5 Eb5:1 Ab5:1|D6:1 C6:.5 Bb5:.5 F5:1 Bb5:1|B5:2 D6:1 G5:1|F6:1 Eb6:1 D6:1 B5:1";
 
     let i = s.section("Intro", 4, 2);
     s.arp(arp, i, 4, dark, &["0.0.2.0.3.0.2.1."], "C4");
@@ -803,101 +810,179 @@ fn black_chrome() -> Song {
     );
     s.roll(Snare, d + 7, 3.0, 1.0, 4.0, (0.6, 1.0));
 
+    // From here it goes down instead of up: guitars an octave lower, a flat second
+    // and a tritone in the chords, and no major chord but the one that pulls home.
     let q = s.section("Breakdown", 8, 3);
-    s.hit(Impact, q, 0.0, 0.8);
-    s.hold(choir, q, 8, run, "C4", 4);
-    s.melody(two, q, 0.0, anthem);
-    s.drum(Kick, q, 8, &["x.......x......."]);
-    s.arp(arp, q + 4, 4, "Ab Bb G G", &["0.2.4.2.5.4.2.1."], "C4");
+    let crypt = "Cm Cm Db Db Fm Fm F#dim G";
+    s.hit(Impact, q, 0.0, 1.0);
+    s.hold(choir, q, 8, crypt, "G3", 4);
+    s.melody(
+        bells,
+        q,
+        0.0,
+        "C5:1 G5:1 F#5:2|C5:1 G5:1 Eb5:2|C#5:1 Ab5:1 G5:2|C#5:1 Ab5:1 F5:2|\
+        C5:1 Ab5:1 G5:2|C5:1 Ab5:1 F5:2|C5:1 A5:1 F#5:2|B4:1 G5:1 F5:2",
+    );
+    // A heartbeat, then war drums.
+    s.drum(Kick, q, 8, &["x..x............", "x..x......x....."]);
+    s.drum(Tom3, q + 4, 4, &["......x.x.....x.", "......x.x...x.xx"]);
+    s.drum(Tom2, q + 4, 4, &["...........x....", "..........x..x.."]);
+    s.bass(bass, q, 8, crypt, &["0-------........"], "C1");
+    s.filter(
+        bass,
+        &[
+            (q as f64 - 0.01, 20000.0),
+            (q as f64, 240.0),
+            (q as f64 + 8.0, 700.0),
+        ],
+    );
+    s.melody(
+        two,
+        q + 4,
+        -12.0,
+        "F5:3 Ab5:1|G5:1 F5:1 C5:2|C5:3 Eb5:1|D5:2 B4:2",
+    );
 
     let b = s.section("Build", 4, 6);
+    let edge = "Cm Db F#dim G";
+    s.riff(
+        gtr,
+        b,
+        4,
+        edge,
+        &[
+            "x.x.x.x.x.x.x.x.",
+            "x.x.x.x.x.x.x.x.",
+            "xxxxxxxxxxxxxxxx",
+            "xxxxxxxxxxxxxxxx",
+        ],
+        "C2",
+    );
     s.chords(
         stab,
         b,
         4,
-        "Cm Cm G G",
+        edge,
         &[
-            "x...x...x...x...",
-            "x...x...x...x...",
-            "x.x.x.x.x.x.x.x.",
-            "xxxxxxxxxxxx....",
+            "x.....x.....x...",
+            "x.....x.....x...",
+            "x..x..x..x..x.x.",
+            "x..x..x..x..x.x.",
         ],
-        "C4",
+        "G3",
         4,
     );
-    s.bass(bass, b, 4, "Cm Cm G G", &["0.0.0.0.0.0.0.0."], "F1");
-    s.filter(
+    s.bass(
         bass,
+        b,
+        4,
+        edge,
         &[
-            (b as f64, 250.0),
-            (b as f64 + 3.7, 9000.0),
-            (b as f64 + 4.0, 20000.0),
+            "0.0.0.0.0.0.0.0.",
+            "0.0.0.0.0.0.0.0.",
+            "0000000000000000",
+            "0000000000000000",
         ],
+        "C1",
     );
+    s.filter(bass, &[(b as f64 + 3.4, 6000.0), (b as f64 + 4.0, 20000.0)]);
     s.build(Snare, b, 4);
     s.drum(Kick, b, 4, &[FOUR]);
-    s.riser(b, 4.0, 60.0);
-    s.stop(b + 3, 3.0, 1.0);
+    s.riser(b, 4.0, 48.0);
+    s.stop(b + 3, 2.0, 2.0);
 
-    let e = s.section("Anthem", 8, 8);
-    let f = s.section("Anthem, three steps up", 12, 10);
-    for (at, n, ch, up) in [
-        (e, 8, run, 0.0),
-        (f, 8, high, 3.0),
-        (f + 8, 4, "B Db Bb Bb", 3.0),
-    ] {
-        s.land(at, 1.0);
-        s.drum(Kick, at, n, &[FOUR, "x...x...x...x.x."]);
-        s.drum(Snare, at, n, &[BACK, "....x.......x..g"]);
-        s.drum(Open, at, n, &[OFFS]);
-        s.drum(Hat, at, n, &[SIXTEENTHS]);
-        s.bass(
-            bass,
-            at,
-            n,
-            ch,
-            &["0.80.80.0.80.80.", "0080080800800808"],
-            "F1",
-        );
-        s.riff(
-            gtr,
-            at,
-            n,
-            ch,
-            &["X-----X-----X---", "X-----X-x.x.x.x."],
-            "F2",
-        );
-        s.hold(choir, at, n, ch, "C4", 4);
-        if n == 8 {
-            s.melody(lead, at, up, anthem);
-        } else {
-            s.melody(lead, at, up, "C6:1 Bb5:.5 Ab5:.5 Eb5:1 Ab5:1|D6:1 C6:.5 Bb5:.5 F5:1 Bb5:1|B5:2 D6:1 G5:1|F6:1 Eb6:1 D6:1 B5:1");
-        }
-        s.roll(Snare, at + n - 1, 3.0, 1.0, 4.0, (0.6, 1.0));
-        s.roll(Tom2, at + n - 1, 2.5, 0.5, 4.0, (0.8, 1.0));
-    }
-    s.double(lead, two, e, 20, -12.0, 0.9);
-    s.arp(
-        arp,
+    let grim = "Cm Cm Db Cm Fm Fm Ab G";
+    let theme = "C5:1.5 Eb5:.5 D5:1 C5:1|G5:1.5 F#5:.5 G5:1 Eb5:1|F5:1.5 Ab5:.5 F5:1 C#5:1|Eb5:1 D5:.5 C5:.5 B4:1 C5:1|\
+        Ab5:1.5 G5:.5 F5:1 C5:1|F5:.5 G5:.5 Ab5:.5 B5:.5 C6:1 Ab5:1|Eb5:1 C5:.5 Eb5:.5 Ab5:1 F#5:1|G5:1 F5:.5 Eb5:.5 D5:1 B4:1";
+    let rush = "F5:.5 C5:.5 F5:.5 Ab5:.5 C6:1 Ab5:1|F#5:.5 C5:.5 F#5:.5 A5:.5 C6:1 Eb6:1|\
+        G5:.5 D5:.5 G5:.5 B5:.5 D6:1 F6:1|Eb6:.5 D6:.5 B5:.5 Ab5:.5 G5:.5 F5:.5 D5:.5 B4:.5";
+
+    // Half the snares, twice the weight.
+    let e = s.section("Slam", 8, 8);
+    s.land(e, 1.0);
+    s.drum(Kick, e, 8, &[FOUR, "x...x...x...x.x."]);
+    s.drum(Snare, e, 8, &["........x.......", "........x.....g."]);
+    s.drum(Clap, e, 8, &["........x......."]);
+    s.drum(Hat, e, 8, &[EIGHTHS]);
+    s.drum(Tom3, e, 8, &["..............x.", "..........x..x.."]);
+    s.bass(
+        bass,
+        e,
+        8,
+        grim,
+        &["0--.0-0-..0-0--.", "0--.0-0-..0-0-<-"],
+        "C1",
+    );
+    s.riff(
+        gtr,
+        e,
+        8,
+        grim,
+        &["X-----x.X-----x.", "X-----x.x.x.X---"],
+        "C2",
+    );
+    s.melody(lead, e, 0.0, theme);
+    s.hold(choir, e, 8, grim, "G3", 4);
+    s.roll(Snare, e + 7, 2.0, 2.0, 4.0, (0.5, 1.0));
+
+    // Full speed: sixteenth-note bass, both leads, then four bars that climb the tritone.
+    let f = s.section("Final chorus", 12, 10);
+    let end = "Cm Cm Db Cm Fm Fm Ab G Fm F#dim G G";
+    s.land(f, 1.0);
+    s.hit(Crash, f + 8, 0.0, 1.0);
+    s.drum(Kick, f, 8, &[FOUR, "x...x...x...x.x."]);
+    s.drum(Kick, f + 8, 4, &["x.x.x.x.x.x.x.x."]);
+    s.drum(Snare, f, 12, &[BACK, "....x.......x..g"]);
+    s.drum(Open, f, 12, &[OFFS]);
+    s.drum(Hat, f, 12, &[SIXTEENTHS]);
+    s.bass(
+        bass,
         f,
         12,
-        "Ebm Db/F Gb Abm B Db Bb Bb B Db Bb Bb",
-        &["0123432101234321"],
-        "Eb4",
+        end,
+        &["0000008000000080", "000000800000808<"],
+        "C1",
     );
+    s.riff(
+        gtr,
+        f,
+        12,
+        end,
+        &["X.xxX.xxX.xxX---", "X.xxX.xxx.x.X---"],
+        "C2",
+    );
+    s.hold(choir, f, 12, end, "G3", 5);
+    s.melody(lead, f, 0.0, theme);
+    s.melody(lead, f + 8, 0.0, rush);
+    s.double(lead, two, f, 12, -12.0, 1.0);
+    s.arp(arp, f, 12, end, &["0123432101234321"], "C4");
+    s.chords(
+        stab,
+        f + 8,
+        4,
+        "Fm F#dim G G",
+        &["x.....x.....x..."],
+        "G3",
+        4,
+    );
+    for k in [7, 11] {
+        s.roll(Tom2, f + k, 2.5, 0.5, 4.0, (0.8, 1.0));
+        s.roll(Snare, f + k, 3.0, 1.0, 4.0, (0.6, 1.0));
+    }
 
     let o = s.section("End", 2, 4);
     s.land(o, 1.0);
     s.hit(Kick, o, 0.0, 1.0);
     s.hit(Snare, o, 0.0, 1.0);
-    s.riff(gtr, o, 1, "Ebm", &["X---------------"], "F2");
-    s.hold(choir, o, 2, "Ebm", "C4", 4);
-    s.bass(bass, o, 1, "Ebm", &["0-----------...."], "F1");
-    s.melody(lead, o, 0.0, "Eb5:4");
+    s.riff(gtr, o, 1, "Cm", &["X---------------"], "C2");
+    s.hold(choir, o, 2, "Cm", "G3", 4);
+    s.bass(bass, o, 1, "Cm", &["0-----------...."], "C1");
+    s.melody(lead, o, 0.0, "C5:4");
+    s.melody(bells, o, 0.0, "C5:1 G5:1 F#5:2|C5:4");
     s
 }
 
-/// Fast and metallic: a galloping bass, a flat second, two leads in harmony.
+/// Fast and metallic: a galloping bass, a dirty low synth, a flat second and two leads in octaves.
 fn night_division() -> Song {
     let mut s = Song::new(
         "night-division",
@@ -955,7 +1040,7 @@ fn night_division() -> Song {
     );
     let arp = s.track(
         "arp",
-        Inst::Arp(0.8),
+        Inst::Arp(0.3),
         Mix {
             db: -22.0,
             duck: 0.4,
@@ -964,14 +1049,14 @@ fn night_division() -> Song {
             ..MIX
         },
     );
-    let bells = s.track(
-        "bells",
-        Inst::Bells,
+    let growl = s.track(
+        "low synth",
+        Inst::Acid(0.3),
         Mix {
-            db: -21.5,
-            duck: 0.2,
-            hall: 0.35,
-            echo: 0.3,
+            db: -18.5,
+            duck: 0.35,
+            room: 0.12,
+            echo: 0.12,
             ..MIX
         },
     );
@@ -986,23 +1071,23 @@ fn night_division() -> Song {
         },
     );
 
-    let low = "Dm Dm Eb Dm Dm Dm Bb C";
-    let run = "Dm F C G Bb F/A Gm A";
+    let low = "Dm Dm Eb Dm Dm Dm Bb Cm";
+    // Lee: the first version was "too whimsical and light". So no bells, no major-key runs,
+    // and the tunes sit lower and lean on a flat second and a tritone.
+    let run = "Dm Dm Eb Cm Bb Bb Gm A";
     let gallop = ["0.000.000.000.00", "0.000.000.008.8."];
-    let shred = "D5:.5 F5:.5 A5:.5 F5:.5 D6:1 C6:1|A5:.5 C6:.5 F5:.5 A5:.5 C6:1.5 Bb5:.5|G5:.5 E5:.5 C5:.5 E5:.5 G5:1 C6:1|B5:.5 G5:.5 D5:.5 G5:.5 B5:1 D6:1|\
-        D6:.5 Bb5:.5 F5:.5 Bb5:.5 D6:1 F6:1|C6:.5 A5:.5 F5:.5 A5:.5 C6:1 F6:1|Bb5:.5 G5:.5 D5:.5 G5:.5 Bb5:1 D6:1|C#6:.5 A5:.5 E5:.5 A5:.5 E6:2";
-    let theme = "D5:3 Eb5:1|D5:2 A4:2|Bb4:1 C5:1 Eb5:1 G5:1|F5:2 D5:2|D5:3 F5:1|A5:2 F5:2|D5:1 F5:1 Bb5:1 D6:1|C6:2 G5:2";
+    let shred = "D5:.5 D5:.5 F5:.5 D5:.5 A5:1 G#5:1|A5:.5 F5:.5 D5:.5 F5:.5 E5:1 D5:1|\
+        Eb5:.5 Eb5:.5 G5:.5 Eb5:.5 Bb5:1 G5:1|C5:.5 Eb5:.5 G5:.5 Eb5:.5 D5:1 C5:1|\
+        Bb4:.5 D5:.5 F5:.5 D5:.5 Bb5:1 A5:1|F5:.5 D5:.5 Bb4:.5 D5:.5 F5:1 E5:1|\
+        G5:.5 D5:.5 Bb4:.5 D5:.5 G5:1 Bb5:1|A5:.5 E5:.5 C#5:.5 E5:.5 Bb5:1 A5:1";
+    let theme = "D5:3 Eb5:1|D5:2 A4:2|Bb4:1 Eb5:1 D5:1 Bb4:1|D5:3 C#5:1|\
+        D5:3 F5:1|G#5:2 A5:2|F5:1 D5:1 Bb4:2|C5:1 Eb5:1 D5:1 C5:1";
+    let creep = ["00.0.00.0.0.3.0.", "00.0.00.0.0.5.<."];
 
     let i = s.section("Intro", 8, 2);
-    s.arp(
-        bells,
-        i,
-        8,
-        low,
-        &["0...2...3...2...", "0...2...1...2..."],
-        "D5",
-    );
-    s.hold(choir, i, 8, low, "D4", 3);
+    s.bass(growl, i, 8, low, &creep, "D2");
+    s.filter(growl, &[(0.0, 350.0), (7.9, 5000.0), (8.0, 20000.0)]);
+    s.hold(choir, i, 8, low, "A3", 3);
     s.bass(bass, i + 4, 4, low, &gallop, "F1");
     s.filter(bass, &[(4.0, 200.0), (7.9, 4000.0), (8.0, 20000.0)]);
     s.roll(Snare, i + 7, 2.0, 2.0, 4.0, (0.4, 1.0));
@@ -1021,8 +1106,9 @@ fn night_division() -> Song {
         &["X.xxx.xxx.xxx.xx", "X.xxx.xxX---X---"],
         "D2",
     );
-    s.melody(lead, v + 8, 0.0, theme);
-    s.arp(arp, v + 8, 8, low, &["0123432101234321"], "D4");
+    s.melody(lead, v + 8, -12.0, theme);
+    s.bass(growl, v, 8, low, &creep, "D2");
+    s.arp(arp, v + 8, 8, low, &["0101210101012121"], "D3");
     s.roll(Tom1, v + 7, 2.0, 1.0, 4.0, (0.8, 1.0));
     s.roll(Tom3, v + 7, 3.0, 1.0, 4.0, (0.8, 1.0));
     s.roll(Snare, v + 15, 2.0, 2.0, 4.0, (0.5, 1.0));
@@ -1050,24 +1136,27 @@ fn night_division() -> Song {
         &["X-------X-------", "X-----X-----X---"],
         "D2",
     );
-    s.melody(lead, c, 0.0, shred);
+    s.melody(lead, c, -12.0, shred);
     s.melody(lead, c + 8, 0.0, shred);
-    s.harmony(lead, two, c + 8, 8, run, 0.95);
+    s.double(lead, two, c + 8, 8, -12.0, 1.0);
     s.hit(Crash, c + 8, 0.0, 0.9);
-    s.hold(choir, c, 16, run, "D4", 3);
+    s.hold(choir, c, 16, run, "A3", 3);
     s.roll(Snare, c + 7, 3.0, 1.0, 4.0, (0.5, 1.0));
 
     let q = s.section("Breakdown", 8, 3);
     s.land(q, 0.8);
-    s.arp(
-        bells,
-        q,
-        8,
-        run,
-        &["0...2...3...2...", "0...4...3...2..."],
-        "D5",
+    s.bass(growl, q, 8, low, &creep, "D2");
+    s.filter(
+        growl,
+        &[
+            (q as f64 - 0.01, 20000.0),
+            (q as f64, 400.0),
+            (q as f64 + 7.9, 6000.0),
+            (q as f64 + 8.0, 20000.0),
+        ],
     );
-    s.hold(choir, q, 8, run, "D4", 4);
+    s.melody(two, q, -12.0, theme);
+    s.hold(choir, q, 8, low, "A3", 4);
     s.drum(Kick, q, 8, &["x.........x....."]);
     s.drum(Clap, q + 4, 4, &["........x......."]);
 
@@ -1111,9 +1200,10 @@ fn night_division() -> Song {
     );
     s.melody(lead, f, 0.0, shred);
     s.melody(lead, f + 8, 0.0, shred);
-    s.harmony(lead, two, f, 16, run, 1.0);
-    s.arp(arp, f, 16, run, &["0123432102345432"], "D4");
-    s.hold(choir, f, 16, run, "D4", 4);
+    s.double(lead, two, f, 16, -12.0, 1.0);
+    s.bass(growl, f, 16, run, &creep, "D2");
+    s.arp(arp, f, 16, run, &["0101210101012121"], "D3");
+    s.hold(choir, f, 16, run, "A3", 4);
     s.hit(Crash, f + 8, 0.0, 1.0);
     for k in [7, 15] {
         s.roll(Tom1, f + k, 3.0, 0.5, 4.0, (0.9, 1.0));
@@ -1126,8 +1216,8 @@ fn night_division() -> Song {
     s.hit(Snare, o, 0.0, 1.0);
     s.riff(gtr, o, 1, "Dm", &["X---------------"], "D2");
     s.bass(bass, o, 1, "Dm", &["0-----------...."], "F1");
-    s.hold(choir, o, 2, "Dm", "D4", 4);
-    s.melody(lead, o, 0.0, "D6:4");
+    s.hold(choir, o, 2, "Dm", "A3", 4);
+    s.melody(lead, o, 0.0, "D5:4");
     s
 }
 
