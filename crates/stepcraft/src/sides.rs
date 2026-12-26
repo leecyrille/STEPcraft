@@ -1,19 +1,14 @@
 //! Which side of a profile is in use, dance pad or keyboard
-//! ([`stepcraft_config::sides`]), as the game goes along:
+//! ([`stepcraft_config::sides`]).
 //!
-//! - It opens on the side used last.
-//! - In the one-player picker and on the song wheel it follows what is pressed
-//!   ([`Ctx::follow_presses`]). A dance pad always says so. A keyboard or
-//!   controller is also what people choose songs with before they step on
-//!   their pad, so it only counts while no dance pad is connected, and only
-//!   for a profile that has a keyboard side.
-//! - A click on the icon in the picker decides until the next song
-//!   ([`Ctx::choose_side`]).
-//! - A song's result goes where it was really played
-//!   ([`crate::pressed::PressedOn::side`]), and that side stays in use.
+//! The player picks it: a profile with two sides is in the player list twice
+//! ([`stepcraft_config::Launcher::entries`]). The game never switches by itself (Lee, Dec 26,
+//! 2026, found it "very confusing" when it followed what was pressed). A
+//! song's result goes where it was really played
+//! ([`crate::pressed::PressedOn::side`]), and Results offers the switch.
 
 use stepcraft_config::bindings::DeviceKey;
-use stepcraft_config::{Launcher, PlayStyle};
+use stepcraft_config::PlayStyle;
 use stepcraft_input::{DeviceInfo, Role};
 
 use crate::app::{Ctx, RawPress};
@@ -51,7 +46,7 @@ impl Ctx {
         (!pad_here && !doubt).then_some(PlayStyle::Keyboard)
     }
 
-    /// Remembers what each player pressed last.
+    /// Remembers what each player pressed last (for a new profile's side).
     pub fn note_presses(&mut self) {
         for i in 0..self.raw.len() {
             if let Some(side) = self.side_of_press(&self.raw[i]) {
@@ -62,36 +57,6 @@ impl Ctx {
                 }
             }
         }
-    }
-
-    /// The side player `p` (0-based) plays `l` on, going by what they
-    /// pressed.
-    pub fn side_for(&self, p: usize, l: &Launcher) -> PlayStyle {
-        let chosen = self.chosen_sides.contains(&l.name);
-        let side = self.hands.get(p).copied().flatten();
-        side.filter(|s| !chosen && l.has_side(*s))
-            .unwrap_or(l.play_style)
-    }
-
-    /// The song wheel: moves everyone to the side they press on. Returns
-    /// whether anybody moved.
-    pub fn follow_presses(&mut self) -> bool {
-        if self.raw.is_empty() {
-            return false;
-        }
-        let presets = match &self.session {
-            Some(s) if !s.traditional => s.presets.clone(),
-            _ => return false,
-        };
-        let mut moved = false;
-        for (p, l) in presets.iter().enumerate() {
-            let side = self.side_for(p, l);
-            if !l.guest() && side != l.play_style {
-                self.use_side(p, side);
-                moved = true;
-            }
-        }
-        moved
     }
 
     /// Puts `side` of player `p`'s (0-based) profile in use, now and from
@@ -133,34 +98,20 @@ impl Ctx {
         kind_of(&press.device, info.map(|d| d.role)) == "pad"
     }
 
-    /// Profile `l` as player `p` (0-based) starts with it: on the side of what
-    /// they pressed.
-    pub fn start_on(&mut self, p: usize, l: &Launcher) -> Launcher {
-        let side = self.side_for(p, l);
-        let saved = self.store.launchers().get(&l.name);
-        if l.guest() || saved.is_none_or(|s| s.play_style == side) {
-            return l.on(side);
-        }
-        match self.store.use_side(&l.name, side) {
-            Ok(saved) => crate::skill::effective(self.store.profile(), &saved),
-            Err(e) => {
-                log::warn!("{}: can't save the {} side: {e}", l.name, side.key());
-                l.on(side)
-            }
-        }
-    }
-
-    /// Puts `side` of profile `name` in use by hand: presses in the menus
-    /// don't change it back.
-    pub fn choose_side(&mut self, name: &str, side: PlayStyle) {
-        if self.store.launchers().get(name).is_none_or(Launcher::guest) {
+    /// Gives player `p`'s (0-based) profile `side`, where a result is saved
+    /// to. What they play on doesn't change.
+    pub fn add_side(&mut self, p: usize, side: PlayStyle) {
+        let Some(s) = self.session.as_mut().filter(|s| !s.traditional) else {
             return;
-        }
-        if let Err(e) = self.store.use_side(name, side) {
-            log::warn!("{name}: can't save the {} side: {e}", side.key());
+        };
+        let Some(l) = s.presets.get_mut(p).filter(|l| !l.guest()) else {
             return;
+        };
+        if let Err(e) = self.store.add_side(&l.name, side) {
+            log::warn!("{}: can't add the {} side: {e}", l.name, side.key());
         }
-        self.chosen_sides.insert(name.to_string());
-        self.launchers_changed = true;
+        if let Some(saved) = self.store.saved(l) {
+            l.other_side = saved.other_side;
+        }
     }
 }

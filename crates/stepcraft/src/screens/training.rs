@@ -179,12 +179,7 @@ impl TrainingScreen {
             .as_ref()
             .map_or_else(|| ctx.store.default_launcher().clone(), |s| s.p1().clone());
         // As saved: the one in play may have its range set from the skill.
-        let preset = ctx
-            .store
-            .launchers()
-            .get(&preset.name)
-            .cloned()
-            .unwrap_or(preset);
+        let preset = ctx.store.saved(&preset).unwrap_or(preset);
         let keys = crate::skill::on_keyboard(&preset);
         let coach = make_coach(ctx, keys);
         let mut s = TrainingScreen {

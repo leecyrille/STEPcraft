@@ -342,8 +342,48 @@ fn a_device_denied_three_times_may_be_a_pad() {
     assert!(!may(&s));
     s.answer_sides(|a| a.told(xbox, Pad)).unwrap();
     assert!(may(&open(dir.path())));
-    assert!(s.profile().sides.keyboards.is_empty());
     s.answer_sides(|a| a.told(xbox, Keyboard)).unwrap();
     assert!(!may(&s));
-    assert!(open(dir.path()).profile().sides.keyboards.contains(xbox));
+    assert!(open(dir.path()).profile().sides.pads.is_empty());
+}
+
+#[test]
+fn a_profile_is_listed_once_for_each_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open(dir.path());
+    let name = s.launchers().own().next().unwrap().name.clone();
+    s.use_side(&name, Pad).unwrap();
+    s.launcher_update(&name, &patch(serde_json::json!({ "nominal": 8 })))
+        .unwrap();
+    let of = |s: &ConfigStore| s.launchers().get(&name).unwrap().clone();
+    // Whichever side is in use, the dance pad comes first.
+    for side in [Keyboard, Pad] {
+        s.use_side(&name, side).unwrap();
+        let sides: Vec<_> = of(&s).entries().iter().map(|l| l.play_style).collect();
+        assert_eq!(sides, [Pad, Keyboard]);
+    }
+    // Settings go to the side they are played on, whichever was used last.
+    let keys = of(&s).on(Keyboard);
+    s.launcher_update(
+        &name,
+        &patch(serde_json::json!({ "play_style": "keyboard", "nominal": 10 })),
+    )
+    .unwrap();
+    s.use_side(&name, Pad).unwrap();
+    assert_eq!(s.saved(&keys).unwrap().nominal, 10);
+    assert_eq!(of(&s).nominal, 8);
+}
+
+#[test]
+fn a_new_side_leaves_the_one_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = open(dir.path());
+    let l = s.launchers().own().next().unwrap().clone();
+    assert_eq!(l.entries().len(), 1);
+    let new = l.play_style.other();
+    s.add_side(&l.name, new).unwrap();
+    let now = open(dir.path()).launchers().get(&l.name).unwrap().clone();
+    assert!(now.has_side(new));
+    assert_eq!(now.play_style, l.play_style);
+    assert_eq!(now.entries().len(), 2);
 }

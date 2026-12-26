@@ -573,8 +573,7 @@ impl WheelScreen {
         if !session.traditional {
             for p in session.presets.iter_mut() {
                 if p.adaptive() {
-                    let saved = ctx.store.launchers().get(&p.name).cloned();
-                    let base = saved.unwrap_or_else(|| p.clone());
+                    let base = ctx.store.saved(p).unwrap_or_else(|| p.clone());
                     let eff = crate::skill::effective(ctx.store.profile(), &base);
                     p.min = eff.min;
                     p.nominal = eff.nominal;
@@ -593,12 +592,7 @@ impl WheelScreen {
                 if session.traditional || p.guest() {
                     return None;
                 }
-                let base = ctx
-                    .store
-                    .launchers()
-                    .get(&p.name)
-                    .cloned()
-                    .unwrap_or_else(|| p.clone());
+                let base = ctx.store.saved(p).unwrap_or_else(|| p.clone());
                 let keyboard = crate::skill::on_keyboard(&base);
                 Some((crate::skill::skill_of(ctx.store.profile(), &base), keyboard))
             })
@@ -2861,7 +2855,9 @@ impl WheelScreen {
             if n <= 2 && l.other_side.is_some() {
                 let on = look::plays_on(l);
                 look::play_icons(frame, on, x, cy, 18.0, pc);
-                x += look::play_icons_w(on, 18.0) + 12.0;
+                x += look::play_icons_w(on, 18.0) + 10.0;
+                let side = look::side_name(l.play_style).to_uppercase();
+                x += ui::spaced(frame, f.xbold, &side, x, cy, 14.0, 2.0, pc, Align::Left) + 18.0;
             }
             let fit = |v: f64| format!("{v:.1}");
             let songs = if sk.learning() {

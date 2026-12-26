@@ -575,8 +575,8 @@ wheel shows the old ratings meanwhile). Labels show whatever the filter; adaptiv
 profiles' range (round(Overall) - 1 to + 2) is about Solid + Spicy.
 
 Between the header and the banner each player has a slim profile strip (Lee, Dec 20):
-the profile name in the player colour (after the icon of the side in use, for a profile with
-two sides and at most two players), SKILL (learned Overall), FITNESS (a dash for
+the profile name in the player colour (after the icon and the name of the side they play on, for
+a profile with two sides and at most two players), SKILL (learned Overall), FITNESS (a dash for
 keyboard profiles), TECHNICAL and the songs learned from (LEARNING n/5 while new);
 players share the width, with shorter wording (F / T, no song count) as room runs
 out. Not in traditional mode.
@@ -600,14 +600,20 @@ for one player, One pad each / Two pads each (2P DOUBLE) for two. Start continue
 on `launcher.default_mode`, or where the player left it. With one visible mode the screen is
 left out.
 
-**What a profile plays on** (Lee, Dec 26): small icons for the side of the profile in use
-(see "Two sides"): a dance pad, or a keyboard and a game controller
-side by side, since controllers count as keyboard play. A click on the chosen profile's
-icon switches it to its other side. Guest shows all three, as anybody
+**Two entries for two sides** (Lee, Dec 26: switching was "very confusing", and picked this): a
+profile with a dance pad side and a keyboard side (see "Two sides") is in the player list twice,
+side by side, the dance pad first, each with its own speed, levels, skill and colour. Picking one
+picks the side. The first time, two players don't start on the two entries of one person. Delete
+deletes both entries and says so. `Launcher::entries`.
+
+**What an entry plays on** (Lee, Dec 26): small icons: a dance pad, or a keyboard and a game
+controller side by side, since controllers count as keyboard play. Guest shows all three, as anybody
 can walk up to it on any of them. With one player they sit on top of a closed slab and move
 beside the tags as the slab opens; with two they are beside the tags and in the list's rows
 (the P1..P4 mark of a locked-in profile takes their place); with three and four they are
-beside the speed. The profile screen's DANCE PAD / KEYBOARD boxes have the same icons.
+beside the speed, and beside the names above and below of profiles with two entries. With one or
+two players the tag of such a profile says Dance pad or Keyboard too. The profile screen's
+DANCE PAD / KEYBOARD boxes have the same icons.
 
 **Who's playing?, one player** (SOLO and DOUBLES): a row of slabs, one per profile, easiest
 on the left, that Left/Right turn (wrapping; LB / RB jump to the easiest / hardest). The
@@ -1862,30 +1868,28 @@ played on), `screens/results/side.rs` (the question).
 - **What counts as what**: devices with the dance pad role are pads. Everything else is the
   keyboard side: keyboards, Xbox controllers, other gamepads, and arcade encoders. Settings >
   Controllers & mice can make any device a dance pad.
-- **Which side is in use**: the one used last. The one-player picker and the song wheel follow
-  what is pressed (the wheel opens again with that side's speed, levels and bests); with several
-  players the picker looks when the song wheel opens. A dance pad always counts. A keyboard or
-  controller counts only while no dance pad is connected, since people also choose
-  songs with those before they step on their pad, and only for a profile that has a keyboard
-  side. A click on the icon holds until the next song.
+- **Which side is in use**: the one picked in the player list, where the profile has an entry for
+  each side. The game never switches by itself, whatever is pressed in the menus or in a song
+  (until Dec 26 it followed the presses, but a keyboard couldn't switch back while a dance pad was
+  connected). `play_style` remembers the side used last, for the entry the list opens on.
 - **Where a result goes**: to the side of the device with most of the player's presses in that
-  song, whatever side was in use, and that side stays in use. The song was still played with
-  the speed and mods it was started with.
-- **The question**: Results asks "Saved to your keyboard side: That's right / It was a dance
-  pad" when a keyboard or controller result went to another side than the one in use, or when
-  that device was said to be a dance pad before. After "That's right" the game doesn't ask about
-  that device again, except when the dance pad side was picked by hand (the icon in the picker)
-  for that song: that is the way back after a wrong answer. How long the arrows are held is never
-  a reason to ask: many people hold the keys down between steps. Whoever
-  doesn't answer agrees; in Nonstop the countdown goes on. Moving a result moves its
+  song, whatever side was picked. The song was still played with the speed and mods of the side
+  picked. A side the profile doesn't have yet is added, and with it the second entry.
+- **The question**: when that isn't the side picked, Results says "Saved to your keyboard side"
+  and asks: Switch to keyboard / Stay on dance pad / It was a dance pad (the last one only for
+  keyboards and controllers). Back, or no answer, stays; in Nonstop the countdown goes on. After
+  "Stay" it isn't asked again until players are picked again. When the side is right but the
+  device was said to be a dance pad before, it asks That's right / It was a dance pad. How long
+  the arrows are held is never a reason to ask: many people hold the keys down between steps.
+  "It was a dance pad" moves the result with its
   bests and what the skill learned from it, and gives the side it leaves its earlier bests
   back. The plays log keeps the side it was first saved to.
 - **Homemade pads** (Lee: a gutted gamepad or an Arduino as the encoder, or an encoder in
   keyboard mode "is not too uncommon"): once a device was said to be a dance pad three times
-  in a row, its results stay on the side in use, without a question on the dance pad side and
+  in a row, its results go to the side picked, without a question on the dance pad side and
   with one on the keyboard side. Only presses that must be fingers move a result from the
   dance pad side to the keyboard side, and Results asks about that. One "it was a keyboard"
-  starts the count again. Answers are in `side-answers.json`.
+  (any other answer than "It was a dance pad") starts the count again. Answers are in `side-answers.json`.
 - **Only fingers**: a median press of 110 ms or less on steps with at least 280 ms until the
   next one, holds left out, with at least 40 such steps. Longer presses say nothing, because
   feet and fingers both do that: Lee's first two logged keyboard songs had medians of 225 and
