@@ -549,6 +549,7 @@ Jukebox: with no input at all (pad, keyboard, mouse, spinner) for 5 minutes the 
 jumps to a random song (as R3 Random does) and plays it once from the top, then the
 next random song when it ends, each capped at 5 minutes. Any input stops the jukebox.
 On the group list it stays on the highlighted group and plays random songs from it.
+Neither the jukebox nor the group list picks a song with lyrics: see "Lyrics and menu music".
 A "show all songs" toggle turns the range filter off and on (keyboard Tab, XInput L3,
 Left+Right together on any device). Songs outside the range are dimmed.
 
@@ -660,7 +661,8 @@ Code: `screens/profile.rs`.
 
 Music (`settings.audio.launcher_music_volume`, percent, default 40, 0 = off; Settings >
 Audio > Player select music): the last song played, from its preview part to its end, then
-random songs. The visualizer follows it, so with the music off it idles.
+random songs, only ones marked as having no lyrics ("Lyrics and menu music"). The visualizer
+follows it, so with the music off it idles.
 
 ## Player colours
 P1 pink `#EC008C`, P2 cyan `#3BC6F3`, P3 lime `#A6E64A`, P4 amber `#FFB547`, used
@@ -1314,6 +1316,29 @@ audio, banner, background and video side by side, so packs move between those ga
 and StepStream unchanged. StepStream never writes into song folders except via the
 optimizer (its copy in `.stepcraft-optimizer`, and `.stepcraft-originals` when a copy
 replaces a pack); its own data (cache, scores) lives in the config dir.
+
+### StepStream's own song tags
+Facts about a song that StepMania has no tag for go in the .ssc or .sm itself, so they travel with the song:
+- They are ordinary tags in the song's header, before the first `#NOTEDATA` or `#NOTES`. One tag per fact, and
+  every name starts with `STEPSTREAM`.
+- StepMania and ITGmania skip .ssc header tags they don't know (checked in their loaders, Dec 2026); OutFox is
+  expected to do the same (its source isn't public). Saving a song in their editors drops the tags.
+- They never change the steps, so scores and step hashes stay the same.
+
+| Tag | Value | Meaning |
+|---|---|---|
+| `#STEPSTREAMLYRICS` | `YES` or `NO` | Whether the music has words in it, sung or spoken. Wordless voices don't count. Missing or anything else: unknown. |
+
+### Lyrics and menu music
+Lee, Dec 26: "I should never have songs with lyrics in the menus." So when the game picks the music in a menu
+itself, it goes by `#STEPSTREAMLYRICS`:
+- Player select music only plays songs marked `NO`, the last song played included. With no such song in the
+  library it stays quiet.
+- Group list previews and the jukebox play songs marked `NO` when the list they pick from has any. When it has
+  none (other packs carry no tag) they play unmarked ones, which may turn out to have words. They never play a
+  song marked `YES`; with nothing else to pick they stay quiet.
+- A song a player highlights still previews, whatever its tag says, as do the songs Up Next offers. The Random row
+  and R3 still pick from every song.
 
 ### Songs in the download
 Lee, Dec 26: "let's include our songs we did in the main download".

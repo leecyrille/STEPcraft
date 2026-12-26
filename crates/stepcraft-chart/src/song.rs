@@ -243,6 +243,10 @@ pub struct Song {
     pub artist_translit: String,
     pub genre: String,
     pub credit: String,
+    /// StepStream's own `#STEPSTREAMLYRICS` tag: whether the music has words
+    /// in it. `None`: the file doesn't say.
+    #[serde(default)]
+    pub lyrics: Option<bool>,
     /// Paths as written in the file, relative to the song folder.
     pub music: Option<String>,
     pub banner: Option<String>,
@@ -315,6 +319,17 @@ pub fn parse_ssc(text: &str) -> Result<Song, ChartError> {
 
 fn trimmed(v: &MsdValue) -> String {
     v.joined().trim().to_string()
+}
+
+/// `YES` or `NO` in any letter case; anything else says nothing.
+fn parse_yes_no(s: &str) -> Option<bool> {
+    if s.eq_ignore_ascii_case("yes") {
+        Some(true)
+    } else if s.eq_ignore_ascii_case("no") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 fn opt_path(v: &MsdValue) -> Option<String> {
@@ -560,6 +575,7 @@ fn read(values: &[MsdValue], ssc: bool) -> (Song, TimingSegments, Vec<(PendingCh
             "ARTISTTRANSLIT" => song.artist_translit = trimmed(v),
             "GENRE" => song.genre = trimmed(v),
             "CREDIT" => song.credit = trimmed(v),
+            "STEPSTREAMLYRICS" => song.lyrics = parse_yes_no(&trimmed(v)),
             "MUSIC" => song.music = opt_path(v),
             "BANNER" => song.banner = opt_path(v),
             "BACKGROUND" => song.background = opt_path(v),
@@ -652,6 +668,16 @@ mod tests {
         let e = &s.charts[2];
         assert_eq!(e.difficulty, Difficulty::Challenge);
         assert_eq!(e.meter, 1);
+    }
+
+    #[test]
+    fn lyrics_tag() {
+        let lyrics = |tag: &str| parse_sm(&format!("{tag}{SM}")).unwrap().lyrics;
+        assert_eq!(lyrics("#STEPSTREAMLYRICS:YES;\n"), Some(true));
+        assert_eq!(lyrics("#stepstreamlyrics: no ;\n"), Some(false));
+        assert_eq!(lyrics("#STEPSTREAMLYRICS:;\n"), None);
+        assert_eq!(lyrics("#STEPSTREAMLYRICS:maybe;\n"), None);
+        assert_eq!(lyrics(""), None);
     }
 
     #[test]
