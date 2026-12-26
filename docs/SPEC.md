@@ -287,6 +287,15 @@ The player's own field celebrates too, where they are looking (0.9 s at 50, 1.5 
 rings and sparks (more from 100) burst out past them. Blind hides it. The lanes themselves
 go nearly black (94%) for as long as the gold lasts, for every player, so the flash is
 bright everywhere except behind the arrows (Lee, Dec 24: "too intense").
+Full combo (Lee, Dec 26: a real on-screen payoff): when a player's last step, hold or mine
+is behind them, not failed, with every step Great or better and no hold dropped (the same
+rule as the lights' `full_combo` event), FULL COMBO lands where their judgment was, in white with
+gold light, over the combo's number in gold. MARVELOUS or PERFECT stands above it when every
+step was at least that. Around the field it is the biggest milestone effect (2.2 s, gold on
+the visualizer too, lanes 94% black for everyone, as others may still be playing), with no
+new visualizer preset. The words stay 2.8 s and Results waits for them, so a song that ends
+on its last step ends up to 1 s later. Each player gets it on their own last step. Blind
+doesn't hide it: the steps are over. Code: `screens/gameplay/full_combo.rs`.
 Combo break on the field (Lee, Dec 23: "a small effect for breaking a combo"): losing a
 combo of 10 or more makes its digits turn grey, tumble apart and fall away over 0.7 s, and
 the lanes dim for 0.35 s.
@@ -954,6 +963,12 @@ still fits. With 3-4 players the banner and a full chart list are lower so both 
 boxes stay above the footer, and a song with more charts than the list holds always shows
 every player's pick. A BEST too long for its space is drawn smaller, never cut. MCP `scores_get`
 filters by song / style / difficulty / profile and returns `scores` and `records`.
+
+The song rows show the grade too (Lee, Dec 26), quietly: small letters along the foot of
+each player's level chip, for the chart the chip shows, once that player has cleared it, with
+a gold FC when that best was a full combo. No grade means not cleared yet (a failed best
+shows only in the stats box). It is the ANY best at normal song speed. The level doesn't
+move for it, so the rows stay lined up, and the title loses no room.
 
 ## Results
 Built from the final Results board (Lee approved it Dec 20). Code: `screens/results.rs`,
