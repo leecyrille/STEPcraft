@@ -29,6 +29,7 @@
 mod draw;
 pub(super) mod look;
 mod music;
+mod turn;
 
 use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::Launcher;

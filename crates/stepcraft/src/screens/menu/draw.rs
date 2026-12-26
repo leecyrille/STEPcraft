@@ -6,6 +6,7 @@ use stepcraft_render::{Align, Color, Frame, Rect, Sprite};
 use super::look::{
     self, lean_x, text, GaugeSize, NameSpace, Shade, Slab, BUTTON_H, NEAR_BLACK, YELLOW,
 };
+use super::turn::{self, Open, Upright};
 use super::{quit_caps, Confirm, Item, MenuScreen, Step, Versus, CONFIRM_KEYS, CONFIRM_SECS};
 use crate::app::Ctx;
 use crate::theme::{self, pal, H, W};
@@ -112,6 +113,22 @@ const ROW_CENTER: [f32; 10] = [
 /// The slab `d` places right of the chosen one (in between while turning).
 pub fn row_slab(d: f32) -> Slab {
     Slab::column(along(&ROW_LEFT, d), along(&ROW_LEFT, d + 1.0) - GAP)
+}
+
+/// Width for the name and the speed on the open slab.
+const OPEN_ROOM: f32 = 590.0;
+
+/// The chosen profile's name: as big as it fits, long ones over two lines.
+fn open_name(dx: f32) -> Open<'static> {
+    Open {
+        x: 496.0 + dx,
+        cy: 390.0,
+        room: NameSpace {
+            width: OPEN_ROOM,
+            one: &[410.0, 330.0, 270.0],
+            two: &[220.0, 180.0, 150.0, 120.0],
+        },
+    }
 }
 
 pub fn solo_button() -> Slab {
@@ -659,6 +676,13 @@ impl MenuScreen {
         for (d, it) in named.into_iter().rev() {
             self.draw_row_slab(ctx, frame, d as f32 - off, it, d == 0);
         }
+        if off == 0.0 {
+            for d in [1, -1] {
+                if let Some(Item::Preset(i)) = self.item_at(self.pos + d) {
+                    turn::warm(frame, &ctx.fonts, &self.presets[i].name, &open_name(0.0));
+                }
+            }
+        }
     }
 
     fn draw_row_slab(
@@ -692,16 +716,14 @@ impl MenuScreen {
         };
         look::column(frame, s, shade, lit);
         let x = along(&ROW_CENTER, d);
-        // Beside the chosen one: the name running up the slab.
+        // Everything on the open slab moves with it.
+        let dx = x - ROW_CENTER[4];
+        // Beside the chosen one: speed and levels under the name.
         let a = ((d.abs() - 0.5) * 2.2).clamp(0.0, 1.0);
         if a > 0.0 {
             match item {
                 Some(Item::Preset(i)) => {
                     let l = &self.presets[i];
-                    let sizes = [160.0, 140.0, 118.0, 96.0, 78.0];
-                    let name = l.name.to_uppercase();
-                    let (px, name) = look::fit(frame, f, &name, &sizes, 600.0);
-                    look::text_up(frame, f, &name, x, 432.0, px, shade.ink.with_alpha(a));
                     let white = Color::WHITE.with_alpha(a);
                     let mut line = |s: &str, cy: f32, sizes: &[f32]| {
                         let (px, s) = look::fit(frame, f, s, sizes, 140.0);
@@ -726,14 +748,9 @@ impl MenuScreen {
             }
         }
         let a = ((near - 0.5) * 2.0).clamp(0.0, 1.0);
-        if a <= 0.0 {
-            return;
-        }
-        // Everything on the open slab moves with it.
-        let dx = x - ROW_CENTER[4];
         match item {
-            Some(Item::Preset(i)) => self.draw_open(ctx, frame, i, shade, dx, a),
-            Some(Item::New) => {
+            Some(Item::Preset(i)) if a > 0.0 => self.draw_open(ctx, frame, i, shade, dx, a),
+            Some(Item::New) if a > 0.0 => {
                 let white = Color::WHITE.with_alpha(a);
                 ui::plus(
                     frame,
@@ -756,7 +773,20 @@ impl MenuScreen {
                 let hot = self.hot(ctx, b);
                 look::button(frame, f, b, "START to create", 50.0, false, hot, a);
             }
-            None => {}
+            _ => {}
+        }
+        // The name runs up the slab beside the chosen one and turns level as
+        // the slab opens.
+        if let Some(Item::Preset(i)) = item {
+            let up = Upright {
+                x,
+                cy: 432.0,
+                sizes: &[160.0, 140.0, 118.0, 96.0, 78.0],
+                length: 600.0,
+            };
+            let t = turn::progress(d);
+            let name = &self.presets[i].name;
+            turn::name(frame, f, name, &up, &open_name(dx), t, shade.ink);
         }
     }
 
@@ -766,7 +796,7 @@ impl MenuScreen {
         let l = &self.presets[i];
         let (skill, keyboard) = &self.skills[i];
         let ink = c.ink.with_alpha(a);
-        look::big_arrow(frame, [750.0 + dx, 440.0], false, c.main.lerp(c.print(), a));
+        look::big_arrow(frame, [750.0 + dx, 440.0], false, c.print().with_alpha(a));
         let x = 536.0 + dx;
         let tw = look::tag(
             frame,
@@ -788,25 +818,9 @@ impl MenuScreen {
             c.dark.with_alpha(a),
             Color::WHITE.with_alpha(a),
         );
-        // The name, as big as it fits; long ones over two lines.
-        let room = 590.0;
-        look::name(
-            frame,
-            f,
-            &l.name,
-            496.0 + dx,
-            390.0,
-            &NameSpace {
-                width: room,
-                one: &[410.0, 330.0, 270.0],
-                two: &[220.0, 180.0, 150.0, 120.0],
-            },
-            ink,
-            Align::Left,
-        );
         text(frame, f, "Speed", 458.0 + dx, 581.0, 34.0, ink, Align::Left);
         let speed = l.speed_mod.to_string();
-        let (px, speed) = look::fit(frame, f, &speed, &[166.0, 140.0], room);
+        let (px, speed) = look::fit(frame, f, &speed, &[166.0, 140.0], OPEN_ROOM);
         text(frame, f, &speed, 454.0 + dx, 677.0, px, ink, Align::Left);
         look::levels(
             frame,
