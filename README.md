@@ -76,7 +76,7 @@ aiming at your display's refresh rate. And the release includes **StepStream Vis
 same projectM visualizer on its own, full screen, reacting to whatever your PC is playing or hearing.
 
 <p align="center">
-  <img src="docs/screenshots/home/visualizer.jpg" alt="projectM visualizer on the song wheel, in a 2-player song, on the results screen and in a 1-player song" width="100%">
+  <img src="docs/screenshots/visualizer.jpg" alt="projectM visualizer on the song wheel, in a 2-player song, on the results screen and in a 1-player song" width="100%">
 </p>
 
 ## Download and play (Windows)

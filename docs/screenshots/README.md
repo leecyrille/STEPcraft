@@ -27,11 +27,13 @@ about five minutes with `--jobs 4` on four cores. Look at each new picture befor
 script presses buttons at set times, so a slow computer or a changed menu can end up on another
 screen.
 
+`visualizer.jpg` is put together from four of the others.
+
 To add a picture, add a `Shot` to `scripts/screenshots.py`. To replace a scene for good, use a new
 file name, so each file's history stays one scene.
 
 ## Not from the script
 
 `noteskin.png` is drawn by the `noteskin_sheet` example. In `home/`, the clips (`modifiers.webp`,
-`showcase.webp`), the four-picture `visualizer.jpg` and the photo `pad-and-controllers.jpg` were made
-by hand, and `song-speed.png` is a drawing.
+`showcase.webp`) were recorded by hand, and `pad-and-controllers.jpg` and `song-speed.png` are
+drawings.

@@ -98,6 +98,7 @@ TUNNEL = "xtramartin (936)"
 NEON = "Tripgnosis - Firesticks --- Isosceles edit07"
 GLOW = "EoS - glowsticks v2 03 music shifter edit b"
 SPACE = "suksma - pen space"
+LIQUID = "suksma - phat_Phenethylamine + mrt,flx - incompatability by design"
 POOL = "Goody's Molten Wavepool"
 
 ONE = press("3:start")  # one player, on "Who's playing?"
@@ -115,8 +116,8 @@ SHOTS = [
         "song-wheel",
         "Every song, one player, on Beatucada",
         ["--show-all", *players("Alex"), *press("3:start")],
-        20,
-        TUNNEL,
+        16,
+        LIQUID,
     ),
     Shot(
         "modifiers",
@@ -590,6 +591,20 @@ def take(game, work, base, shot, songs, presets, out):
     return file
 
 
+def visualizer_picture(out):
+    """visualizer.jpg: four of the others that show a MilkDrop preset, two by two."""
+    from PIL import Image
+
+    parts = [out / f"{n}.jpg" for n in ("song-wheel", "gameplay-2p", "results", "gameplay")]
+    if not all(p.exists() for p in parts):
+        return
+    sheet = Image.new("RGB", (1920, 1080))
+    for i, part in enumerate(parts):
+        with Image.open(part) as im:
+            sheet.paste(im.resize((960, 540), Image.Resampling.LANCZOS), (i % 2 * 960, i // 2 * 540))
+    sheet.save(out / "visualizer.jpg", quality=88, optimize=True, progressive=True)
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     a.add_argument(
@@ -646,6 +661,7 @@ def main():
                 except (RuntimeError, subprocess.TimeoutExpired) as e:
                     failed += 1
                     print(f"FAILED {e}", file=sys.stderr)
+    visualizer_picture(args.out)
     if failed:
         sys.exit(1)
 
