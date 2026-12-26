@@ -1319,7 +1319,7 @@ replaces a pack); its own data (cache, scores) lives in the config dir.
 Lee, Dec 26: "let's include our songs we did in the main download".
 - `StepStream-<os>-<arch>.zip` is the game with the StepStream Song Pack in `STEPcraft/Songs/`; it is the file
   people are sent to. `STEPcraft-<os>-<arch>.zip` is the same without the songs, and is what
-  the updater fetches (older versions look for that name too), so an update doesn't download 26 MB of songs
+  the updater fetches (older versions look for that name too), so an update doesn't download 32 MB of songs
   each time. The updater leaves files alone that a new version doesn't have, so the songs stay; deleting the `Songs`
   folder removes them for good. Someone who updates an older install doesn't get the songs by updating.
   The Batocera zips have the songs too.
