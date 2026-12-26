@@ -1,4 +1,4 @@
-//! `stepcraft-visualizer`: the STEPcraft visualizer on its own, full screen,
+//! `stepcraft-visualizer`: the StepStream visualizer on its own, full screen,
 //! listening to the computer's sound.
 //!
 //! This program is only a starter (a few hundred KB) so the release doesn't

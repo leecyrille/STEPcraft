@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages a Linux release build of STEPcraft for Batocera:
+# Packages a Linux release build of StepStream for Batocera:
 #   dist/STEPcraft-batocera-<arch>.zip    unzip into /userdata/roms/ports
 # (Desktop Linux gets STEPcraft-linux-<x64|arm64>.zip from scripts/package.sh,
 # the zip the in-game updater installs.)
@@ -49,14 +49,14 @@ mkdir -p "$dist"
 bato="$stage/batocera"
 mkdir -p "$bato/.data"
 cp -a "$game" "$bato/.data/STEPcraft"
-install -m 755 packaging/batocera/STEPcraft.sh "$bato/STEPcraft.sh"
-install -m 755 "packaging/batocera/STEPcraft (Unlocked).sh" "$bato/STEPcraft (Unlocked).sh"
+install -m 755 packaging/batocera/StepStream.sh "$bato/StepStream.sh"
+install -m 755 "packaging/batocera/StepStream (Unlocked).sh" "$bato/StepStream (Unlocked).sh"
 for name in "1 Pad + Profiles" "2 Pads + Profiles" "Kiosk 1 Pad" "Kiosk 2 Pad" "Kiosk All Pads"; do
-    install -m 755 "packaging/batocera/STEPcraft ($name).sh" "$bato/STEPcraft ($name).sh"
+    install -m 755 "packaging/batocera/StepStream ($name).sh" "$bato/StepStream ($name).sh"
 done
-cp packaging/batocera/STEPcraft.sh.keys "$bato/STEPcraft.sh.keys"
+cp packaging/batocera/StepStream.sh.keys "$bato/StepStream.sh.keys"
 for name in "Unlocked" "1 Pad + Profiles" "2 Pads + Profiles"; do
-    cp packaging/batocera/STEPcraft.sh.keys "$bato/STEPcraft ($name).sh.keys"
+    cp packaging/batocera/StepStream.sh.keys "$bato/StepStream ($name).sh.keys"
 done
 cp packaging/batocera/install.sh "$bato/.data/STEPcraft/install-batocera.sh"
 (cd "$bato" && rm -f "$dist/STEPcraft-batocera-$arch.zip" &&

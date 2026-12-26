@@ -674,7 +674,7 @@ impl Manager {
         }
         if busy(&input) {
             bail!(
-                "another STEPcraft is optimizing {} right now",
+                "another StepStream is optimizing {} right now",
                 input.display()
             );
         }

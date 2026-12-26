@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Which step patterns a player misses: a breakdown of STEPcraft play logs.
+"""Which step patterns a player misses: a breakdown of StepStream play logs.
 
 Reads <config>/plays/*.jsonl (docs/SPEC.md "Player totals and the play log")
 and classifies every tap from the events alone (no simfile needed): jumps,

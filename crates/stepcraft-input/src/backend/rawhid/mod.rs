@@ -44,7 +44,7 @@
 //! re-applies the rule every poll, so hot-plug order doesn't matter: a raw
 //! device whose SDL gamepad twin appears is dropped (its held buttons
 //! released), and taken back when that twin goes. SDL's own Raw Input
-//! joystick driver (`SDL_JOYSTICK_RAWINPUT`) is off by default and STEPcraft
+//! joystick driver (`SDL_JOYSTICK_RAWINPUT`) is off by default and StepStream
 //! never turns it on, so the two never compete for the Raw Input
 //! registration either.
 //!

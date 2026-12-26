@@ -11,7 +11,7 @@ use stepcraft_render::{Align, Color, FontId, Frame, Rect, TextStyle};
 pub const W: f32 = 1920.0;
 pub const H: f32 = 1080.0;
 
-// Flat, hard-edged palette from the logo: ink, white and the STEPcraft pink.
+// Flat, hard-edged palette from the logo: ink, white and the StepStream pink.
 // Every colour comes from `settings.theme` (hot-reloaded): screens read the
 // live palette through [`pal`].
 
@@ -302,8 +302,8 @@ mod tests {
         let mut t = ThemeSettings::default();
         let d = Palette::from_config(&t);
         assert_eq!(d.accent.to_rgba8(), [0xEC, 0x00, 0x8C, 0xFF]);
-        assert_eq!(d.players[1].to_rgba8(), [0x3F, 0xA9, 0xFF, 0xFF]);
-        assert_eq!(d.players[2].to_rgba8(), [0x2E, 0xD1, 0x8A, 0xFF]);
+        assert_eq!(d.players[1].to_rgba8(), [0x3B, 0xC6, 0xF3, 0xFF]);
+        assert_eq!(d.players[2].to_rgba8(), [0xA6, 0xE6, 0x4A, 0xFF]);
         t.colors.accent = Rgb(0x00FF00);
         t.players.p4 = Rgb(0x112233);
         let p = Palette::from_config(&t);

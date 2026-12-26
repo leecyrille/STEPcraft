@@ -224,7 +224,11 @@ impl Screen {
             Screen::Profile(s) => s.update(ctx, inputs, renderer),
             Screen::Settings(s) => s.update(ctx, inputs),
             Screen::Offset(s) => s.update(ctx, inputs),
-            Screen::Training(s) => s.update(ctx, inputs),
+            Screen::Training(s) => {
+                let next = s.update(ctx, inputs);
+                s.show_visualizer(ctx, renderer);
+                next
+            }
             Screen::Style(s) => s.update(ctx, inputs),
             Screen::Options(s) => s.update(ctx, inputs),
         }

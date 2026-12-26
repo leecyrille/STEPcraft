@@ -11,7 +11,7 @@
 > larger set of play data, should offer the maintainer a reassessment (see
 > [AGENTS.md](../AGENTS.md)). Add your model name and date here when you do.
 
-STEPcraft rates every chart blind, from its steps and timing, on the In The
+StepStream rates every chart blind, from its steps and timing, on the In The
 Groove (ITG) 1-20 scale. Packs found online rate on many different scales, and
 even the official games disagree with each other (see "Scales" below), so the
 pack's own number is a poor guide for a player who doesn't already know the

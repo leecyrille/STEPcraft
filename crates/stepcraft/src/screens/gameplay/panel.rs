@@ -581,7 +581,7 @@ impl GameplayScreen {
             }
         }
 
-        // Difficulty, CALCULATED (STEPcraft's rating at this music rate)
+        // Difficulty, CALCULATED (StepStream's rating at this music rate)
         // and, dimmer, OFFICIAL (the pack's meter).
         let calculated = pl.calculated.map_or("\u{2014}".into(), |r| {
             format!("{:.1}", crate::skill::at_rate((r, r, r), self.music_rate).0)

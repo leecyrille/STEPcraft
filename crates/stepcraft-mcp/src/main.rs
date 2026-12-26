@@ -1,4 +1,4 @@
-//! `stepcraft-mcp`: STEPcraft's MCP server over stdio.
+//! `stepcraft-mcp`: StepStream's MCP server over stdio.
 //!
 //! ```text
 //! stepcraft-mcp [--config-dir <path>]
@@ -14,7 +14,7 @@ use stepcraft_config::ConfigStore;
 use stepcraft_mcp::McpServer;
 
 const USAGE: &str = "usage: stepcraft-mcp [--config-dir <path>]\n\n\
-STEPcraft MCP server (JSON-RPC over stdin/stdout).\n\
+StepStream MCP server (JSON-RPC over stdin/stdout).\n\
 Config dir defaults to $STEPCRAFT_HOME or the OS config directory.";
 
 fn main() -> anyhow::Result<()> {

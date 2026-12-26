@@ -13,7 +13,7 @@ pub const XINPUT_NOTE: &str = "NOTE: XInput controllers are matched by slot and 
 
 /// The comment block at the top of a saved `bindings.toml`.
 pub fn file_header() -> String {
-    let mut out = String::from("# STEPcraft input bindings.\n#\n");
+    let mut out = String::from("# StepStream input bindings.\n#\n");
     let mut line = String::from("#");
     for word in XINPUT_NOTE.split(' ') {
         if line.len() + 1 + word.len() > 78 {

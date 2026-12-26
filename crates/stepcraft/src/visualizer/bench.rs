@@ -109,7 +109,7 @@ impl Gl {
             sv::SDL_GL_SetAttribute(A::DOUBLEBUFFER, 1);
             sv::SDL_GL_SetAttribute(A::ALPHA_SIZE, 8);
             video
-                .window("STEPcraft visualizer benchmark", size[0], size[1])
+                .window("StepStream visualizer benchmark", size[0], size[1])
                 .opengl()
                 .hidden()
                 .build()

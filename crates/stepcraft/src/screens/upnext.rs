@@ -6,7 +6,7 @@
 //! a fixed range too (Lee, Dec 25: songs called Solid must feel like it);
 //! until 5 songs have taught it, their preset's nominal level. The fit bands are the agreed offsets from the rating
 //! (docs/SPEC.md "Results"): Comfy `[m-3.5, m-1.5)`, Solid `[m-1.5, m+0.5)`,
-//! Spicy `[m+0.5, m+2.5)`. A chart's level is STEPcraft's rating, else the
+//! Spicy `[m+0.5, m+2.5)`. A chart's level is StepStream's rating, else the
 //! pack's meter ([`ChartSummary::pick_x10`]); levels here are in tenths.
 //!
 //! Picks aim at the most advanced player. Everyone else gets the chart in
@@ -526,7 +526,7 @@ mod tests {
 
     #[test]
     fn picks_go_by_the_calculated_rating() {
-        // The packs say 9 and 6, STEPcraft says 6.8 and 9.2: for a 9 the
+        // The packs say 9 and 6, StepStream says 6.8 and 9.2: for a 9 the
         // first is Comfy and the second Solid. Unrated charts use the meter.
         let mut songs = vec![song("a", &[9]), song("b", &[6]), song("c", &[10])];
         songs[0].charts[0].rating_x10 = Some(68);

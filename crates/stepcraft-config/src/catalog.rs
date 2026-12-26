@@ -395,7 +395,7 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "gameplay.noteskin",
         skin_k,
-        "Note skin by name (noteskins_list lists them): \"cyber\" (Cyber by LightningXCE, the default), \"flat\" (STEPcraft's own flat outlined arrows; \"cel\" is accepted as an old name), \"classic\" (gradient arrows), or a StepMania 5 / ITGmania / OutFox dance note skin's folder name from <config>/NoteSkins/dance or settings.library.noteskin_dirs. Player 1's, and everyone's unless noteskin_p2..p4 are set.",
+        "Note skin by name (noteskins_list lists them): \"cyber\" (Cyber by LightningXCE, the default), \"flat\" (StepStream's own flat outlined arrows; \"cel\" is accepted as an old name), \"classic\" (gradient arrows), or a StepMania 5 / ITGmania / OutFox dance note skin's folder name from <config>/NoteSkins/dance or settings.library.noteskin_dirs. Player 1's, and everyone's unless noteskin_p2..p4 are set.",
     ),
     d(
         "gameplay.noteskin_p2",
@@ -418,7 +418,7 @@ pub(crate) const SHARED: &[Desc] = &[
             format: Some("a judgment sheet name from <config>/Judgments"),
             nullable: true,
         },
-        "Judgment graphic: a StepMania judgment sprite sheet in <config>/Judgments (\"Love 2x6.png\" is \"Love\"; rows Marvelous, Perfect, Great, Good, Boo, Miss; 2 columns = early / late). null = STEPcraft's text judgments.",
+        "Judgment graphic: a StepMania judgment sprite sheet in <config>/Judgments (\"Love 2x6.png\" is \"Love\"; rows Marvelous, Perfect, Great, Good, Boo, Miss; 2 columns = early / late). null = StepStream's text judgments.",
     ),
     d(
         "theme.fonts.heading",
@@ -538,7 +538,7 @@ pub(crate) const SHARED: &[Desc] = &[
         || ValueKind::Choice {
             values: vec!["auto".into(), "notify".into(), "off".into()],
         },
-        "Updates from the STEPcraft releases on GitHub: \"auto\" (download in the background, checked at start and every 12 hours, and install at the next start; default), \"notify\" (only say a new version is out; Settings > Updates downloads it) or \"off\" (never look). Development builds and installs in folders the game can't write to never install by themselves.",
+        "Updates from the StepStream releases on GitHub: \"auto\" (download in the background, checked at start and every 12 hours, and install at the next start; default), \"notify\" (only say a new version is out; Settings > Updates downloads it) or \"off\" (never look). Development builds and installs in folders the game can't write to never install by themselves.",
     ),
     d(
         "mcp.http_enabled",

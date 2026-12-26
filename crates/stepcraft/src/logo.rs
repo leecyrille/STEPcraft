@@ -1,5 +1,5 @@
-//! The STEPcraft logo (`brand/out/STEPcraft-logo.png`, the DesignCraft
-//! export: pink rounded frame, arrows, "STEP" and the pink script "craft"),
+//! The StepStream logo (`brand/out/StepStream-logo.png`, the DesignCraft
+//! export: pink rounded frame, arrows, "STEP" and the pink script "stream"),
 //! found at runtime like the fonts ([`crate::assets::find_image`]).
 //!
 //! The PNG is about 2000 px wide and is shown at 100-200 px tall, so it is
@@ -8,7 +8,7 @@
 //! trilinearly: crisp at any size and window resolution.
 //!
 //! The window and shortcut icon is the separate app icon
-//! (`brand/out/icons/STEPcraft-icon-1024.png`, [`find_icon`]); the logo
+//! (`brand/out/icons/StepStream-icon-1024.png`, [`find_icon`]); the logo
 //! centred on a transparent square stands in when it is missing.
 
 use std::path::Path;
@@ -52,7 +52,7 @@ pub fn find() -> Option<RgbaImage> {
     read(&path).map_err(|e| log::warn!("logo: {e:#}")).ok()
 }
 
-/// The app icon (`brand/out/icons/STEPcraft-icon-1024.png`) as a straight
+/// The app icon (`brand/out/icons/StepStream-icon-1024.png`) as a straight
 /// RGBA `size` x `size` square, else the logo on a transparent square, else
 /// `None` (a warning is logged).
 pub fn find_icon(size: u32) -> Option<RgbaImage> {
@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn the_real_logo_is_installed() {
-        let img = find().expect("brand/out/STEPcraft-logo.png");
+        let img = find().expect("brand/out/StepStream-logo.png");
         assert_eq!(img.dimensions(), (1987, 992));
         // Pink frame on the left edge, ink inside, clear corner.
         assert_eq!(img.get_pixel(5, 496).0, [236, 0, 140, 255]);
@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn the_real_icon_is_installed() {
-        let icon = find_icon(256).expect("brand/out/icons/STEPcraft-icon-1024.png");
+        let icon = find_icon(256).expect("brand/out/icons/StepStream-icon-1024.png");
         assert_eq!(icon.dimensions(), (256, 256));
         // Pink border at the left edge's middle, dark inside, rounded
         // (clear) corner.

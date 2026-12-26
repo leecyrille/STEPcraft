@@ -568,7 +568,7 @@ fn theme_colors_by_path() {
     );
     assert_eq!(
         store.get("settings.theme.players.p2").unwrap(),
-        json!("#3FA9FF")
+        json!("#3BC6F3")
     );
     // Short and lower-case forms are stored normalized.
     assert_eq!(
@@ -802,6 +802,32 @@ fn visualizer_settings() {
     ] {
         assert!(list.iter().any(|i| i.path == p), "{p} listed");
     }
+}
+
+#[test]
+fn old_stock_player_colors_are_updated() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = open(dir.path()).path(ConfigFile::Settings);
+    let new = std::fs::read_to_string(&path).unwrap();
+    let old = new
+        .replace("#3BC6F3", "#3FA9FF")
+        .replace("#A6E64A", "#2ED18A")
+        .replace("#FFB547", "#FFB21A");
+    assert_ne!(old, new);
+    std::fs::write(&path, &old).unwrap();
+    let players = |s: &ConfigStore| s.settings().theme.players.all().map(|c| c.0);
+    let stock = [0xEC008C, 0x3BC6F3, 0xA6E64A, 0xFFB547];
+    assert_eq!(players(&open(dir.path())), stock);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), new);
+    // Player 4's yellow from the first builds.
+    std::fs::write(&path, old.replace("#FFB21A", "#FFD21A")).unwrap();
+    assert_eq!(players(&open(dir.path())), stock);
+    // One changed colour means somebody picked them: all four stay.
+    std::fs::write(&path, old.replace("#2ED18A", "#FFFFFF")).unwrap();
+    assert_eq!(
+        players(&open(dir.path())),
+        [0xEC008C, 0x3FA9FF, 0xFFFFFF, 0xFFB21A]
+    );
 }
 
 #[test]

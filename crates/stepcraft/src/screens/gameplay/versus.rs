@@ -206,7 +206,7 @@ impl GameplayScreen {
             Align::Left,
         );
 
-        // STEPcraft's rating and, dimmer, the pack's.
+        // StepStream's rating and, dimmer, the pack's.
         let rating = pl.calculated.map_or("\u{2014}".into(), |r| {
             format!("{:.1}", crate::skill::at_rate((r, r, r), self.music_rate).0)
         });

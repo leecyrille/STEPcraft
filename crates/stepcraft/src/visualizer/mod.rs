@@ -97,9 +97,18 @@ impl Want {
                 max_height: 1080,
                 data_dir: store.dir().to_path_buf(),
                 lock: None,
+                picks: None,
                 budget_share: quality::BUDGET_SHARE,
             },
         }
+    }
+
+    /// Shows `picks` (whatever the rotation settings are), changing when
+    /// [`Visualizer::next_of`] says so. Without any of them installed the
+    /// usual presets show.
+    pub fn picked(mut self, picks: Arc<presets::Picks>) -> Self {
+        self.config.picks = Some(picks);
+        self
     }
 
     /// projectM is asked for (High tier, "projectm").
@@ -213,7 +222,6 @@ impl Visualizer {
         self.lock = rel;
     }
 
-    /// The preset showing now, if projectM runs.
     /// Moves on to the next preset now (a combo milestone); nothing when
     /// projectM isn't running.
     pub fn next_preset(&self) {
@@ -222,6 +230,15 @@ impl Visualizer {
         }
     }
 
+    /// Moves on to the next of the picks ([`Want::picked`]) with this much
+    /// going on.
+    pub fn next_of(&self, energy: presets::Energy) {
+        if let State::Live(live) = &self.state {
+            let _ = live.tx.send(Msg::NextOf(energy));
+        }
+    }
+
+    /// The preset showing now, if projectM runs.
     pub fn current_preset(&self) -> Option<String> {
         let State::Live(live) = &self.state else {
             return None;
@@ -458,7 +475,7 @@ impl Visualizer {
             sv::SDL_GL_SetAttribute(A::DOUBLEBUFFER, 1);
             sv::SDL_GL_SetAttribute(A::ALPHA_SIZE, 8);
             let w = video
-                .window("STEPcraft visualizer", size[0], size[1])
+                .window("StepStream visualizer", size[0], size[1])
                 .opengl()
                 .hidden()
                 .build();

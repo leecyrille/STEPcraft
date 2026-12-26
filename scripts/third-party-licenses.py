@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes THIRD-PARTY-LICENSES.txt: every library built into STEPcraft on
+"""Writes THIRD-PARTY-LICENSES.txt: every library built into StepStream on
 Windows and Linux, with its licence. Run it after changing dependencies:
 
     python3 scripts/third-party-licenses.py
@@ -73,9 +73,9 @@ def main():
             text = (folder / file).read_text("utf-8", "replace").strip().replace("\r\n", "\n")
             by_text.setdefault(text, []).append(name)
     out = [
-        "Libraries built into STEPcraft",
+        "Libraries built into StepStream",
         "",
-        "STEPcraft itself is MIT licensed (LICENSE). Fonts, sounds, note skins, ported",
+        "StepStream itself is MIT licensed (LICENSE). Fonts, sounds, note skins, ported",
         "code and projectM are in NOTICE. These are the libraries compiled into the",
         "programs, on Windows or Linux, followed by their licence texts. The source of",
         "each one is at its address and on https://crates.io.",

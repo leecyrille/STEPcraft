@@ -7,9 +7,10 @@
 //! ```
 //!
 //! [`run`] plays (phrases, music, judging), [`feet`] moves the feet on the
-//! pad, [`coach`] talks, [`city`] shows how far the player has come,
-//! [`progress`] remembers it and [`draw`] draws it all.
+//! pad, [`coach`] talks, [`backdrop`] moves behind it all, [`city`] shows how
+//! far the player has come, [`progress`] remembers it and [`draw`] draws it all.
 
+mod backdrop;
 mod city;
 mod coach;
 mod draw;
@@ -29,7 +30,7 @@ use stepcraft_gameplay::{
 };
 use stepcraft_input::column;
 use stepcraft_music::{SectionKind, Session as Music, Stream, Track};
-use stepcraft_render::{Color, Explosion, Frame};
+use stepcraft_render::{Color, Explosion, Frame, Renderer};
 
 use super::gameplay::{judgment_tier, RECEPTOR_HELD_GLOW};
 use super::uncounted::{self, Uncounted};
@@ -37,6 +38,8 @@ use super::Next;
 use crate::app::{Ctx, Input};
 use crate::theme::judgment_color;
 use crate::uisound::UiSound;
+use crate::visualizer::presets::Picks;
+use backdrop::Backdrop;
 use city::City;
 use coach::Coach;
 use run::{Course, Cue, Live, Robot, Run, LEAD_IN};
@@ -94,6 +97,7 @@ struct Playing {
     through: Option<f64>,
     shake: Option<f64>,
     progress: f32,
+    backdrop: Backdrop,
     /// Skipping starts the music again; for recordings, all of it so far.
     before: Vec<Lesson>,
 }
@@ -165,14 +169,8 @@ pub struct TrainingScreen {
     visual_offset: f64,
 }
 
-fn palette(track: &str) -> [[f32; 3]; 3] {
-    match track {
-        "red-line" => [[1.0, 0.13, 0.20], [0.55, 0.07, 0.36], [1.0, 0.55, 0.16]],
-        "afterglow" => [[1.0, 0.42, 0.36], [0.33, 0.20, 0.90], [0.28, 0.88, 0.92]],
-        "overclock" => [[0.12, 0.95, 0.72], [0.10, 0.32, 0.95], [1.0, 0.22, 0.80]],
-        _ => [[1.0, 0.18, 0.55], [0.45, 0.16, 0.95], [0.10, 0.85, 1.0]],
-    }
-}
+/// The hub's and the summary's colours.
+const HUB: [[f32; 3]; 3] = [[1.0, 0.42, 0.36], [0.33, 0.20, 0.90], [0.28, 0.88, 0.92]];
 
 impl TrainingScreen {
     pub fn new(ctx: &mut Ctx) -> Self {
@@ -203,7 +201,7 @@ impl TrainingScreen {
             coach,
             hub_music: None,
             flow: FlowController::new(FlowConfig::default()),
-            colors: palette("afterglow"),
+            colors: HUB,
             travel: 0.0,
             energy: 0.2,
             kept: Vec::new(),
@@ -423,6 +421,11 @@ impl TrainingScreen {
             through: None,
             shake: None,
             progress: 0.0,
+            backdrop: Backdrop::new(
+                Picks::lessons(&crate::visualizer::presets::preset_dirs(ctx.store.dir())),
+                way == Way::Intro,
+                seed,
+            ),
             before: self.know.limits.keys().copied().collect(),
         }));
     }
@@ -569,12 +572,17 @@ impl TrainingScreen {
             self.coach.update(ctx.now, &ctx.audio);
         }
         let speaking = self.coach.speaking(ctx.now);
-        let (track, energy, bpm) = match &mut self.at {
+        let dt = ctx.dt as f32;
+        let (colors, energy, bpm) = match &mut self.at {
             At::Run(p) => {
                 p.run.music.duck_for_voice(speaking);
+                if p.paused.is_none() {
+                    let watching = p.watching(p.run.time);
+                    p.backdrop.update(&p.run, watching, speaking, ctx.now, dt);
+                }
                 let live = p.run.at(p.run.time);
                 (
-                    p.run.music.track().id,
+                    p.backdrop.palette(),
                     p.run.energy(),
                     live.map_or(100.0, |l| l.phrase.bpm),
                 )
@@ -584,12 +592,11 @@ impl TrainingScreen {
                     m.update(self.song_time);
                     m.duck_for_voice(speaking);
                 }
-                ("afterglow", 0.3, 92.0)
+                (HUB, 0.3, 92.0)
             }
         };
-        let dt = ctx.dt as f32;
         let ease = 1.0 - (-dt * 1.8).exp();
-        for (c, to) in self.colors.iter_mut().zip(palette(track)) {
+        for (c, to) in self.colors.iter_mut().zip(colors) {
             for (v, to) in c.iter_mut().zip(to) {
                 *v += (to - *v) * ease;
             }
@@ -600,6 +607,16 @@ impl TrainingScreen {
             self.travel += dt * bpm as f32 / 60.0 * (0.5 + 1.5 * self.energy);
         }
         next
+    }
+
+    /// Keeps the visualizer going behind a run (after [`update`](Self::update)).
+    pub fn show_visualizer(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
+        if let At::Run(p) = &mut self.at {
+            ctx.update_visualizer_picked(renderer, p.backdrop.picks());
+            if let Some(energy) = p.backdrop.take_next() {
+                ctx.visualizer.next_of(energy);
+            }
+        }
     }
 
     fn paused(&self) -> Option<Pause> {
@@ -1095,6 +1112,7 @@ impl Playing {
 
     fn react(&mut self, ctx: &mut Ctx, coach: &mut Coach, cue: Cue) {
         let now = ctx.now;
+        self.backdrop.react(&cue, now);
         match cue {
             Cue::Say(m) => coach.say(&m, now),
             Cue::Row(j, columns) => {

@@ -130,13 +130,13 @@ fn log_panics() {
 pub fn fatal_dialog(err: &anyhow::Error, log: Option<&Path>) {
     #[cfg(windows)]
     {
-        let mut msg = format!("STEPcraft couldn't start:\n\n{err:#}");
+        let mut msg = format!("StepStream couldn't start:\n\n{err:#}");
         if let Some(p) = log {
             msg.push_str(&format!("\n\nLog: {}", p.display()));
         }
         let _ = sdl3::messagebox::show_simple_message_box(
             sdl3::messagebox::MessageBoxFlag::ERROR,
-            "STEPcraft",
+            "StepStream",
             &msg,
             None,
         );

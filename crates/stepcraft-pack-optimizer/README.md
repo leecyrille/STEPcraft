@@ -30,7 +30,7 @@ StepMania's MP3 reader does not trim LAME's encoder/decoder delay (about
 25 ms) and plays a CBR file's Info frame as 1152 samples of silence (about
 26 ms more). Opus and FFmpeg trim both, so a converted MP3 plays 25 to 51 ms
 earlier. The optimizer decodes the original the way StepMania does and the
-new file the way STEPcraft does, lines them up by cross-correlation, and
+new file the way StepStream does, lines them up by cross-correlation, and
 moves every `#OFFSET` (song and per-chart) by the measured amount, to a
 fraction of a millisecond. OGG and WAV sources measure as 0 ms and are left
 alone. If the match is weak the offset is not changed and the report warns.
