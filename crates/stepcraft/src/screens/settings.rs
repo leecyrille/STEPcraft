@@ -2532,7 +2532,7 @@ impl SettingsScreen {
                     }
                     Status::Checking | Status::Downloading(_) | Status::Unsupported => {}
                     Status::Available(_, Some(_)) => self.say(
-                        "Download it from github.com/leecyrille/STEPcraft/releases",
+                        "Download it from github.com/leecyrille/StepStream/releases",
                         false,
                     ),
                     _ => {

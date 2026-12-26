@@ -13,7 +13,7 @@ import json
 import subprocess
 import sys
 
-REPO = "leecyrille/stepcraft"
+REPO = "leecyrille/StepStream"
 PRIORITIES = {"P0", "P1", "P2", "P3"}
 WAITING = "needs info"
 TEXT_MAX = 8000  # characters of a report or comment kept
