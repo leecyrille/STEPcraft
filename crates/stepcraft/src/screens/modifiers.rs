@@ -1430,6 +1430,8 @@ impl ModifiersScreen {
             .map_or((false, false), |s| (s.all_guests(), s.has_guest()));
         let saved = if self.traditional {
             "Kept for each player until the game restarts"
+        } else if ctx.kiosk {
+            "Back to normal for the next players"
         } else if all {
             "Guest keeps these until the game restarts"
         } else if any {

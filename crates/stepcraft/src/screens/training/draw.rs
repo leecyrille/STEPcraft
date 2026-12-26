@@ -2,7 +2,7 @@
 //! stage.
 
 use stepcraft_chart::NoteKind;
-use stepcraft_gameplay::training::{Foot, Know, Lesson, PhraseKind, Section};
+use stepcraft_gameplay::training::{Foot, Intro, Know, Lesson, Level, PhraseKind, Section};
 use stepcraft_gameplay::TapJudgment;
 use stepcraft_music::Layer;
 use stepcraft_render::{
@@ -94,7 +94,7 @@ impl TrainingScreen {
             At::Run(p) => self.draw_run(ctx, frame, p),
             At::Summary(s) => self.draw_summary(ctx, frame, s),
         }
-        ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
+        ui::quit_hold(frame, ctx, self.flow.quit_progress(ctx.now));
     }
 
     fn stage(&self, ctx: &Ctx) -> Scene {
@@ -126,7 +126,8 @@ impl TrainingScreen {
         s.night = 0.12;
         frame.set_scene(&s);
         frame.scene(ScenePart::Stage, Rect::new(0.0, 0.0, W, H), 1.0);
-        let focus = self.picked().filter(|_| WAYS[self.way] == Way::Lessons);
+        let lessons = self.asking.is_none() && WAYS[self.way] == Way::Lessons;
+        let focus = self.picked().filter(|_| lessons);
         self.city.draw(
             frame,
             f,
@@ -142,7 +143,16 @@ impl TrainingScreen {
             },
         );
         shade_bottom(frame);
+        if let Some(k) = self.asking {
+            return self.draw_levels(ctx, frame, k, beat_pulse(beat));
+        }
         self.header(ctx, frame, "TRAINING");
+        let trained = self.trained(ctx);
+        let assessed = trained.and_then(|t| t.assessed);
+        let open = trained
+            .map(|t| Intro::titles(&t.unfinished))
+            .filter(|t| !t.is_empty())
+            .map(|t| still_to_learn(&t));
         for (k, way) in WAYS.into_iter().enumerate() {
             let on = k == self.way;
             slab(frame, card(k), on, self.hue(k), beat_pulse(beat));
@@ -155,27 +165,49 @@ impl TrainingScreen {
             };
             let ink = WHITE.with_alpha(if on { 1.0 } else { 0.7 });
             look::text(frame, f, title, x(672.0), 672.0, 72.0, ink, Align::Left);
-            if way == Way::Lessons {
-                self.lesson_list(frame, f, on, ink);
+            if way == Way::Lessons && !self.must_ask(ctx) {
+                self.lesson_list(ctx, frame, on, ink);
+            } else if let Some(at) = assessed.filter(|_| way == Way::Assessment) {
+                // Done: what is left is to do it again.
+                let style = ui::Neon {
+                    zoom: if on {
+                        1.0 + 0.03 * beat_pulse(beat)
+                    } else {
+                        1.0
+                    },
+                    ..word_neon(120.0, 10.0, GOLD, if on { 1.0 } else { 0.75 })
+                };
+                style.draw(frame, f.heavy, "REDO", [(c.left + c.right) * 0.5, 782.0]);
+                let y = 872.0;
+                let done = format!("You did this on {}", crate::localtime::date_text(at));
+                ui::label(frame, f.semi, &done, x(y), y, 26.0, ink, Align::Left);
+                let y = 916.0;
+                let quiet = ink.with_alpha(ink.a * 0.75);
+                let time = "Do it again when you've improved. About 4 minutes";
+                ui::label(frame, f.semi, time, x(y), y, 20.0, quiet, Align::Left);
             } else {
                 let (body, time) = match way {
-                    Way::Intro if self.keys => (
-                        "New to this? Learn to play from zero, one step at a time. It goes as fast as you do.",
-                        "About 5 minutes",
-                    ),
                     Way::Intro => (
                         "New to this? Learn to use the pad from zero, one step at a time. It goes as fast as you do.",
                         "About 5 minutes",
                     ),
+                    Way::Lessons => (
+                        "One thing at a time, at your speed. Say roughly how good you are, and it adjusts as you play.",
+                        "First: pick your level",
+                    ),
                     _ => (
                         "Played before? It starts easy and gets harder until it knows what you can do.",
-                        "About 3 minutes",
+                        "About 4 minutes",
                     ),
                 };
                 let mut y = 742.0;
                 for line in ui::wrap(frame, f.medium, body, 26.0, 450.0) {
                     ui::label(frame, f.medium, &line, x(y), y, 26.0, ink, Align::Left);
                     y += 37.0;
+                }
+                if let Some(open) = open.as_ref().filter(|_| way == Way::Intro) {
+                    let y = 880.0;
+                    ui::label(frame, f.semi, open, x(y), y, 22.0, GOLD, Align::Left);
                 }
                 let y = 916.0;
                 let quiet = ink.with_alpha(ink.a * 0.75);
@@ -187,9 +219,49 @@ impl TrainingScreen {
             (Cap::Text("START"), "Go"),
             (Cap::Text("BACK"), "Songs"),
         ];
-        if WAYS[self.way] == Way::Lessons && !self.offers.is_empty() {
+        if lessons && !self.offers.is_empty() && !self.must_ask(ctx) {
             items.insert(1, (Cap::UpDown, "Lesson"));
         }
+        footer(frame, f, &items);
+        self.caption(ctx, frame, 186.0);
+    }
+
+    /// The question for a Guest, on the same three slabs.
+    fn draw_levels(&self, ctx: &Ctx, frame: &mut Frame<'_>, at: usize, pulse: f32) {
+        let f = &ctx.fonts;
+        self.header(ctx, frame, "WHAT'S YOUR LEVEL?");
+        for (k, level) in Level::ALL.into_iter().enumerate() {
+            let (on, c) = (k == at, card(k));
+            slab(frame, c, on, self.hue(k), pulse);
+            let x = |y: f32| look::lean_x(c.left, y) + 34.0;
+            let ink = WHITE.with_alpha(if on { 1.0 } else { 0.7 });
+            let title = level.name().to_uppercase();
+            look::text(frame, f, &title, x(672.0), 672.0, 72.0, ink, Align::Left);
+            let body = match level {
+                Level::Beginner => {
+                    "You know the arrows, and easy songs are enough to keep up with."
+                }
+                Level::Intermediate => {
+                    "Medium songs go well: steps between the beats, jumps, a few quick ones."
+                }
+                Level::Advanced => {
+                    "Hard songs are what you play: long streams, bursts, crossovers."
+                }
+            };
+            let mut y = 742.0;
+            for line in ui::wrap(frame, f.medium, body, 26.0, 450.0) {
+                ui::label(frame, f.medium, &line, x(y), y, 26.0, ink, Align::Left);
+                y += 37.0;
+            }
+            let (y, quiet) = (916.0, ink.with_alpha(ink.a * 0.75));
+            let pace = format!("Starts around {}", speed(level.streams(self.keys).0 * 0.7));
+            ui::label(frame, f.semi, &pace, x(y), y, 22.0, quiet, Align::Left);
+        }
+        let items = [
+            (Cap::LeftRight, "Choose"),
+            (Cap::Text("START"), "OK"),
+            (Cap::Text("BACK"), "Training"),
+        ];
         footer(frame, f, &items);
         self.caption(ctx, frame, 186.0);
     }
@@ -199,10 +271,10 @@ impl TrainingScreen {
         Color::rgb(r, g, b)
     }
 
-    fn lesson_list(&self, frame: &mut Frame<'_>, f: &Fonts, on: bool, ink: Color) {
+    fn lesson_list(&self, ctx: &Ctx, frame: &mut Frame<'_>, on: bool, ink: Color) {
+        let f = &ctx.fonts;
         let c = card(2);
-        let rows = std::iter::once(None).chain(self.offers.iter().copied().map(Some));
-        for (i, l) in rows.enumerate() {
+        for i in 0..self.rows() {
             let y = 728.0 + 36.0 * i as f32;
             let x = look::lean_x(c.left, y) + 34.0;
             let hot = on && i == self.pick;
@@ -211,9 +283,17 @@ impl TrainingScreen {
                     .fill(frame, WHITE.with_alpha(0.95));
             }
             let ink = if hot { look::NEAR_BLACK } else { ink };
-            let (name, side) = match l {
+            let lesson = i.checked_sub(1).map(|i| self.offers.get(i).copied());
+            let (name, side) = match lesson {
                 None => ("Full auto".to_string(), "What helps you most".to_string()),
-                Some(l) => (
+                Some(None) => (
+                    "Change level".to_string(),
+                    match ctx.guest_training.level {
+                        Some(l) => format!("You said {}", l.name().to_lowercase()),
+                        None => "Or go by what you say".to_string(),
+                    },
+                ),
+                Some(Some(l)) => (
                     l.name().to_string(),
                     match self.know.reaches(l) {
                         Some(v) => format!("Level {v:.1}"),
@@ -232,11 +312,7 @@ impl TrainingScreen {
     fn header(&self, ctx: &Ctx, frame: &mut Frame<'_>, title: &str) {
         let f = &ctx.fonts;
         look::text(frame, f, title, 64.0, 62.0, 64.0, WHITE, Align::Left);
-        let t = ctx
-            .store
-            .profile()
-            .training
-            .of(&self.preset.name, self.keys);
+        let t = self.trained(ctx);
         let on = if self.keys { "KEYBOARD" } else { "DANCE PAD" };
         let who = format!("{}  \u{b7}  {on}", self.preset.name.to_uppercase());
         ui::spaced(
@@ -335,6 +411,9 @@ impl TrainingScreen {
         self.titles(ctx, frame, p, live, t, beat);
         self.pace(ctx, frame, p, live);
         progress_line(frame, p.progress, self.colors[2]);
+        if p.way == Way::Intro {
+            self.controls_card(ctx, frame, p);
+        }
         self.popups(ctx, frame, p);
         match p.paused {
             Some(at) => self.pause_menu(ctx, frame, at, p.idle),
@@ -419,7 +498,12 @@ impl TrainingScreen {
                 s.press[c] = 1.0;
             }
         }
-        if !self.keys {
+        // The Intro teaches the pad, whatever is played on.
+        let intro = matches!(run.course, Course::Intro(_));
+        if intro {
+            s.keys = 0.0;
+        }
+        if !self.keys || intro {
             // From one phrase's feet to the next one's.
             let mut seen = feet_seen(live, &run.course, t);
             if let Some(next) = run.lives.iter().find(|l| l.start > t) {
@@ -558,6 +642,12 @@ impl TrainingScreen {
             accent: player_color(1),
             hold_path: &[],
         });
+        let rewinding = run.back_to.is_some();
+        if let Some(u) = p.uncounted {
+            // Below the words of the rewind, which say it doesn't count.
+            let y = if rewinding { 720.0 } else { 470.0 };
+            u.draw(frame, f.heavy, [FIELD_X, y], 56.0, !rewinding, ctx.now);
+        }
         if let Some(at) = run.back_to {
             let left = (at - run.time).ceil().clamp(1.0, 3.0);
             for (s, y, px) in [
@@ -569,7 +659,7 @@ impl TrainingScreen {
             }
             return;
         }
-        if let Some((j, at)) = p.judgment {
+        if let Some((j, at)) = p.judgment.filter(|_| p.uncounted.is_none()) {
             let age = ctx.now - at;
             if (0.0..JUDGMENT_SECONDS).contains(&age) {
                 let a = ((JUDGMENT_SECONDS - age) / 0.2).clamp(0.0, 1.0) as f32;
@@ -755,6 +845,64 @@ impl TrainingScreen {
         );
     }
 
+    /// The player's own keys or buttons, laid out like the pad.
+    fn controls_card(&self, ctx: &Ctx, frame: &mut Frame<'_>, p: &Playing) {
+        let Some(c) = self.controls(ctx) else {
+            return;
+        };
+        let f = &ctx.fonts;
+        let (cell, gap) = (74.0, 6.0);
+        let (cx, cy) = (912.0, 800.0);
+        let w = 3.0 * cell + 2.0 * gap;
+        let back = Rect::new(cx - w * 0.5 - 16.0, cy - w * 0.5 - 50.0, w + 32.0, w + 66.0);
+        frame.round_rect(back, 16.0, look::NEAR_BLACK.with_alpha(0.82));
+        let title = if c.keyboard {
+            "YOUR KEYS"
+        } else {
+            "YOUR BUTTONS"
+        };
+        let soft = WHITE.with_alpha(0.8);
+        let y = back.y + 26.0;
+        ui::spaced(frame, f.xbold, title, cx, y, 17.0, 1.4, soft, Align::Center);
+        let wanted = p.run.wanted();
+        // Left, down, up, right; the middle and the corners stay empty.
+        for (i, (dx, dy, dir)) in [
+            (-1.0, 0.0, ui::Dir::Left),
+            (0.0, 1.0, ui::Dir::Down),
+            (0.0, -1.0, ui::Dir::Up),
+            (1.0, 0.0, ui::Dir::Right),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let at = [cx + dx * (cell + gap), cy + dy * (cell + gap)];
+            let r = Rect::new(at[0] - cell * 0.5, at[1] - cell * 0.5, cell, cell);
+            let hot = p.lanes[i].held || wanted == Some(i as u8);
+            let (fill, ink) = if hot {
+                (CYAN, look::NEAR_BLACK)
+            } else {
+                (WHITE.with_alpha(0.14), WHITE)
+            };
+            frame.round_rect(r, 10.0, fill);
+            ui::block_arrow(frame, [at[0], at[1] - 16.0], 24.0, dir, ink.with_alpha(0.6));
+            let name = c.names[i].to_uppercase();
+            let mut px = 22.0;
+            while px > 11.0 && frame.measure_text(f.xbold, &name, px)[0] > cell - 8.0 {
+                px -= 1.0;
+            }
+            ui::label(
+                frame,
+                f.xbold,
+                &name,
+                at[0],
+                at[1] + 16.0,
+                px,
+                ink,
+                Align::Center,
+            );
+        }
+    }
+
     fn popups(&self, ctx: &Ctx, frame: &mut Frame<'_>, p: &Playing) {
         let f = &ctx.fonts;
         let word = |frame: &mut Frame<'_>, at: Option<f64>, s: &str, c: Color| {
@@ -856,6 +1004,7 @@ impl TrainingScreen {
         );
         shade_bottom(frame);
         let title = match s.way {
+            Way::Intro if !s.unfinished.is_empty() => "A GOOD START",
             Way::Intro => "YOU'RE A PLAYER NOW",
             Way::Assessment => "WHAT YOU CAN DO",
             Way::Lessons => "YOUR CITY GREW",
@@ -893,6 +1042,8 @@ impl TrainingScreen {
             );
             x -= frame.measure_text(f.heavy, &v, 52.0)[0].max(120.0) + 44.0;
         }
+        // Under the lines above.
+        let words = 236.0;
         let a = smooth((age - GROWN_AFTER) / 0.35);
         if a <= 0.01 {
             self.caption(ctx, frame, 640.0);
@@ -941,11 +1092,14 @@ impl TrainingScreen {
                 (Cap::Text("BACK"), "Training"),
             ],
         );
-        self.caption(ctx, frame, 186.0);
+        self.caption(ctx, frame, words);
     }
 
     fn summary_lines(&self, s: &Summary) -> Vec<String> {
         let mut v = Vec::new();
+        if !s.unfinished.is_empty() {
+            v.push(still_to_learn(&s.unfinished));
+        }
         for l in s.finished.iter().rev().take(2) {
             let mut line = format!(
                 "{}: {:.1} to {:.1} steps a second",
@@ -963,15 +1117,34 @@ impl TrainingScreen {
         }
         if s.way == Way::Assessment {
             let (best, worst) = extremes(&s.know);
-            if let Some(b) = best {
-                v.push(format!("Strongest: {}", b.name()));
+            let of = [("Strongest", best), ("Most to gain", worst)];
+            let of = of.map(|(what, l)| l.map(|l| format!("{what}: {}", l.name())));
+            let line: Vec<String> = of.into_iter().flatten().collect();
+            if !line.is_empty() {
+                v.push(line.join("  \u{b7}  "));
             }
-            if let Some(w) = worst {
-                v.push(format!("Most to gain: {}", w.name()));
+            // What counts in songs: the breaks between the sets included.
+            let sets: Vec<String> = (s.know.often.iter())
+                .map(|(l, o)| format!("{} {:.1}", l.name(), o.0))
+                .collect();
+            if !sets.is_empty() {
+                let sets = sets.join(", ");
+                v.push(format!("{sets} steps a second, breaks included"));
+            }
+            if let Some(mix) = s.know.mix {
+                let pct = (100.0 * mix).round().min(100.0);
+                v.push(format!(
+                    "In a mix, like a song, you keep {pct:.0}% of your speed"
+                ));
             }
         }
         v
     }
+}
+
+/// "Still to learn: holds · jumps".
+fn still_to_learn(titles: &[&str]) -> String {
+    format!("Still to learn: {}", titles.join(" \u{b7} ").to_lowercase())
 }
 
 /// Darkens the floor, so the slabs and their words read.
@@ -1022,6 +1195,10 @@ fn progress_line(frame: &mut Frame<'_>, k: f32, c: [f32; 3]) {
 }
 
 /// 12345 as "12,345".
+fn speed(per_second: f64) -> String {
+    format!("{per_second:.1} steps a second")
+}
+
 fn thousands(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();

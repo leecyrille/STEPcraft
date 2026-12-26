@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use stepcraft_config::{ConfigStore, JudgeTiming, Modifiers, Moments, SkillPlay};
+use stepcraft_config::{ConfigStore, JudgeTiming, Modifiers, Moments, PlayStyle, SkillPlay};
 use stepcraft_gameplay::moments::{measure, Step};
 use stepcraft_gameplay::{ChartStyle, TapJudgment, TimingWindows};
 
@@ -204,6 +204,18 @@ pub fn windows_of(line: &serde_json::Value) -> TimingWindows {
         .unwrap_or_else(|| crate::rescore::windows(timing_of(line)))
 }
 
+/// The side a play in the log was filed under at the end of the song (its
+/// skill play knows if it was moved since). Before Dec 26, 2026 (v11)
+/// controllers counted as what the profile was set to.
+pub fn side_of(line: &serde_json::Value) -> PlayStyle {
+    let on = |k: &str| line["setup"][k].as_str().unwrap_or_default();
+    PlayStyle::of(match (on("side"), on("input")) {
+        ("keyboard", _) | ("", "keyboard") => true,
+        ("pad", _) | ("", "pad") => false,
+        _ => on("play_style") == "keyboard",
+    })
+}
+
 /// The song's speed over a play in the log.
 pub fn rates_of(line: &serde_json::Value) -> Vec<(f64, f64)> {
     let first = line["setup"]["music_rate"].as_f64().unwrap_or(1.0);
@@ -261,7 +273,6 @@ fn read(line: &str) -> Option<(String, Logged)> {
     let axis = |k: &str| f(&v["rating"][k]).or(f(&chart["meter"])).unwrap_or(0.0);
     let (o, fi, t) =
         crate::skill::at_rate((axis("overall"), axis("fitness"), axis("technical")), rate);
-    let on = |k: &str| setup[k].as_str().unwrap_or_default();
     let play = SkillPlay {
         at: time,
         chart: format!(
@@ -274,11 +285,7 @@ fn read(line: &str) -> Option<(String, Logged)> {
         technical: t as f32,
         accuracy: accuracy(&steps) as f32,
         failed: result["failed"].as_bool().unwrap_or(false),
-        keyboard: match on("input") {
-            "keyboard" => true,
-            "pad" => false,
-            _ => on("play_style") == "keyboard",
-        },
+        keyboard: side_of(&v).is_keyboard(),
         weight: crate::skill::rate_weight(rate),
         moments: Some(moments.into()),
         ..SkillPlay::default()
@@ -334,6 +341,7 @@ pub fn measure_saved(store: &mut ConfigStore) -> bool {
             continue;
         };
         for (name, l) in text.lines().filter_map(read) {
+            let name = store.launchers().current_name(&name).to_string();
             logged.entry(name).or_default().push(l);
         }
     }
@@ -357,8 +365,7 @@ pub fn measure_saved(store: &mut ConfigStore) -> bool {
                     }
                 }
                 d.skill.sort_by_key(|s| s.at);
-                let cut = d.skill.len().saturating_sub(stepcraft_config::SKILL_PLAYS);
-                d.skill.drain(..cut);
+                stepcraft_config::sides::trim_skill_plays(&mut d.skill);
             }
         }
     });

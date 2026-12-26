@@ -405,6 +405,7 @@ fn profile_ops() {
         difficulty: "Hard".into(),
         rate_mod: false,
         speed: stepcraft_config::SpeedTier::Any,
+        side: Some(stepcraft_config::PlayStyle::Pad),
     };
     assert!(
         store

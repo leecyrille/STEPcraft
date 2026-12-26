@@ -3,6 +3,9 @@
 //! setting with ◀ ▶ buttons, then ADD (or SAVE), Delete and Cancel.
 //!
 //! Up/Down choose a setting, Left/Right change it (hold to repeat), Start on
+//! ADD saves. "Plays with" switches to the settings of the profile's other
+//! side ([`stepcraft_config::sides`]); a profile with both can be split into
+//! two here, and one with a single side joined with another profile.
 //! ADD saves. The name can be typed on a keyboard (Start or click on it) or
 //! cycled through suggestions with Left/Right on a pad. Saving goes through
 //! the config store (the same API the MCP server uses), so every rule there
@@ -12,10 +15,10 @@
 use serde_json::{json, Map};
 use stepcraft_config::bindings::Action;
 use stepcraft_config::launchers::{validate_name, MAX_NAME_LEN};
-use stepcraft_config::{Launcher, SpeedMod};
+use stepcraft_config::{Launcher, PlayStyle, SpeedMod};
 use stepcraft_render::{Align, Frame, Rect};
 
-use super::Next;
+use super::{question, Next};
 use crate::app::{Ctx, Input, TextKey};
 use crate::theme::{self, pal, H, W};
 use crate::ui::{self, hit, Dir};
@@ -46,13 +49,13 @@ enum Field {
 
 const FIELDS: [Field; 9] = [
     Field::Name,
+    Field::PlayStyle,
     Field::Speed,
     Field::Min,
     Field::Nominal,
     Field::Max,
     Field::Fail,
     Field::Difficulty,
-    Field::PlayStyle,
     Field::Brightness,
 ];
 
@@ -60,6 +63,8 @@ const FIELDS: [Field; 9] = [
 enum Button {
     Save,
     Delete,
+    Join,
+    Split,
     Cancel,
 }
 
@@ -105,6 +110,19 @@ fn kind_rank(s: SpeedMod) -> u8 {
     }
 }
 
+/// The settings here that belong to the side `l` is on.
+fn side_patch(l: &Launcher) -> Map<String, serde_json::Value> {
+    let patch = json!({
+        "play_style": l.play_style.key(),
+        "speed_mod": l.speed_mod.to_string(),
+        "min": l.min,
+        "nominal": l.nominal,
+        "max": l.max,
+        "difficulty": l.difficulty.key(),
+    });
+    patch.as_object().cloned().unwrap_or_default()
+}
+
 /// Keeps min <= nominal <= max after changing `which`.
 fn fix_order(l: &mut Launcher, which: Field) {
     match which {
@@ -124,6 +142,25 @@ fn fix_order(l: &mut Launcher, which: Field) {
     }
 }
 
+/// Joining or splitting, before it is done.
+struct Asking {
+    /// To join: the profiles it could be, the one asked about first.
+    others: Vec<String>,
+    /// To split: what the side not in use would be called.
+    split: String,
+    focus: usize,
+}
+
+impl Asking {
+    fn buttons(&self) -> Vec<&'static str> {
+        match self.others.len() {
+            0 => vec!["Split it", "Cancel"],
+            1 => vec!["Join them", "Cancel"],
+            _ => vec!["Join them", "Another profile", "Cancel"],
+        }
+    }
+}
+
 pub struct PresetScreen {
     /// The preset being edited (None = new).
     original: Option<String>,
@@ -137,8 +174,14 @@ pub struct PresetScreen {
     replace_name: bool,
     error: Option<String>,
     confirm_delete: bool,
+    /// The question about joining or splitting that is on screen.
+    asking: Option<Asking>,
     repeat: Option<(Action, f64)>,
     taken: Vec<String>,
+    /// The saved profile has both sides.
+    can_split: bool,
+    /// The profiles it can be joined with: the saved ones set to the other side.
+    others: Vec<String>,
     now: f64,
 }
 
@@ -159,9 +202,19 @@ impl PresetScreen {
             // New: start from the selected-difficulty middle ground.
             let mut l = Launcher::new(&free_name(&taken), SpeedMod::C(450), 4, 6, 8);
             l.name = free_name(&taken);
+            l.play_style = ctx.hands[0].unwrap_or_default();
             l
         });
+        let own = existing.as_ref().filter(|l| !l.guest());
+        let others = own.map_or_else(Vec::new, |l| {
+            let all = ctx.store.launchers().own();
+            all.filter(|o| o.play_style != l.play_style)
+                .map(|o| o.name.clone())
+                .collect()
+        });
         PresetScreen {
+            can_split: own.is_some_and(|l| l.other_side.is_some()),
+            others,
             original: existing.map(|l| l.name),
             draft,
             focus: Focus::Field(0),
@@ -170,6 +223,7 @@ impl PresetScreen {
             name_before: String::new(),
             error: None,
             confirm_delete: false,
+            asking: None,
             repeat: None,
             taken,
             now: ctx.now,
@@ -187,6 +241,11 @@ impl PresetScreen {
         let mut b = vec![Button::Save];
         if self.original.is_some() && !self.last_preset() {
             b.push(Button::Delete);
+        }
+        if self.can_split {
+            b.push(Button::Split);
+        } else if !self.others.is_empty() {
+            b.push(Button::Join);
         }
         b.push(Button::Cancel);
         b
@@ -276,10 +335,8 @@ impl PresetScreen {
                 };
             }
             Field::PlayStyle => {
-                l.play_style = match l.play_style {
-                    stepcraft_config::PlayStyle::Pad => stepcraft_config::PlayStyle::Keyboard,
-                    stepcraft_config::PlayStyle::Keyboard => stepcraft_config::PlayStyle::Pad,
-                };
+                // The other side's settings, starting from this one's.
+                *l = l.on(l.play_style.other());
             }
             Field::Brightness => {
                 let b = (l.background_brightness * 20.0).round() as i32 + dir;
@@ -311,21 +368,21 @@ impl PresetScreen {
         let res = match &self.original {
             None => ctx.store.launcher_create(self.draft.clone()).map(|_| ()),
             Some(orig) => {
+                // The side not shown first: the one shown stays in use.
                 let l = &self.draft;
-                let mut patch = Map::new();
+                let other = l.other_side.is_some().then(|| l.on(l.play_style.other()));
+                let hidden = other.map_or(Ok(()), |o| {
+                    let patch = side_patch(&o);
+                    ctx.store.launcher_update(orig, &patch).map(|_| ())
+                });
+                let mut patch = side_patch(l);
                 patch.insert("name".into(), json!(l.name));
-                patch.insert("speed_mod".into(), json!(l.speed_mod.to_string()));
-                patch.insert("min".into(), json!(l.min));
-                patch.insert("nominal".into(), json!(l.nominal));
-                patch.insert("max".into(), json!(l.max));
                 patch.insert("fail".into(), json!(l.fail.key()));
-                patch.insert("difficulty".into(), json!(l.difficulty.key()));
-                patch.insert("play_style".into(), json!(l.play_style.key()));
                 patch.insert(
                     "background_brightness".into(),
                     json!((f64::from(l.background_brightness) * 100.0).round() / 100.0),
                 );
-                ctx.store.launcher_update(orig, &patch).map(|_| ())
+                hidden.and_then(|()| ctx.store.launcher_update(orig, &patch).map(|_| ()))
             }
         };
         match res {
@@ -345,6 +402,36 @@ impl PresetScreen {
         match b {
             Button::Save => self.save(ctx),
             Button::Cancel => Next::Menu,
+            Button::Join => {
+                self.asking = Some(Asking {
+                    others: self.others.clone(),
+                    split: String::new(),
+                    focus: 0,
+                });
+                Next::Stay
+            }
+            Button::Split => {
+                let saved = self.saved(ctx);
+                let word = match saved.play_style.other() {
+                    PlayStyle::Pad => "Pad",
+                    PlayStyle::Keyboard => "Keyboard",
+                };
+                let free = |n: &String| {
+                    !ctx.store.launchers().name_taken(n, None) && !ctx.store.profile().knows(n)
+                };
+                let room = MAX_NAME_LEN - word.len() - 4;
+                let stem: String = saved.name.chars().take(room).collect();
+                let names = (1..).map(|k| match k {
+                    1 => format!("{stem} {word}"),
+                    k => format!("{stem} {word} {k}"),
+                });
+                self.asking = Some(Asking {
+                    others: Vec::new(),
+                    split: names.into_iter().find(free).unwrap_or_default(),
+                    focus: 1,
+                });
+                Next::Stay
+            }
             Button::Delete => {
                 if !self.confirm_delete {
                     self.confirm_delete = true;
@@ -365,6 +452,97 @@ impl PresetScreen {
                 }
             }
         }
+    }
+
+    /// The profile as it is saved.
+    fn saved(&self, ctx: &Ctx) -> Launcher {
+        let name = self.original.as_deref().unwrap_or_default();
+        let saved = ctx.store.launchers().get(name);
+        saved.unwrap_or(&self.draft).clone()
+    }
+
+    fn update_asking(&mut self, ctx: &mut Ctx, inputs: &[Input]) -> Next {
+        let Some(asking) = self.asking.as_mut() else {
+            return Next::Stay;
+        };
+        let n = asking.buttons().len();
+        let mut answer = question::clicked(ctx, n);
+        if ctx.pointer.take_right_click() {
+            answer = Some(n - 1);
+        }
+        for i in inputs.iter().filter(|i| i.pressed) {
+            answer = answer.or(match i.action {
+                Action::Back => Some(n - 1),
+                a => question::pressed(&mut asking.focus, n, a),
+            });
+        }
+        let Some(answer) = answer else {
+            return Next::Stay;
+        };
+        if answer == 1 && n == 3 {
+            asking.others.rotate_left(1);
+            asking.focus = 1;
+            return Next::Stay;
+        }
+        let Some(asking) = self.asking.take().filter(|_| answer == 0) else {
+            return Next::Stay;
+        };
+        let name = self.saved(ctx).name;
+        let (done, name) = match asking.others.first() {
+            Some(other) => {
+                let one = ctx.store.joined_name(&name, other);
+                (ctx.store.join_profiles(&name, other, &one), one)
+            }
+            None => (ctx.store.split_profile(&name, &asking.split), name),
+        };
+        match done {
+            Ok(backup) => {
+                log::info!("{name}: changed; backup: {}", backup.display());
+                ctx.menu_focus = Some(name);
+                ctx.launchers_changed = true;
+                ctx.session = None;
+                Next::Menu
+            }
+            Err(e) => {
+                self.error = Some(e.to_string());
+                Next::Stay
+            }
+        }
+    }
+
+    fn draw_asking(&self, ctx: &Ctx, frame: &mut Frame<'_>, asking: &Asking) {
+        let l = self.saved(ctx);
+        let (title, text) = match asking.others.first() {
+            Some(other) => {
+                let one = ctx.store.joined_name(&l.name, other);
+                let mut text = format!(
+                    "They become one profile called {one}, with a dance pad side and a keyboard \
+                     side. Each side keeps its own skill, bests, speed and levels. Your files \
+                     are backed up first."
+                );
+                if one != l.name && one != *other && ctx.store.profile().knows(&one) {
+                    text += &format!(" Older results saved as {one} come along.");
+                }
+                (format!("Join {} with {other}?", l.name), text)
+            }
+            None => (
+                format!("Split {} into two profiles?", l.name),
+                format!(
+                    "The side not in use becomes a profile of its own called {}, with its skill, \
+                     bests, speed and levels. Your files are backed up first.",
+                    asking.split
+                ),
+            ),
+        };
+        let card = question::Card {
+            sides: &[PlayStyle::Pad, PlayStyle::Keyboard],
+            title: &title,
+            text: &text,
+            buttons: &asking.buttons(),
+            focus: asking.focus,
+            color: pal().accent,
+        };
+        question::draw(ctx, frame, &card);
     }
 
     fn start_name_edit(&mut self, ctx: &mut Ctx) {
@@ -442,6 +620,10 @@ impl PresetScreen {
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input]) -> Next {
         self.now = ctx.now;
+        if self.asking.is_some() {
+            self.repeat = None;
+            return self.update_asking(ctx, inputs);
+        }
         if self.editing_name {
             self.update_text(ctx);
         }
@@ -624,6 +806,8 @@ impl PresetScreen {
                     },
                     false,
                 ),
+                Button::Join => ("Join with\u{2026}", false),
+                Button::Split => ("Split sides", false),
                 Button::Cancel => ("Cancel", false),
             };
             if primary {
@@ -631,6 +815,9 @@ impl PresetScreen {
             } else {
                 ui::text_button(frame, f, r, text, 24.0, false, focused, hot);
             }
+        }
+        if let Some(asking) = &self.asking {
+            self.draw_asking(ctx, frame, asking);
         }
     }
 
@@ -813,7 +1000,7 @@ impl PresetScreen {
                     stepcraft_config::DifficultyMode::Adaptive => {
                         "Adaptive: follows the learned skill"
                     }
-                    stepcraft_config::DifficultyMode::Fixed => "Fixed: the range below",
+                    stepcraft_config::DifficultyMode::Fixed => "Fixed: the levels above",
                 }
                 .to_string(),
                 false,
@@ -821,8 +1008,10 @@ impl PresetScreen {
             ),
             Field::PlayStyle => (
                 match l.play_style {
-                    stepcraft_config::PlayStyle::Pad => "Dance pad: Fitness + Technical",
-                    stepcraft_config::PlayStyle::Keyboard => "Keyboard: Technical only",
+                    stepcraft_config::PlayStyle::Pad => "Dance pad: its own speed and levels",
+                    stepcraft_config::PlayStyle::Keyboard => {
+                        "Keyboard or controller: its own speed and levels"
+                    }
                 }
                 .to_string(),
                 false,

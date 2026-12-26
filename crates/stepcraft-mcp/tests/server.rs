@@ -187,6 +187,8 @@ fn tools_listed_with_schemas_and_annotations() {
         "launcher_update",
         "launcher_delete",
         "launcher_duplicate",
+        "profiles_join",
+        "profile_split",
         "bindings_list",
         "binding_add",
         "binding_remove",
@@ -355,6 +357,20 @@ fn launcher_tools() {
         .collect();
     assert_eq!(names, ["C450", "Team", "Duo", "1X", "Guest"]);
 
+    // Two profiles as the sides of one, and apart again.
+    h.fails("profiles_join", json!({ "name": "Team", "other": "Duo" }));
+    h.ok(
+        "launcher_update",
+        json!({ "name": "Duo", "changes": { "play_style": "keyboard", "speed_mod": "C750" } }),
+    );
+    let v = h.ok("profiles_join", json!({ "name": "Team", "other": "Duo" }));
+    assert_eq!(v["joined"], "Team");
+    h.fails("launcher_delete", json!({ "name": "Duo" }));
+    h.ok(
+        "profile_split",
+        json!({ "name": "Team", "new_name": "Duo" }),
+    );
+
     h.ok("launcher_delete", json!({ "name": "Duo" }));
     h.fails("launcher_delete", json!({ "name": "Duo" }));
     h.ok(
@@ -447,6 +463,7 @@ fn profile_tools() {
                 difficulty: "Hard".into(),
                 rate_mod: false,
                 speed: stepcraft_config::SpeedTier::Any,
+                side: None,
             },
             stepcraft_config::Score {
                 percent: 93.2,

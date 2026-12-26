@@ -7,7 +7,7 @@
 
 use stepcraft_chart::{Chart, Song};
 use stepcraft_config::profile::SESSION_GAP_SECS;
-use stepcraft_config::{Launcher, Moments, PlayStyle, Profile, SkillPlay};
+use stepcraft_config::{Launcher, Moments, Profile, SkillPlay};
 use stepcraft_gameplay::skill::{self, Estimate, Options, Skill};
 use stepcraft_gameplay::{ChartSummary, TimingWindows};
 
@@ -85,15 +85,10 @@ pub fn plays_for<'a>(profile: &'a Profile, l: &Launcher, now: u64) -> &'a [Skill
     &plays[start..]
 }
 
-/// Whether the profile's skill is its keyboard or its dance pad one now:
-/// whichever its last song was played on (what the profile is set to while
-/// it has none).
-pub fn on_keyboard(profile: &Profile, l: &Launcher) -> bool {
-    plays_for(profile, l, stepcraft_config::now_unix())
-        .iter()
-        .rev()
-        .find(|p| p.verdict >= 0)
-        .map_or(l.play_style == PlayStyle::Keyboard, |p| p.keyboard)
+/// Whether the profile's keyboard side is in use ([`crate::sides`]), and so
+/// its keyboard skill.
+pub fn on_keyboard(l: &Launcher) -> bool {
+    l.play_style.is_keyboard()
 }
 
 /// Songs up to which the level found in training is the starting level, and
@@ -188,9 +183,9 @@ pub fn overall_history(profile: &Profile, l: &Launcher, keyboard: bool, n: usize
     h.split_off(h.len().saturating_sub(n))
 }
 
-/// A profile's learned skill on what it was last played on.
+/// A profile's learned skill on the side in use.
 pub fn skill_of(profile: &Profile, l: &Launcher) -> Skill {
-    estimate(profile, l, on_keyboard(profile, l)).skill
+    estimate(profile, l, on_keyboard(l)).skill
 }
 
 /// A play's accuracy with its steady offset (the median of its hits) taken
@@ -317,7 +312,7 @@ pub fn effective(profile: &Profile, l: &Launcher) -> Launcher {
     // the player's level.
     let trained = || {
         let now = stepcraft_config::now_unix();
-        trained_level(profile, l, on_keyboard(profile, l), now).is_some()
+        trained_level(profile, l, on_keyboard(l), now).is_some()
     };
     if s.learning() && !trained() {
         return l.clone();
@@ -369,7 +364,7 @@ pub fn play_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stepcraft_config::SpeedMod;
+    use stepcraft_config::{PlayStyle, SpeedMod};
 
     fn p(at: u64) -> SkillPlay {
         SkillPlay {
@@ -474,12 +469,8 @@ mod tests {
     fn keyboard_and_pad_are_learned_apart() {
         let mut prof = Profile::default();
         let mut l = Launcher::new("Lee", SpeedMod::C(450), 7, 9, 11);
-        l.play_style = PlayStyle::Keyboard;
-        assert!(on_keyboard(&prof, &l));
         let d = prof.players.entry("Lee".into()).or_default();
         d.skill = (0..6).map(|k| p(1_000 + k)).collect();
-        // The last song decides, not the setting.
-        assert!(!on_keyboard(&prof, &l));
         let pad = skill_of(&prof, &l);
         assert_eq!(pad.songs, 6);
         for k in 0..3 {
@@ -490,7 +481,9 @@ mod tests {
             };
             prof.players.get_mut("Lee").unwrap().skill.push(song);
         }
-        assert!(on_keyboard(&prof, &l));
+        // The side in use decides, not the last song.
+        assert_eq!(skill_of(&prof, &l), pad);
+        l.play_style = PlayStyle::Keyboard;
         assert_eq!(skill_of(&prof, &l).songs, 3);
         assert_eq!(estimate(&prof, &l, false).skill, pad);
     }
