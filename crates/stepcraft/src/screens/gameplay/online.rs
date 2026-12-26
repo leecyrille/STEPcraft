@@ -2,6 +2,7 @@
 
 use serde_json::json;
 use stepcraft_chart::{HashedChart, Note, NoteKind};
+use stepcraft_config::PlayStyle;
 
 use super::{GameplayScreen, Player};
 use crate::app::Ctx;
@@ -30,13 +31,13 @@ impl GameplayScreen {
                 {
                     return None;
                 }
-                let play = self.online_play(ctx, i, p)?;
+                let play = self.online_play(ctx, i, p, r.filed.key.side?)?;
                 ctx.online.send_play(&p.preset.name, play)
             })
             .collect()
     }
 
-    fn online_play(&self, ctx: &Ctx, i: usize, p: &Player) -> Option<Play> {
+    fn online_play(&self, ctx: &Ctx, i: usize, p: &Player, side: PlayStyle) -> Option<Play> {
         let charts = &self.request.charts;
         let chart = charts.get(i).or(charts.first()).copied().unwrap_or(0);
         let texts = stepcraft_chart::song_file_texts(&self.meta.file)
@@ -73,15 +74,12 @@ impl GameplayScreen {
             }
         }
         let s = &self.meta.summary;
-        let keyboard = self
-            .pressed_on
-            .on_keyboard(p.preset.play_style == stepcraft_config::PlayStyle::Keyboard);
         Some(Play {
             body: json!({
                 "v": 1,
                 "chart": { "steps": hashed.steps, "title": s.title, "artist": s.artist },
                 "at": stepcraft_config::now_unix(),
-                "input": if keyboard { "keyboard" } else { "pad" },
+                "input": side.key(),
                 "speed": p.preset.speed_mod.to_string(),
                 "mods": p.mods.summary(),
                 "rate": judged.rate,

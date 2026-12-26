@@ -1,8 +1,8 @@
-STEPcraft @VERSION@ for Windows (x64)
+StepStream @VERSION@ for Windows (x64)
 =====================================
 
 A clean, arcade-friendly 4-panel dance game. Free and MIT licensed.
-Home page, help and source: https://github.com/leecyrille/STEPcraft
+Home page, help and source: https://github.com/leecyrille/StepStream
 
 Getting started
 ---------------
@@ -11,18 +11,24 @@ Getting started
 2. Songs: unzip STEPcraft-Starter-Songs.zip (from the release page) into
    %APPDATA%\STEPcraft\config\Songs, or add your StepMania / ITGmania / OutFox
    Songs folder in Settings > Songs.
-3. Double-click "STEPcraft Unlocked" the first time to reach Settings
-   (controls, song folders, audio offset). "STEPcraft Locked" is the kiosk
-   mode for everyday play: presets only, nothing to break.
-4. Optional: run "stepcraft.exe shortcuts" (or right-click either launcher >
-   Send to > Desktop) to put both in the Start menu and on the desktop.
+3. Double-click "StepStream Unlocked" the first time to reach Settings
+   (controls, song folders, audio offset). "StepStream Locked" is for
+   everyday play: presets only, nothing to break. "StepStream 1 Pad +
+   Profiles" and "2 Pads + Profiles" are like Unlocked, without what needs
+   more pads. The "StepStream Kiosk"
+   ones are for a public cabinet: everyone plays as Guest, no button on the
+   cabinet closes it (Alt+F4 does), and it starts over when nobody plays.
+   "1 Pad" opens on the songs, "2 Pad" offers Solo, Doubles and 2 players,
+   "All Pads" every play mode.
+4. Optional: run "stepcraft.exe shortcuts" (or right-click a launcher >
+   Send to > Desktop) to put them in the Start menu and on the desktop.
 
 Keyboard: arrows or WASD to step, Enter = Start, Esc = Back. F11 = fullscreen.
 In a song: tap Start to pause, hold Start for 3 s to leave the song.
 
 Updates
 -------
-STEPcraft checks GitHub for a new release when it starts and every 12 hours,
+StepStream checks GitHub for a new release when it starts and every 12 hours,
 downloads it in the background, checks it against the release's checksums and
 installs it the next time it starts. Your settings, scores and songs are never
 touched. Settings > Updates turns this into "Tell me only" or "Off".
@@ -38,7 +44,7 @@ Optional extras
 
 Licences
 --------
-STEPcraft is MIT licensed (LICENSE). Bundled third-party parts and their
+StepStream is MIT licensed (LICENSE). Bundled third-party parts and their
 licences are listed in NOTICE, and the libraries in
 THIRD-PARTY-LICENSES.txt. projectM is LGPL 2.1 and is a separate DLL:
 README-projectM.txt says which version it is and where its source is.

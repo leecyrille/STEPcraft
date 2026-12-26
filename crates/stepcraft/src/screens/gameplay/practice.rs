@@ -365,6 +365,7 @@ impl GameplayScreen {
             pl.best = practice.passes[p].best;
             pl.pace_target = pl.best;
             pl.judgment = None;
+            pl.uncounted = None;
             pl.hold = None;
             pl.life_trace.clear();
             pl.offsets_ms.clear();

@@ -1,6 +1,6 @@
 [package]
 name = "stepcraft-render"
-description = "wgpu renderer for STEPcraft"
+description = "wgpu renderer for StepStream"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

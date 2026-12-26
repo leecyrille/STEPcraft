@@ -1,16 +1,15 @@
-//! `stepcraft shortcuts`: the two launchers of docs/SPEC.md "Locked and
-//! Unlocked launchers" as OS shortcuts with the STEPcraft icon.
+//! `stepcraft shortcuts`: the launchers of docs/SPEC.md "Locked and
+//! Unlocked launchers", "Launchers for one and two pads" and "Kiosk" as OS shortcuts with the StepStream icon.
 //!
-//! * Windows: `STEPcraft Locked.lnk` / `STEPcraft Unlocked.lnk` on the
-//!   desktop and in the Start menu, made by PowerShell's `WScript.Shell`
-//!   COM object (no unsafe code, nothing to link). Their icon is the one
+//! * Windows: `StepStream Locked.lnk` and so on, on the desktop and
+//!   in the Start menu, made by PowerShell's `WScript.Shell` COM object (no unsafe code, nothing to link). Their icon is the one
 //!   embedded in `stepcraft.exe` (`stepcraft.exe,0`, see `build.rs`); an exe
-//!   built without it gets `brand/out/icons/STEPcraft.ico` copied next to
+//!   built without it gets `brand/out/icons/StepStream.ico` copied next to
 //!   the config instead.
 //! * Linux and others: freedesktop `.desktop` files in the applications menu
 //!   (`$XDG_DATA_HOME/applications`) and on the desktop, with `Icon=` the
 //!   app icon installed as a 256 px PNG next to the config
-//!   (`<config>/stepcraft.png`, from `brand/out/icons/STEPcraft-icon-1024.png`).
+//!   (`<config>/stepcraft.png`, from `brand/out/icons/StepStream-icon-1024.png`).
 
 use std::path::{Path, PathBuf};
 
@@ -27,19 +26,49 @@ pub struct Options {
     pub config_dir: Option<PathBuf>,
 }
 
-/// The two launchers: (display name, file stem, flag, description).
-pub const LAUNCHERS: [(&str, &str, &str, &str); 2] = [
+/// The launchers: (display name, file stem, flags, description).
+pub const LAUNCHERS: [(&str, &str, &str, &str); 7] = [
     (
-        "STEPcraft Locked",
+        "StepStream Locked",
         "stepcraft-locked",
         "--locked",
-        "STEPcraft: pick a preset and play",
+        "StepStream: pick a preset and play",
     ),
     (
-        "STEPcraft Unlocked",
+        "StepStream Unlocked",
         "stepcraft-unlocked",
         "--unlocked",
-        "STEPcraft with presets editing and settings",
+        "StepStream with presets editing and settings",
+    ),
+    (
+        "StepStream 1 Pad + Profiles",
+        "stepcraft-1-pad",
+        "--unlocked --pads=1",
+        "StepStream for one pad, with profiles and settings",
+    ),
+    (
+        "StepStream 2 Pads + Profiles",
+        "stepcraft-2-pads",
+        "--unlocked --pads=2",
+        "StepStream for two pads, with profiles and settings",
+    ),
+    (
+        "StepStream Kiosk 1 Pad",
+        "stepcraft-kiosk-1-pad",
+        "--kiosk --pads=1",
+        "StepStream for a public cabinet with one pad",
+    ),
+    (
+        "StepStream Kiosk 2 Pad",
+        "stepcraft-kiosk-2-pad",
+        "--kiosk --pads=2",
+        "StepStream for a public cabinet with two pads",
+    ),
+    (
+        "StepStream Kiosk All Pads",
+        "stepcraft-kiosk-all-pads",
+        "--kiosk",
+        "StepStream for a public cabinet, every play mode",
     ),
 ];
 
@@ -74,7 +103,7 @@ fn icon_png(size: u32) -> Option<Vec<u8>> {
 
 /// The Windows shortcut icon file: none when the exe carries the icon
 /// (the shortcuts then use `stepcraft.exe,0`), else the shipped multi-size
-/// `STEPcraft.ico` (or the PNG icon wrapped in an ICO).
+/// `StepStream.ico` (or the PNG icon wrapped in an ICO).
 fn windows_icon_file(exe_has_icon: bool) -> Option<Vec<u8>> {
     if exe_has_icon {
         return None;
@@ -145,8 +174,8 @@ pub fn desktop_entry(
     s
 }
 
-fn launcher_args(flag: &str, opts: &Options) -> Vec<String> {
-    let mut args = vec![flag.to_string()];
+fn launcher_args(flags: &str, opts: &Options) -> Vec<String> {
+    let mut args: Vec<String> = flags.split(' ').map(String::from).collect();
     if let Some(c) = &opts.config_dir {
         let abs = std::fs::canonicalize(c).unwrap_or_else(|_| c.clone());
         args.push("--config-dir".into());
@@ -329,14 +358,14 @@ mod tests {
     #[test]
     fn desktop_entry_quotes_exec() {
         let e = desktop_entry(
-            "STEPcraft Locked",
+            "StepStream Locked",
             "c",
             Path::new("/opt/step craft/stepcraft"),
             &["--locked".into()],
             Some(Path::new("/x/stepcraft.png")),
         );
         assert!(e.contains("Exec=\"/opt/step craft/stepcraft\" \"--locked\"\n"));
-        assert!(e.contains("Name=STEPcraft Locked\n"));
+        assert!(e.contains("Name=StepStream Locked\n"));
         assert!(e.contains("Icon=/x/stepcraft.png\n"));
         assert_eq!(exec_quote("a$b\"c%"), "\"a\\$b\\\"c%%\"");
     }
@@ -346,7 +375,7 @@ mod tests {
         // An exe with the embedded icon needs no icon file.
         assert!(windows_icon_file(true).is_none());
         // Otherwise the shipped multi-size ICO (7 sizes, 16-256 px).
-        let ico = windows_icon_file(false).expect("brand/out/icons/STEPcraft.ico");
+        let ico = windows_icon_file(false).expect("brand/out/icons/StepStream.ico");
         assert_eq!(&ico[..4], &[0, 0, 1, 0]);
         assert_eq!(u16::from_le_bytes([ico[4], ico[5]]), 7);
         // Linux: the app icon as a 256 px PNG with an absolute path.
@@ -358,18 +387,24 @@ mod tests {
     }
 
     #[test]
-    fn windows_script_has_both_links() {
+    fn windows_script_has_every_link() {
         let opts = Options {
             dir: Some(PathBuf::from(r"C:\Users\O'Neil\Desktop")),
             desktop: true,
             menu: true,
             config_dir: None,
         };
-        let s = windows_script(&opts, Path::new(r"C:\Games\STEPcraft\stepcraft.exe"), None);
-        assert!(s.contains("'STEPcraft Locked.lnk'"));
-        assert!(s.contains("'STEPcraft Unlocked.lnk'"));
+        let s = windows_script(&opts, Path::new(r"C:\Games\StepStream\stepcraft.exe"), None);
+        assert!(s.contains("'StepStream Locked.lnk'"));
+        assert!(s.contains("'StepStream Unlocked.lnk'"));
+        assert!(s.contains("'StepStream 1 Pad + Profiles.lnk'"));
+        assert!(s.contains("$l.Arguments = '--unlocked --pads=2'"));
+        assert!(s.contains("'StepStream Kiosk 1 Pad.lnk'"));
+        assert!(s.contains("'StepStream Kiosk 2 Pad.lnk'"));
+        assert!(s.contains("'StepStream Kiosk All Pads.lnk'"));
         assert!(s.contains("$l.Arguments = '--unlocked'"));
+        assert!(s.contains("$l.Arguments = '--kiosk --pads=1'"));
         assert!(s.contains(r"'C:\Users\O''Neil\Desktop'"));
-        assert!(s.contains(r"$l.IconLocation = 'C:\Games\STEPcraft\stepcraft.exe,0'"));
+        assert!(s.contains(r"$l.IconLocation = 'C:\Games\StepStream\stepcraft.exe,0'"));
     }
 }

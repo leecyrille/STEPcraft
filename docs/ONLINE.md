@@ -33,9 +33,9 @@ What connecting on a new PC, or after losing this one, brings back:
 |---|---|
 | best scores, per timing | songs |
 | totals: plays, sessions, steps | the full history of every play (`plays/`), so also replays |
-| the plays the skill rating learns from (the last 150) | how often each song was played (Most Played) |
+| the plays the skill rating learns from (the last 150 of each side) | how often each song was played (Most Played) |
 | training progress and medals | graphics, resolution, sound, offsets, controllers, keys, song folders |
-| speed, levels, mods, noteskin, timing, theme, favorites, collections | names of the PC's profiles: connect each one again |
+| speed, levels, mods and noteskin of the dance pad and the keyboard side, timing, theme, favorites, collections | names of the PC's profiles: connect each one again |
 
 Results that were removed from the server aren't sent again, so after that they are only on the PCs.
 
@@ -79,6 +79,9 @@ don't want the kids scores to go online, you can toggle them off").
   kept and passed on later. Removed results aren't sent again, or other PCs would count them twice.
 - **Two profiles under one name** both rank. Only the one connected first syncs results and
   settings, or they would write over each other; the screen says which.
+- **Two profiles joined into one** (docs/SPEC.md, pad and keyboard sides): the joined profile keeps the
+  connection that was here first, and sends what came with the other. The other player's name and
+  scores stay online until somebody removes them on the website.
 - **Moving a player** to another account, with everything: the owner makes a code on the website
   (valid for a day, used once), the other account types it. The old account's games are signed
   out of that player. This is also how a child takes their name along later.
@@ -99,8 +102,10 @@ for a chart's text once, the first time anybody plays it, and checks it against 
   Mirror, Left and Right are turned back and count.
 - **Pad or keyboard** is what the song was played on (`pressed.rs`). Lee, Dec 26: Xbox
   controllers and gamepads like that belong on the keyboard board.
-- **From pad to keyboard:** a play filed as pad can be moved to the keyboard board afterwards
-  (`Online::played_on_keyboard`), never the other way.
+- **The board is the side of the profile the play was filed under.** When Results asks and the player
+  says it was a keyboard after all, the ranked play moves to the keyboard board
+  (`Online::played_on_keyboard`). It never moves the other way. Nothing is synced while the
+  question is open, so other PCs get the play on the right side.
 - **Not ranked:** paused songs, songs left early, a level or speed changed on the way, mods
   that change the chart, Guest, practice, training, autoplay.
 - Without a connection a play waits in `<config>/online/queue/` and is sent later. The same
@@ -116,9 +121,9 @@ pack and song folder. How often a song was played (Most Played) stays with each 
 Saved by themselves a few seconds after a change and when the game closes. The first time on
 a PC with other settings saved, it asks once: use the saved ones, or keep this PC's. After that the newest change wins.
 The last few versions are kept to go back to.
-- **Follow:** arrow speed, level range, mods, noteskin, timing, on-screen info, theme,
+- **Follow:** arrow speed, level range, mods and noteskin of each side, timing, on-screen info, theme,
   favorites and collections. What follows is `ConfigStore::followed`.
-- **Stay:** graphics, resolution, sound device, offsets, controllers, key bindings, song folders.
+- **Stay:** which side is in use (one PC may have the pad, the other only a keyboard), graphics, resolution, sound device, offsets, controllers, key bindings, song folders.
 - With several connected profiles on a PC, the first one connected carries what the PC has
   once (theme, timing, favorites); each carries its own preset.
 

@@ -10,6 +10,9 @@
 //! Unlocked: Menu -> Preset (new / edit) -> Menu; Menu -> Settings <-> Offset tester.
 //! Back on the menu (or on the wheel without a menu), or Back + Start anywhere: quit.
 //!
+//! Kiosk (`--kiosk`): the menu is only the play mode, everyone is a Guest, and
+//! whatever would quit goes back to the menu ([`crate::kiosk`]).
+//!
 //! The menu itself has two steps: the play mode, then who plays (menu.rs).
 //!
 //! Traditional menu (settings.launcher.menu_style = "traditional"): "Menu" is
@@ -27,10 +30,12 @@ pub mod offset;
 pub mod online;
 pub mod preset;
 pub mod profile;
+pub mod question;
 pub mod results;
 pub mod settings;
 pub mod style;
 pub mod training;
+mod uncounted;
 pub mod upnext;
 pub mod wheel;
 
@@ -49,7 +54,7 @@ pub use profile::ProfileScreen;
 pub use results::{ResultsData, ResultsScreen};
 pub use settings::{SettingsScreen, Tab};
 pub use style::StyleScreen;
-pub use training::TrainingScreen;
+pub use training::{GuestTraining, TrainingScreen};
 pub use wheel::WheelScreen;
 
 /// What a screen wants after an update.
@@ -98,8 +103,14 @@ pub enum Screen {
 
 impl Screen {
     /// The main menu: the preset launcher, or the play-style screen in the
-    /// traditional menu style.
+    /// traditional menu style. A one-pad kiosk starts on the song wheel.
     pub fn menu(ctx: &mut Ctx) -> Self {
+        ctx.new_players();
+        if ctx.kiosk_wheel_start() {
+            crate::kiosk::start_over(ctx);
+            crate::kiosk::seat(ctx, PlayMode::Solo);
+            return Self::wheel(ctx);
+        }
         if ctx.traditional_menu() {
             Screen::Style(Box::new(StyleScreen::new(ctx)))
         } else {
@@ -181,6 +192,15 @@ impl Screen {
         }
     }
 
+    /// A song (or training) is running, not paused.
+    pub fn playing(&self) -> bool {
+        match self {
+            Screen::Gameplay(g) => !g.paused(),
+            Screen::Training(t) => t.stepping(),
+            _ => false,
+        }
+    }
+
     /// True on screens that can take a new song list from the background
     /// scan (they hold no song index, or rebuild from
     /// [`crate::app::Ctx::library_gen`]). Gameplay, results and player
@@ -211,7 +231,11 @@ impl Screen {
             Screen::Profile(s) => s.update(ctx, inputs, renderer),
             Screen::Settings(s) => s.update(ctx, inputs),
             Screen::Offset(s) => s.update(ctx, inputs),
-            Screen::Training(s) => s.update(ctx, inputs),
+            Screen::Training(s) => {
+                let next = s.update(ctx, inputs);
+                s.show_visualizer(ctx, renderer);
+                next
+            }
             Screen::Online(s) => s.update(ctx, inputs, renderer),
             Screen::Style(s) => s.update(ctx, inputs),
             Screen::Options(s) => s.update(ctx, inputs),

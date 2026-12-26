@@ -65,12 +65,13 @@ impl Look {
 }
 
 /// Draws the word between the receptors' edge and the judgment's (`span`,
-/// in that order), SLOW left of the middle and FAST right of it (Lee, Dec 26).
+/// in that order; `grey` for a press that doesn't count), SLOW left of the middle and FAST right of it (Lee, Dec 26).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     frame: &mut Frame<'_>,
     font: FontId,
     off: Off,
+    grey: Option<Color>,
     cx: f32,
     span: [f32; 2],
     lane: f32,
@@ -78,16 +79,20 @@ pub(super) fn draw(
     alpha: f32,
 ) {
     let word = off.word();
-    let light = match word {
+    let light = grey.unwrap_or(match word {
         "FAST" => FAST,
         "SLOW" => SLOW,
         _ => pal().judgment_marvelous,
-    };
+    });
     let at = [
         cx + off.place() * look.spread * lane,
         span[0] + (span[1] - span[0]) * look.height,
     ];
-    word_neon(look.px, 2.0, light, alpha).draw(frame, font, word, at);
+    let mut style = word_neon(look.px, 2.0, light, alpha);
+    if grey.is_some() {
+        style.color = light.with_alpha(alpha);
+    }
+    style.draw(frame, font, word, at);
 }
 
 /// Get the letters ready while the song loads.

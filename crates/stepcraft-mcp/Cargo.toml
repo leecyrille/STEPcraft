@@ -1,6 +1,6 @@
 [package]
 name = "stepcraft-mcp"
-description = "MCP server for agent control of STEPcraft"
+description = "MCP server for agent control of StepStream"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

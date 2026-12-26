@@ -19,13 +19,16 @@
 //! counts in every tier it qualifies for ([`SpeedTier::for_speed_mod`]), so
 //! a 1X play can set all three. Old files had only ANY; their 1X / X scores
 //! are copied into those tiers on load ([`Profile::fill_speed_tiers`]).
+//!
+//! The dance pad and the keyboard have their own of all of these
+//! ([`ScoreKey::side`], [`crate::sides`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::JudgeTiming;
+use crate::{JudgeTiming, PlayStyle};
 
 /// The whole `profile.toml` file.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -52,6 +55,9 @@ pub struct Profile {
     /// ([`crate::timed_scores`]); `scores` are the StepMania ones.
     #[serde(skip)]
     pub timed: crate::TimedScores,
+    /// What people answered about sides, from `side-answers.json`.
+    #[serde(skip)]
+    pub sides: crate::SideAnswers,
     /// The timing in use (`settings.gameplay.timing`): whose bests
     /// [`best_for`](Self::best_for), [`record`](Self::record) and the like
     /// are about.
@@ -86,12 +92,13 @@ pub struct PlayerStats {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub up_next: String,
     /// The plays the adaptive skill rating learns from, oldest first (the
-    /// last [`SKILL_PLAYS`]); see the game's skill model.
+    /// last [`SKILL_PLAYS`] of each side); see the game's skill model.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skill: Vec<SkillPlay>,
 }
 
-/// Plays kept per profile for the skill rating.
+/// Plays kept per profile and side for the skill rating
+/// ([`crate::sides::trim_skill_plays`]).
 pub const SKILL_PLAYS: usize = 150;
 
 /// One play as the skill rating sees it.
@@ -103,7 +110,7 @@ pub struct SkillPlay {
     /// The chart: song id, style and difficulty (repeats count less).
     pub chart: String,
     /// The chart's Overall, Fitness and Technical ratings (ITG scale; the
-    /// pack meter for all three where the chart has no STEPcraft rating),
+    /// pack meter for all three where the chart has no StepStream rating),
     /// already adjusted for a music rate.
     pub overall: f32,
     pub fitness: f32,
@@ -144,7 +151,7 @@ pub struct SongStats {
 
 /// Which chart a score belongs to.
 #[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+    Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 pub struct ScoreKey {
     /// Song path relative to its song root.
@@ -160,6 +167,11 @@ pub struct ScoreKey {
     /// Scroll-speed tier (see the module docs). Absent = ANY.
     #[serde(default, skip_serializing_if = "SpeedTier::is_any")]
     pub speed: SpeedTier,
+    /// The side it was played on: dance pad and keyboard have their own bests
+    /// and records. Absent only in files from before there were sides, until
+    /// they are read ([`Profile::sort_sides`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<PlayStyle>,
 }
 
 /// Which scroll speeds a best counts: see the module docs.
@@ -362,7 +374,12 @@ impl Profile {
     }
 
     fn bests_mut(&mut self) -> &mut Vec<ScoreEntry> {
-        match self.timed.of_mut(self.timing) {
+        self.under_mut(self.timing)
+    }
+
+    /// Every best under `timing`.
+    pub(crate) fn under_mut(&mut self, timing: JudgeTiming) -> &mut Vec<ScoreEntry> {
+        match self.timed.of_mut(timing) {
             Some(b) => b,
             None => &mut self.scores,
         }
@@ -766,6 +783,7 @@ mod tests {
             difficulty: "Hard".into(),
             rate_mod: false,
             speed: SpeedTier::Any,
+            side: None,
         }
     }
 

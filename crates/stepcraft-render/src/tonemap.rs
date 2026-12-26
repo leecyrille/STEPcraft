@@ -136,6 +136,19 @@ impl ToneMap {
         c
     }
 
+    /// What the shader makes of a shape's premultiplied sRGB colour at `uv`,
+    /// composited with `tint`.
+    pub fn apply_premultiplied(&self, c: [f32; 4], uv: [f32; 2], tint: crate::Color) -> [f32; 4] {
+        let a = c[3];
+        if a <= 0.0001 {
+            return [0.0; 4];
+        }
+        let lin = self.apply_linear_at([c[0], c[1], c[2]].map(|v| srgb_to_linear(v / a)), uv);
+        let t = tint.premultiplied();
+        let out = |k: usize| linear_to_srgb(lin[k].clamp(0.0, 1.0)) * a * t[k];
+        [out(0), out(1), out(2), a * t[3]]
+    }
+
     /// Maps one 8-bit sRGB colour (what the shader does per pixel).
     pub fn apply_srgb8(&self, rgb: [u8; 3]) -> [u8; 3] {
         let c = self.apply_linear(rgb.map(|v| srgb_to_linear(f32::from(v) / 255.0)));

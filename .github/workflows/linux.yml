@@ -1,6 +1,6 @@
 # Linux and Batocera builds.
 #
-# Builds STEPcraft on Ubuntu 22.04 (glibc 2.35, so the binaries run on any
+# Builds StepStream on Ubuntu 22.04 (glibc 2.35, so the binaries run on any
 # newer distro, Batocera 39 and later included) for x86_64 and aarch64, with
 # projectM 4 built from source as a separate .so (LGPL, never linked), and
 # packages:
@@ -64,7 +64,7 @@ jobs:
           key: linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: linux-${{ matrix.arch }}-
 
-      - name: Build STEPcraft
+      - name: Build StepStream
         run: cargo build --release --locked -p stepcraft -p stepcraft-pack-optimizer -p stepcraft-visualizer
 
       - name: Build projectM

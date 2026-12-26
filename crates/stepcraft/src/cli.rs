@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Parser, Subcommand};
 use stepcraft_config::{ConfigStore, ExportOptions, ImportOptions};
 
-/// STEPcraft: a 4-panel dance game.
+/// StepStream: a 4-panel dance game.
 #[derive(Debug, Parser)]
 #[command(name = "stepcraft", version = stepcraft_config::version_label(), about)]
 pub struct Cli {
@@ -34,7 +34,7 @@ pub struct PlayArgs {
     /// Extra song folder (repeatable), scanned after the configured ones.
     #[arg(long = "songs", value_name = "PATH")]
     pub songs: Vec<PathBuf>,
-    /// Kiosk launcher (the default): presets and the play-mode selector
+    /// The launcher for everyday play (the default): presets and the play-mode selector
     /// only; no new / edit / delete preset and no Settings.
     #[arg(long, conflicts_with = "unlocked")]
     pub locked: bool,
@@ -42,6 +42,15 @@ pub struct PlayArgs {
     /// (controls, audio / video, offset tester, library, spinner mice).
     #[arg(long)]
     pub unlocked: bool,
+    /// Public cabinet: everyone plays as a fresh Guest, no profiles or
+    /// Settings, and no button closes the game (Alt+F4 does). Starts over
+    /// when nobody plays. With --pads 1 it opens right on the songs.
+    #[arg(long, conflicts_with_all = ["unlocked", "profile"])]
+    pub kiosk: bool,
+    /// The machine's pads: 1 (Solo only, and no play mode screen), 2 (Solo,
+    /// Doubles, 2 players) or all.
+    #[arg(long, value_enum, default_value = "all", hide_possible_values = true)]
+    pub pads: crate::pads::Pads,
     /// Windows: open a console window showing the log (the log is always
     /// written to <config>/logs/stepcraft.log; started from a terminal, the
     /// game prints there anyway).
@@ -138,7 +147,8 @@ pub enum Command {
     },
     /// Run the MCP server on stdin/stdout (game-control tools are unavailable).
     Mcp,
-    /// Create "STEPcraft Locked" and "STEPcraft Unlocked" shortcuts (Windows:
+    /// Create "StepStream Locked", "StepStream Unlocked", the one and two
+    /// pad ones and the "StepStream Kiosk" ones as shortcuts (Windows:
     /// .lnk files on the desktop and in the Start menu; Linux and others:
     /// .desktop files in the applications menu and on the desktop).
     Shortcuts {
@@ -154,8 +164,8 @@ pub enum Command {
         no_menu: bool,
     },
     /// CoinOps export: for each launcher preset (all, or those given with
-    /// --profile) write a front-end logo `STEPcraft <preset>.png` and a
-    /// `STEPcraft <preset>.mp4` of the preset playing a song on autoplay
+    /// --profile) write a front-end logo `StepStream <preset>.png` and a
+    /// `StepStream <preset>.mp4` of the preset playing a song on autoplay
     /// (rendered offscreen at a fixed frame rate, encoded by FFmpeg with the
     /// song's audio).
     Coinops {
@@ -218,6 +228,10 @@ pub enum Command {
         /// On a keyboard instead of a pad.
         #[arg(long)]
         keys: bool,
+        /// With projectM behind it, where it is installed. Runs in real
+        /// time, so the computer has to keep up. Needs a desktop.
+        #[arg(long)]
+        visualizer: bool,
     },
     /// Record a clip of one song from any point, offline on autoplay:
     /// any play mode, per-player speed mods, one chart for everyone, with or
@@ -573,6 +587,7 @@ pub fn run() -> Result<()> {
             seconds,
             limit,
             keys,
+            visualizer,
         }) => {
             let store = open_store(cli.play.config_dir.as_ref())?;
             crate::coinops::training_film(
@@ -585,6 +600,7 @@ pub fn run() -> Result<()> {
                     seconds,
                     limit,
                     keys,
+                    visualizer,
                 },
             )
         }

@@ -28,6 +28,10 @@
 //!   highlight starts on the profile's last choice (Solid at first). The
 //!   screen waits as long as you like; Back goes to the song wheel (Switch
 //!   profile is the way to the launcher).
+//! - Where it isn't clear that the result went to the right side of the
+//!   profile, a card asks first ([`side`]).
+
+mod side;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -38,6 +42,8 @@ use stepcraft_config::bindings::{Action, PlayMode};
 use stepcraft_config::ScoreOutcome;
 use stepcraft_gameplay::{ChartStyle, Grade, JudgmentCounts, TapJudgment};
 use stepcraft_render::{Align, Color, Frame, Rect, Renderer, TextureId};
+
+pub use side::SongPlayed;
 
 use super::gameplay::ring;
 use super::gameplay::{ComboRun, Graphs, PlayRequest, Plot, LIFE_SAMPLE};
@@ -200,6 +206,10 @@ pub struct PlayerResult {
     pub taught: bool,
     /// The play's id online, when it was sent to be ranked.
     pub online: Option<String>,
+    /// Where the result was saved, to move it to the profile's other side.
+    pub filed: stepcraft_config::Filed,
+    /// To be asked whether that was the right side.
+    pub ask: Option<crate::pressed::Ask>,
 }
 
 /// Where the play got its player online: their rank, and with room for it
@@ -277,6 +287,8 @@ pub struct SkillChange {
     pub song: (f64, f64, f64),
     /// Overall after each of the last (up to) 15 plays, oldest first.
     pub history: Vec<f64>,
+    /// What all of it was worked out from.
+    pub played: SongPlayed,
 }
 
 impl SkillChange {
@@ -492,6 +504,8 @@ pub struct ResultsScreen {
     fav: bool,
     /// The star pill's rect from the last draw (mouse).
     fav_rect: std::cell::Cell<Option<Rect>>,
+    /// The highlighted answer to a question about sides ([`side`]).
+    ask_focus: usize,
 }
 
 /// A standard banner's shape (418x164), width over height.
@@ -631,7 +645,9 @@ impl ResultsScreen {
         if !nonstop {
             tiles.push(Tile::Retry);
         }
-        tiles.push(Tile::Favorite);
+        if !ctx.kiosk {
+            tiles.push(Tile::Favorite);
+        }
         if !nonstop && ctx.has_launcher {
             tiles.push(Tile::Switch);
         }
@@ -656,6 +672,7 @@ impl ResultsScreen {
             stage_title,
             fav,
             fav_rect: std::cell::Cell::new(None),
+            ask_focus: 0,
             replay: data.song.clone(),
             retry: data
                 .request
@@ -872,6 +889,13 @@ impl ResultsScreen {
             if !ready {
                 continue;
             }
+            if let Some(asked) = self.asking() {
+                let n = self.ask_input(ctx, asked, i);
+                if !matches!(n, Next::Stay) {
+                    return n;
+                }
+                continue;
+            }
             let p = usize::from(i.player.max(1)) - 1;
             let p1 = !self.multi() || p == 0;
             // Between P1's two taps: a second START opens Modifiers, Back
@@ -928,7 +952,10 @@ impl ResultsScreen {
             }
         }
         if ready {
-            let n = self.update_mouse(ctx);
+            let n = match self.asking() {
+                Some(p) => self.ask_mouse(ctx, p),
+                None => self.update_mouse(ctx),
+            };
             if !matches!(n, Next::Stay) {
                 return n;
             }
@@ -960,6 +987,9 @@ impl ResultsScreen {
 
     /// Adds or removes the song just played from the favourites.
     fn toggle_fav(&mut self, ctx: &mut Ctx) {
+        if ctx.kiosk {
+            return;
+        }
         let id = self.data.meta.summary.id.clone();
         let r = if self.fav {
             ctx.store.favorite_remove(&id)
@@ -1282,6 +1312,9 @@ impl ResultsScreen {
             self.draw_next(ctx, frame);
         }
         self.draw_footer(ctx, frame);
+        if let Some(p) = self.asking() {
+            self.draw_ask(ctx, frame, p);
+        }
     }
 
     fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>, hx: f32, hw: f32) {
@@ -1330,44 +1363,47 @@ impl ResultsScreen {
             pal().text,
             Align::Left,
         );
-        // The star: favourite this song (the FAVORITE tile on a pad, F,
-        // or a click).
-        let label = if self.fav {
-            "FAVORITE"
-        } else {
-            "ADD TO FAVORITES"
-        };
-        let lw = ui::spaced_width(frame, f.xbold, label, 14.0, 2.0);
-        let pw = 14.0 + 22.0 + 10.0 + lw + 14.0;
-        let pr = Rect::new(hx + hw - pw, 18.0, pw, 32.0);
-        let hot = hit(ctx.pointer.pos, pr);
-        let gold = ui::STAR;
-        if self.fav {
-            frame.round_rect(pr, 16.0, gold.with_alpha(0.18));
-        } else if hot {
-            frame.round_rect(pr, 16.0, pal().card_selected);
+        // A public cabinet has no favorites of its own.
+        if !ctx.kiosk {
+            // The star: favourite this song (the FAVORITE tile on a pad, F,
+            // or a click).
+            let label = if self.fav {
+                "FAVORITE"
+            } else {
+                "ADD TO FAVORITES"
+            };
+            let lw = ui::spaced_width(frame, f.xbold, label, 14.0, 2.0);
+            let pw = 14.0 + 22.0 + 10.0 + lw + 14.0;
+            let pr = Rect::new(hx + hw - pw, 18.0, pw, 32.0);
+            let hot = hit(ctx.pointer.pos, pr);
+            let gold = ui::STAR;
+            if self.fav {
+                frame.round_rect(pr, 16.0, gold.with_alpha(0.18));
+            } else if hot {
+                frame.round_rect(pr, 16.0, pal().card_selected);
+            }
+            frame.round_border(pr, 16.0, 2.0, if self.fav || hot { gold } else { LAVENDER });
+            ui::star(
+                frame,
+                f.semi,
+                [pr.x + 14.0 + 11.0, pr.y + 16.0],
+                22.0,
+                gold,
+                self.fav,
+            );
+            ui::spaced(
+                frame,
+                f.xbold,
+                label,
+                pr.x + 14.0 + 22.0 + 10.0,
+                pr.y + 16.0,
+                14.0,
+                2.0,
+                pal().text,
+                Align::Left,
+            );
+            self.fav_rect.set(Some(pr));
         }
-        frame.round_border(pr, 16.0, 2.0, if self.fav || hot { gold } else { LAVENDER });
-        ui::star(
-            frame,
-            f.semi,
-            [pr.x + 14.0 + 11.0, pr.y + 16.0],
-            22.0,
-            gold,
-            self.fav,
-        );
-        ui::spaced(
-            frame,
-            f.xbold,
-            label,
-            pr.x + 14.0 + 22.0 + 10.0,
-            pr.y + 16.0,
-            14.0,
-            2.0,
-            pal().text,
-            Align::Left,
-        );
-        self.fav_rect.set(Some(pr));
         // Artist – Title at 46 px, smaller (down to 30) when long, then cut.
         let max_w = hx + hw - x;
         let artist = &d.meta.summary.artist;
@@ -2506,7 +2542,9 @@ impl ResultsScreen {
                     );
                 }
                 Tile::Switch => {
-                    let word = if self.multi() {
+                    let word = if ctx.kiosk {
+                        "START OVER"
+                    } else if self.multi() {
                         "SWITCH PROFILES"
                     } else {
                         "SWITCH PROFILE"
@@ -2900,7 +2938,7 @@ impl ResultsScreen {
         ui::label(
             frame,
             f.body,
-            &self.start_label(),
+            &self.start_label(ctx),
             x,
             cy,
             px,
@@ -2966,7 +3004,7 @@ impl ResultsScreen {
         // Favorite: the FAVORITE tile on a pad, a key elsewhere.
         let mut hints_end = bx + bw + 10.0 + frame.measure_text(f.body, back, px)[0];
         let cap = super::wheel::shortcut(ctx, &[Action::Favorite]);
-        if !cap.is_empty() {
+        if !cap.is_empty() && !ctx.kiosk {
             let fav = if self.fav { "Unfavorite" } else { "Favorite" };
             let kw = frame.measure_text(f.xbold, &cap, px)[0] + 20.0;
             let kr = Rect::new(hints_end + 40.0, cy - 15.0, kw, 30.0);
@@ -3014,7 +3052,7 @@ impl ResultsScreen {
         );
     }
 
-    fn start_label(&self) -> String {
+    fn start_label(&self, ctx: &Ctx) -> String {
         if !self.show_next() {
             return "Next song".into();
         }
@@ -3034,6 +3072,7 @@ impl ResultsScreen {
             }
             Some(Tile::Song(_)) => "P1: pick this song",
             Some(Tile::Retry) if multi => "P1: play this song again",
+            Some(Tile::Switch) if ctx.kiosk => "Start over",
             Some(Tile::Switch) if multi => "Switch profiles",
             Some(Tile::Switch) => "Switch profile",
             Some(Tile::Retry) => "Play this song again",
@@ -3213,13 +3252,13 @@ fn countdown_dial(
 /// A chart's two ratings, for the level chips.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Level {
-    /// STEPcraft's rating, one decimal (None: not rated).
+    /// StepStream's rating, one decimal (None: not rated).
     calculated: Option<String>,
     /// The pack's meter.
     meter: i32,
 }
 
-/// A chart's ratings (0 if it's gone), STEPcraft's at song speed `speed`.
+/// A chart's ratings (0 if it's gone), StepStream's at song speed `speed`.
 fn level_of(m: &SongMeta, chart: usize, speed: f64) -> Level {
     m.summary
         .charts
@@ -3231,7 +3270,7 @@ fn level_of(m: &SongMeta, chart: usize, speed: f64) -> Level {
         })
 }
 
-/// A level chip's ratings at the right of `cr`: STEPcraft's, bright, then
+/// A level chip's ratings at the right of `cr`: StepStream's, bright, then
 /// the pack's meter, smaller and dimmer, as on the wheel (Lee, Dec 24).
 /// `extra` px stay free for arrows or a tick; the pack's meter is left out
 /// where it would also push out `tag` px of player tag. Returns the left end.
@@ -3681,6 +3720,11 @@ mod tests {
             windows: crate::moments::RULER,
             song: (0.0, 0.0, 0.0),
             history: Vec::new(),
+            played: SongPlayed {
+                level: (level, level, level),
+                accuracy: actual / 100.0,
+                windows: crate::moments::RULER,
+            },
         };
         expected_band(change.vs_expected(actual / 100.0))
     }

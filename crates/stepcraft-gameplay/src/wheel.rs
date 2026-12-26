@@ -181,14 +181,14 @@ pub struct ChartSummary {
     pub style: ChartStyle,
     pub difficulty: Difficulty,
     pub meter: i32,
-    /// STEPcraft's Overall rating in tenths of a level (ITG scale), if the
+    /// StepStream's Overall rating in tenths of a level (ITG scale), if the
     /// chart could be rated ([`stepcraft_chart::rating`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rating_x10: Option<i32>,
 }
 
 impl ChartSummary {
-    /// The level fit labels use: STEPcraft's Overall rating, else the pack
+    /// The level fit labels use: StepStream's Overall rating, else the pack
     /// meter.
     pub fn level(&self) -> f64 {
         self.rating_x10
@@ -196,7 +196,7 @@ impl ChartSummary {
     }
 
     /// The level that the range filter, the chart picks and the suggested
-    /// songs compare, in tenths: STEPcraft's rating, else the pack meter.
+    /// songs compare, in tenths: StepStream's rating, else the pack meter.
     /// `self.meter * 10` here puts them all back on the pack meter.
     pub fn pick_x10(&self) -> i32 {
         self.rating_x10.unwrap_or(self.meter * 10)

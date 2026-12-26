@@ -166,7 +166,7 @@ impl OnlineScreen {
     /// The ranking opens on what the profile plays on.
     fn whose(&mut self, ctx: &Ctx) {
         if let Some(l) = ctx.store.launchers().get(self.profile()) {
-            self.keyboard = crate::skill::on_keyboard(ctx.store.profile(), l);
+            self.keyboard = crate::skill::on_keyboard(l);
         }
         self.page = 0;
         self.version = 0;
@@ -483,7 +483,7 @@ impl OnlineScreen {
             self.draw_board(ctx, frame, right);
         }
         self.draw_footer(ctx, frame);
-        ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
+        ui::quit_hold(frame, ctx, self.flow.quit_progress(ctx.now));
     }
 
     fn draw_header(&self, ctx: &Ctx, frame: &mut Frame<'_>) {

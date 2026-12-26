@@ -21,18 +21,27 @@
 //! Down within 10 s; the last profile can't be deleted. Hold Back (Esc) 1 s
 //! quits.
 //!
+//! A profile shows the side of it in use, dance pad or keyboard: the one that
+//! is pressed ([`crate::sides`]), and a click on the icon switches it. Two
+//! profiles that look like one person's are offered to be joined ([`join`]).
+//!
+//! **Kiosk** (`--kiosk`): only the play mode; Start goes to the song wheel
+//! with everyone a fresh Guest, and nothing quits ([`crate::kiosk`]). With one
+//! pad there is no menu at all ([`super::Screen::menu`]).
+//!
 //! Behind it all the visualizer runs, on quiet music ([`music`]): the last
 //! song played, then random ones.
 //!
 //! Drawing is in [`draw`], colours and shapes in [`look`].
 
 mod draw;
+mod join;
 pub(super) mod look;
 mod music;
 mod turn;
 
 use stepcraft_config::bindings::{Action, PlayMode};
-use stepcraft_config::Launcher;
+use stepcraft_config::{Launcher, PlayStyle};
 use stepcraft_gameplay::flow::FlowConfig;
 use stepcraft_gameplay::skill::Skill;
 use stepcraft_gameplay::{FlowCommand, FlowController, Screen as FlowScreen};
@@ -260,8 +269,16 @@ pub struct MenuScreen {
     /// The multiplayer picks (on the profile step of those modes).
     versus: Option<Versus>,
     unlocked: bool,
+    kiosk: bool,
     flow: FlowController,
     confirm: Option<Confirm>,
+    /// "Is this the same person?" is on screen.
+    join: Option<join::Offer>,
+    /// What the profiles in the one-player row are shown for.
+    hand: Option<PlayStyle>,
+    /// Where the icons of the chosen profiles were drawn: a click there
+    /// switches the profile's side.
+    icons: std::cell::RefCell<Vec<(Rect, usize)>>,
     toast: Option<(String, f64)>,
     now: f64,
     music: music::Music,
@@ -269,6 +286,9 @@ pub struct MenuScreen {
 
 impl MenuScreen {
     pub fn new(ctx: &mut Ctx) -> Self {
+        if ctx.kiosk {
+            crate::kiosk::start_over(ctx);
+        }
         let mut s = MenuScreen {
             presets: Vec::new(),
             skills: Vec::new(),
@@ -281,12 +301,22 @@ impl MenuScreen {
             reel: 0.0,
             versus: None,
             unlocked: ctx.unlocked,
+            kiosk: ctx.kiosk,
             flow: FlowController::default(),
             confirm: None,
+            join: None,
+            hand: None,
+            icons: Default::default(),
             toast: None,
             now: ctx.now,
             music: music::Music::default(),
         };
+        // Somebody else may be standing there now.
+        ctx.hands = [None; 4];
+        // Not in a kiosk: whoever stands there can't tell.
+        if !ctx.kiosk {
+            s.join = join::Offer::new(ctx);
+        }
         s.reload(ctx);
         // Back to where the player was; else the session's players; a fresh
         // start asks how many are playing, on the default mode.
@@ -311,7 +341,8 @@ impl MenuScreen {
             s.pos = i as i32;
         }
         s.reel = s.pos as f32;
-        if s.only_mode() || back.is_some_and(|m| m.step == Step::Profile) {
+        let modes_only = s.only_mode() && !s.kiosk;
+        if modes_only || back.is_some_and(|m| m.step == Step::Profile) {
             s.open_profiles(ctx);
         }
         // Show-all resets to filtered whenever you come back here.
@@ -332,6 +363,12 @@ impl MenuScreen {
         let old: Vec<String> = self.presets.iter().map(|l| l.name.clone()).collect();
         let item = self.item();
         self.presets = ctx.store.launchers_sorted().into_iter().cloned().collect();
+        self.hand = ctx.hands[0];
+        if self.versus.is_none() {
+            for l in &mut self.presets {
+                *l = l.on(ctx.side_for(0, l));
+            }
+        }
         let profile = ctx.store.profile();
         self.skills = self
             .presets
@@ -339,7 +376,7 @@ impl MenuScreen {
             .map(|l| {
                 (
                     crate::skill::skill_of(profile, l),
-                    crate::skill::on_keyboard(profile, l),
+                    crate::skill::on_keyboard(l),
                 )
             })
             .collect();
@@ -365,7 +402,7 @@ impl MenuScreen {
             }
         }
         // Modes hidden or shown in the settings.
-        let visible = ctx.store.settings().launcher.visible_modes();
+        let visible = ctx.play_modes();
         let cols = columns(&visible);
         let same = cols.len() == self.columns.len()
             && cols
@@ -419,6 +456,16 @@ impl MenuScreen {
         } else {
             PlayMode::Solo
         }
+    }
+
+    /// On to the profiles; in a kiosk to the song wheel, everyone a Guest.
+    fn go_on(&mut self, ctx: &mut Ctx) -> Next {
+        if !self.kiosk {
+            self.open_profiles(ctx);
+            return Next::Stay;
+        }
+        crate::kiosk::seat(ctx, self.mode());
+        Next::Wheel
     }
 
     /// On to the profiles.
@@ -500,11 +547,13 @@ impl MenuScreen {
     }
 
     fn start_session(&mut self, ctx: &mut Ctx, picks: &[usize]) -> Next {
-        let presets = picks
+        let presets: Vec<Launcher> = picks
             .iter()
             .enumerate()
             .filter_map(|(p, &i)| Some(self.preset(ctx, i, p)?.clone()))
             .collect();
+        let each = presets.iter().enumerate();
+        let presets = each.map(|(p, l)| ctx.start_on(p, l)).collect();
         let session = Session::new(self.mode(), presets);
         if ctx.session.as_ref() != Some(&session) {
             ctx.wheel_memory.range = None;
@@ -521,8 +570,7 @@ impl MenuScreen {
             return Next::Settings;
         }
         if self.step == Step::Mode {
-            self.open_profiles(ctx);
-            return Next::Stay;
+            return self.go_on(ctx);
         }
         match self.item() {
             Some(Item::New) => Next::EditPreset(None),
@@ -579,7 +627,8 @@ impl MenuScreen {
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input], renderer: &mut Renderer) -> Next {
         self.now = ctx.now;
-        if ctx.launchers_changed {
+        let solo = self.versus.is_none() && self.hand != ctx.hands[0];
+        if ctx.launchers_changed || solo {
             self.reload(ctx);
         }
         self.music.update(ctx);
@@ -597,6 +646,10 @@ impl MenuScreen {
                 self.confirm = None;
                 self.toast("Delete timed out");
             }
+        }
+        if self.join.is_some() {
+            self.update_join(ctx, inputs);
+            return Next::Stay;
         }
         let next = self.update_mouse(ctx);
         if !matches!(next, Next::Stay) {
@@ -671,7 +724,7 @@ impl MenuScreen {
             Some(FlowCommand::Back) => {
                 if self.step == Step::Profile {
                     self.open_modes();
-                } else {
+                } else if !self.kiosk {
                     self.toast("Hold BACK to quit");
                 }
                 return Next::Stay;
@@ -820,6 +873,9 @@ impl MenuScreen {
             self.open_modes();
             return Next::Stay;
         }
+        if self.step == Step::Profile && self.icon_click(ctx, click) {
+            return Next::Stay;
+        }
         match (self.step, self.versus.is_some()) {
             (Step::Mode, _) => self.mode_click(ctx, click),
             (Step::Profile, false) => self.solo_click(ctx, click),
@@ -851,7 +907,7 @@ impl MenuScreen {
         }
     }
 
-    fn mode_click(&mut self, ctx: &Ctx, click: [f32; 2]) -> Next {
+    fn mode_click(&mut self, ctx: &mut Ctx, click: [f32; 2]) -> Next {
         let slabs = draw::mode_columns(&self.open);
         let Some(i) = slabs.iter().position(|s| s.contains(click)) else {
             return Next::Stay;
@@ -866,11 +922,24 @@ impl MenuScreen {
         let boxes = draw::choice_boxes(x, self.columns[i].modes.len());
         if let Some(k) = boxes.iter().position(|b| b.contains(click)) {
             self.columns[i].pick = k;
-            self.open_profiles(ctx);
+            return self.go_on(ctx);
         } else if draw::mode_button(x).contains(click) {
-            self.open_profiles(ctx);
+            return self.go_on(ctx);
         }
         Next::Stay
+    }
+
+    /// A click on the icon of a chosen profile: its other side, from here on.
+    fn icon_click(&mut self, ctx: &mut Ctx, click: [f32; 2]) -> bool {
+        let icons = self.icons.borrow();
+        let Some(&(_, i)) = icons.iter().find(|(r, _)| r.contains(click)) else {
+            return false;
+        };
+        drop(icons);
+        let l = self.presets[i].clone();
+        ctx.choose_side(&l.name, l.play_style.other());
+        self.reload(ctx);
+        true
     }
 
     fn solo_click(&mut self, ctx: &mut Ctx, click: [f32; 2]) -> Next {

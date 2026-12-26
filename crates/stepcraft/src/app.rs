@@ -156,6 +156,8 @@ pub struct PlayerOptions {
     pub nominal: Option<u8>,
     /// Modifiers picked on the Modifiers screen.
     pub mods: stepcraft_config::Modifiers,
+    /// What the player's last song was played on.
+    pub side: stepcraft_config::PlayStyle,
 }
 
 /// Mouse state for one frame, in canvas pixels (see docs/SPEC.md "Mouse").
@@ -283,6 +285,8 @@ pub struct RawPress {
     pub label: String,
     /// How its time was taken.
     pub stamp: Stamp,
+    /// The players (1-4) it does something for.
+    pub players: Vec<u8>,
 }
 
 /// Something a screen needs the app loop to do.
@@ -362,6 +366,8 @@ pub struct Ctx {
     pub display_hz: Option<f32>,
     /// Frame rate and the low frame rate warning.
     pub fps: crate::fps::FpsMeter,
+    /// What gives way to hold the frame rate.
+    pub pace: crate::pace::Pace,
     /// The visualizer benchmark running in a child process.
     pub vis_bench: Option<crate::visualizer::offer::Job>,
     /// The benchmark offer on screen (first run on a GPU / new size).
@@ -398,7 +404,7 @@ pub struct Ctx {
     pub scripted: bool,
     /// Presets changed on disk since the last frame (hot reload).
     pub launchers_changed: bool,
-    /// The STEPcraft logo (brand/out/STEPcraft-logo.png), if found.
+    /// The StepStream logo (brand/out/StepStream-logo.png), if found.
     pub logo: Option<crate::logo::Logo>,
     /// The PactoTech logo for the launcher's "Brought to you by" note, if found.
     pub sponsor_logo: Option<crate::logo::Logo>,
@@ -408,6 +414,8 @@ pub struct Ctx {
     /// Unlocked launcher (`--unlocked`): new / edit / delete presets and
     /// Settings. Locked (the default) only picks presets.
     pub unlocked: bool,
+    /// Public cabinet (`--kiosk`, see [`crate::kiosk`]).
+    pub kiosk: bool,
     /// The launcher is part of this run (no `--profile`): Back on the wheel
     /// returns to it instead of quitting.
     pub has_launcher: bool,
@@ -418,6 +426,10 @@ pub struct Ctx {
     pub text_active: bool,
     /// Raw presses this frame (for press-to-bind).
     pub raw: Vec<RawPress>,
+    /// The side each player's last press spoke for ([`crate::sides`]).
+    pub hands: [Option<stepcraft_config::PlayStyle>; 4],
+    /// Profiles whose side was chosen by hand: it stays until their next song.
+    pub chosen_sides: std::collections::HashSet<String>,
     /// Connected button devices (keyboard, pads, gamepads).
     pub devices: Vec<DeviceInfo>,
     /// Connected mice with VID/PID.
@@ -430,6 +442,8 @@ pub struct Ctx {
     pub menu_focus: Option<String>,
     /// Where the player left the pickers, to come back to.
     pub menu_memory: Option<crate::screens::menu::Memory>,
+    /// The picker has offered to join two profiles in this run.
+    pub join_offered: bool,
     /// Note skins by name (textured ones baked in the background).
     pub skins: crate::skins::Skins,
     /// Cabinet / pad lights output (`settings.lights`).
@@ -452,6 +466,8 @@ pub struct Ctx {
     /// Guest as each player (P1 first) last set it, for as long as the game
     /// runs. Every start is back at [`Launcher::guest_default`].
     pub guests: [Launcher; 4],
+    /// What training knows of the Guest playing now ([`Self::new_players`]).
+    pub guest_training: crate::screens::GuestTraining,
     /// Song pack optimizer jobs (Settings > Optimize packs), running on a
     /// worker thread.
     pub optimizer: stepcraft_pack_optimizer::job::Manager,
@@ -489,7 +505,9 @@ impl Ctx {
         let song_speed = args.mods.as_ref().map_or(crate::speed::NORMAL, |m| {
             crate::speed::tidy(f64::from(m.music_rate))
         });
+        let kiosk = args.kiosk;
         Ctx {
+            kiosk,
             store,
             audio,
             library,
@@ -504,6 +522,7 @@ impl Ctx {
             vis_bench_for: None,
             vis_tag: None,
             fps: Default::default(),
+            pace: Default::default(),
             fonts,
             args,
             session,
@@ -529,12 +548,15 @@ impl Ctx {
             text: Vec::new(),
             text_active: false,
             raw: Vec::new(),
+            hands: [None; 4],
+            chosen_sides: Default::default(),
             devices: Vec::new(),
             mice: Vec::new(),
             mouse_activity: Vec::new(),
             requests: Vec::new(),
             menu_focus: None,
             menu_memory: None,
+            join_offered: false,
             notice: None,
             broken_audio: Default::default(),
             ui_sounds: crate::uisound::UiSounds::empty(Some(sounds_dir)),
@@ -542,6 +564,7 @@ impl Ctx {
             practice_clap: false,
             player_options: Default::default(),
             guests: std::array::from_fn(|_| Launcher::guest_default()),
+            guest_training: Default::default(),
             optimizer: stepcraft_pack_optimizer::job::Manager::new(),
             timing,
             visualizer: crate::visualizer::Visualizer::new(None),
@@ -567,7 +590,19 @@ impl Ctx {
     /// Keeps the visualizer running this frame and uploads its newest
     /// frame (screens that show it call this from their update).
     pub fn update_visualizer(&mut self, renderer: &mut Renderer) {
-        let want = crate::visualizer::Want::from_store(&self.store);
+        let want = crate::visualizer::Want::from_store(&self.store).at(self.pace.detail());
+        self.visualizer
+            .update(&want, renderer, &self.audio.pcm_tap(), self.now);
+    }
+
+    /// The same with presets picked for the screen, which says when the next
+    /// one comes ([`crate::visualizer::Visualizer::next_of`]).
+    pub fn update_visualizer_picked(
+        &mut self,
+        renderer: &mut Renderer,
+        picks: std::sync::Arc<crate::visualizer::presets::Picks>,
+    ) {
+        let want = crate::visualizer::Want::from_store(&self.store).picked(picks);
         self.visualizer
             .update(&want, renderer, &self.audio.pcm_tap(), self.now);
     }
@@ -603,7 +638,7 @@ impl Ctx {
         if status != self.update_seen {
             if let crate::update::Status::Ready(v) = &status {
                 self.vis_tag = Some((
-                    format!("STEPcraft {v} downloaded: it installs at the next start"),
+                    format!("StepStream {v} downloaded: it installs at the next start"),
                     false,
                     self.now + 8.0,
                 ));
@@ -701,6 +736,24 @@ impl Ctx {
         self.store.settings().video.target_fps.fps(self.display_hz)
     }
 
+    /// The frame rate it can hold: with vsync never more than the display's.
+    fn paced_fps(&self) -> f32 {
+        let target = self.target_fps();
+        match self.display_hz {
+            Some(hz) if self.store.settings().video.vsync => target.min(hz),
+            _ => target,
+        }
+    }
+
+    /// The quality tier in effect: Low where the machine turned out too slow
+    /// for more (see [`crate::pace`]).
+    pub fn quality(&self) -> stepcraft_config::Quality {
+        match self.pace.detail() {
+            crate::pace::Detail::Still => stepcraft_config::Quality::Low,
+            _ => self.store.machine().video.quality,
+        }
+    }
+
     /// Replaces the song library (screens rebuild from it next frame).
     pub fn set_library(&mut self, library: SongLibrary) {
         self.library = library;
@@ -747,9 +800,24 @@ impl Ctx {
         self.seed
     }
 
+    /// The play modes to choose from: what the pads can play (`--pads`),
+    /// minus those hidden in Settings (which a kiosk ignores).
+    pub fn play_modes(&self) -> Vec<PlayMode> {
+        let pads = self.args.pads;
+        if self.kiosk {
+            return pads.modes().to_vec();
+        }
+        pads.of(&self.store.settings().launcher.visible_modes())
+    }
+
+    /// A kiosk with one play mode: it starts on the song wheel.
+    pub fn kiosk_wheel_start(&self) -> bool {
+        self.kiosk && self.play_modes().len() == 1
+    }
+
     /// The menu style from Settings.
     pub fn traditional_menu(&self) -> bool {
-        self.store.settings().launcher.menu_style == MenuStyle::Traditional
+        !self.kiosk && self.store.settings().launcher.menu_style == MenuStyle::Traditional
     }
 
     /// Traditional menu: player `p`'s (0-based) made-up preset from their
@@ -770,6 +838,7 @@ impl Ctx {
         l.fail = o.fail.unwrap_or_default();
         l.fast_slow = o.fast_slow;
         l.mods = o.mods.clone();
+        l.play_style = o.side;
         if let Some(b) = o.brightness {
             l.background_brightness = b.clamp(0.0, 1.0);
         }
@@ -823,6 +892,18 @@ impl Ctx {
             ..l.clone()
         };
         true
+    }
+
+    /// Every player slot's Guest as it comes with the game (kiosk: the next
+    /// players). Call it after the old screen's `leave`.
+    pub fn fresh_guests(&mut self) {
+        self.guests = std::array::from_fn(|_| Launcher::guest_default());
+    }
+
+    /// The players are being picked: whoever plays as Guest next isn't who
+    /// trained before.
+    pub fn new_players(&mut self) {
+        self.guest_training = Default::default();
     }
 
     /// Re-reads the presets by name after a config change.
@@ -1177,6 +1258,10 @@ fn set_raw_hid(input: &mut SdlBackend, on: bool) {
     }
 }
 
+/// Seconds after the last press or mouse movement the menus still count as
+/// in use (the processor is kept awake for them).
+const IN_USE_S: f64 = 20.0;
+
 /// How long the pointer stays visible without moving.
 const CURSOR_IDLE_HIDE: f64 = 2.0;
 /// SDL motion this soon after spinner motion is taken to be the spinner
@@ -1284,6 +1369,58 @@ fn update_display(window: &sdl3::video::Window, ctx: &mut Ctx) {
     ctx.visualizer.set_display(hz, ph);
 }
 
+/// The size a full-screen window draws at. Normally the display's own. On
+/// Linux the Low tier and a Raspberry Pi 4 on any tier use the machine's resolution setting on
+/// a bigger display: SDL switches the display's mode, or on Wayland has the
+/// compositor stretch the picture. Takes effect the next time the window
+/// goes full screen, or at once if it is.
+fn set_fullscreen_size(
+    window: &mut sdl3::video::Window,
+    machine: &stepcraft_config::MachineSettings,
+) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+    let mode = low_tier_mode(window, machine);
+    if let Some(m) = &mode {
+        log::info!("full screen at {}x{}", m.w, m.h);
+    }
+    if let Err(e) = window.set_display_mode(mode) {
+        log::warn!("full-screen size: {e}");
+    }
+}
+
+/// The smaller display mode for [`set_fullscreen_size`]; `None`: the
+/// display's own size.
+fn low_tier_mode(
+    window: &sdl3::video::Window,
+    machine: &stepcraft_config::MachineSettings,
+) -> Option<sdl3::video::DisplayMode> {
+    if machine.video.quality != stepcraft_config::Quality::Low
+        && !stepcraft_config::on_small_board()
+    {
+        return None;
+    }
+    let display = window.get_display().ok()?;
+    let mut want = display.get_mode().ok()?;
+    let res = machine.video.resolution;
+    let (w, h) = (
+        i32::try_from(res.width).ok()?,
+        i32::try_from(res.height).ok()?,
+    );
+    if want.w <= w && want.h <= h {
+        return None;
+    }
+    (want.w, want.h) = (w, h);
+    match display.get_closest_display_mode(&want, false) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            log::warn!("no {w}x{h} display mode ({e}); using the display's own size");
+            None
+        }
+    }
+}
+
 /// Start-up timing in the log (debug level: `RUST_LOG=stepcraft::app=debug`).
 fn startup_mark(step: &str) {
     log::debug!(
@@ -1302,7 +1439,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     // Validate --profile / --mode early.
     let mut presets = Vec::new();
     for name in &args.profile {
-        presets.push(store.launchers().get(name).cloned().ok_or_else(|| {
+        presets.push(store.launchers().find(name).cloned().ok_or_else(|| {
             let names: Vec<&str> = store
                 .launchers()
                 .launchers
@@ -1363,9 +1500,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
     startup_mark("SDL and input");
     let machine = store.machine();
     let res = machine.video.resolution;
-    let fullscreen = store.settings().video.fullscreen && !args.windowed;
+    let fullscreen = (args.kiosk || store.settings().video.fullscreen) && !args.windowed;
     let mut window = video
-        .window("STEPcraft", res.width, res.height)
+        .window("StepStream", res.width, res.height)
         .position_centered()
         .resizable()
         .high_pixel_density()
@@ -1374,6 +1511,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     startup_mark("window");
     set_window_icon(&mut window);
     let logo_image = crate::logo::find();
+    set_fullscreen_size(&mut window, &machine);
     if fullscreen {
         if let Err(e) = window.set_fullscreen(true) {
             log::warn!("fullscreen: {e}");
@@ -1408,6 +1546,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
     crate::theme::apply(&store.settings().theme);
     let mut ctx = Ctx::new(store, audio, library, fonts, args, session);
     ctx.scan = scan;
+    ctx.pace = crate::pace::Pace::new(ctx.store.dir(), stepcraft_config::on_small_board());
     ctx.ui_sounds.preload(&ctx.audio);
     ctx.footer = footer;
     ctx.visualizer = crate::visualizer::Visualizer::new(Some(video.clone()));
@@ -1416,7 +1555,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         if let Some(from) = crate::update::take_updated_from(&config) {
             ctx.vis_tag = Some((
                 format!(
-                    "Updated to STEPcraft {} (was {from})",
+                    "Updated to StepStream {} (was {from})",
                     stepcraft_config::version_label()
                 ),
                 false,
@@ -1437,7 +1576,11 @@ pub fn run(args: PlayArgs) -> Result<()> {
     ctx.has_launcher = ctx.session.is_none();
     log::info!(
         "launcher: {}",
-        if ctx.unlocked { "unlocked" } else { "locked" }
+        match (ctx.kiosk, ctx.unlocked) {
+            (true, _) => "kiosk (Alt+F4 closes the game)",
+            (_, true) => "unlocked",
+            _ => "locked",
+        }
     );
     ctx.logo = logo_image.map(|l| crate::logo::upload(&mut renderer, &l));
     ctx.sponsor_logo = crate::assets::find_image(crate::assets::PACTO_LOGO)
@@ -1513,10 +1656,15 @@ pub fn run(args: PlayArgs) -> Result<()> {
     let mut actions: Vec<ActionEvent> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
     let mut fps_frames = 0u32;
+    let mut late = crate::pace::LateFrames::default();
+    let gpu = renderer.adapter_info().name;
+    let mut last_used = last_frame;
     let mut held = crate::lights::Held::default();
     let mut lights_cfg = crate::lights::Configured::default();
     let mut signals = crate::lights::Signals::default();
     let mut fps_since = last_frame;
+    let mut kiosk_watch = crate::kiosk::Watch::start(last_frame);
+    let mut kiosk_idle = crate::kiosk::Idle::Here;
 
     'main: loop {
         // ---- events -------------------------------------------------------------
@@ -1550,6 +1698,19 @@ pub fn run(args: PlayArgs) -> Result<()> {
         for event in events.poll_iter() {
             match &event {
                 Event::Quit { .. } => break 'main,
+                // The owner's way out of a kiosk, also where no window
+                // manager handles it (Batocera).
+                Event::KeyDown {
+                    keycode: Some(Keycode::F4),
+                    keymod,
+                    ..
+                } if ctx.kiosk
+                    && keymod.intersects(
+                        sdl3::keyboard::Mod::LALTMOD | sdl3::keyboard::Mod::RALTMOD,
+                    ) =>
+                {
+                    break 'main
+                }
                 // Only the game window's own events: the hidden projectM
                 // window reports its size too, and must not resize the
                 // game's surface (it shrank the picture into a corner).
@@ -1709,6 +1870,21 @@ pub fn run(args: PlayArgs) -> Result<()> {
         } else {
             ctx.fps.reset();
         }
+        let paced = ctx.paced_fps();
+        late.frame(ctx.dt, paced);
+        let (pw, ph) = window.size_in_pixels();
+        ctx.pace.set_machine(&gpu, [pw, ph], paced);
+        ctx.pace.frame(crate::pace::Now {
+            time: frame_start,
+            in_song: playing,
+            playing: matches!(&screen, Screen::Gameplay(g) if g.moving()),
+            video: matches!(&screen, Screen::Gameplay(g) if g.plays_video()),
+            in_use: frame_start - last_used < IN_USE_S,
+            target: paced,
+            // A recording costs frames itself.
+            auto: ctx.store.settings().video.auto_detail && ctx.args.record.is_none(),
+        });
+        renderer.set_layer_detail(ctx.pace.detail().layer());
         // In a song there is no mouse, but setting up a practice has one.
         let no_mouse = matches!(&screen, Screen::Gameplay(g) if !g.takes_mouse());
         let show = !no_mouse && frame_start - mouse.last_motion < CURSOR_IDLE_HIDE;
@@ -1769,13 +1945,19 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 input.devices().describe(&key),
                 control_name(&key, &ev.control)
             );
+            let targets = pipeline.resolver.targets(&ev.device, &ev.control);
+            let mut players: Vec<u8> = targets.iter().map(|t| t.player).collect();
+            players.sort_unstable();
+            players.dedup();
             ctx.raw.push(RawPress {
                 device: key,
                 control: ev.control.clone(),
                 label,
                 stamp: input.stamp(&ev.device),
+                players,
             });
         }
+        ctx.note_presses();
         pipeline.push(&raw_events, &mut actions);
         pipeline.poll(SdlBackend::now(), &mut actions);
         inputs.clear();
@@ -1791,6 +1973,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
             }
         }));
 
+        if !inputs.is_empty() || mouse.last_motion > last_used {
+            last_used = frame_start;
+        }
         while injected.first().is_some_and(|(t, ..)| elapsed >= *t) {
             let (t, player, action, pressed) = injected.remove(0);
             inputs.push(Input {
@@ -1851,12 +2036,49 @@ pub fn run(args: PlayArgs) -> Result<()> {
         }
 
         // ---- online --------------------------------------------------------------
-        ctx.online.update(&mut ctx.store, ctx.now, playing);
+        // Not while a result may still move to the profile's other side.
+        let wait = playing || matches!(&screen, Screen::Results(r) if r.asking().is_some());
+        ctx.online.update(&mut ctx.store, ctx.now, wait);
         if ctx.online.changed {
             // Settings or results from the player's other PC.
             ctx.refresh_preset();
             ctx.launchers_changed = true;
             crate::theme::apply(&ctx.store.settings().theme);
+        }
+
+        // ---- kiosk: is anybody there? -------------------------------------------
+        if ctx.kiosk {
+            let p = &ctx.pointer;
+            let pressed = inputs.iter().any(|i| i.pressed)
+                || !ctx.text.is_empty()
+                // Opening the window moves the pointer too.
+                || (p.moved && !kiosk_watch.fresh())
+                || p.down
+                || p.right_click
+                || p.wheel_rows != 0
+                || p.wheel_x != 0
+                || p.spin_rows != 0;
+            let after = f64::from(ctx.store.settings().launcher.kiosk_idle_seconds);
+            // On the start screen there is nothing to go back from.
+            let busy = screen.playing() && !ctx.args.autoplay;
+            let warned = matches!(kiosk_idle, crate::kiosk::Idle::Warning(_));
+            kiosk_idle = match screen {
+                Screen::Menu(_) => {
+                    // Whoever leaves it is there.
+                    kiosk_watch = crate::kiosk::Watch::new(frame_start);
+                    crate::kiosk::Idle::Here
+                }
+                _ => kiosk_watch.update(frame_start, pressed, busy, after),
+            };
+            // The press that answers the countdown does nothing else.
+            if warned && pressed {
+                inputs.retain(|i| !i.pressed);
+                ctx.text.clear();
+                ctx.pointer = Pointer {
+                    pos: ctx.pointer.pos,
+                    ..Pointer::default()
+                };
+            }
         }
 
         // ---- update ---------------------------------------------------------------
@@ -1875,7 +2097,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
         // The visualizer benchmark: offered on menus (never mid-song), and
         // the offer takes the input while it's up.
         let offer_screen = screen.takes_library() && !matches!(screen, Screen::Settings(_));
-        ctx.update_vis_bench(offer_screen && !ctx.text_active, no_offer);
+        ctx.update_vis_bench(offer_screen && !ctx.text_active, no_offer || ctx.kiosk);
         ctx.follow_updates();
         let none: Vec<Input> = Vec::new();
         let shown = if offer_screen && ctx.vis_offer_input(&inputs, &mut renderer) {
@@ -1883,20 +2105,44 @@ pub fn run(args: PlayArgs) -> Result<()> {
         } else {
             &inputs
         };
+        // The wheel opens again on the side a player steps on.
+        if matches!(screen, Screen::Wheel(_)) && !ctx.text_active && ctx.follow_presses() {
+            screen.leave(&mut ctx, &mut renderer);
+            // On that side's levels.
+            ctx.wheel_memory.range = None;
+            screen = Screen::enter(Next::Wheel, &mut ctx, &mut renderer);
+        }
         let next = screen.update(&mut ctx, shown, &mut renderer);
         ctx.visualizer.after_frame();
+        // In a kiosk nothing the players press closes the game: it starts
+        // over instead, as it does when they are gone.
+        let gone = kiosk_idle == crate::kiosk::Idle::Gone;
+        let next = match next {
+            _ if gone => {
+                log::info!("kiosk: nobody there, starting over");
+                kiosk_idle = crate::kiosk::Idle::Here;
+                Next::Menu
+            }
+            Next::Quit if ctx.kiosk && matches!(screen, Screen::Menu(_)) => Next::Stay,
+            Next::Quit if ctx.kiosk => Next::Menu,
+            n => n,
+        };
         match next {
             Next::Stay => {}
             Next::Quit => break 'main,
             other => {
+                if matches!(other, Next::Menu) {
+                    kiosk_watch = crate::kiosk::Watch::start(frame_start);
+                }
                 screen.leave(&mut ctx, &mut renderer);
                 ctx.set_text_input(false);
                 ctx.skins.preview = None;
                 mouse.spinner.stop();
                 screen = Screen::enter(other, &mut ctx, &mut renderer);
-                pipeline.resolver.set_layer(screen.layer());
             }
         }
+        // Training goes from its menu to playing without a change of screen.
+        pipeline.resolver.set_layer(screen.layer());
         for req in std::mem::take(&mut ctx.requests) {
             match req {
                 Request::Fullscreen(on) => {
@@ -1908,6 +2154,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 }
                 Request::Vsync(on) => renderer.set_vsync(on),
                 Request::Resolution(w, h) => {
+                    set_fullscreen_size(&mut window, &ctx.store.machine());
                     if matches!(window.fullscreen_state(), sdl3::video::FullscreenType::Off) {
                         if let Err(e) = window.set_size(w, h) {
                             log::warn!("resolution: {e}");
@@ -2022,8 +2269,10 @@ pub fn run(args: PlayArgs) -> Result<()> {
                     &ctx.fonts,
                     &mut frame,
                 );
-            } else if let Some((text, err, _)) =
-                ctx.vis_tag.as_ref().filter(|t| t.2 > ctx.now && !in_song)
+            } else if let Some((text, err, _)) = ctx
+                .vis_tag
+                .as_ref()
+                .filter(|t| t.2 > ctx.now && !in_song && !ctx.kiosk)
             {
                 let color = if *err {
                     crate::theme::pal().judgment_miss
@@ -2052,6 +2301,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 && ctx.args.record.is_none()
             {
                 crate::fps::draw_warning(&ctx.fps, ctx.target_fps(), &ctx.fonts, &mut frame);
+            }
+            if let crate::kiosk::Idle::Warning(left) = kiosk_idle {
+                crate::kiosk::draw_warning(&mut frame, &ctx.fonts, left);
             }
             if let Err(e) = frame.end() {
                 log::warn!("frame: {e}");
@@ -2082,8 +2334,9 @@ pub fn run(args: PlayArgs) -> Result<()> {
 
         fps_frames += 1;
         if frame_start - fps_since >= 5.0 {
+            let (n_late, longest) = late.take();
             log::debug!(
-                "{:.1} fps",
+                "{:.1} fps, {n_late} late, longest {longest:.1} ms",
                 f64::from(fps_frames) / (frame_start - fps_since)
             );
             fps_frames = 0;

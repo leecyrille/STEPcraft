@@ -377,14 +377,18 @@ impl Online {
         self.accounts.keeper(profile).filter(|k| *k != profile)
     }
 
+    fn sign_out_token(&self, token: String) {
+        self.job(Job::Call {
+            key: Key::Nothing,
+            path: "/api/sign-out",
+            token: Some(token),
+            body: json!({}),
+        });
+    }
+
     pub fn sign_out(&mut self, profile: &str) {
         if let Some(token) = self.accounts.disconnect(profile) {
-            self.job(Job::Call {
-                key: Key::Nothing,
-                path: "/api/sign-out",
-                token: Some(token),
-                body: json!({}),
-            });
+            self.sign_out_token(token);
         }
         self.watch.remove(profile);
         self.boards.clear();
@@ -495,6 +499,16 @@ impl Online {
             let Some(a) = self.accounts.profiles.get_mut(&name) else {
                 continue;
             };
+            // What came with a profile that was joined into this one is older
+            // than what was sent last.
+            let l = store.launchers().get(&name);
+            let joined = l.map_or(&[][..], |l| &l.joined);
+            if a.joined != joined {
+                if joined.iter().any(|j| !a.joined.contains(j)) {
+                    (a.sent.skill_to, a.sent.scores_to) = (0, 0);
+                }
+                a.joined = joined.to_vec();
+            }
             let before = a.sent.clone();
             let items = results::news(store.profile(), &name, &mut a.sent);
             if items.is_empty() {
@@ -747,6 +761,7 @@ impl Online {
         if !self.on() || playing {
             return;
         }
+        self.follow_presets(store);
         let events: Vec<Event> = self
             .events
             .as_ref()
@@ -758,14 +773,15 @@ impl Online {
         self.follow_link(now);
         if now - self.looked_at >= LOOK_EVERY {
             self.looked_at = now;
-            self.follow_presets(store);
             self.ask_for_news(now);
             self.send_results(store);
             self.follow_settings(store, now);
         }
     }
 
-    /// A deleted profile takes its connection with it.
+    /// A deleted profile takes its connection with it. Of two that were joined
+    /// into one, that one keeps the connection, and sends what came with the
+    /// other.
     fn follow_presets(&mut self, store: &ConfigStore) {
         let gone: Vec<String> = self
             .accounts
@@ -775,6 +791,15 @@ impl Online {
             .cloned()
             .collect();
         for name in gone {
+            if let Some(l) = store.launchers().find(&name) {
+                log::info!("online: profile {name} is part of {} now", l.name);
+                for token in self.accounts.join(&name, &l.name) {
+                    self.sign_out_token(token);
+                }
+                self.changed_mind(&name);
+                self.watch.remove(&l.name);
+                continue;
+            }
             log::info!("online: profile {name} is gone, signed out");
             self.sign_out(&name);
         }
@@ -1310,7 +1335,7 @@ fn details(store: &ConfigStore, profile: &str) -> Option<Value> {
         out[if keyboard { "keyboard" } else { "pad" }] = d;
     }
     // The totals aren't kept by input: they go with the one played last.
-    let main = if crate::skill::on_keyboard(p, l) {
+    let main = if crate::skill::on_keyboard(l) {
         "keyboard"
     } else {
         "pad"

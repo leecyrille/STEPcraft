@@ -63,7 +63,7 @@ fn launcher_props() -> Value {
         "fail": { "type": "string", "enum": ["drop_level", "slow_down", "at_end", "immediately", "off"], "description": "When you fail: drop_level (default; switch to the next easier chart mid-song, still a fail), slow_down (the song slows by 20% each time life runs out, not a fail; the score counts as the easier, slower song's), at_end (play on, result shows a fail), immediately (the song stops), off (never fail). Old true/false still read as drop_level/at_end." },
         "background_brightness": { "type": "number", "minimum": 0, "maximum": 1, "description": "0 = black, 1 = full (default 0.5)." },
         "difficulty": { "type": "string", "enum": ["fixed", "adaptive"], "description": "fixed (min / nominal / max as set) or adaptive (the range follows the learned skill rating once it has 5 songs)." },
-        "play_style": { "type": "string", "enum": ["pad", "keyboard"], "description": "pad or keyboard (keyboard plays teach Technical only)." },
+        "play_style": { "type": "string", "enum": ["pad", "keyboard"], "description": "The side of the profile in use, pad or keyboard (game controllers count as keyboard). Each side has its own speed_mod, min, nominal, max, difficulty, noteskin and mods, and its own skill and bests; changing play_style switches to the other side, and the changes sent with it go there." },
         "session_only": { "type": "boolean", "description": "Learn during one session only, starting over after 2 hours idle." }
     })
 }
@@ -221,7 +221,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "noteskins_list",
         "List note skins",
-        "Every note skin that can be picked, by name: STEPcraft's procedural flat and classic, the bundled cyber (default), StepMania 5 / ITGmania / OutFox dance skins in <config>/NoteSkins/dance/<name>/ and in the folders of settings.library.noteskin_dirs (e.g. an ITGmania install). Also which skin each player uses and the folders searched. Set one with theme_set {noteskin} or settings_set settings.gameplay.noteskin (noteskin_p2..p4 per player).",
+        "Every note skin that can be picked, by name: StepStream's procedural flat and classic, the bundled cyber (default), StepMania 5 / ITGmania / OutFox dance skins in <config>/NoteSkins/dance/<name>/ and in the folders of settings.library.noteskin_dirs (e.g. an ITGmania install). Also which skin each player uses and the folders searched. Set one with theme_set {noteskin} or settings_set settings.gameplay.noteskin (noteskin_p2..p4 per player).",
         RO,
         none,
     ),
@@ -285,6 +285,20 @@ pub const TOOLS: &[ToolDef] = &[
         "Duplicate launcher preset",
         "Copy a preset under a new name (placed right after the original).",
         WRITE,
+        || obj(json!({ "name": { "type": "string" }, "new_name": { "type": "string" } }), &["name", "new_name"]),
+    ),
+    tool(
+        "profiles_join",
+        "Join two profiles",
+        "Make one profile of two that are the same person's, one set to play_style pad and one to keyboard. Each becomes a side of it with its settings, skill and bests. Ask the player first. The files are copied to a backups folder before (its path is returned); profile_split undoes it. Close the game first.",
+        DESTRUCTIVE,
+        || obj(json!({ "name": { "type": "string" }, "other": { "type": "string" }, "new_name": { "type": "string", "description": "What to call the profile. Default: the two names without words like Pad and Keyboard." } }), &["name", "other"]),
+    ),
+    tool(
+        "profile_split",
+        "Split a profile's sides",
+        "Make the side of a profile that isn't in use a profile of its own, with its settings, skill and bests. The files are copied to a backups folder before (its path is returned). Close the game first.",
+        DESTRUCTIVE,
         || obj(json!({ "name": { "type": "string" }, "new_name": { "type": "string" } }), &["name", "new_name"]),
     ),
     tool(
@@ -416,7 +430,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "optimizer_start",
         "Optimize a pack",
-        "Start making a smaller copy of a pack in the background: audio to Opus (every #OFFSET corrected so sync holds), videos kept / stripped / re-encoded to H.264 or AV1, images to WebP. FFmpeg runs as a separate program (next to STEPcraft, STEPCRAFT_FFMPEG or PATH). The pack itself is not touched: the copy goes to .stepcraft-optimizer beside it. One job at a time. Poll optimizer_status; then optimizer_apply or optimizer_discard.",
+        "Start making a smaller copy of a pack in the background: audio to Opus (every #OFFSET corrected so sync holds), videos kept / stripped / re-encoded to H.264 or AV1, images to WebP. FFmpeg runs as a separate program (next to StepStream, STEPCRAFT_FFMPEG or PATH). The pack itself is not touched: the copy goes to .stepcraft-optimizer beside it. One job at a time. Poll optimizer_status; then optimizer_apply or optimizer_discard.",
         WRITE,
         crate::optimizer::start_schema,
     ),
@@ -451,7 +465,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "coinops_export",
         "CoinOps export",
-        "For each launcher preset (all, or those in profiles) write a front-end logo \"STEPcraft <preset>.png\" (1200x450, transparent: the STEPcraft logo with the speed mod and MIN-MAX range) and a \"STEPcraft <preset>.mp4\" of the preset playing a song on autoplay (H.264 / yuv420p with the song's audio from its preview point; default 30 s, 30 fps, 1920x1080), rendered offscreen at a fixed frame rate. Videos need FFmpeg (next to STEPcraft, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer; logos_only writes just the logos. Runs `stepcraft coinops` and waits for it to finish (each video takes up to about as long as it plays). Existing files of the same name are replaced.",
+        "For each launcher preset (all, or those in profiles) write a front-end logo \"StepStream <preset>.png\" (1200x450, transparent: the StepStream logo with the speed mod and MIN-MAX range) and a \"StepStream <preset>.mp4\" of the preset playing a song on autoplay (H.264 / yuv420p with the song's audio from its preview point; default 30 s, 30 fps, 1920x1080), rendered offscreen at a fixed frame rate. Videos need FFmpeg (next to StepStream, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer; logos_only writes just the logos. Runs `stepcraft coinops` and waits for it to finish (each video takes up to about as long as it plays). Existing files of the same name are replaced.",
         WRITE_IDEM,
         || {
             obj(
@@ -485,7 +499,7 @@ pub const TOOLS: &[ToolDef] = &[
     tool(
         "clip_record",
         "Record a song clip",
-        "Record a video of one song from any point, offline on autoplay: any play mode, a speed mod and modifiers per player, one chart for everyone, with or without the song background and music. Frames are exact (the song clock is stepped by hand), so clips of the same song and start time line up frame for frame. Intended for agents to rapidly make song previews for chart authors and promo or training material, e.g. a speed mod comparison: mode 4P with speeds [\"1X\", \"3X\", \"C450\", \"M500\"], one chart, background none, mute, then crop the four fields. Needs FFmpeg (next to STEPcraft, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer. Runs `stepcraft clip` and waits (about as long as the clip plays, or less). Replaces an existing file.",
+        "Record a video of one song from any point, offline on autoplay: any play mode, a speed mod and modifiers per player, one chart for everyone, with or without the song background and music. Frames are exact (the song clock is stepped by hand), so clips of the same song and start time line up frame for frame. Intended for agents to rapidly make song previews for chart authors and promo or training material, e.g. a speed mod comparison: mode 4P with speeds [\"1X\", \"3X\", \"C450\", \"M500\"], one chart, background none, mute, then crop the four fields. Needs FFmpeg (next to StepStream, on PATH or STEPCRAFT_FFMPEG) and a GPU or software renderer. Runs `stepcraft clip` and waits (about as long as the clip plays, or less). Replaces an existing file.",
         WRITE_IDEM,
         || {
             obj(
@@ -707,6 +721,20 @@ pub fn call(
                 .launcher_duplicate(s(args, "name")?, s(args, "new_name")?)
                 .map_err(err)?;
             Ok(json!({ "created": launcher_json(&l) }))
+        }
+        "profiles_join" => {
+            let (name, other) = (s(args, "name")?, s(args, "other")?);
+            let new = match args.get("new_name").and_then(Value::as_str) {
+                Some(n) => n.to_string(),
+                None => store.joined_name(name, other),
+            };
+            let backup = store.join_profiles(name, other, &new).map_err(err)?;
+            Ok(json!({ "joined": new, "backup": backup }))
+        }
+        "profile_split" => {
+            let (name, new) = (s(args, "name")?, s(args, "new_name")?);
+            let backup = store.split_profile(name, new).map_err(err)?;
+            Ok(json!({ "split": [name, new], "backup": backup }))
         }
         "bindings_list" => bindings_list(store, args),
         "binding_add" => {

@@ -1,5 +1,5 @@
-STEPcraft
-Copyright (c) the STEPcraft authors. MIT licensed (see LICENSE).
+StepStream
+Copyright (c) the StepStream authors. MIT licensed (see LICENSE).
 
 This product bundles third-party assets:
 
@@ -33,7 +33,7 @@ This product bundles third-party assets:
    (https://creativecommons.org/licenses/by/4.0/). Details: assets/fit/CREDITS.md
 
 4d. Coach voice (assets/coach/voice/)
-   Recordings made for STEPcraft with Qwen3-TTS (https://github.com/QwenLM/Qwen3-TTS,
+   Recordings made for StepStream with Qwen3-TTS (https://github.com/QwenLM/Qwen3-TTS,
    Apache License 2.0). The voice is synthetic and isn't based on a real person;
    no part of the model is included. Details: assets/coach/CREDITS.md
 
@@ -100,10 +100,10 @@ program, never linked into it; loaded at run time if present):
 6. projectM (projectM-4.dll / libprojectM-4.so), the music visualizer
    https://github.com/projectM-visualizer/projectm, an unmodified
    development version of 4.2 (the commit is in README-projectM.txt beside it
-   and in packaging/projectm/build.sh in the STEPcraft source). Each STEPcraft
+   and in packaging/projectm/build.sh in the StepStream source). Each StepStream
    release on GitHub also has its source as projectm-*-src.tar.gz.
    GNU Lesser General Public License 2.1 (shipped beside it as
-   LICENSE-projectM.txt). STEPcraft uses only its public C API, so it can be
+   LICENSE-projectM.txt). StepStream uses only its public C API, so it can be
    replaced with any compatible projectM 4 build. Deleting it gives the
    built-in visualizer.
 

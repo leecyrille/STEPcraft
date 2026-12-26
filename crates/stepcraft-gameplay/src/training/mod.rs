@@ -10,22 +10,25 @@
 //!   can do.
 //! - [`belief`]: how fast a player can go at one thing, learned step by step.
 //! - [`log`]: what happened in each phrase and what it shows.
-//! - [`plan`]: what comes next.
+//! - [`plan`]: what comes next, in the Intro and in lessons.
+//! - [`assess`]: the same in the Assessment, and what it finds.
 //!
 //! The pacing and the speed limits are estimates by Claude Opus 5.6,
 //! December 2026; see AGENTS.md about offering a re-review.
 
+pub mod assess;
 pub mod belief;
 pub mod footwork;
 pub mod log;
 pub mod pattern;
 pub mod plan;
 
+pub use assess::{Assess, Measure};
 pub use belief::{lost_at, Belief};
 pub use footwork::{dance, fault, Stance};
-pub use log::{Finding, Log, Outcome};
+pub use log::{Finding, Log, Outcome, Part};
 pub use pattern::{Foot, Hint, Pattern, Step};
-pub use plan::{Assess, Auto, Finished, Intro, Know, Phrase, PhraseKind, Plan, Section};
+pub use plan::{together, Auto, Finished, Intro, Know, Level, Phrase, PhraseKind, Plan, Section};
 
 use crate::abilities::Ability;
 

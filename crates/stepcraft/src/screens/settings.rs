@@ -34,6 +34,7 @@ use stepcraft_render::{
 
 use super::Next;
 use crate::app::{Ctx, Input, Request, TextKey};
+use crate::pace::Detail;
 use crate::theme::{self, pal, H, W};
 use crate::ui::{self, hit, Dir};
 
@@ -167,6 +168,8 @@ enum RowId {
     HeavyPresets,
     /// `video.fps_warning`.
     FpsWarning,
+    /// `video.auto_detail`.
+    AutoDetail,
     /// Run the visualizer benchmark.
     VisBench,
     AccuracyPosition,
@@ -184,6 +187,8 @@ enum RowId {
     MenuStyle,
     /// `launcher.show_guest`.
     ShowGuest,
+    /// `launcher.kiosk_idle_seconds`.
+    KioskIdle,
     /// `update.mode`.
     UpdateMode,
     /// Check / download / restart to install.
@@ -621,6 +626,7 @@ impl SettingsScreen {
                             None => "Display".into(),
                         },
                         TargetFps::Fps60 => "60 fps".into(),
+                        TargetFps::Fps75 => "75 fps".into(),
                         TargetFps::Fps90 => "90 fps".into(),
                         TargetFps::Fps120 => "120 fps".into(),
                         TargetFps::Fps144 => "144 fps".into(),
@@ -647,6 +653,17 @@ impl SettingsScreen {
                         HeavyPresets::Auto => "Auto: lighter version, else skip".into(),
                         HeavyPresets::Skip => "Skip them".into(),
                         HeavyPresets::Keep => "Keep them all".into(),
+                    }),
+                ),
+                row(
+                    RowId::AutoDetail,
+                    "Hold the frame rate",
+                    v(match (s.video.auto_detail, ctx.pace.detail()) {
+                        (false, _) => "Off".into(),
+                        (true, Detail::Full) if !ctx.pace.videos() => "On: no videos".into(),
+                        (true, Detail::Full) => "On: lighter backgrounds if needed".into(),
+                        (true, Detail::Light) => "On: softer visualizer".into(),
+                        (true, Detail::Still) => "On: still backgrounds".into(),
                     }),
                 ),
                 row(
@@ -1015,7 +1032,7 @@ impl SettingsScreen {
                     "Note skin",
                     v(skin_label(&s.gameplay.noteskin)),
                 )];
-                for p in 2..=4u8 {
+                for p in 2..=ctx.args.pads.players() {
                     let own = match p {
                         2 => &s.gameplay.noteskin_p2,
                         3 => &s.gameplay.noteskin_p3,
@@ -1052,7 +1069,14 @@ impl SettingsScreen {
                         v(cur.clone().unwrap_or_else(|| "Built in".into())),
                     ));
                 }
-                for (k, c) in s.theme.players.all().into_iter().enumerate() {
+                for (k, c) in s
+                    .theme
+                    .players
+                    .all()
+                    .into_iter()
+                    .enumerate()
+                    .take(ctx.args.pads.players().into())
+                {
                     rows.push(swatch(
                         RowId::PlayerColor(k as u8 + 1),
                         &format!("Player {}", k + 1),
@@ -1182,7 +1206,16 @@ impl SettingsScreen {
                     let shown = if l.show_guest { "Shown" } else { "Hidden" };
                     rows.insert(1, row(RowId::ShowGuest, "Guest profile", v(shown.into())));
                 }
-                for p in 0..4u8 {
+                let idle = match l.kiosk_idle_seconds {
+                    0 => "Never".to_string(),
+                    n => format!("{n} s without a press"),
+                };
+                let at = rows.len() - 1;
+                rows.insert(
+                    at,
+                    row(RowId::KioskIdle, "Kiosk starts over after", v(idle)),
+                );
+                for p in 0..ctx.args.pads.players() {
                     rows.push(row(
                         RowId::DefaultSpeed(p),
                         &format!("P{} default speed", p + 1),
@@ -1207,7 +1240,7 @@ impl SettingsScreen {
                     ),
                     row(
                         RowId::UpdateNow,
-                        &format!("STEPcraft {}", stepcraft_config::version_label()),
+                        &format!("StepStream {}", stepcraft_config::version_label()),
                         Kind::Button {
                             label: crate::update::button_label(&status),
                         },
@@ -1217,7 +1250,7 @@ impl SettingsScreen {
                         "",
                         Kind::Info {
                             value: format!(
-                                "{}. New versions come from the STEPcraft releases on GitHub, are checked against their published checksums, and install the next time the game starts; your settings, scores and songs are never touched.",
+                                "{}. New versions come from the StepStream releases on GitHub, are checked against their published checksums, and install the next time the game starts; your settings, scores and songs are never touched.",
                                 crate::update::status_line(&status)
                             ),
                         },
@@ -1672,7 +1705,7 @@ impl SettingsScreen {
         ));
         match &self.opt.waiting {
             Some((path, _, true)) if *path == p.path => v.push(info(
-                "Another STEPcraft is optimizing this pack right now.".into(),
+                "Another StepStream is optimizing this pack right now.".into(),
             )),
             Some((path, true, _)) if *path == p.path => v.push(button(
                 RowId::OptAdopt,
@@ -2108,7 +2141,10 @@ impl SettingsScreen {
                     Quality::High => "low",
                     Quality::Low => "high",
                 };
-                self.set(ctx, "settings.video.quality", json!(q));
+                if self.set(ctx, "settings.video.quality", json!(q)) {
+                    let r = m.video.resolution;
+                    ctx.requests.push(Request::Resolution(r.width, r.height));
+                }
             }
             RowId::SongBackground => {
                 const ALL: [&str; 3] = [
@@ -2143,15 +2179,16 @@ impl SettingsScreen {
                 self.set(ctx, "settings.video.visualizer_shuffle", json!(on));
             }
             RowId::TargetFps => {
-                const ALL: [&str; 5] = ["display", "60", "90", "120", "144"];
+                const ALL: [&str; 6] = ["display", "60", "75", "90", "120", "144"];
                 let i = match s.video.target_fps {
                     TargetFps::Display => 0,
                     TargetFps::Fps60 => 1,
-                    TargetFps::Fps90 => 2,
-                    TargetFps::Fps120 => 3,
-                    TargetFps::Fps144 => 4,
+                    TargetFps::Fps75 => 2,
+                    TargetFps::Fps90 => 3,
+                    TargetFps::Fps120 => 4,
+                    TargetFps::Fps144 => 5,
                 };
-                let next = ALL[(i + dir).rem_euclid(5) as usize];
+                let next = ALL[(i + dir).rem_euclid(6) as usize];
                 self.set(ctx, "settings.video.target_fps", json!(next));
             }
             RowId::VisResolution => {
@@ -2177,6 +2214,10 @@ impl SettingsScreen {
                 let next = ALL[(i + dir).rem_euclid(3) as usize];
                 self.set(ctx, "settings.video.visualizer_heavy", json!(next));
             }
+            RowId::AutoDetail => {
+                let on = !s.video.auto_detail;
+                self.set(ctx, "settings.video.auto_detail", json!(on));
+            }
             RowId::FpsWarning => {
                 let on = !s.video.fps_warning;
                 self.set(ctx, "settings.video.fps_warning", json!(on));
@@ -2201,6 +2242,18 @@ impl SettingsScreen {
             RowId::ShowGuest => {
                 let on = !s.launcher.show_guest;
                 self.set(ctx, "settings.launcher.show_guest", json!(on));
+            }
+            RowId::KioskIdle => {
+                const ALL: [u32; 7] = [0, 30, 60, 90, 120, 180, 300];
+                let cur = s.launcher.kiosk_idle_seconds;
+                let next = if dir < 0 {
+                    ALL.iter().rev().find(|n| **n < cur)
+                } else {
+                    ALL.iter().find(|n| **n > cur)
+                };
+                if let Some(n) = next {
+                    self.set(ctx, "settings.launcher.kiosk_idle_seconds", json!(n));
+                }
             }
             RowId::DefaultSpeed(p) => {
                 let cur = s.launcher.default_speed(p + 1);
@@ -2237,7 +2290,8 @@ impl SettingsScreen {
                 self.set(ctx, "settings.video.fast_slow_spread", json!(n));
             }
             RowId::CtlSlot => {
-                self.slot = ((i32::from(self.slot) - 1 + dir).rem_euclid(4) + 1) as u8;
+                let n = i32::from(ctx.args.pads.players());
+                self.slot = ((i32::from(self.slot) - 1 + dir).rem_euclid(n) + 1) as u8;
             }
             RowId::CtlLayer => {
                 self.layer = match self.layer {
@@ -2251,7 +2305,11 @@ impl SettingsScreen {
                 };
                 let mut list = s.input.devices.clone();
                 let now = DeviceChoice::of(s.input.device_rule(d.vid, d.pid, &d.os_name));
-                let all = DeviceChoice::ALL;
+                let players = ctx.args.pads.players();
+                let all: Vec<DeviceChoice> = DeviceChoice::ALL
+                    .into_iter()
+                    .filter(|c| !matches!(c, DeviceChoice::Player(p) if *p > players))
+                    .collect();
                 let k = all.iter().position(|c| *c == now).unwrap_or(0) as i32;
                 let next = all[(k + dir).rem_euclid(all.len() as i32) as usize];
                 list.retain(|r| !r.matches(d.vid, d.pid, &d.os_name));
@@ -2508,7 +2566,7 @@ impl SettingsScreen {
                     }
                     Status::Checking | Status::Downloading(_) | Status::Unsupported => {}
                     Status::Available(_, Some(_)) => self.say(
-                        "Download it from github.com/leecyrille/STEPcraft/releases",
+                        "Download it from github.com/leecyrille/StepStream/releases",
                         false,
                     ),
                     _ => {
@@ -3461,7 +3519,7 @@ impl SettingsScreen {
             ),
         };
         let source = info.as_ref().map_or("", |k| match k.source {
-            assets::SkinSource::Builtin => "STEPcraft",
+            assets::SkinSource::Builtin => "StepStream",
             assets::SkinSource::Bundled => "Bundled",
             assets::SkinSource::User => "Your NoteSkins folder",
             assets::SkinSource::Folder => "Extra skin folder",
@@ -3515,6 +3573,7 @@ impl SettingsScreen {
                             tier: 0,
                             age: if len > 0.0 { done } else { age },
                             bright: false,
+                            grey: false,
                         });
                         lane.glow = (1.0 - done * 4.0).clamp(0.0, 1.0);
                     }
@@ -4065,7 +4124,7 @@ fn draw_lights_live(ctx: &Ctx, frame: &mut Frame<'_>) {
     let cell = 30.0;
     let places = [(0.0, 1.0), (1.0, 2.0), (1.0, 0.0), (2.0, 1.0), (1.0, 1.0)];
     let buttons = ["left", "down", "up", "right", "start"];
-    for p in 0..4 {
+    for p in 0..usize::from(ctx.args.pads.players()) {
         let px = r.x + 200.0 + gap * 0.5 + p as f32 * (pad_w + gap);
         let color = theme::player_color(p + 1);
         for (b, (gx, gy)) in places.iter().enumerate() {

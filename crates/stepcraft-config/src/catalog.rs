@@ -281,12 +281,13 @@ pub(crate) const SHARED: &[Desc] = &[
             values: vec![
                 "display".into(),
                 "60".into(),
+                "75".into(),
                 "90".into(),
                 "120".into(),
                 "144".into(),
             ],
         },
-        "Target frame rate: \"display\" (the display's refresh rate; default) or 60, 90, 120 or 144. The visualizer's automatic quality keeps its cost well inside this frame budget, and the low frame rate warning uses it.",
+        "Target frame rate: \"display\" (the display's refresh rate; default) or 60, 75, 90, 120 or 144. The visualizer's automatic quality keeps its cost well inside this frame budget, and the low frame rate warning uses it.",
     ),
     d(
         "video.visualizer_resolution",
@@ -313,6 +314,11 @@ pub(crate) const SHARED: &[Desc] = &[
         "video.fps_warning",
         bool_k,
         "Show a small warning in the corner during a song when the frame rate drops below the target (default true).",
+    ),
+    d(
+        "video.auto_detail",
+        bool_k,
+        "Lower a song's background by itself when the frame rate can't be held: first a softer visualizer, then a still picture. Notes and timing are never touched (default true).",
     ),
     d(
         "gameplay.timing",
@@ -395,7 +401,7 @@ pub(crate) const SHARED: &[Desc] = &[
     d(
         "gameplay.noteskin",
         skin_k,
-        "Note skin by name (noteskins_list lists them): \"cyber\" (Cyber by LightningXCE, the default), \"flat\" (STEPcraft's own flat outlined arrows; \"cel\" is accepted as an old name), \"classic\" (gradient arrows), or a StepMania 5 / ITGmania / OutFox dance note skin's folder name from <config>/NoteSkins/dance or settings.library.noteskin_dirs. Player 1's, and everyone's unless noteskin_p2..p4 are set.",
+        "Note skin by name (noteskins_list lists them): \"cyber\" (Cyber by LightningXCE, the default), \"flat\" (StepStream's own flat outlined arrows; \"cel\" is accepted as an old name), \"classic\" (gradient arrows), or a StepMania 5 / ITGmania / OutFox dance note skin's folder name from <config>/NoteSkins/dance or settings.library.noteskin_dirs. Player 1's, and everyone's unless noteskin_p2..p4 are set.",
     ),
     d(
         "gameplay.noteskin_p2",
@@ -418,7 +424,7 @@ pub(crate) const SHARED: &[Desc] = &[
             format: Some("a judgment sheet name from <config>/Judgments"),
             nullable: true,
         },
-        "Judgment graphic: a StepMania judgment sprite sheet in <config>/Judgments (\"Love 2x6.png\" is \"Love\"; rows Marvelous, Perfect, Great, Good, Boo, Miss; 2 columns = early / late). null = STEPcraft's text judgments.",
+        "Judgment graphic: a StepMania judgment sprite sheet in <config>/Judgments (\"Love 2x6.png\" is \"Love\"; rows Marvelous, Perfect, Great, Good, Boo, Miss; 2 columns = early / late). null = StepStream's text judgments.",
     ),
     d(
         "theme.fonts.heading",
@@ -459,6 +465,11 @@ pub(crate) const SHARED: &[Desc] = &[
         "launcher.show_guest",
         bool_k,
         "Offer the Guest profile (default true): party mode for whoever walks up, with every song, C150 each time the game starts, and no scores or skill kept. It can't be edited or deleted, only hidden.",
+    ),
+    d(
+        "launcher.kiosk_idle_seconds",
+        || ValueKind::Integer { min: 0, max: 3600 },
+        "Kiosk mode (`stepcraft --kiosk`, everyone plays as Guest): go back to the start after this many seconds without a press, with a countdown first (default 60; 0 = never). A song being played doesn't count.",
     ),
     d(
         "launcher.menu_style",
@@ -533,7 +544,7 @@ pub(crate) const SHARED: &[Desc] = &[
         || ValueKind::Choice {
             values: vec!["auto".into(), "notify".into(), "off".into()],
         },
-        "Updates from the STEPcraft releases on GitHub: \"auto\" (download in the background, checked at start and every 12 hours, and install at the next start; default), \"notify\" (only say a new version is out; Settings > Updates downloads it) or \"off\" (never look). Development builds and installs in folders the game can't write to never install by themselves.",
+        "Updates from the StepStream releases on GitHub: \"auto\" (download in the background, checked at start and every 12 hours, and install at the next start; default), \"notify\" (only say a new version is out; Settings > Updates downloads it) or \"off\" (never look). Development builds and installs in folders the game can't write to never install by themselves.",
     ),
     d(
         "mcp.http_enabled",
@@ -754,7 +765,7 @@ pub(crate) const LAUNCHER: &[Desc] = &[
         || ValueKind::Choice {
             values: vec![Value::String("pad".into()), Value::String("keyboard".into())],
         },
-        "pad or keyboard (keyboard plays teach Technical only).",
+        "The side in use, pad or keyboard (controllers count as keyboard). Each has its own speed, difficulty, noteskin, FAST / SLOW, modifiers, skill and bests; changing this switches to the other side's, and a side used for the first time starts with a copy. Other fields in the same change go to the side switched to.",
     ),
     d(
         "session_only",

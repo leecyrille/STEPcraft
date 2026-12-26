@@ -8,7 +8,7 @@
 //! transparency count. Skips (passes) when the machine has no GPU adapter.
 //!
 //! Set `STEPCRAFT_SCREENSHOT_DIR` to also write `cyber-compare.png`
-//! (reference | STEPcraft, on white and on black, 3x).
+//! (reference | StepStream, on white and on black, 3x).
 
 use std::path::Path;
 

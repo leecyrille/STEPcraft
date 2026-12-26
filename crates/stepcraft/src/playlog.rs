@@ -22,7 +22,7 @@ use stepcraft_sync::check::Fix;
 /// v3 (Lee, Dec 20: "include the early and late stats per note ... help
 /// you recognize patterns which people fail more often"): every event adds
 /// its chart row `r` (so its quantization and the pattern around it can be
-/// rebuilt), and the record adds `rating` (STEPcraft's chart rating with
+/// rebuilt), and the record adds `rating` (StepStream's chart rating with
 /// the rater's model inputs), `skill` (the prediction before the song and
 /// whether it counted), `nonstop` (run and fatigue) and `setup.play_style`.
 /// v4 (Lee, Dec 24: abandoned songs): results add `away` and `abandoned`.
@@ -45,7 +45,9 @@ use stepcraft_sync::check::Fix;
 /// StepMania timing, as the skill rating does.
 /// v10 (Dec 26: presses timed on their own thread): `setup.devices` adds `stamp`.
 /// No installed game wrote v9: its fields and this one came together.
-pub const VERSION: u32 = 10;
+/// v11 (Lee, Dec 26: one profile with both modes): `setup` adds `side`;
+/// `input` and `devices` are this player's alone, not everyone's.
+pub const VERSION: u32 = 11;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -118,7 +120,7 @@ impl StepLog {
     }
 }
 
-/// STEPcraft's rating of the chart as written (before mods).
+/// StepStream's rating of the chart as written (before mods).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct RatingLog {
     /// `stepcraft_chart::rating::ALGORITHM_VERSION`.
@@ -218,7 +220,7 @@ pub struct ChartLog {
     pub counts: crate::songart::StepStats,
 }
 
-/// A device used in the song (by any player).
+/// A device the player used in the song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct DeviceLog {
     /// `keyboard`, `pad`, `encoder` or `gamepad`.
@@ -250,15 +252,17 @@ pub struct SetupLog {
     pub fail: String,
     pub global_offset_ms: f64,
     pub visual_offset_ms: f64,
-    /// The profile's play style: `pad` or `keyboard`.
+    /// The side the profile was on before the song: `pad` or `keyboard`.
     pub play_style: String,
     /// Whose timing steps were judged by: `itg`, `ddr` or `stepmania`
     /// (what lines without it were).
     pub timing: String,
     /// What the arrows were pressed on: `keyboard`, `pad`, `encoder`,
-    /// `gamepad`, `mixed`, or empty when unknown. The profile's
-    /// `play_style` is only what someone chose.
+    /// `gamepad`, `mixed`, or empty when unknown.
     pub input: String,
+    /// The side of the profile the play was filed under when the song ended:
+    /// `pad` or `keyboard`.
+    pub side: String,
     pub devices: Vec<DeviceLog>,
     /// ms the song timing correction moved the steps, mid-song (0: none).
     pub song_fix_ms: f64,
@@ -552,6 +556,7 @@ mod tests {
                 global_offset_ms: 0.0,
                 visual_offset_ms: 0.0,
                 play_style: "pad".into(),
+                side: "pad".into(),
                 timing: "itg".into(),
                 input: "keyboard".into(),
                 devices: Vec::new(),

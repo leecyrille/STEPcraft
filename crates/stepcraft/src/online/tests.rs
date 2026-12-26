@@ -107,14 +107,7 @@ fn what_belongs_to_the_pc_stays() {
     ] {
         assert!(!v.contains(word), "{word} in {v}");
     }
-    for word in [
-        "speed_mod",
-        "noteskin",
-        "timing",
-        "accuracy",
-        "colors",
-        "mods",
-    ] {
+    for word in ["speed_mod", "noteskin", "timing", "accuracy", "colors"] {
         assert!(v.contains(word), "{word}");
     }
 }
@@ -129,9 +122,12 @@ fn a_second_player_doesnt_change_the_pcs_theme() {
     let base = json!({ "gameplay": { "timing": "ddr" }, "preset": {} });
     let l = local(&a.store, "Kid", false, &base).unwrap();
     assert_eq!(l["gameplay"], base["gameplay"], "kept as the server has it");
-    assert!(l["preset"]["speed_mod"].is_string());
+    let mut l = l;
+    let side = &mut l["preset"]["sides"]["pad"];
+    assert!(side["speed_mod"].is_string());
+    side["speed_mod"] = "C300".into();
     let v = json!({ "version": 2, "at": 9, "data": { "gameplay": { "timing": "ddr" },
-        "preset": { "speed_mod": "C300" } } });
+        "preset": l["preset"] } });
     a.online.take_settings(&mut a.store, "Kid", &v);
     a.online.answer(&mut a.store, "Kid", true);
     assert_eq!(
@@ -144,6 +140,79 @@ fn a_second_player_doesnt_change_the_pcs_theme() {
         "C300"
     );
     assert_eq!(a.store.settings().gameplay.timing.key(), "itg");
+}
+
+/// One PC has the dance pad, the other only a keyboard.
+#[test]
+fn both_sides_follow_and_the_one_in_use_stays() {
+    use stepcraft_config::PlayStyle::{Keyboard, Pad};
+    let mut a = Pc::new(|_| Online::disabled());
+    let mut b = Pc::new(|_| Online::disabled());
+    for (side, speed) in [(Pad, "C450"), (Keyboard, "C700")] {
+        a.store.use_side("1X", side).unwrap();
+        a.speed(speed);
+    }
+    let mods = json!({ "mods": ["Mirror"] });
+    a.store
+        .launcher_update("1X", mods.as_object().unwrap())
+        .unwrap();
+    let v = local(&a.store, "1X", true, &Value::Null).unwrap();
+    assert!(v["preset"]["speed_mod"].is_null(), "only under its side");
+    b.store.apply_followed("1X", &v).unwrap();
+    let l = b.preset().clone();
+    assert_eq!(
+        (l.play_style, l.speed_mod.to_string()),
+        (Pad, "C450".into())
+    );
+    let keys = l.on(Keyboard);
+    assert_eq!(keys.speed_mod.to_string(), "C700");
+    assert!(l.mods.is_default() && !keys.mods.is_default());
+    // Which side is in use is no difference.
+    assert_eq!(local(&b.store, "1X", true, &Value::Null).unwrap(), v);
+
+    // A new PC, and a player who only has a keyboard side.
+    let mut c = Pc::new(|_| Online::disabled());
+    let mut only = v.clone();
+    only["preset"]["sides"]
+        .as_object_mut()
+        .unwrap()
+        .remove("pad");
+    c.store.apply_followed("1X", &only).unwrap();
+    let l = c.preset().clone();
+    assert_eq!(l.speed_mod.to_string(), "C700");
+    assert!(l.play_style == Keyboard && l.other_side.is_none());
+}
+
+/// Two profiles of one person become one (also from MCP, while the game runs).
+#[test]
+fn joined_profiles_stay_connected_and_send_the_rest() {
+    let mut a = Pc::new(|_| Online::disabled());
+    a.store.launcher_duplicate("1X", "Keys").unwrap();
+    let keyboard = stepcraft_config::PlayStyle::Keyboard;
+    a.store.use_side("Keys", keyboard).unwrap();
+    for (name, plays) in [("1X", 2), ("Keys", 3)] {
+        for _ in 0..plays {
+            a.store.record_player_play(name, "2026-12-26", 100).unwrap();
+        }
+    }
+    a.connect("Keys", 8, "u");
+    a.connect("1X", 7, "t");
+    a.online.accounts.profiles.get_mut("Keys").unwrap().since = 9;
+    a.online.accounts.profiles.get_mut("1X").unwrap().since = 5;
+    a.online.send_results(&a.store);
+    let sent = &mut a.online.accounts.profiles.get_mut("1X").unwrap().sent;
+    assert_eq!(sent.plays, 2);
+    (sent.skill_to, sent.scores_to) = (1000, 1000);
+
+    a.store.join_profiles("1X", "Keys", "Lee").unwrap();
+    a.online.follow_presets(&a.store);
+    a.online.follow_presets(&a.store);
+    let names: Vec<_> = a.online.accounts.profiles.keys().cloned().collect();
+    assert_eq!(names, ["Lee"]);
+    assert_eq!(a.online.account("Lee").unwrap().user, 7, "the first one");
+    a.online.send_results(&a.store);
+    let sent = &a.online.account("Lee").unwrap().sent;
+    assert_eq!((sent.plays, sent.skill_to, sent.scores_to), (5, 0, 0));
 }
 
 fn copy_folder(from: &Path, to: &Path) {

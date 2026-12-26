@@ -1,8 +1,8 @@
-//! Front-end launcher logos (CoinOps and the like): the STEPcraft logo on
+//! Front-end launcher logos (CoinOps and the like): the StepStream logo on
 //! the left, the preset's speed mod (pink) and difficulty range with the
 //! small footprint (white) on the right, all with a dark outline, on a
-//! transparent 1200 x 450 PNG. The same layout as `brand/stepcraft_brand.py`
-//! (which made `brand/out/stepcraft-C450-7-11.png`), drawn on the CPU with
+//! transparent 1200 x 450 PNG. The same layout as `brand/stepstream_brand.py`
+//! (which made `brand/out/stepstream-C450-7-11.png`), drawn on the CPU with
 //! fontdue so it runs anywhere, with no GPU and no Python.
 
 use anyhow::{anyhow, Context, Result};
@@ -247,7 +247,7 @@ fn foot_shapes(x: f32, y: f32, h: f32, grow: f32) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// Renders a launcher logo: `logo` (the STEPcraft logo, straight RGBA) on
+/// Renders a launcher logo: `logo` (the StepStream logo, straight RGBA) on
 /// the left, `speed` (e.g. "C450") and `range` (e.g. "7-11", may be empty)
 /// on the right in `font` (the shipped Titan One).
 pub fn render(logo: &RgbaImage, font: &fontdue::Font, speed: &str, range: &str) -> RgbaImage {
@@ -328,7 +328,7 @@ pub fn number_font() -> Result<fontdue::Font> {
         .map_err(|e| anyhow!("{}: {e}", path.display()))
 }
 
-/// A preset's launcher logo: the installed STEPcraft logo with its speed
+/// A preset's launcher logo: the installed StepStream logo with its speed
 /// mod and MIN-MAX range.
 pub fn for_preset(l: &stepcraft_config::Launcher) -> Result<RgbaImage> {
     let path = crate::assets::find_image(crate::assets::LOGO_IMAGE)
@@ -350,8 +350,8 @@ mod tests {
     /// masks overlap almost entirely.
     #[test]
     fn matches_the_brand_script() {
-        let reference = crate::assets::find_image("stepcraft-C450-7-11.png")
-            .expect("brand/out/stepcraft-C450-7-11.png");
+        let reference = crate::assets::find_image("stepstream-C450-7-11.png")
+            .expect("brand/out/stepstream-C450-7-11.png");
         let reference = crate::logo::read(&reference).unwrap();
         let l =
             stepcraft_config::Launcher::new("C450", stepcraft_config::SpeedMod::C(450), 7, 9, 11);

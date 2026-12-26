@@ -6,8 +6,9 @@ by how the player is doing, "fun, visually stunning, kick ass dynamically progre
 
 TRAINING is the first row under ALL on the wheel's group list. Opening it shows three slabs:
 - **INTRO**: brand new players. From standing on the pad to a first whole song.
-- **ASSESSMENT**: patterns that get faster until they stop working. Ends with a level, a
-  strength and a weakness, and sets where the profile's skill rating starts.
+- **ASSESSMENT**: finds the player's limits like an eye exam, then mixes everything like a song.
+  Ends with a level, a strength and a weakness, and sets where the profile's skill rating starts.
+  Once done, the slab says REDO and when it was done.
 - **LESSONS**: FULL AUTO (the default) picks what helps most next; or choose from a short list.
 The slab it opens on: Intro for a new player, Lessons once the player's speed limits are known
 well enough, else Assessment. Everything works with the four arrows, Start and Back.
@@ -19,8 +20,11 @@ well enough, else Assessment. Everything works with the four arrows, Start and B
 - Say one thing to fix at a time, and only when the numbers show it clearly.
 - The music never stops. Doing well brings layers in; struggling strips them back.
 - Any stage can be skipped (pause menu), left (hold Back), and is passed early when it is easy.
+- A press is always answered, also while there is nothing to hit: "Presses that don't count" in
+  SPEC.md. A run is played with the game's buttons, the hub with the menu's.
 - Nobody is stuck on one thing for long: after two poor phrases in a row something else comes,
-  over other music, and then it goes back.
+  over other music, and then it goes back. What still doesn't work is never passed: see "Set aside".
+- Mashing gets nobody further (`Outcome::mashing`): the same exercise again and a calm word.
 - Show it, don't explain it. The feet on the pad act out the technique: move from arrow to
   arrow, wait where you landed and not in the middle (they show that wrong once, marked with a
   cross). The one reason to step off is a bomb, and that lesson only comes to faster players.
@@ -48,8 +52,42 @@ over 92% hit, slower under 75%), then the last test. Its result is the new speed
 **Music.** Each stage of a lesson starts from a fuller band and the key rises in the second half
 and again for the last test. Doing well adds layers. See "Training music" in SPEC.md.
 
+**Background.** The visualizer plays along: see "Behind the lessons" in SPEC.md.
+
 **Stuck.** Two phrases under 75% in a row: `Phrase::shake` (a change of exercise and of track). Past
 it, or a new record: `Phrase::through` (the breakthrough fanfare).
+
+## Set aside
+Lee, Dec 26: "say something like 'we still need to work on that, but let's try something else now',
+then move to next topic. after the other stuff is all done, let's go back."
+
+An Intro part under 78% (holds: under 70% held to the end) after its tries is set aside
+(`intro.later`). After the last part it comes back (`intro.again`), 10 BPM slower and with less at
+once (`Intro::easier`: only the hold, always the same jump, one quick step between slow ones). One
+return each, three parts at most, four phrases each. Learned: `intro.got_it`. Not: it is left
+out of the first song and listed as "Still to learn" (`Trained::unfinished`). Passing the Holds
+or Jumps lesson's last test clears it too.
+
+## The Assessment
+Lee, Dec 26: density between sets "is what really drives the difficulty"; "Shoot low, shoot high:
+bisect"; "mix in elements and make them more like a realistic song". In `training/assess.rs`:
+
+1. **Streams**: 3 to 5 probes, each where the doubt is halved.
+2. **Everything else in turns**, whatever is least sure next, up to 4 looks each and 135 s in all, so
+   legs rest from one thing while doing another. Doubles and triples have two measures: *quicker*
+   (steps close together, sets far apart) and *more often* (steps comfortable, sets closer).
+3. **All together**: three stretches of 8 bars, a bar of one thing and a bar of another, each near
+   its own limit and moved on its own. Gives the share of the limits left in a mix (usual: 88%).
+4. **A rest and a recheck** of the streams.
+
+No pass or fail: every step moves a probability over speeds (`Belief`). A bad stretch may have been
+a stumble; what goes worse late than early is put down to tiredness, estimated along with the
+limits. A player already known starts from what is known. The song level takes the sets' density
+instead of their closeness, and the mix as much as the streams.
+
+Simulated players (streams 1.8 to 9.5 a second; `finds_every_limit_in_a_few_minutes`): 3 to 5
+minutes; streams within about 5%, the rest within 5 to 15%, and 5 to 17% when they also tire and
+stumble. Simulations, not people: to be looked at again with real data.
 
 ## Footwork
 Lee, Dec 25: crossovers are fine, "but the path to get there needs to be possible", and later
@@ -93,6 +131,7 @@ real beginners' data they should be looked at again.
 `assets/coach/lines.toml` + `assets/coach/voice/<line id>.ogg` (mono 48 kHz).
 `[[moment]]`: id, priority, cooldown_s, chance. `[[line]]`: id, moment, text (caption), secs,
 optional `device = "pad" | "keys"` (no `device` = both; a line about feet or the pad is "pad").
+The Intro's lines are for the pad and said to everyone (only `intro.try.help` differs).
 A missing ogg means caption only. The voice setting is Full / Less / Off. Lines are cut off only by leaving.
 Teaching lines should be under 5 s, everything else under 2.5 s: music and steps keep going.
 
@@ -101,13 +140,15 @@ Teaching lines should be under 5 s, everything else under 2.5 s: music and steps
 `jumps`, `holds`, `offbeat`, `stamina`, `bombs`. In captions call them what players call them.
 
 ### Moments
-Hub: `hub.new` (first time ever), `hub.back`, `hub.suggest` (points at Lessons).
+Hub: `hub.new` (first time ever, and a new Guest), `hub.back` (never for a Guest), `hub.suggest`
+(points at Lessons).
 
 Intro. Teaching, always spoken; `.help` = the same idea in other words, after it went badly:
 | moment | what the player is about to do |
 |---|---|
 | `intro.welcome` | nothing yet |
-| `intro.stand` | stand in the middle, a foot either side (keys: fingers on the arrow keys) |
+| `intro.stand` | stand in the middle, a foot either side |
+| `intro.keys` `intro.gamepad` | not on a pad: the basics are the same, one finger a key |
 | `intro.try.left` `.down` `.up` `.right` | step on that arrow, no timing |
 | `intro.try.done` | pad learned |
 | `intro.read` `.help` | arrows rise; step when one fills its outline |
@@ -119,12 +160,16 @@ Intro. Teaching, always spoken; `.help` = the same idea in other words, after it
 | `intro.jump` `.help` | two arrows at once |
 | `intro.hold` `.help` | long arrows: stay on until the tail ends |
 | `intro.double_time` `.help` | two steps in the time of one |
+| `intro.later` | not learned yet: something else now |
+| `intro.again` | back to it, simpler |
+| `intro.got_it` | it worked the second time |
 | `intro.song` | first whole song, everything together |
 | `intro.done.great` `.good` `.ok` | after the song |
 | `intro.next` | what to play now |
+| `intro.unfinished` | the same, when a part isn't learned yet |
 
 Assessment: `assess.welcome`; `assess.next.<lesson id>` (names what is coming, two or three
-words); `assess.harder`; `assess.limit` (found the edge, that's the point); `assess.done`;
+words); `assess.often` (the sets come more often); `assess.mix`; `assess.harder`; `assess.limit` (found the edge, that's the point); `assess.done`;
 `assess.strength.<lesson id>`; `assess.weakness.<lesson id>`; `assess.range` (offer to set the
 difficulty range).
 
@@ -140,4 +185,4 @@ What the numbers show (at most one per phrase, only when clear): `diag.early`, `
 `diag.tired`.
 
 Reactions: `praise.small`, `praise.good`, `praise.great`, `praise.perfect`, `streak.25`, `.50`,
-`.100`, `record` (past what was hard, or faster than ever), `shake` (something else for a moment), `recover` (back after a bad patch), `struggle`, `idle` (nobody stepping), `quit`.
+`.100`, `record` (past what was hard, or faster than ever), `shake` (something else for a moment), `recover` (back after a bad patch), `struggle`, `idle` (nobody stepping), `quit`, `mash` (hammering the arrows).

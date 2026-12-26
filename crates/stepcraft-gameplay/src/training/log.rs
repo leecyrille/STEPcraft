@@ -1,6 +1,37 @@
 //! What happened in each phrase, and what it shows about the player.
 
-use super::{Lesson, Stance};
+use super::{Lesson, Measure, Stance};
+
+/// A stretch of a phrase that measures one thing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    pub what: Measure,
+    /// Steps a second, as `what` counts them.
+    pub speed: f64,
+    /// The other side of a quick group: how often it comes while this is how
+    /// close its steps are, and the other way round (0: there is none).
+    pub other: f64,
+    /// Beats from the start of the phrase.
+    pub from: f64,
+    pub to: f64,
+    /// Rows judged that say something about it, and how many were lost.
+    pub due: u32,
+    pub lost: u32,
+}
+
+impl Part {
+    pub fn new(what: Measure, speed: f64, from: f64, to: f64) -> Self {
+        Part {
+            what,
+            speed,
+            other: 0.0,
+            from,
+            to,
+            due: 0,
+            lost: 0,
+        }
+    }
+}
 
 /// One phrase as it went. Fills up while the phrase plays.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -17,6 +48,8 @@ pub struct Outcome {
     /// and how many of them were lost.
     pub quick: u32,
     pub quick_lost: u32,
+    /// The same by stretch (the Assessment).
+    pub parts: Vec<Part>,
     /// Rows hit Great or better, and Perfect or better.
     pub great: u32,
     pub perfect: u32,
@@ -33,6 +66,10 @@ pub struct Outcome {
     pub jump_gaps: Vec<f32>,
     /// Arrows pressed.
     pub presses: u32,
+    /// Presses while there were steps to do (the second half of a double tap
+    /// left out), and how many of them came in a hurry and hit nothing.
+    pub tries: u32,
+    pub stray: u32,
     /// Slow steps, and how many of them came with no foot left on an arrow
     /// just before: the player had gone back to the middle (or steps very
     /// lightly, so it is only ever a hint).
@@ -41,6 +78,17 @@ pub struct Outcome {
 }
 
 impl Outcome {
+    /// A row at `beat` that says something about the speed was judged.
+    pub fn quick_row(&mut self, beat: f64, lost: bool) {
+        self.quick += 1;
+        self.quick_lost += u32::from(lost);
+        let near = |p: &&mut Part| (p.from - 1e-6..p.to - 1e-6).contains(&beat);
+        if let Some(p) = self.parts.iter_mut().find(near) {
+            p.due += 1;
+            p.lost += u32::from(lost);
+        }
+    }
+
     /// Share of the judged rows that were hit (1 before the first).
     pub fn hit(&self) -> f64 {
         if self.due == 0 {
@@ -77,6 +125,19 @@ impl Outcome {
     /// Nobody there: steps went by and nothing was pressed.
     pub fn away(&self) -> bool {
         self.due >= 6 && self.presses == 0
+    }
+
+    /// Hammering the arrows, whatever comes: far more presses than steps,
+    /// many of them for nothing. A stray step, a double tap, stepping on
+    /// every beat or missing a fast run is none of that.
+    pub fn mashing(&self) -> bool {
+        let asked: u32 = self.arrow_due.iter().sum();
+        self.stray >= 5 && f64::from(self.tries) >= 1.6 * f64::from(asked)
+    }
+
+    /// It says something about what the player can do.
+    pub fn counts(&self) -> bool {
+        !self.away() && !self.mashing()
     }
 
     fn mean(&self) -> Option<f64> {

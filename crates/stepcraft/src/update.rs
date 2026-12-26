@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 use stepcraft_config::{version_label, UpdateMode, Version};
 
 /// The GitHub repository releases come from.
-pub const REPO: &str = "leecyrille/STEPcraft";
+pub const REPO: &str = "leecyrille/StepStream";
 /// The release asset listing every other asset's SHA-256 (`sha256sum` format).
 pub const SUMS_ASSET: &str = "SHA256SUMS.txt";
 /// Seconds between checks while the game runs (and the least time between
@@ -278,7 +278,7 @@ pub fn apply_staged(config: &Path) -> Result<bool> {
         }
     };
     log::info!(
-        "installing STEPcraft {version} over {} in {}",
+        "installing StepStream {version} over {} in {}",
         version_label(),
         dir.display()
     );
@@ -615,7 +615,7 @@ fn check(config: &Path, force: bool, download: bool, status: &Mutex<Status>) -> 
     }
     state.staged = Some(latest.to_string());
     save_state(config, &state)?;
-    log::info!("STEPcraft {latest} downloaded; it installs at the next start");
+    log::info!("StepStream {latest} downloaded; it installs at the next start");
     Ok(Status::Ready(latest))
 }
 
@@ -749,10 +749,10 @@ pub fn status_line(status: &Status) -> String {
         Status::Unsupported => "No release is built for this system".into(),
         Status::Checking => "Checking GitHub...".into(),
         Status::UpToDate(_) => "Up to date".into(),
-        Status::Available(v, None) => format!("STEPcraft {v} is out"),
-        Status::Available(v, Some(why)) => format!("STEPcraft {v} is out ({why})"),
-        Status::Downloading(v) => format!("Downloading STEPcraft {v}"),
-        Status::Ready(v) => format!("STEPcraft {v} installs at the next start"),
+        Status::Available(v, None) => format!("StepStream {v} is out"),
+        Status::Available(v, Some(why)) => format!("StepStream {v} is out ({why})"),
+        Status::Downloading(v) => format!("Downloading StepStream {v}"),
+        Status::Ready(v) => format!("StepStream {v} installs at the next start"),
         Status::Failed(e) => format!("Couldn't check: {e}"),
     }
 }
@@ -954,7 +954,7 @@ mod tests {
         assert_eq!(button_label(&Status::Ready(v)), "Restart to install 0.2.0");
         assert_eq!(
             status_line(&Status::Ready(v)),
-            "STEPcraft 0.2.0 installs at the next start"
+            "StepStream 0.2.0 installs at the next start"
         );
         let dated = Version::parse("20270105.0907").unwrap();
         assert_eq!(

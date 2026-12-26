@@ -1,6 +1,6 @@
 [package]
 name = "stepcraft"
-description = "STEPcraft dance game"
+description = "StepStream dance game"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -52,6 +52,10 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dependencies]
+# The keep-awake thread's idle priority (src/pace.rs).
+libc = "0.2"
 
 [dev-dependencies]
 tempfile.workspace = true

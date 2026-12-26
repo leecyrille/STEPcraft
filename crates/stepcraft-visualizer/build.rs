@@ -1,6 +1,6 @@
 //! Windows resources for `stepcraft-visualizer.exe` (same icon as the game): the app icon
-//! (`brand/out/icons/STEPcraft.ico`, 16-256 px) and version info (product
-//! name STEPcraft, the crate version).
+//! (`brand/out/icons/StepStream.ico`, 16-256 px) and version info (product
+//! name StepStream, the crate version).
 //!
 //! Only for Windows targets. The `.rc` script is written to `OUT_DIR` and
 //! compiled with:
@@ -28,7 +28,7 @@ fn main() {
         return;
     }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let ico = manifest.join("../../brand/out/icons/STEPcraft.ico");
+    let ico = manifest.join("../../brand/out/icons/StepStream.ico");
     println!("cargo::rerun-if-changed={}", ico.display());
     if !ico.is_file() {
         println!(
@@ -97,16 +97,16 @@ fn rc_script(ico: &Path) -> String {
     // Forward slashes work for both windres and rc.exe.
     let ico = ico.to_string_lossy().replace('\\', "/");
     let strings = [
-        ("CompanyName", "The STEPcraft authors"),
-        ("FileDescription", "STEPcraft Visualizer"),
+        ("CompanyName", "The StepStream authors"),
+        ("FileDescription", "StepStream Visualizer"),
         ("FileVersion", version.as_str()),
         ("InternalName", "stepcraft-visualizer"),
         (
             "LegalCopyright",
-            "Copyright (c) the STEPcraft authors. MIT licensed.",
+            "Copyright (c) the StepStream authors. MIT licensed.",
         ),
         ("OriginalFilename", "stepcraft-visualizer.exe"),
-        ("ProductName", "STEPcraft"),
+        ("ProductName", "StepStream"),
         ("ProductVersion", version.as_str()),
     ];
     let mut s = format!(

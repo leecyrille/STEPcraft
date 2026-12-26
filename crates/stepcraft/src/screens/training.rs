@@ -7,9 +7,10 @@
 //! ```
 //!
 //! [`run`] plays (phrases, music, judging), [`feet`] moves the feet on the
-//! pad, [`coach`] talks, [`city`] shows how far the player has come,
-//! [`progress`] remembers it and [`draw`] draws it all.
+//! pad, [`coach`] talks, [`backdrop`] moves behind it all, [`city`] shows how
+//! far the player has come, [`progress`] remembers it and [`draw`] draws it all.
 
+mod backdrop;
 mod city;
 mod coach;
 mod draw;
@@ -17,21 +18,28 @@ mod feet;
 mod progress;
 mod run;
 
-use stepcraft_config::bindings::{Action, DeviceKey};
-use stepcraft_config::{now_unix, Launcher, SpeedMod};
-use stepcraft_gameplay::training::{Assess, Auto, Finished, Intro, Know, Lesson, PhraseKind};
+pub use progress::GuestTraining;
+
+use stepcraft_config::bindings::{Action, BindingLayer, DeviceKey};
+use stepcraft_config::{now_unix, Launcher, SpeedMod, Trained};
+use stepcraft_gameplay::training::{
+    Assess, Auto, Finished, Intro, Know, Lesson, Level, PhraseKind,
+};
 use stepcraft_gameplay::{
     FlowCommand, FlowConfig, FlowController, Screen as FlowScreen, TapJudgment, TimingWindows,
 };
 use stepcraft_input::column;
 use stepcraft_music::{SectionKind, Session as Music, Stream, Track};
-use stepcraft_render::{Color, Explosion, Frame};
+use stepcraft_render::{Color, Explosion, Frame, Renderer};
 
 use super::gameplay::{judgment_tier, RECEPTOR_HELD_GLOW};
+use super::uncounted::{self, Uncounted};
 use super::Next;
 use crate::app::{Ctx, Input};
 use crate::theme::judgment_color;
 use crate::uisound::UiSound;
+use crate::visualizer::presets::Picks;
+use backdrop::Backdrop;
 use city::City;
 use coach::Coach;
 use run::{Course, Cue, Live, Robot, Run, LEAD_IN};
@@ -48,6 +56,8 @@ const WAYS: [Way; 3] = [Way::Intro, Way::Assessment, Way::Lessons];
 
 /// Lessons offered by name next to FULL AUTO.
 const OFFERED: usize = 5;
+/// A Guest's last row is their level, in place of one of them.
+const OFFERED_GUEST: usize = 4;
 
 /// The pause menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +87,8 @@ struct Playing {
     /// Light on the pad's arrows left from a hit.
     burst: [f32; 4],
     judgment: Option<(TapJudgment, f64)>,
+    /// The last press that came while there was nothing to hit.
+    uncounted: Option<Uncounted>,
     hold: Option<(bool, f64)>,
     paused: Option<Pause>,
     idle: bool,
@@ -85,8 +97,15 @@ struct Playing {
     through: Option<f64>,
     shake: Option<f64>,
     progress: f32,
+    backdrop: Backdrop,
     /// Skipping starts the music again; for recordings, all of it so far.
     before: Vec<Lesson>,
+}
+
+/// The keys or buttons the arrows are on: left, down, up, right.
+struct Controls {
+    keyboard: bool,
+    names: [String; 4],
 }
 
 /// How a run went.
@@ -96,6 +115,8 @@ struct Summary {
     to: City,
     since: f64,
     finished: Vec<Finished>,
+    /// Titles of the Intro's parts not learned yet.
+    unfinished: Vec<&'static str>,
     know: Know,
     steps: u32,
     combo: u32,
@@ -123,6 +144,8 @@ enum At {
 pub struct TrainingScreen {
     preset: Launcher,
     keys: bool,
+    /// What was pressed last.
+    device: Option<DeviceKey>,
     know: Know,
     city: City,
     at: At,
@@ -130,6 +153,8 @@ pub struct TrainingScreen {
     /// 0 is FULL AUTO, then [`offers`](Self::offers).
     pick: usize,
     offers: Vec<Lesson>,
+    /// Asking a Guest for their level, with the one marked.
+    asking: Option<usize>,
     coach: Coach,
     hub_music: Option<Music>,
     flow: FlowController,
@@ -144,14 +169,8 @@ pub struct TrainingScreen {
     visual_offset: f64,
 }
 
-fn palette(track: &str) -> [[f32; 3]; 3] {
-    match track {
-        "red-line" => [[1.0, 0.13, 0.20], [0.55, 0.07, 0.36], [1.0, 0.55, 0.16]],
-        "afterglow" => [[1.0, 0.42, 0.36], [0.33, 0.20, 0.90], [0.28, 0.88, 0.92]],
-        "overclock" => [[0.12, 0.95, 0.72], [0.10, 0.32, 0.95], [1.0, 0.22, 0.80]],
-        _ => [[1.0, 0.18, 0.55], [0.45, 0.16, 0.95], [0.10, 0.85, 1.0]],
-    }
-}
+/// The hub's and the summary's colours.
+const HUB: [[f32; 3]; 3] = [[1.0, 0.42, 0.36], [0.33, 0.20, 0.90], [0.28, 0.88, 0.92]];
 
 impl TrainingScreen {
     pub fn new(ctx: &mut Ctx) -> Self {
@@ -166,21 +185,23 @@ impl TrainingScreen {
             .get(&preset.name)
             .cloned()
             .unwrap_or(preset);
-        let keys = crate::skill::on_keyboard(ctx.store.profile(), &preset);
+        let keys = crate::skill::on_keyboard(&preset);
         let coach = make_coach(ctx, keys);
         let mut s = TrainingScreen {
             preset,
             keys,
+            device: None,
             know: Know::default(),
             city: City::default(),
             at: At::Hub,
             way: 0,
             pick: 0,
             offers: Vec::new(),
+            asking: None,
             coach,
             hub_music: None,
             flow: FlowController::new(FlowConfig::default()),
-            colors: palette("afterglow"),
+            colors: HUB,
             travel: 0.0,
             energy: 0.2,
             kept: Vec::new(),
@@ -194,25 +215,70 @@ impl TrainingScreen {
 
     /// Reads what is known of the player.
     fn learn_about(&mut self, ctx: &Ctx) {
-        self.know = progress::know(&ctx.store, &self.preset, self.keys, now_unix());
-        let trained = ctx
-            .store
-            .profile()
-            .training
-            .of(&self.preset.name, self.keys);
-        self.city = City::new(&self.know, trained);
+        let now = now_unix();
+        self.know = if self.preset.guest() {
+            ctx.guest_training
+                .know(&ctx.store, &self.preset, self.keys, now)
+        } else {
+            progress::know(&ctx.store, &self.preset, self.keys, now)
+        };
+        self.city = City::new(&self.know, self.trained(ctx));
         self.offers = self.know.suggest(&[]);
-        self.offers.truncate(OFFERED);
+        self.offers.truncate(if self.preset.guest() {
+            OFFERED_GUEST
+        } else {
+            OFFERED
+        });
         self.pick = 0;
+    }
+
+    /// What earlier training left: a Guest's only until players are picked
+    /// again.
+    fn trained<'a>(&self, ctx: &'a Ctx) -> Option<&'a Trained> {
+        if self.preset.guest() {
+            return Some(ctx.guest_training.trained(self.keys));
+        }
+        let all = &ctx.store.profile().training;
+        all.of(&self.preset.name, self.keys)
+    }
+
+    /// Lessons need to know roughly what a Guest can do, and nothing says so.
+    fn must_ask(&self, ctx: &Ctx) -> bool {
+        self.preset.guest() && !ctx.guest_training.known(self.keys)
+    }
+
+    /// Opens the question, on the level picked last.
+    fn ask(&mut self, ctx: &Ctx) {
+        let was = ctx.guest_training.level;
+        let k = was.and_then(|l| Level::ALL.iter().position(|x| *x == l));
+        self.asking = Some(k.unwrap_or(0));
+    }
+
+    /// A Guest said what they are: someone new as far as training goes.
+    fn answer(&mut self, ctx: &mut Ctx, level: Level) {
+        ctx.guest_training = GuestTraining::new(level);
+        self.asking = None;
+        self.way = 2;
+        self.learn_about(ctx);
+        ctx.ui_sound(UiSound::Move);
+    }
+
+    /// The rows under LESSONS: FULL AUTO, the offers, and a Guest's level.
+    fn rows(&self) -> usize {
+        self.offers.len() + 1 + usize::from(self.preset.guest())
+    }
+
+    /// The last row, where a Guest changes their level.
+    fn on_level(&self) -> bool {
+        self.preset.guest() && self.pick == self.offers.len() + 1
     }
 
     /// Where someone like this should start.
     fn proposed(&self, ctx: &Ctx) -> usize {
-        let trained = ctx
-            .store
-            .profile()
-            .training
-            .of(&self.preset.name, self.keys);
+        if self.preset.guest() && ctx.guest_training.level.is_some() {
+            return 2;
+        }
+        let trained = self.trained(ctx);
         let played = crate::skill::estimate(ctx.store.profile(), &self.preset, self.keys)
             .skill
             .songs;
@@ -229,13 +295,18 @@ impl TrainingScreen {
         self.at = At::Hub;
         self.way = self.proposed(ctx);
         self.pick = 0;
+        self.asking = None;
         if first {
             let moment = match self.way {
-                0 => "hub.new",
-                2 => "hub.suggest",
-                _ => "hub.back",
+                0 => Some("hub.new"),
+                2 => Some("hub.suggest"),
+                // Who knows if a Guest was here before.
+                _ if self.preset.guest() => None,
+                _ => Some("hub.back"),
             };
-            self.coach.say(moment, ctx.now);
+            if let Some(moment) = moment {
+                self.coach.say(moment, ctx.now);
+            }
         }
         ctx.audio.stop();
         self.hub_music = None;
@@ -269,12 +340,58 @@ impl TrainingScreen {
         s
     }
 
+    /// What the four arrows are on, for someone who isn't on a dance pad, by
+    /// their own bindings (menu keys and other arrows' keys left out).
+    fn controls(&self, ctx: &Ctx) -> Option<Controls> {
+        let device = match &self.device {
+            Some(d) => d.clone(),
+            None if self.keys => DeviceKey::Keyboard,
+            None => return None,
+        };
+        let pad = match &device {
+            DeviceKey::Hid { .. } => {
+                let of = ctx.devices.iter().find(|d| d.key == device);
+                !of.is_some_and(|d| d.gamepad)
+            }
+            _ => false,
+        };
+        if pad {
+            return None;
+        }
+        let table = ctx.store.bindings();
+        let name = |a: Action| {
+            // Alone, every player's keys play.
+            (1..=4).find_map(|player| {
+                table
+                    .for_action(player, BindingLayer::Game, a)
+                    .into_iter()
+                    .find(|b| b.device == device)
+                    .map(|b| stepcraft_input::control_name(&b.device, &b.control))
+            })
+        };
+        Some(Controls {
+            keyboard: device == DeviceKey::Keyboard,
+            names: [
+                name(Action::Left)?,
+                name(Action::Down)?,
+                name(Action::Up)?,
+                name(Action::Right)?,
+            ],
+        })
+    }
+
     /// Starts one of the ways (`lesson`: just that one).
     pub fn start(&mut self, ctx: &mut Ctx, way: Way, lesson: Option<Lesson>) {
         let seed = ctx.random();
         self.coach.hush();
         let course = match way {
-            Way::Intro => Course::Intro(Intro::new(self.keys, seed)),
+            Way::Intro => {
+                let intro = Intro::new(self.keys, seed);
+                Course::Intro(match self.controls(ctx) {
+                    Some(c) if !c.keyboard => intro.on_gamepad(),
+                    _ => intro,
+                })
+            }
             Way::Assessment => Course::Assess(Assess::new(self.know.clone(), seed)),
             Way::Lessons => Course::Lessons(Auto::new(self.know.clone(), lesson, seed)),
         };
@@ -296,6 +413,7 @@ impl TrainingScreen {
             lanes: Default::default(),
             burst: [0.0; 4],
             judgment: None,
+            uncounted: None,
             hold: None,
             paused: None,
             idle: false,
@@ -303,6 +421,11 @@ impl TrainingScreen {
             through: None,
             shake: None,
             progress: 0.0,
+            backdrop: Backdrop::new(
+                Picks::lessons(&crate::visualizer::presets::preset_dirs(ctx.store.dir())),
+                way == Way::Intro,
+                seed,
+            ),
             before: self.know.limits.keys().copied().collect(),
         }));
     }
@@ -361,6 +484,11 @@ impl TrainingScreen {
         matches!(&self.at, At::Run(_))
     }
 
+    /// A run is going, not paused.
+    pub fn stepping(&self) -> bool {
+        matches!(&self.at, At::Run(p) if p.paused.is_none())
+    }
+
     /// Remembers what the run showed; returns what is known now.
     fn keep(&mut self, ctx: &mut Ctx, p: &Playing) -> Know {
         let log = &p.run.log;
@@ -372,10 +500,6 @@ impl TrainingScreen {
         };
         // Autoplay taught nobody anything.
         if p.robot.is_some() || log.steps() == 0 {
-            return know;
-        }
-        // A Guest's training isn't kept: the next one starts from nothing.
-        if self.preset.guest() {
             return know;
         }
         let mut measured = p.run.measured();
@@ -391,7 +515,7 @@ impl TrainingScreen {
             crate::localtime::play_day_before(),
         );
         let (name, keys) = (self.preset.name.clone(), self.keys);
-        let res = ctx.store.update_training(&name, keys, |t| {
+        let add = |t: &mut Trained| {
             progress::learned(t, &know, &measured, now);
             for f in p.run.finished() {
                 progress::finished(t, f);
@@ -401,12 +525,22 @@ impl TrainingScreen {
             t.best_combo = t.best_combo.max(p.run.best_combo);
             t.train_on(&today, &yesterday);
             match p.way {
-                Way::Intro if over => t.intro = true,
+                Way::Intro if over => {
+                    t.intro = true;
+                    let open = p.run.unfinished();
+                    t.unfinished = open.iter().map(|u| u.0.to_string()).collect();
+                }
                 Way::Assessment if over => t.assessed = Some(now),
                 _ => {}
             }
-        });
-        if let Err(e) = res {
+        };
+        // A Guest's is only for as long as they stay.
+        if self.preset.guest() {
+            add(ctx.guest_training.trained_mut(keys));
+            ctx.guest_training.correct(&know, keys);
+            return know;
+        }
+        if let Err(e) = ctx.store.update_training(&name, keys, add) {
             log::warn!("training progress not saved: {e}");
         }
         // The song wheel opens on the range that fits now.
@@ -418,7 +552,10 @@ impl TrainingScreen {
 
     pub fn update(&mut self, ctx: &mut Ctx, inputs: &[Input]) -> Next {
         // The words and the pad on screen follow what is really pressed.
-        let on = ctx.raw.last().map(|p| p.device == DeviceKey::Keyboard);
+        if let Some(p) = ctx.raw.last() {
+            self.device = Some(p.device.clone());
+        }
+        let on = ctx.raw.last().map(|p| !ctx.pad_press(p));
         if let Some(keys) = on.filter(|k| *k != self.keys && !self.playing()) {
             self.keys = keys;
             self.learn_about(ctx);
@@ -435,12 +572,17 @@ impl TrainingScreen {
             self.coach.update(ctx.now, &ctx.audio);
         }
         let speaking = self.coach.speaking(ctx.now);
-        let (track, energy, bpm) = match &mut self.at {
+        let dt = ctx.dt as f32;
+        let (colors, energy, bpm) = match &mut self.at {
             At::Run(p) => {
                 p.run.music.duck_for_voice(speaking);
+                if p.paused.is_none() {
+                    let watching = p.watching(p.run.time);
+                    p.backdrop.update(&p.run, watching, speaking, ctx.now, dt);
+                }
                 let live = p.run.at(p.run.time);
                 (
-                    p.run.music.track().id,
+                    p.backdrop.palette(),
                     p.run.energy(),
                     live.map_or(100.0, |l| l.phrase.bpm),
                 )
@@ -450,12 +592,11 @@ impl TrainingScreen {
                     m.update(self.song_time);
                     m.duck_for_voice(speaking);
                 }
-                ("afterglow", 0.3, 92.0)
+                (HUB, 0.3, 92.0)
             }
         };
-        let dt = ctx.dt as f32;
         let ease = 1.0 - (-dt * 1.8).exp();
-        for (c, to) in self.colors.iter_mut().zip(palette(track)) {
+        for (c, to) in self.colors.iter_mut().zip(colors) {
             for (v, to) in c.iter_mut().zip(to) {
                 *v += (to - *v) * ease;
             }
@@ -466,6 +607,16 @@ impl TrainingScreen {
             self.travel += dt * bpm as f32 / 60.0 * (0.5 + 1.5 * self.energy);
         }
         next
+    }
+
+    /// Keeps the visualizer going behind a run (after [`update`](Self::update)).
+    pub fn show_visualizer(&mut self, ctx: &mut Ctx, renderer: &mut Renderer) {
+        if let At::Run(p) = &mut self.at {
+            ctx.update_visualizer_picked(renderer, p.backdrop.picks());
+            if let Some(energy) = p.backdrop.take_next() {
+                ctx.visualizer.next_of(energy);
+            }
+        }
     }
 
     fn paused(&self) -> Option<Pause> {
@@ -482,6 +633,10 @@ impl TrainingScreen {
                 .input(FlowScreen::Wheel, i.player, i.action, i.pressed, i.time)
             {
                 Some(FlowCommand::QuitGame) => return Next::Quit,
+                Some(FlowCommand::Back) if self.asking.is_some() => {
+                    self.asking = None;
+                    return Next::Stay;
+                }
                 Some(FlowCommand::Back) => return Next::Wheel,
                 Some(FlowCommand::PlaySong) => {
                     self.go(ctx);
@@ -501,11 +656,17 @@ impl TrainingScreen {
             self.hub_arrow(if scroll > 0 { Action::Down } else { Action::Up });
         }
         if ctx.pointer.take_right_click() {
+            if self.asking.take().is_some() {
+                return Next::Stay;
+            }
             return Next::Wheel;
         }
         if let Some(c) = ctx.pointer.take_click() {
             if let Some(k) = (0..3).find(|&k| draw::card(k).contains(c)) {
-                if k == self.way {
+                if self.asking.is_some() {
+                    self.asking = Some(k);
+                    self.go(ctx);
+                } else if k == self.way {
                     self.go(ctx);
                 } else {
                     self.way = k;
@@ -516,7 +677,15 @@ impl TrainingScreen {
     }
 
     fn hub_arrow(&mut self, a: Action) {
-        let n = self.offers.len() + 1;
+        if let Some(k) = &mut self.asking {
+            match a {
+                Action::Left | Action::Up => *k = (*k + 2) % 3,
+                Action::Right | Action::Down => *k = (*k + 1) % 3,
+                _ => {}
+            }
+            return;
+        }
+        let n = self.rows();
         match a {
             Action::Left => self.way = (self.way + 2) % 3,
             Action::Right => self.way = (self.way + 1) % 3,
@@ -535,7 +704,13 @@ impl TrainingScreen {
     }
 
     fn go(&mut self, ctx: &mut Ctx) {
+        if let Some(k) = self.asking {
+            return self.answer(ctx, Level::ALL[k]);
+        }
         let way = WAYS[self.way];
+        if way == Way::Lessons && (self.must_ask(ctx) || self.on_level()) {
+            return self.ask(ctx);
+        }
         let lesson = self.picked().filter(|_| way == Way::Lessons);
         self.start(ctx, way, lesson);
     }
@@ -585,6 +760,7 @@ impl TrainingScreen {
                     ctx.audio.seek(from - ctx.audio.global_offset());
                     self.song_time = ctx.audio.song_time();
                     p.judgment = None;
+                    p.uncounted = None;
                     p.hold = None;
                 }
                 ctx.audio.resume();
@@ -687,7 +863,11 @@ impl TrainingScreen {
             }
             p.robot = Some(r);
         }
+        let rewinding = p.run.back_to.is_some();
         p.run.update(now);
+        if rewinding && p.run.back_to.is_none() {
+            p.uncounted = None;
+        }
         p.progress = p.progress.max(p.run.progress());
         for cue in std::mem::take(&mut p.run.cues) {
             p.react(ctx, &mut self.coach, cue);
@@ -727,7 +907,7 @@ impl TrainingScreen {
         if p.robot.is_some() {
             // Shown as if it counted.
             self.know = know.clone();
-            let mut t = stepcraft_config::Trained {
+            let mut t = Trained {
                 steps: u64::from(p.run.log.steps()),
                 ..Default::default()
             };
@@ -746,12 +926,14 @@ impl TrainingScreen {
             }
         }
         let finished = p.run.finished().to_vec();
+        let unfinished = p.run.unfinished().iter().map(|u| u.1).collect();
         self.at = At::Summary(Box::new(Summary {
             way: p.way,
             from,
             to: self.city.clone(),
             since: ctx.now,
             finished,
+            unfinished,
             know: self.know.clone(),
             steps: p.run.log.steps(),
             combo: p.run.best_combo,
@@ -811,6 +993,13 @@ impl TrainingScreen {
             Some(After::Train) => {
                 let new = matches!(&self.at, At::Summary(s) if s.way == Way::Intro);
                 let way = if new { Way::Assessment } else { Way::Lessons };
+                if way == Way::Lessons && self.must_ask(ctx) {
+                    self.coach.hush();
+                    self.open_hub(ctx, false);
+                    self.way = 2;
+                    self.ask(ctx);
+                    return Next::Stay;
+                }
                 self.start(ctx, way, None);
             }
             Some(After::Songs) => return Next::Wheel,
@@ -923,10 +1112,12 @@ impl Playing {
 
     fn react(&mut self, ctx: &mut Ctx, coach: &mut Coach, cue: Cue) {
         let now = ctx.now;
+        self.backdrop.react(&cue, now);
         match cue {
             Cue::Say(m) => coach.say(&m, now),
             Cue::Row(j, columns) => {
                 self.judgment = Some((j, now));
+                self.uncounted = None;
                 if matches!(j, TapJudgment::Miss) {
                     return;
                 }
@@ -938,6 +1129,7 @@ impl Playing {
                         tier: judgment_tier(j),
                         age: 0.0,
                         bright: self.run.combo >= 100,
+                        grey: false,
                     });
                     self.burst[c] = if j.at_least(TapJudgment::Great) {
                         1.0
@@ -951,6 +1143,14 @@ impl Playing {
                 if kept {
                     self.burst[usize::from(c)] = 1.0;
                 }
+            }
+            Cue::Uncounted(c, off) => {
+                let u = Uncounted::new(off, &TimingWindows::ITG, now);
+                let l = &mut self.lanes[usize::from(c)];
+                l.flash = 1.0;
+                l.color = uncounted::GREY;
+                l.explosion = Some(u.explosion());
+                self.uncounted = Some(u);
             }
             Cue::Bomb(_) => ctx.ui_sounds.play(&ctx.audio, UiSound::Mine, 100, now),
             Cue::Found(c) => {
@@ -968,6 +1168,7 @@ impl Playing {
                 self.shake = Some(now);
                 coach.say("shake", now);
             }
+            Cue::Mash => coach.say("mash", now),
             Cue::Streak(n) => self.streak = Some((n, now)),
         }
     }

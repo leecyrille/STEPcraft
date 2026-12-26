@@ -44,6 +44,9 @@ pub struct Account {
     /// Unix seconds of connecting: the first one's shared settings count.
     pub since: u64,
     pub sent: Sent,
+    /// The profile's old names ([`stepcraft_config::Launcher::joined`]) whose
+    /// results `sent` knows of.
+    pub joined: Vec<String>,
     /// Results read from the server so far.
     pub read_to: u64,
     /// Settings follow the player.
@@ -130,6 +133,22 @@ impl Accounts {
         a.since = now;
         a.take(me);
         self.profiles.insert(profile.into(), a);
+    }
+
+    /// Profiles `old` and `name` are one now, called `name`: it goes on with
+    /// the connection that was here first, the switched on ones before the
+    /// others. Returns the tokens of the rest.
+    pub fn join(&mut self, old: &str, name: &str) -> Vec<String> {
+        let mut had: Vec<(String, Account)> = [old, name]
+            .iter()
+            .filter_map(|n| self.profiles.remove_entry(*n))
+            .collect();
+        had.sort_by_key(|(_, a)| (!a.live(), a.since));
+        let mut had = had.into_iter();
+        if let Some((_, a)) = had.next() {
+            self.profiles.insert(name.into(), a);
+        }
+        had.map(|(_, a)| a.token).collect()
     }
 
     pub fn disconnect(&mut self, profile: &str) -> Option<String> {

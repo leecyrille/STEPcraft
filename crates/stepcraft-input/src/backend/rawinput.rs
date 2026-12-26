@@ -8,7 +8,7 @@
 //!
 //! The handle is also SDL3's mouse id on Windows (`SDL_MouseID` is the raw
 //! input handle cast to 32 bits), so the game can match SDL's mouse names.
-//! SDL only registers mouse raw input in relative mode, which STEPcraft never
+//! SDL only registers mouse raw input in relative mode, which StepStream never
 //! uses, so the two registrations don't fight. Legacy mouse messages are not
 //! suppressed: the pointer and SDL's normal mouse events keep working.
 

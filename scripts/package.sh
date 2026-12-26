@@ -34,9 +34,12 @@ cp "$bin/stepcraft$exe" "$bin/stepcraft-pack-optimizer$exe" "$root/"
 if [[ -f "$bin/stepcraft-visualizer$exe" ]]; then
   cp "$bin/stepcraft-visualizer$exe" "$root/"
 fi
-# Double-click launchers (docs/SPEC.md "Locked and Unlocked launchers").
-cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Locked$exe"
-cp "$bin/stepcraft-launcher$exe" "$root/STEPcraft Unlocked$exe"
+# Double-click launchers (docs/SPEC.md "Locked and Unlocked launchers" and "Kiosk").
+cp "$bin/stepcraft-launcher$exe" "$root/StepStream Locked$exe"
+cp "$bin/stepcraft-launcher$exe" "$root/StepStream Unlocked$exe"
+for name in "1 Pad + Profiles" "2 Pads + Profiles" "Kiosk 1 Pad" "Kiosk 2 Pad" "Kiosk All Pads"; do
+  cp "$bin/stepcraft-launcher$exe" "$root/StepStream $name$exe"
+done
 cp LICENSE NOTICE THIRD-PARTY-LICENSES.txt "$root/"
 sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$arch/" "$readme" > "$root/README.txt"
 if [[ -n "$exe" ]]; then
@@ -46,7 +49,7 @@ fi
 cp brand/fonts/*.otf brand/fonts/*.ttf brand/fonts/*.txt "$root/fonts/"
 # Never ship Microsoft fonts that may sit in a maintainer's checkout.
 rm -f "$root/fonts/BAUHS93.TTF" "$root/fonts/FREESCPT.TTF"
-cp brand/out/STEPcraft-logo.png "$root/images/"
+cp brand/out/StepStream-logo.png "$root/images/"
 cp brand/out/icons/* "$root/images/icons/"
 cp -r assets/coach assets/noteskins assets/sounds assets/visualizer "$root/assets/"
 if [[ -n "$extras" ]]; then

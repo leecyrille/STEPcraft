@@ -54,13 +54,18 @@ pub(super) struct Scene {
     pub online: bool,
     /// Somebody plays as Guest: every song shows, no difficulty range.
     pub guest: bool,
+    /// A public cabinet: the owner's favorites and profiles stay out of it.
+    pub kiosk: bool,
 }
 
 /// The rows that do something in `s`.
 pub(super) fn items(s: Scene) -> Vec<Item> {
     let mut v = Vec::new();
     if s.song {
-        v.extend([Item::Favorite, Item::Modifiers, Item::Practice]);
+        if !s.kiosk {
+            v.push(Item::Favorite);
+        }
+        v.extend([Item::Modifiers, Item::Practice]);
     }
     // A search ignores the range and its filter.
     if !s.searching && !s.traditional && !s.guest {
@@ -70,7 +75,7 @@ pub(super) fn items(s: Scene) -> Vec<Item> {
     if !s.groups {
         v.push(Item::Random);
     }
-    if !s.traditional {
+    if !s.traditional && !s.kiosk {
         v.push(Item::Profile);
     }
     if s.online {
@@ -183,6 +188,7 @@ impl WheelScreen {
             traditional: self.session.traditional,
             online: ctx.online.on(),
             guest: self.session.has_guest(),
+            kiosk: self.kiosk,
         }
     }
 
@@ -305,7 +311,7 @@ impl WheelScreen {
 
     /// Stars the selected song, or takes its star away.
     pub(super) fn toggle_favorite(&mut self, ctx: &mut Ctx) {
-        if self.folders.is_some() {
+        if self.folders.is_some() || self.kiosk {
             return;
         }
         let Some(song) = self.selected_song() else {
@@ -462,6 +468,7 @@ impl WheelScreen {
             scene.song,
             scene.searching || scene.traditional || scene.guest,
         ) {
+            (true, _) if scene.kiosk => "Practice, search",
             (true, false) => "Favorite, filter, search",
             (true, true) => "Favorite, search",
             (false, false) => "Filter, range, search",
@@ -477,7 +484,8 @@ impl WheelScreen {
             if self.folder_parent.is_some() {
                 v.push((back, false, "All groups"));
             } else if ctx.has_launcher {
-                v.push((back, false, "Launcher"));
+                let to = if self.kiosk { "Start over" } else { "Launcher" };
+                v.push((back, false, to));
             }
             return v;
         }
@@ -709,6 +717,17 @@ mod tests {
             items(groups),
             [Item::ShowAll, Item::Range, Item::Search, Item::Profile]
         );
+        // A public cabinet leaves the owner's things out.
+        let kiosk = |s: Scene| Scene {
+            kiosk: true,
+            guest: true,
+            ..s
+        };
+        assert_eq!(
+            items(kiosk(song)),
+            [Item::Modifiers, Item::Practice, Item::Search, Item::Random]
+        );
+        assert_eq!(items(kiosk(groups)), [Item::Search]);
         // No range in the traditional menu or while searching.
         for s in [
             Scene {

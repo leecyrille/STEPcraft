@@ -15,6 +15,7 @@ use stepcraft_music::{Role, SectionKind, Segment, Session, Stream, Track};
 use stepcraft_render::Quant;
 
 use super::feet::{Feet, Move};
+use crate::screens::uncounted::{counted, nearest};
 
 /// Silence before the first beat (s).
 pub const LEAD_IN: f64 = 2.0;
@@ -27,6 +28,15 @@ const TRY_LEAD: f64 = 2.2;
 /// run pauses.
 const IDLE_STEPS: f64 = 10.0;
 const IDLE_WAIT: f64 = 60.0;
+/// Presses closer together than this are in a hurry (s).
+const HURRY: f64 = 0.35;
+/// How far back it looks for hammering (s).
+const MASH: f64 = 1.5;
+/// Steps this near make a press count as a try (s).
+const NEAR: f64 = 1.5;
+/// This long after the player's last step (s) a press is no longer one more
+/// step but one while there is nothing to hit.
+const STEPPING: f64 = 1.5;
 /// Combos worth a word.
 const STREAKS: [u32; 3] = [25, 50, 100];
 
@@ -65,6 +75,9 @@ pub enum Cue {
     /// A hold was kept (or let go).
     Hold(bool, u8),
     Bomb(u8),
+    /// A press while there is nothing to hit: its arrow, and how far off it
+    /// was from a step only shown, or from the beat.
+    Uncounted(u8, Option<f64>),
     /// One of the arrows to find was found.
     Found(u8),
     /// All of them were.
@@ -73,6 +86,8 @@ pub enum Cue {
     Through,
     /// Something else comes now.
     Shake,
+    /// Hammering the arrows began: nothing counts until it stops.
+    Mash,
     /// A combo worth lights.
     Streak(u32),
 }
@@ -117,6 +132,8 @@ impl Live {
 struct Row {
     phrase: usize,
     quick: bool,
+    /// From the start of the phrase.
+    beat: f64,
     columns: Vec<u8>,
     /// The first foot's offset (jumps).
     first: Option<f64>,
@@ -153,6 +170,10 @@ pub struct Run {
     idle: f64,
     last_miss: Option<f64>,
     last_press: f64,
+    /// The latest presses: when, which arrow, and whether it was for
+    /// nothing.
+    recent: VecDeque<(f64, u8, bool)>,
+    mashing: bool,
     pub time: f64,
     /// Played up to here before a pause; it is on its way back there.
     pub back_to: Option<f64>,
@@ -191,6 +212,8 @@ impl Run {
             idle: 0.0,
             last_miss: None,
             last_press: 0.0,
+            recent: VecDeque::new(),
+            mashing: false,
             time: -LEAD_IN,
             back_to: None,
         };
@@ -373,6 +396,7 @@ impl Run {
                         Row {
                             phrase: k,
                             quick: s.quick,
+                            beat: s.beat,
                             columns: s.arrows.iter().map(|a| a.0).collect(),
                             first: None,
                         },
@@ -431,6 +455,8 @@ impl Run {
         self.time = -LEAD_IN;
         self.back_to = None;
         self.last_press = 0.0;
+        self.recent.clear();
+        self.mashing = false;
         self.go_on();
     }
 
@@ -515,6 +541,7 @@ impl Run {
                 o.empty += u32::from(!held);
             }
         }
+        self.mashing &= self.hammered(t);
         let ev = self.judge.update(t);
         self.take(ev);
         self.begin(t);
@@ -654,16 +681,26 @@ impl Run {
         self.last_press = t;
         if self.back_to.is_some() {
             // Getting in position: only steps still open count.
-            let ev = self.judge.press(column, t);
-            return self.take(ev);
+            return self.hit(column, t, true);
         }
+        let mut finding = false;
         let i = self.lives.partition_point(|l| l.start <= t);
         if let Some(k) = i.checked_sub(1) {
             // The offsets count for the phrase the press falls in.
             let base = self.log.phrases.len() - self.lives.len();
             self.log.phrases[base + k].presses += 1;
+            let wanted = self.lives[k].left.front() == Some(&column);
+            let looking = !self.lives[k].left.is_empty();
+            // One arrow at a time, on purpose.
+            let lately = |s: f64| self.recent.iter().filter(move |p| t - p.0 < s);
+            let calm = lately(HURRY).all(|p| p.1 == column) && lately(MASH).count() < 4;
+            if looking && !calm && lately(MASH).count() >= 5 {
+                self.cues.push(Cue::Say("mash".into()));
+            }
             let l = &mut self.lives[k];
-            if l.left.front() == Some(&column) {
+            // An arrow found, or another one than the one looked for.
+            finding = looking;
+            if wanted && calm {
                 l.left.pop_front();
                 l.since = t;
                 l.helped = false;
@@ -688,8 +725,102 @@ impl Run {
                 }
             }
         }
+        self.hit(column, t, !finding);
+    }
+
+    /// The press goes to the judge. One that hits nothing while nothing can
+    /// be hit is answered too, if `answer`; the log doesn't hear of it.
+    fn hit(&mut self, column: u8, t: f64, answer: bool) {
         let ev = self.judge.press(column, t);
+        // Getting back in position isn't hammering.
+        if self.back_to.is_none() {
+            self.watch(column, t, &ev);
+        }
+        if answer && !counted(&ev, column) && !self.stepping(t) {
+            self.cues
+                .push(Cue::Uncounted(column, self.off_beat(column, t)));
+        }
         self.take(ev);
+    }
+
+    /// Looks out for hammering: is this press for a step, or one of many for
+    /// nothing?
+    fn watch(&mut self, column: u8, t: f64, ev: &[JudgeEvent]) {
+        let hit = ev.iter().any(|e| {
+            matches!(e, JudgeEvent::Tap { column: c, judgment, .. }
+                if *c == column && *judgment != TapJudgment::Miss)
+        });
+        let before = self.recent.back().copied();
+        let hurried = before.is_some_and(|b| t - b.0 < HURRY);
+        // A foot that bounces once after its step.
+        let bounce = !hit && hurried && before.is_some_and(|b| b.1 == column && !b.2);
+        let stray = !hit && hurried && !bounce;
+        // `true` for a bounce too: the next one is no bounce any more.
+        self.recent.push_back((t, column, !hit));
+        while self.recent.front().is_some_and(|p| t - p.0 > MASH) {
+            self.recent.pop_front();
+        }
+        // Only while there are steps to do: anyone may stamp along with a
+        // demonstration.
+        let near = self
+            .arrows
+            .iter()
+            .find(|a| !a.shown && a.kind != NoteKind::Mine && (a.time - t).abs() < NEAR)
+            .map(|a| a.phrase);
+        let Some(k) = near else {
+            return;
+        };
+        let o = &mut self.log.phrases[k];
+        o.tries += u32::from(!bounce);
+        o.stray += u32::from(stray);
+        if !self.mashing && self.hammered(t) {
+            self.mashing = true;
+            self.cues.push(Cue::Mash);
+        }
+    }
+
+    /// The last moments were far more presses than steps, mostly for nothing.
+    fn hammered(&self, t: f64) -> bool {
+        let of = || self.recent.iter().filter(|p| t - p.0 < MASH);
+        let asked = self
+            .arrows
+            .iter()
+            .filter(|a| !a.shown && a.kind != NoteKind::Mine)
+            .filter(|a| a.time > t - MASH && a.time <= t)
+            .count();
+        of().filter(|p| p.2).count() >= 5 && of().count() as f64 >= 1.6 * asked as f64 + 2.0
+    }
+
+    /// The player has steps to hit about now.
+    fn stepping(&self, t: f64) -> bool {
+        let window = self.windows.boo_window();
+        self.back_to.is_none()
+            && self.arrows.iter().any(|a| {
+                !a.shown
+                    && a.kind != NoteKind::Mine
+                    && a.time <= t + window
+                    && a.end >= t - STEPPING
+            })
+    }
+
+    /// How far a press at `t` is off a step going by in its column that
+    /// isn't to be hit, or with no steps around off the music's beat.
+    fn off_beat(&self, column: u8, t: f64) -> Option<f64> {
+        let window = self.windows.boo_window();
+        let steps = || self.arrows.iter().filter(|a| a.kind != NoteKind::Mine);
+        if self.back_to.is_some() || steps().any(|a| (a.time - t).abs() < 1.0) {
+            let lane = steps().filter(|a| a.column == column).map(|a| a.time);
+            return nearest(lane, t, window);
+        }
+        let s = &self.segments;
+        let i = s.partition_point(|s| s.start_time <= t).max(1);
+        let s = s.get(i - 1)?;
+        let beat = 60.0 / s.bpm;
+        let k = ((t - s.start_time) / beat).round();
+        // Before the music there is no beat to be on.
+        (k >= 0.0)
+            .then_some(t - (s.start_time + k * beat))
+            .filter(|o| o.abs() <= window)
     }
 
     pub fn release(&mut self, column: u8, t: f64) {
@@ -714,7 +845,7 @@ impl Run {
                     let c = usize::from(column);
                     o.arrow_due[c] += 1;
                     o.arrow_lost[c] += u32::from(lost(judgment));
-                    if judgment != TapJudgment::Miss {
+                    if judgment != TapJudgment::Miss && !self.mashing {
                         o.offsets.push((offset * 1000.0) as f32);
                         match r.first {
                             Some(f) => o.jump_gaps.push(((offset - f).abs() * 1000.0) as f32),
@@ -732,17 +863,21 @@ impl Run {
                         continue;
                     };
                     let o = &mut self.log.phrases[r.phrase];
+                    // Hammering hits some of them: that is luck.
+                    let luck = self.mashing && judgment != TapJudgment::Miss;
+                    let judgment = if luck { TapJudgment::Miss } else { judgment };
                     let bad = lost(judgment);
                     o.due += 1;
                     o.lost += u32::from(bad);
                     o.great += u32::from(judgment.at_least(TapJudgment::Great));
                     o.perfect += u32::from(judgment.at_least(TapJudgment::Perfect));
                     if r.quick {
-                        o.quick += 1;
-                        o.quick_lost += u32::from(bad);
+                        o.quick_row(r.beat, bad);
                     }
                     self.row(time, judgment);
-                    self.cues.push(Cue::Row(judgment, r.columns));
+                    if !luck {
+                        self.cues.push(Cue::Row(judgment, r.columns));
+                    }
                 }
                 JudgeEvent::Hold {
                     column,
@@ -838,13 +973,20 @@ impl Run {
         Lesson::ALL
             .into_iter()
             .filter(|l| {
-                let of = self.log.phrases.iter();
-                of.filter(|o| o.lesson == Some(*l) && !o.away())
-                    .map(|o| o.quick)
-                    .sum::<u32>()
-                    >= 12
+                let of = || self.log.phrases.iter().filter(|o| o.counts());
+                let own = of().filter(|o| o.lesson == Some(*l) && o.parts.is_empty());
+                let parts = of().flat_map(|o| &o.parts).filter(|p| p.what.lesson == *l);
+                own.map(|o| o.quick).sum::<u32>() + parts.map(|p| p.due).sum::<u32>() >= 12
             })
             .collect()
+    }
+
+    /// Parts of the Intro that weren't learned yet: id and title.
+    pub fn unfinished(&self) -> Vec<(&'static str, &'static str)> {
+        match &self.course {
+            Course::Intro(i) => i.unfinished(),
+            _ => Vec::new(),
+        }
     }
 
     pub fn finished(&self) -> &[Finished] {
@@ -907,8 +1049,13 @@ impl Robot {
             .collect();
         for a in &fresh {
             let o = &run.log.phrases[a.phrase];
-            let share = o.lesson.map_or(1.0, |l| l.usual_share());
-            let miss = lost_at(o.speed, self.limit * share);
+            let beat = run.rows.get(&a.row).map_or(0.0, |r| r.beat);
+            let part = (o.parts.iter()).find(|p| (p.from..p.to).contains(&beat));
+            let (speed, share) = match (part, o.lesson) {
+                (Some(p), _) => (p.speed, p.what.usual_share()),
+                (None, l) => (o.speed, l.map_or(1.0, |l| l.usual_share())),
+            };
+            let miss = lost_at(speed, self.limit * share);
             if self.limit.is_finite() && self.rng.chance(miss) {
                 continue;
             }
@@ -995,7 +1142,7 @@ mod tests {
     #[test]
     fn the_intro_from_start_to_end() {
         let robot = Robot::new(4.0, 20.0, 5);
-        let (run, cues) = play(Course::Intro(Intro::new(false, 1)), robot, 420.0);
+        let (run, cues) = play(Course::Intro(Intro::new(false, 1)), robot, 500.0);
         assert!(cues.contains(&Cue::AllFound));
         assert!(said(&cues, "intro.welcome") && said(&cues, "intro.song"));
         // Someone who leaves their feet where they land isn't told to.
@@ -1036,10 +1183,13 @@ mod tests {
         for limit in [3.0, 6.5] {
             let course = Course::Assess(Assess::new(Know::default(), 2));
             let (run, _) = play(course, Robot::new(limit, 25.0, 9), 400.0);
-            let k = run.know(&Know::default());
+            let Course::Assess(a) = &run.course else {
+                panic!("another course");
+            };
+            let k = a.know(&run.log);
             let off = (k.streams() / limit).log2().abs();
             assert!(off < 0.4, "{limit}: {}", k.streams());
-            assert!(run.measured().contains(&Lesson::Streams));
+            assert!(run.measured().contains(&Lesson::Streams) && k.mix.is_some());
         }
     }
 
@@ -1071,6 +1221,145 @@ mod tests {
         assert!(matches!(run.lives[0].phrase.kind, PhraseKind::Song { .. }));
     }
 
+    /// Plays `secs` seconds: the arrows are found properly, then `press` says
+    /// what is pressed each thirtieth of a second.
+    fn hammer(course: Course, secs: f64, mut press: impl FnMut(&Run, u32) -> Vec<u8>) -> Run {
+        let mut run = Run::new(course, false, TimingWindows::ITG, 8000, 3);
+        let mut robot = Robot::new(f64::INFINITY, 5.0, 1);
+        let mut t = -LEAD_IN;
+        for frame in 0.. {
+            t += 1.0 / 30.0;
+            if t > secs || run.over() {
+                break;
+            }
+            let finding = run.at(t).is_some_and(|l| !l.left.is_empty());
+            for (at, c, down) in robot.due(&run, t) {
+                if finding && down {
+                    run.press(c, at);
+                    run.release(c, at);
+                }
+            }
+            if !finding && t > 0.0 {
+                for c in press(&run, frame) {
+                    run.press(c, t);
+                    run.release(c, t);
+                }
+            }
+            run.update(t);
+        }
+        run
+    }
+
+    #[test]
+    fn hammering_the_arrows_gets_nobody_further() {
+        let mut rng = Rng::new(4);
+        let any = |every: u32| {
+            let mut rng = rng.clone();
+            rng.unit();
+            move |_: &Run, f: u32| {
+                if f.is_multiple_of(every) {
+                    vec![rng.below(4) as u8]
+                } else {
+                    vec![]
+                }
+            }
+        };
+        let intro = || Course::Intro(Intro::new(false, 1));
+        for every in [3, 4, 5, 6] {
+            let run = hammer(intro(), 240.0, any(every));
+            let title = &run.at(run.time).unwrap().phrase.title;
+            assert_eq!(title, "STEP ON THE BEAT", "every {every}");
+            assert!(said(&run.cues, "mash") && run.cues.contains(&Cue::Mash));
+            assert!(run.combo < 8 && run.know(&Know::default()).limits.is_empty());
+        }
+        // Only the arrow that is asked for, as fast as it goes, and all four
+        // at once.
+        let one = |_: &Run, f: u32| if f.is_multiple_of(4) { vec![0] } else { vec![] };
+        let all = |_: &Run, f: u32| {
+            if f.is_multiple_of(8) {
+                vec![0, 1, 2, 3]
+            } else {
+                vec![]
+            }
+        };
+        for run in [hammer(intro(), 200.0, one), hammer(intro(), 200.0, all)] {
+            let title = &run.at(run.time).unwrap().phrase.title;
+            assert_eq!(title, "STEP ON THE BEAT");
+        }
+        // It teaches the assessment and the lessons nothing either.
+        let run = hammer(
+            Course::Assess(Assess::new(Know::default(), 2)),
+            120.0,
+            any(4),
+        );
+        assert!(run.measured().is_empty(), "{:?}", run.measured());
+        let mut know = Know::default();
+        know.limits.insert(Lesson::Streams, (2.5, 0.2));
+        let auto = Auto::new(know, Some(Lesson::Streams), 4);
+        let run = hammer(Course::Lessons(auto), 120.0, any(4));
+        assert!(run.measured().is_empty() && run.finished().is_empty());
+        // Nor are the arrows found that way.
+        let mut run = Run::new(intro(), false, TimingWindows::ITG, 8000, 3);
+        for f in 0..1800u32 {
+            let t = f64::from(f) / 30.0;
+            if f.is_multiple_of(5) {
+                run.press(rng.below(4) as u8, t);
+            }
+            run.update(t);
+        }
+        assert!(run.wanted().is_some() && said(&run.cues, "mash"));
+    }
+
+    #[test]
+    fn holds_that_are_never_held_are_not_learned() {
+        // Every step on time, and straight off again.
+        let tap = |run: &Run, _: u32| -> Vec<u8> {
+            let t = run.time + 1.0 / 30.0;
+            let now = |a: &&Arrow| !a.shown && (0.0..1.0 / 30.0).contains(&(t - a.time));
+            run.arrows.iter().filter(now).map(|a| a.column).collect()
+        };
+        let run = hammer(Course::Intro(Intro::new(false, 1)), 600.0, tap);
+        assert!(run.over());
+        assert_eq!(run.unfinished(), [("hold", "HOLDS")]);
+        for moment in ["intro.later", "intro.again", "intro.unfinished"] {
+            assert!(said(&run.cues, moment), "{moment}");
+        }
+        // Holding on, there is nothing to come back to.
+        let robot = Robot::new(f64::INFINITY, 10.0, 5);
+        let (run, _) = play(Course::Intro(Intro::new(false, 1)), robot, 500.0);
+        assert!(run.unfinished().is_empty());
+    }
+
+    #[test]
+    fn honest_beginners_are_not_taken_for_hammering() {
+        // Every step twice, as a foot that bounces; and stamping along on the
+        // beats between two steps.
+        for (what, later) in [("bounces", 0.18), ("stamps", 0.55)] {
+            let press = |run: &Run, _: u32| -> Vec<u8> {
+                let t = run.time + 1.0 / 30.0;
+                let at = |x: f64| (0.0..1.0 / 30.0).contains(&(t - x));
+                let mine = || run.arrows.iter().filter(|a| !a.shown);
+                let step = mine().find(|a| at(a.time));
+                let more = mine()
+                    .find(|a| at(a.time + later))
+                    .filter(|a| !mine().any(|b| b.time > a.time && b.time < t + 0.4));
+                step.or(more).map(|a| a.column).into_iter().collect()
+            };
+            let run = hammer(Course::Intro(Intro::new(false, 1)), 100.0, press);
+            assert!(!run.cues.contains(&Cue::Mash), "{what}");
+            assert!(!run.log.phrases.iter().any(|o| o.mashing()), "{what}");
+            let title = &run.at(run.time).unwrap().phrase.title;
+            assert_ne!(title, "STEP ON THE BEAT", "{what}");
+        }
+        // Way over their head, but trying.
+        for limit in [0.8, 1.5, 3.0] {
+            let robot = Robot::new(limit, 60.0, 5);
+            let (run, cues) = play(Course::Intro(Intro::new(false, 1)), robot, 700.0);
+            assert!(!cues.contains(&Cue::Mash), "{limit}");
+            assert!(!run.log.phrases.iter().any(|o| o.mashing()), "{limit}");
+        }
+    }
+
     #[test]
     fn nobody_there() {
         let course = Course::Assess(Assess::new(Know::default(), 2));
@@ -1083,5 +1372,91 @@ mod tests {
         }
         run.wake();
         assert!(!run.is_idle());
+    }
+
+    /// Presses while there is nothing to hit are answered, and change
+    /// nothing but the count of presses.
+    #[test]
+    fn presses_before_the_first_step_are_answered_only() {
+        let know = Know::default();
+        let course = Course::Lessons(Auto::new(know, Some(Lesson::Timing), 1));
+        let mut run = Run::new(course, false, TimingWindows::ITG, 8000, 3);
+        let answers = |run: &mut Run| -> Vec<Cue> {
+            let cues = std::mem::take(&mut run.cues);
+            let is = |c: &Cue| matches!(c, Cue::Uncounted(..));
+            cues.into_iter().filter(is).collect()
+        };
+        // Before the music: no beat to be timed by.
+        run.update(-1.0);
+        run.press(2, -1.0);
+        run.release(2, -0.9);
+        assert_eq!(answers(&mut run), [Cue::Uncounted(2, None)]);
+        // The lesson begins with steps to watch: timed by those.
+        let first = run.arrows.iter().find(|a| !a.shown).unwrap().time;
+        let shown = run.arrows.iter().find(|a| a.shown).cloned().unwrap();
+        assert!(shown.time < first - 1.0, "{} {first}", shown.time);
+        run.update(shown.time);
+        run.press(shown.column, shown.time + 0.02);
+        let got = answers(&mut run);
+        let [Cue::Uncounted(c, Some(off))] = got[..] else {
+            panic!("{got:?}");
+        };
+        assert_eq!(c, shown.column);
+        assert!((off - 0.02).abs() < 1e-6, "{off}");
+        assert_eq!((run.log.steps(), run.combo), (0, 0));
+        assert!(run.log.phrases.iter().all(|o| o.offsets.is_empty()));
+        // The first step counts and isn't answered in grey; one more press
+        // among the steps isn't either.
+        let a = run.arrows.iter().find(|a| !a.shown).cloned().unwrap();
+        let mut t = shown.time;
+        while t < a.time - 0.05 {
+            run.update(t);
+            t += 1.0 / 30.0;
+        }
+        run.cues.clear();
+        run.press(a.column, a.time);
+        run.press((a.column + 1) % 4, a.time + 0.01);
+        assert_eq!(answers(&mut run), []);
+    }
+
+    /// With no steps around at all, the music's beat is what there is.
+    #[test]
+    fn with_no_steps_around_the_beat_times_a_press() {
+        let course = Course::Intro(Intro::new(false, 1));
+        let mut run = Run::new(course, false, TimingWindows::ITG, 8000, 3);
+        let beat = 60.0 / run.segments[0].bpm;
+        assert!(run.arrows.iter().all(|a| a.time > beat + 1.0));
+        run.update(beat);
+        run.cues.clear();
+        run.press(0, beat + 0.05);
+        let [Cue::Uncounted(0, Some(off))] = run.cues[..] else {
+            panic!("{:?}", run.cues);
+        };
+        assert!((off - 0.05).abs() < 1e-6, "{off}");
+    }
+
+    /// On the way back to a pause the grey steps are timed, not judged.
+    #[test]
+    fn grey_steps_are_timed_but_not_judged() {
+        let know = Know::default();
+        let course = Course::Lessons(Auto::new(know, Some(Lesson::Timing), 1));
+        let mut run = Run::new(course, false, TimingWindows::ITG, 8000, 3);
+        let first = run.arrows.iter().find(|a| !a.shown).cloned().unwrap();
+        let mut t = -LEAD_IN;
+        while t < first.time + 1.0 {
+            t += 1.0 / 30.0;
+            run.update(t);
+        }
+        let before = (run.log.phrases.clone(), run.combo, run.form);
+        run.rewind().expect("it was stepping");
+        run.update(first.time);
+        run.cues.clear();
+        run.press(first.column, first.time + 0.03);
+        let [Cue::Uncounted(c, Some(off))] = run.cues[..] else {
+            panic!("{:?}", run.cues);
+        };
+        assert_eq!(c, first.column);
+        assert!((off - 0.03).abs() < 1e-6, "{off}");
+        assert_eq!(before, (run.log.phrases.clone(), run.combo, run.form));
     }
 }

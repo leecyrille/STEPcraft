@@ -6,7 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 use stepcraft_config::{
-    JudgeTiming, Moments, Profile, ScoreEntry, ScoreKey, SkillPlay, Trained, SKILL_PLAYS,
+    sides::trim_skill_plays, JudgeTiming, Moments, Profile, ScoreEntry, ScoreKey, SkillPlay,
+    Trained,
 };
 
 use super::account::Sent;
@@ -170,8 +171,7 @@ pub fn take_in(p: &mut Profile, name: &str, item: Item, sent: &mut Sent) {
         play.moments = l.moments.map(Into::into);
         d.skill.insert(at, play);
     }
-    let extra = d.skill.len().saturating_sub(SKILL_PLAYS);
-    d.skill.drain(..extra);
+    trim_skill_plays(&mut d.skill);
     for b in item.scores {
         let Some(timing) = JudgeTiming::from_key(&b.timing) else {
             continue;
@@ -227,6 +227,7 @@ mod tests {
             difficulty: "Hard".into(),
             rate_mod: false,
             speed: SpeedTier::Any,
+            side: Some(Default::default()),
         };
         let s = Score {
             percent,
@@ -297,7 +298,7 @@ mod tests {
     #[test]
     fn a_long_history_is_cut_up() {
         let mut a = Profile::default();
-        for k in 0..SKILL_PLAYS as u64 {
+        for k in 0..stepcraft_config::SKILL_PLAYS as u64 {
             play(&mut a, "C450", 1_000 + k * 100, 50.0);
         }
         for s in &mut a.players.get_mut("C450").unwrap().skill {

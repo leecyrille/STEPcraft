@@ -41,6 +41,7 @@ pub mod mods;
 pub mod moments;
 pub mod profile;
 pub mod settings;
+pub mod sides;
 pub mod speed;
 mod store;
 pub mod theme;
@@ -67,12 +68,13 @@ pub use profile::{
     SpeedTier, SKILL_PLAYS,
 };
 pub use settings::{
-    AccuracyPosition, CoachVoice, DeviceRole, DeviceRule, HeavyPresets, InputSettings, JudgeTiming,
-    LauncherSettings, MachineSettings, MachineVisualizerApp, MenuStyle, OptimizerSettings,
-    OptimizerVideo, Quality, Resolution, Settings, SongBackground, SpinAxis, SpinDevice, TargetFps,
-    UpdateMode, UpdateSettings, VideoSettings, VisualizerKind, VisualizerPresets,
-    VisualizerResolution,
+    on_small_board, AccuracyPosition, CoachVoice, DeviceRole, DeviceRule, HeavyPresets,
+    InputSettings, JudgeTiming, LauncherSettings, MachineSettings, MachineVisualizerApp, MenuStyle,
+    OptimizerSettings, OptimizerVideo, Quality, Resolution, Settings, SongBackground, SpinAxis,
+    SpinDevice, TargetFps, UpdateMode, UpdateSettings, VideoSettings, VisualizerKind,
+    VisualizerPresets, VisualizerResolution,
 };
+pub use sides::{Filed, Pair, SideAnswers, SideSettings};
 pub use speed::SpeedMod;
 pub use store::{ConfigChange, ConfigFile, ConfigStore};
 pub use theme::{PlayerColors, Rgb, ThemeColors, ThemeFonts, ThemeSettings};

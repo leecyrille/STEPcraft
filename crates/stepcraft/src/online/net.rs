@@ -70,7 +70,7 @@ fn config(url: &str, token: Option<&str>, body: &Path, seconds: u32) -> String {
     };
     c += &format!("proto = \"{proto}\"\nconnect-timeout = 10\nmax-time = {seconds}\n");
     c += &format!(
-        "user-agent = \"STEPcraft/{}\"\nsilent\nshow-error\nwrite-out = \"\\n%{{http_code}}\"\n",
+        "user-agent = \"StepStream/{}\"\nsilent\nshow-error\nwrite-out = \"\\n%{{http_code}}\"\n",
         env!("CARGO_PKG_VERSION")
     );
     c

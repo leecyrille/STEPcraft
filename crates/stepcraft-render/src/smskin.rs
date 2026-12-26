@@ -334,7 +334,7 @@ pub fn parse_commands(text: &str, c: &mut Cmds) {
 
 // ---- the Lua subset -------------------------------------------------------------------------
 
-/// A Lua expression of the subset STEPcraft understands.
+/// A Lua expression of the subset StepStream understands.
 #[derive(Clone, Debug, PartialEq)]
 enum Expr {
     Str(String),
@@ -1035,7 +1035,7 @@ impl SkinChain {
         self.warnings.borrow_mut().push(msg);
     }
 
-    /// Resolve an element for a button (STEPcraft always asks for `Down`).
+    /// Resolve an element for a button (StepStream always asks for `Down`).
     /// `None` if no folder has it (or it is blanked).
     pub fn element(&self, button: &str, element: &str) -> Option<Actor> {
         self.element_from(0, button, element, 0)
@@ -1359,7 +1359,7 @@ impl SkinChain {
     }
 }
 
-/// The STEPcraft names of the parts a dance note skin needs, as StepMania
+/// The StepStream names of the parts a dance note skin needs, as StepMania
 /// calls them (used by [`SkinChain::element`] with button `Down`).
 pub mod elements {
     pub const TAP_NOTE: &str = "Tap Note";

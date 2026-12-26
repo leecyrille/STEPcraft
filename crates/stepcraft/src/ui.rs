@@ -14,11 +14,11 @@ pub fn hit(p: Option<[f32; 2]>, r: Rect) -> bool {
     p.is_some_and(|p| r.contains(p))
 }
 
-/// Height of the small STEPcraft logo on the screens after the launcher
+/// Height of the small StepStream logo on the screens after the launcher
 /// (song wheel footer, Settings and Results headers; docs/SPEC.md "Branding").
 pub const BRAND_LOGO_H: f32 = 46.0;
 
-/// Draws the STEPcraft logo `h` pixels high, vertically centred on `cy`,
+/// Draws the StepStream logo `h` pixels high, vertically centred on `cy`,
 /// with `x` its left edge, centre or right edge as `align` says, at `alpha`
 /// opacity. Returns the drawn width (0 when the logo isn't installed).
 pub fn brand_logo(
@@ -1065,11 +1065,18 @@ impl Neon {
 /// The "Keep holding to quit" pill shown while Back is held on a menu,
 /// filling over the hold (`progress` `0..=1`). Nothing below a short delay,
 /// so a tap of Back doesn't flash it.
-pub fn quit_hold(frame: &mut Frame<'_>, fonts: &Fonts, progress: f32) {
+///
+/// In a kiosk the hold goes back to the start instead.
+pub fn quit_hold(frame: &mut Frame<'_>, ctx: &crate::app::Ctx, progress: f32) {
     if progress < 0.12 {
         return;
     }
-    hold_bar(frame, fonts, progress, "KEEP HOLDING TO QUIT");
+    let text = if ctx.kiosk {
+        "KEEP HOLDING TO START OVER"
+    } else {
+        "KEEP HOLDING TO QUIT"
+    };
+    hold_bar(frame, &ctx.fonts, progress, text);
 }
 
 /// A centred "keep holding" card with `text` over a bar filled to

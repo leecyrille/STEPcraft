@@ -1,10 +1,11 @@
-//! STEPcraft: the game binary's code (screens, flow and wiring).
+//! StepStream: the game binary's code (screens, flow and wiring).
 //! See docs/SPEC.md.
 //!
 //! - [`cli`]: command line (`stepcraft [--profile NAME] ...`, `export`, `import`, `mcp`).
 //! - [`app`]: SDL3 window, renderer, audio and input wiring plus the screen
 //!   state machine and main loop.
 //! - [`screens`]: main-menu preset picker, song wheel, gameplay, results.
+//! - [`kiosk`]: `--kiosk`, a public cabinet where everyone is a Guest.
 //! - [`library`]: song library scanning (StepMania folder layouts) with an
 //!   on-disk cache.
 //! - [`songart`]: banners, row / text colours and step counts for the wheel.
@@ -22,8 +23,9 @@
 //!   PNG and autoplay MP4 per preset).
 //! - [`console`]: the log file and, on Windows, the console window.
 //! - [`scan`]: song scanning in the background at start-up.
+//! - [`pads`]: `--pads`, the play modes for a machine's pads.
 //! - [`report`]: "Report a problem", a text to read and paste into an issue.
-//! - [`shortcuts`]: `stepcraft shortcuts` (Locked / Unlocked launchers).
+//! - [`shortcuts`]: `stepcraft shortcuts` (the launchers as OS shortcuts).
 //! - [`online`]: the online leaderboard and what follows a player between PCs.
 //! - [`update`]: automatic updates from the GitHub releases.
 //! - [`ui`]: shared drawing helpers (cards, buttons, keycaps, difficulty strips).
@@ -38,6 +40,7 @@ pub mod coinops;
 pub mod console;
 pub mod fps;
 pub mod images;
+pub mod kiosk;
 pub mod launcher_logo;
 pub mod library;
 pub mod lights;
@@ -48,6 +51,8 @@ pub mod moments;
 pub mod nonstop;
 pub mod notes;
 pub mod online;
+pub mod pace;
+pub mod pads;
 pub mod playlog;
 pub mod pressed;
 pub mod preview;
@@ -57,6 +62,7 @@ pub mod rescore;
 pub mod scan;
 pub mod screens;
 pub mod shortcuts;
+pub mod sides;
 pub mod skill;
 pub mod skins;
 pub mod songart;

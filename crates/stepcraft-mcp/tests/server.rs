@@ -187,6 +187,8 @@ fn tools_listed_with_schemas_and_annotations() {
         "launcher_update",
         "launcher_delete",
         "launcher_duplicate",
+        "profiles_join",
+        "profile_split",
         "bindings_list",
         "binding_add",
         "binding_remove",
@@ -355,6 +357,20 @@ fn launcher_tools() {
         .collect();
     assert_eq!(names, ["C450", "Team", "Duo", "1X", "Guest"]);
 
+    // Two profiles as the sides of one, and apart again.
+    h.fails("profiles_join", json!({ "name": "Team", "other": "Duo" }));
+    h.ok(
+        "launcher_update",
+        json!({ "name": "Duo", "changes": { "play_style": "keyboard", "speed_mod": "C750" } }),
+    );
+    let v = h.ok("profiles_join", json!({ "name": "Team", "other": "Duo" }));
+    assert_eq!(v["joined"], "Team");
+    h.fails("launcher_delete", json!({ "name": "Duo" }));
+    h.ok(
+        "profile_split",
+        json!({ "name": "Team", "new_name": "Duo" }),
+    );
+
     h.ok("launcher_delete", json!({ "name": "Duo" }));
     h.fails("launcher_delete", json!({ "name": "Duo" }));
     h.ok(
@@ -447,6 +463,7 @@ fn profile_tools() {
                 difficulty: "Hard".into(),
                 rate_mod: false,
                 speed: stepcraft_config::SpeedTier::Any,
+                side: None,
             },
             stepcraft_config::Score {
                 percent: 93.2,
@@ -634,7 +651,7 @@ fn theme_and_player_colours_through_settings() {
         .iter()
         .find(|i| i["path"] == "settings.theme.players.p2")
         .unwrap();
-    assert_eq!(p2["value"], "#3FA9FF");
+    assert_eq!(p2["value"], "#3BC6F3");
     // Get / set by path; normalized; bad values refused.
     let v = h.ok(
         "settings_set",
@@ -715,7 +732,7 @@ fn theme_tools_set_and_reload() {
     let v = h.ok("theme_get", json!({}));
     assert_eq!(v["noteskin"], "cyber");
     assert_eq!(v["players"]["p1"]["value"], "#EC008C");
-    assert_eq!(v["players"]["p4"]["value"], "#FFB21A");
+    assert_eq!(v["players"]["p4"]["value"], "#FFB547");
     assert_eq!(v["colors"]["background"]["value"], "#07070B");
     assert!(v["colors"]["judgment_miss"]["description"].is_string());
 
@@ -755,7 +772,7 @@ fn theme_tools_set_and_reload() {
     // Reset restores the defaults.
     let v = h.ok("theme_set", json!({ "reset": true }));
     assert_eq!(v["colors"]["accent"]["value"], "#EC008C");
-    assert_eq!(v["players"]["p2"]["value"], "#3FA9FF");
+    assert_eq!(v["players"]["p2"]["value"], "#3BC6F3");
 }
 
 #[test]

@@ -56,6 +56,7 @@ use stepcraft_render::{
     srgb_to_linear, Align, Color, Frame, Rect, Renderer, Sprite, TextureId, ToneMap, UvRect,
 };
 
+use super::menu::look;
 use super::{Next, PlayRequest, PracticeRequest};
 use crate::app::{Ctx, Input, Session, TextKey};
 use crate::images::{Decode, ImageLoader, Job, TextureCache};
@@ -281,7 +282,7 @@ enum FolderArt {
     Banner(ImgKey),
     /// Slices of a few of the pack's song banners.
     Collage(Vec<ImgKey>),
-    /// A drawn STEPcraft card (ALL, Nonstop, Favorites..., or a pack with
+    /// A drawn StepStream card (ALL, Nonstop, Favorites..., or a pack with
     /// no art at all).
     Card,
 }
@@ -378,13 +379,14 @@ impl Badge {
 /// visit, so scrolling never searches the scores.
 type Badges = HashMap<String, Vec<(String, Badge)>>;
 
-/// `player`'s badges in `style`, from their bests at any scroll speed and
+/// `player`'s badges in `style`, from the bests of the side in use at any scroll speed and
 /// the normal song speed.
-fn badges_of(profile: &stepcraft_config::Profile, player: &str, style: &str) -> Badges {
+fn badges_of(profile: &stepcraft_config::Profile, player: &Launcher, style: &str) -> Badges {
     let mut all = Badges::new();
     for e in profile.bests() {
         let k = &e.key;
-        if e.profile != player || k.style != style || k.rate_mod || !k.speed.is_any() {
+        let mine = e.profile == player.name && k.side == Some(player.play_style);
+        if !mine || k.style != style || k.rate_mod || !k.speed.is_any() {
             continue;
         }
         if let Some(b) = Badge::of(&e.score) {
@@ -424,6 +426,8 @@ pub struct WheelScreen {
     entered: f64,
     /// Last input of any kind (pad, keyboard, mouse, spinner).
     last_input: f64,
+    /// A public cabinet: no favorites and no profiles.
+    kiosk: bool,
     /// Jukebox: idle for [`JUKEBOX_IDLE`], playing random whole songs.
     jukebox: bool,
     /// Song search: the query while the search lists songs (Some even
@@ -570,7 +574,7 @@ impl WheelScreen {
                     .get(&p.name)
                     .cloned()
                     .unwrap_or_else(|| p.clone());
-                let keyboard = crate::skill::on_keyboard(ctx.store.profile(), &base);
+                let keyboard = crate::skill::on_keyboard(&base);
                 Some((crate::skill::skill_of(ctx.store.profile(), &base), keyboard))
             })
             .collect();
@@ -584,7 +588,7 @@ impl WheelScreen {
         let badges = session
             .presets
             .iter()
-            .map(|p| badges_of(ctx.store.profile(), &p.name, style_name(style)))
+            .map(|p| badges_of(ctx.store.profile(), p, style_name(style)))
             .collect();
         let range = ctx
             .wheel_memory
@@ -652,6 +656,7 @@ impl WheelScreen {
             entered: ctx.now,
             last_input: ctx.now,
             jukebox: false,
+            kiosk: ctx.kiosk,
             search: None,
             typing: false,
             suggest: Vec::new(),
@@ -853,7 +858,7 @@ impl WheelScreen {
         }
     }
 
-    /// How chart `c` fits player `p` (from STEPcraft's rating, else the
+    /// How chart `c` fits player `p` (from StepStream's rating, else the
     /// pack meter, against their learned Overall). Nobody knows for Guest.
     fn fit(&self, p: usize, c: &stepcraft_gameplay::ChartSummary) -> Option<Fit> {
         if self.is_guest(p) {
@@ -1854,7 +1859,7 @@ impl WheelScreen {
             .filter_map(|k| self.logo_colors.get(k)?.as_ref())
             .collect();
         let logo = match (keys.len(), known.as_slice()) {
-            // A drawn STEPcraft card, or a song without art: our own colours.
+            // A drawn StepStream card, or a song without art: our own colours.
             (0, _) => Some(LogoColors::plain(
                 &ui::hot_colors().map(|c| [c.r, c.g, c.b].map(srgb_to_linear)),
             )),
@@ -1999,7 +2004,7 @@ impl WheelScreen {
         self.draw_footer(ctx, frame, &mut hits);
         self.draw_notice(ctx, frame);
         self.draw_double_tap(ctx, frame);
-        ui::quit_hold(frame, &ctx.fonts, self.flow.quit_progress(ctx.now));
+        ui::quit_hold(frame, ctx, self.flow.quit_progress(ctx.now));
         // Not for a tap: it shows once Start has been down a moment.
         let hold = self.flow.menu_progress(ctx.now);
         if hold > 0.4 {
@@ -2783,6 +2788,13 @@ impl WheelScreen {
                 );
                 continue;
             };
+            // Which side of the profile these are, where there is room.
+            let l = &self.session.presets[p];
+            if n <= 2 && l.other_side.is_some() {
+                let on = look::plays_on(l);
+                look::play_icons(frame, on, x, cy, 18.0, pc);
+                x += look::play_icons_w(on, 18.0) + 12.0;
+            }
             let fit = |v: f64| format!("{v:.1}");
             let songs = if sk.learning() {
                 format!("LEARNING {}/{}", sk.songs, skill::LEARNING_SONGS)
@@ -2930,7 +2942,7 @@ impl WheelScreen {
             // [name 1fr][level 60][slots 300], 16 apart, 8 px right padding.
             let slots_x = x + w - 2.0 - 8.0 - 300.0;
             let level_r = slots_x - 16.0;
-            // STEPcraft's own rating, bright, then how it fits the first
+            // StepStream's own rating, bright, then how it fits the first
             // player and the pack's meter, dimmer (Lee, Dec 24). A chart
             // with no rating has only its meter, bright.
             let calculated = rating_text(c);
@@ -3094,6 +3106,7 @@ impl WheelScreen {
                 difficulty: k.difficulty.as_str().into(),
                 rate_mod: false,
                 speed: SpeedTier::Any,
+                side: Some(self.session.presets[p].play_style),
             });
             let preset = &self.session.presets[p].name;
             // The tier this player's speed counts in most narrowly is
@@ -3554,7 +3567,7 @@ impl WheelScreen {
             }
         };
         // Level chips, one per player, left of the banner: the player's
-        // fit face over a dark strip, then on their colour STEPcraft's
+        // fit face over a dark strip, then on their colour StepStream's
         // rating and (1-2 players) the pack's meter, smaller and dimmer.
         let face = if ctx.fit_faces.is_empty() {
             0.0
@@ -4280,6 +4293,8 @@ impl WheelScreen {
             "BACK on a song list comes back here",
             if self.folder_parent.is_some() {
                 "BACK here goes up to all groups"
+            } else if self.kiosk {
+                "BACK here starts over"
             } else {
                 "BACK here returns to the launcher"
             },
@@ -4392,7 +4407,7 @@ pub fn style_name(s: ChartStyle) -> &'static str {
     }
 }
 
-/// STEPcraft's rating of a chart with one decimal (None: not rated).
+/// StepStream's rating of a chart with one decimal (None: not rated).
 pub(super) fn rating_text(c: &stepcraft_gameplay::ChartSummary) -> Option<String> {
     c.rating_x10
         .map(|r10| format!("{:.1}", f64::from(r10) / 10.0))
@@ -4418,13 +4433,14 @@ mod tests {
 
     #[test]
     fn rows_grade_cleared_charts_only() {
-        use stepcraft_config::{Profile, Score};
+        use stepcraft_config::{PlayStyle, Profile, Score};
         let key = |song: &str, difficulty: &str| ScoreKey {
             song: song.into(),
             style: "dance-single".into(),
             difficulty: difficulty.into(),
             rate_mod: false,
             speed: SpeedTier::Any,
+            side: Some(PlayStyle::Pad),
         };
         let score = Score {
             percent: 91.0,
@@ -4452,7 +4468,10 @@ mod tests {
         };
         p.record_score("Lee", slowed, score.clone());
         p.record_score("Kids", key("d", "Hard"), score);
-        let b = badges_of(&p, "Lee", "dance-single");
+        let lee = Launcher::new("Lee", stepcraft_config::SpeedMod::C(450), 7, 9, 11);
+        let b = badges_of(&p, &lee, "dance-single");
+        let keys = lee.on(PlayStyle::Keyboard);
+        assert!(badges_of(&p, &keys, "dance-single").is_empty());
         assert_eq!(b.len(), 1, "no fails, other speeds or other players");
         let of = |d: &str| {
             b["a"]
@@ -4462,7 +4481,7 @@ mod tests {
         };
         assert_eq!(of("Hard"), Some(true));
         assert_eq!(of("Medium"), Some(false));
-        assert!(badges_of(&p, "Lee", "dance-double").is_empty());
+        assert!(badges_of(&p, &lee, "dance-double").is_empty());
     }
 
     #[test]

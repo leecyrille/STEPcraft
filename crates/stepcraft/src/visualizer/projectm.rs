@@ -1,6 +1,6 @@
 //! The projectM 4 C API, loaded at run time.
 //!
-//! projectM is LGPL-2.1, so STEPcraft never links it: the library is a
+//! projectM is LGPL-2.1, so StepStream never links it: the library is a
 //! separate, optional file (`projectM-4.dll` next to `stepcraft.exe` on
 //! Windows, `libprojectM-4.so` next to the binary or installed on Linux)
 //! opened with `libloading`. Only the plain C functions below are used.
@@ -57,7 +57,7 @@ unsafe fn open(path: &Path) -> Result<libloading::Library, libloading::Error> {
 
 /// projectM 4.1 for Windows reaches OpenGL through GLEW (glew32.dll beside
 /// it), which the host must initialise once a context is current. projectM
-/// 4.2, the one STEPcraft ships, finds OpenGL itself, so this only acts when
+/// 4.2, the one StepStream ships, finds OpenGL itself, so this only acts when
 /// the library brought GLEW in (a 4.1 build put there by the user). Call on
 /// the render thread after making the context current; does nothing
 /// elsewhere. Returns the library handle to keep it loaded.
@@ -99,7 +99,7 @@ const STEREO: c_int = 2;
 /// Called by projectM when a preset fails to load.
 pub type FailedCallback = unsafe extern "C" fn(*const c_char, *const c_char, *mut c_void);
 
-/// The functions STEPcraft calls.
+/// The functions StepStream calls.
 pub struct Api {
     create: unsafe extern "C" fn() -> Handle,
     destroy: unsafe extern "C" fn(Handle),
@@ -209,7 +209,7 @@ impl<'a> Instance<'a> {
             (api.set_window_size)(handle, size[0] as usize, size[1] as usize);
             (api.set_fps)(handle, fps);
             (api.set_mesh_size)(handle, 48, 32);
-            // STEPcraft picks presets itself; projectM never switches alone.
+            // StepStream picks presets itself; projectM never switches alone.
             (api.set_preset_duration)(handle, 1.0e7);
             (api.set_hard_cut_enabled)(handle, false);
             (api.set_soft_cut_duration)(handle, 2.5);
