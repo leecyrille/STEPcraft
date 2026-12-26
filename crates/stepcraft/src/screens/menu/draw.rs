@@ -800,18 +800,27 @@ impl MenuScreen {
             let l = &self.presets[i];
             // What it plays on: over the name, and beside the tags once open.
             let on = look::plays_on(l);
-            let h = if on.len() > 1 { 52.0 } else { 72.0 };
-            let closed = lean_x(x, 160.0) - look::play_icons_w(on, h) * 0.5;
+            let up_rows = on.len();
             let tag = look::profile_tag(l, &self.skills[i].0);
-            let open = 536.0 + dx + tags_w(frame, f, "P1", &tag);
-            look::play_icons(
-                frame,
-                on,
-                closed + (open - closed) * t,
-                160.0 + 7.0 * t,
-                h + (TAG_ICON - h) * t,
-                shade.ink,
-            );
+            let mut open = 536.0 + dx + tags_w(frame, f, "P1", &tag);
+            for (row, style) in on.iter().enumerate() {
+                let on = &[*style];
+                // Closed: as wide as the slab allows, each way to play on a
+                // row of its own.
+                let h = (138.0 / look::play_icons_w(on, 1.0)).min(72.0);
+                let h = if up_rows > 1 { h.min(46.0) } else { h };
+                let cy = 160.0 + (row as f32 - (up_rows - 1) as f32 * 0.35) * 54.0;
+                let closed = lean_x(x, cy) - look::play_icons_w(on, h) * 0.5;
+                look::play_icons(
+                    frame,
+                    on,
+                    closed + (open - closed) * t,
+                    cy + (167.0 - cy) * t,
+                    h + (TAG_ICON - h) * t,
+                    shade.ink,
+                );
+                open += look::play_icons_w(on, TAG_ICON) + 14.0;
+            }
             let name = &l.name;
             turn::name(frame, f, name, &up, &open_name(dx), t, shade.ink);
         }
@@ -979,7 +988,11 @@ impl MenuScreen {
             );
             let seat = format!("P{}", p + 1);
             let ix = tx + tags_w(frame, f, &seat, &look::profile_tag(l, skill));
-            look::play_icons(frame, look::plays_on(l), ix, 167.0, TAG_ICON, c.ink);
+            let on = look::plays_on(l);
+            // Clear of the list on the right, of the other side on the left.
+            let room = [1000.0, 1612.0][p] - ix;
+            let h = (room / look::play_icons_w(on, 1.0)).min(TAG_ICON);
+            look::play_icons(frame, on, ix, 167.0, h, c.ink);
             look::name(
                 frame,
                 f,
@@ -1087,9 +1100,8 @@ impl MenuScreen {
                 room -= tw + 6.0;
             } else {
                 let kinds = look::plays_on(&self.presets[i]);
-                let h = if kinds.len() > 1 { 28.0 } else { 38.0 };
-                let iw = look::play_icons_w(kinds, h);
-                look::play_icons(frame, kinds, cx + w * 0.5 - 20.0 - iw, cy, h, ink);
+                let right = cx + w * 0.5 - 18.0;
+                let iw = look::play_icons_stacked(frame, kinds, right, cy, 38.0, ink);
                 room -= iw + 14.0;
             }
             look::name(
@@ -1212,9 +1224,12 @@ impl MenuScreen {
             // What it plays on, and the speed.
             let speed = l.speed_mod.to_string();
             let on = look::plays_on(l);
-            let iw = look::play_icons_w(on, TAG_ICON) + 22.0;
-            let sx = lean_x(x, 632.0) - (iw + look::text_w(frame, f, &speed, 92.0)) * 0.5;
-            look::play_icons(frame, on, sx, 634.0, TAG_ICON, c.ink);
+            let sw = look::text_w(frame, f, &speed, 92.0);
+            let h = (pitch - 72.0 - sw) / look::play_icons_w(on, 1.0);
+            let h = h.min(TAG_ICON);
+            let iw = look::play_icons_w(on, h) + 22.0;
+            let sx = lean_x(x, 632.0) - (iw + sw) * 0.5;
+            look::play_icons(frame, on, sx, 634.0, h, c.ink);
             text(frame, f, &speed, sx + iw, 634.0, 92.0, c.ink, Align::Left);
             look::levels(
                 frame,
