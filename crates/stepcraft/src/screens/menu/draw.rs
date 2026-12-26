@@ -672,18 +672,11 @@ impl MenuScreen {
         let f = &ctx.fonts;
         let s = row_slab(d);
         let near = (1.0 - d.abs()).clamp(0.0, 1.0);
-        let side = match item {
-            Some(Item::Preset(i)) => match i % 4 {
-                3 => Shade::PURPLE,
-                k => Shade::player(k + 1),
-            },
+        // A profile keeps its colour when it opens.
+        let shade = match item {
+            Some(Item::Preset(i)) => Shade::profile(i, self.presets.len()),
             Some(Item::New) | None => Shade::GREY,
         };
-        let open = match item {
-            Some(Item::Preset(_)) => Shade::player(0),
-            _ => side,
-        };
-        let shade = side.mix(open, near);
         if chosen {
             Slab {
                 left: s.left - 8.0,
@@ -997,12 +990,13 @@ impl MenuScreen {
         let f = &ctx.fonts;
         for (i, s) in list_rows(p, v.cursors[p], self.presets.len()) {
             let on = i == v.cursors[p];
+            let own = Shade::profile(i, self.presets.len());
             // Somebody else has locked this one in (anyone may still use it).
             let taken = (0..v.players()).find(|&q| q != p && v.ready[q] && v.cursors[q] == i);
             let (bg, ink) = if on && v.ready[p] {
                 (YELLOW, NEAR_BLACK)
             } else if on {
-                (Color::WHITE, NEAR_BLACK)
+                (own.main, own.ink)
             } else if self.hot(ctx, s) && !v.ready[p] {
                 (c.dark.lerp(Color::WHITE, 0.25), Color::WHITE)
             } else if taken.is_some() {
@@ -1011,6 +1005,9 @@ impl MenuScreen {
                 (c.dark, Color::WHITE)
             };
             s.fill(frame, bg);
+            if on {
+                s.outline(frame, 6.0, Color::WHITE);
+            }
             let [cx, cy] = s.center();
             let w = s.right - s.left;
             let mut room = w - 48.0;
@@ -1120,9 +1117,14 @@ impl MenuScreen {
                 ui::tri(frame, [x0 + 15.0, cy], 28.0, dir, ink);
                 text(frame, f, &name, x0 + 48.0, cy + slide, px, ink, Align::Left);
             }
-            parts
-                .name
-                .fill(frame, if ready { YELLOW } else { Color::WHITE });
+            let own = Shade::profile(i, n);
+            let (band, band_ink) = if ready {
+                (YELLOW, NEAR_BLACK)
+            } else {
+                (own.main, own.ink)
+            };
+            parts.name.fill(frame, band);
+            parts.name.outline(frame, 8.0, Color::WHITE);
             // Kept inside its band while it slides.
             look::name(
                 frame,
@@ -1139,7 +1141,7 @@ impl MenuScreen {
                     },
                     two: &[92.0, 78.0, 64.0, 52.0],
                 },
-                NEAR_BLACK,
+                band_ink,
                 Align::Center,
             );
             text(

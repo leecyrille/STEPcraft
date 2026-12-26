@@ -506,6 +506,9 @@ in Barlow Condensed ExtraBold Italic. The visualizer runs behind them and shows 
 every slab that isn't chosen; the header and footer are nearly black. The four stock player
 colours have hand-picked slab shades; another colour is darkened until white text reads on
 it (light warm ones get dark text).
+Every profile has a colour of its own and keeps it when it is chosen (Lee, Dec 26: they were
+all pink then). `Shade::profile` gives them out in list order: the four player colours,
+purple, orange and teal, then again from the start, never the same for two neighbours.
 
 **How many players?** One slab per player count (1-4) that has a visible mode; the chosen
 one is wide. Left/Right pick it (wrapping). Up/Down pick between its modes: Solo / Doubles
@@ -515,8 +518,8 @@ left out.
 
 **Who's playing?, one player** (SOLO and DOUBLES): a row of slabs, one per profile, easiest
 on the left, that Left/Right turn (wrapping; LB / RB jump to the easiest / hardest). The
-chosen one is open in the middle, in P1's colour: name, tag, speed, levels with the usual
-one in yellow, and FITNESS and TECHNICAL as bars of 20 going up. The others show their
+chosen one is open in the middle: name, tag, speed, levels with the usual one in yellow,
+and FITNESS and TECHNICAL as bars of 20 going up. The others show their
 name, speed and levels. Start plays. Down (or a click on the bars) opens the chosen
 profile in detail. A mouse click on a slab turns the row to it.
 
@@ -527,6 +530,8 @@ opens; Player 1 picks the song.
 - Two players face each other on a split screen with VS in the middle, each with the list
   of profiles (five in view) down their outer edge. Three and four each have a reel: the
   chosen name in a white band, the next harder one above and the next easier one below.
+  The columns are in the players' colours; the chosen name is in its profile's colour with a
+  white outline (yellow once locked in).
 - One keyboard can still seat four: once your own pick is locked in, your buttons pick for
   the first player who isn't ready and hasn't touched any controls of their own. Your Back
   undoes the picks you made that way too.
