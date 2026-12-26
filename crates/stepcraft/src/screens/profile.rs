@@ -332,10 +332,10 @@ impl ProfileScreen {
             } else {
                 ("DANCE PAD", PlayStyle::Pad)
             };
-            let iw = look::play_icons_w(&[kind], 26.0) + 11.0;
+            let iw = look::play_icons_w(&[kind], 22.0) + 11.0;
             let tw = ui::spaced_width(frame, f.xbold, label, 16.0, 1.5);
             let (ix, cy) = (bx + (w - iw - tw) * 0.5, r.y + r.h * 0.5);
-            look::play_icons(frame, &[kind], ix, cy, 26.0, ink);
+            look::play_icons(frame, &[kind], ix, cy, 22.0, ink);
             ui::spaced(
                 frame,
                 f.xbold,
@@ -748,7 +748,7 @@ fn arrow(right: bool) -> Rect {
 
 /// KEYBOARD and DANCE PAD in the header.
 fn input_box() -> Rect {
-    Rect::new(W - MARGIN - 368.0, HEAD_H * 0.5 - 24.0, 368.0, 48.0)
+    Rect::new(W - MARGIN - 420.0, HEAD_H * 0.5 - 24.0, 420.0, 48.0)
 }
 
 /// Quieter text.
