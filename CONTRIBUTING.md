@@ -9,7 +9,7 @@ log or write perfect English.
 
 - **In the game:** Settings > **Report a problem** (open the Unlocked launcher). It puts together your
   version, system and recent log, takes out names and folders, and shows you all of it. Then it
-  copies it and opens the form in your browser. Nothing is sent until you submit the form there.
+  copies it and opens the form in your browser. Nothing is posted until you submit the form there.
 - **On the web:** [report a problem or share an idea](https://github.com/leecyrille/STEPcraft/issues/new/choose).
 - **If the game doesn't start:** run `stepcraft.exe report` (Windows) or `./stepcraft report` (Linux) in
   its folder. It prints the same report and saves it, and sends nothing.

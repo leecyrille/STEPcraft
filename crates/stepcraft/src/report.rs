@@ -2,7 +2,8 @@
 //!
 //! Puts together a short text a player can read, copy and paste into an
 //! issue: the version, the system and the end of the log. Nothing is sent
-//! from here. The text is shown first, names and folders are taken out of it
+//! from here (opening the form puts the version and system in its address).
+//! The text is shown first, names and folders are taken out of it
 //! ([`Scrubber`]), and the browser only opens when the player asks for it.
 
 use std::path::{Path, PathBuf};
@@ -218,7 +219,11 @@ fn clean_token(token: &str) -> String {
 /// The parts of a log worth reading: its GPU and audio lines, its last
 /// warnings and errors, and how it ends.
 fn log_extract(log: &str) -> Vec<String> {
-    let lines: Vec<&str> = log.lines().filter(|l| !l.trim().is_empty()).collect();
+    // The audio decoder's info lines say nothing and crowd out the rest.
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.contains(" INFO  symphonia"))
+        .collect();
     let mut keep = vec![false; lines.len()];
     let mut problems = 0;
     for (i, l) in lines.iter().enumerate().rev() {

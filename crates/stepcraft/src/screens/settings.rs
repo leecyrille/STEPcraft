@@ -1243,7 +1243,7 @@ impl SettingsScreen {
                 RowId::Info,
                 "",
                 Kind::Info {
-                    value: "Something off, confusing or missing? Tell us: every report makes the game better. Read what goes with it below, then finish it in your browser (GitHub, free account).".into(),
+                    value: "Something off, confusing or missing? We'd love to know. Read what goes with it below, then finish it in your browser (GitHub, free account).".into(),
                 },
             ),
             row(
@@ -1304,7 +1304,7 @@ impl SettingsScreen {
         let pads: Vec<String> = ctx
             .devices
             .iter()
-            .filter(|d| !d.suppressed)
+            .filter(|d| !d.suppressed && d.vid != 0)
             .map(|d| {
                 let name = known_device(d.vid, d.pid).map_or("Controller", |k| k.name);
                 format!("{name} ({:04x}:{:04x})", d.vid, d.pid)
@@ -3247,7 +3247,7 @@ impl SettingsScreen {
         ui::spaced(
             frame,
             f.bold,
-            "THE REPORT \u{b7} NOTHING IS SENT UNTIL YOU SUBMIT IT IN YOUR BROWSER",
+            "THE REPORT \u{b7} NOTHING IS POSTED UNTIL YOU SUBMIT IT IN YOUR BROWSER",
             r.x + 24.0,
             r.y + 26.0,
             14.0,
