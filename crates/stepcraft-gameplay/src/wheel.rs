@@ -829,12 +829,13 @@ impl Wheel {
 
     /// Picks a song for the Random entry from the current group using
     /// `roll` (any random number; reduced modulo the song count).
-    pub fn random_pick(&self, roll: u64) -> Option<WheelEntry> {
+    /// `allowed` leaves songs out.
+    pub fn random_pick(&self, roll: u64, allowed: impl Fn(usize) -> bool) -> Option<WheelEntry> {
         let songs: Vec<WheelEntry> = self
             .entries
             .iter()
             .copied()
-            .filter(|e| matches!(e, WheelEntry::Song { .. }))
+            .filter(|e| matches!(e, WheelEntry::Song { song, .. } if allowed(*song)))
             .collect();
         let n = Some(songs.len()).filter(|&n| n > 0)?;
         Some(songs[(roll % n as u64) as usize])
@@ -851,18 +852,8 @@ impl Wheel {
         avoid: Option<usize>,
         playable: impl Fn(usize) -> bool,
     ) -> Option<usize> {
-        if g >= self.groups.len() {
-            return None;
-        }
-        let mut songs: Vec<usize> = self
-            .build(g)
-            .into_iter()
-            .filter_map(|e| match e {
-                WheelEntry::Song { song, .. } => Some(song),
-                _ => None,
-            })
-            .filter(|&s| playable(s))
-            .collect();
+        let mut songs = self.shown_songs(g);
+        songs.retain(|&s| playable(s));
         if songs.len() > 1 {
             songs.retain(|&s| Some(s) != avoid);
         }
@@ -1010,6 +1001,20 @@ impl Wheel {
             return 0;
         }
         song_rows(&self.build(g))
+    }
+
+    /// The songs [`Self::group_len`] counts.
+    pub fn shown_songs(&self, g: usize) -> Vec<usize> {
+        if g >= self.groups.len() {
+            return Vec::new();
+        }
+        self.build(g)
+            .into_iter()
+            .filter_map(|e| match e {
+                WheelEntry::Song { song, .. } => Some(song),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Songs group `g` holds with the range filter off (the "of N" in
@@ -1373,7 +1378,10 @@ mod tests {
         assert_eq!(w.selected_song().map(|(s, _)| s.id.as_str()), Some("a"));
         // Random never lands on a suggestion; a search hides them.
         for roll in 0..10 {
-            assert!(matches!(w.random_pick(roll), Some(WheelEntry::Song { .. })));
+            assert!(matches!(
+                w.random_pick(roll, |_| true),
+                Some(WheelEntry::Song { .. })
+            ));
         }
         w.set_search(Some("echo"));
         assert_eq!(titles(&w), ["?", "e"]);
@@ -1905,7 +1913,10 @@ mod tests {
         assert_eq!(w.selected(), WheelEntry::Nonstop(0));
         w.scroll(3);
         assert_eq!(w.selected(), WheelEntry::Random);
-        assert!(matches!(w.random_pick(4), Some(WheelEntry::Song { .. })));
+        assert!(matches!(
+            w.random_pick(4, |_| true),
+            Some(WheelEntry::Song { .. })
+        ));
         let empty = Wheel::new(
             library(),
             ChartStyle::Single,
@@ -1913,7 +1924,8 @@ mod tests {
             WheelConfig::default(),
         );
         assert_eq!(empty.song_count(), 0);
-        assert_eq!(empty.random_pick(1), None);
+        assert_eq!(empty.random_pick(1, |_| true), None);
+        assert_eq!(w.random_pick(4, |_| false), None);
     }
 
     #[test]
