@@ -1084,7 +1084,8 @@ compared with whom. It all stays on the player's PC; nothing is sent anywhere. N
 (the version, so the rules and constants in force), `chart.steps` and `chart.groovestats`
 (below), `replay` (below), and in `setup`: `devices` (kind, name, USB id and presses of
 everything used, by any player), `windows` (the judge's timing windows, seconds),
-`debounce_ms`, `noteskin` and `background_brightness`.
+`debounce_ms`, `noteskin` and `background_brightness`. Since v10 each device has `stamp`, how its
+presses were timed (see "How exact press times are").
 
 #### Replays
 `replay` is what the player's feet did (`PressLog` and its neighbours in `playlog.rs`, recorded
@@ -1116,13 +1117,34 @@ two more, one per chart (`stepcraft_chart::ChartHashes`, `hash.rs`):
   trust. Written from what the id is known to cover, without Simply Love's (GPL) code.
 
 #### How exact press times are (Dec 26)
-- Dance pads read by raw HID (`settings.input.raw_hid`) are stamped as each report arrives, on
-  their own thread.
-- Keyboard: SDL stamps keys with Windows' message time, which moves in steps of 15.6 ms
-  (measured on Lee's PC). A key's stamp is 0 to 16 ms early, 8 on average. The judge moves it
-  up to the last frame at least, so what it judges is at most a frame early.
-- Gamepads and arcade encoders (XInput, DirectInput): SDL reads them once a frame and stamps
-  them then, so they are up to a frame late.
+On Windows the keyboard and the controllers are read on threads of their own
+(`settings.input.own_thread`, on by default, applies at once; no row in Settings), so a
+press is stamped when it happens. The rest of the input path is unchanged: the events wait
+in SDL's queue for the next frame.
+- Keyboard: SDL's Raw Input reader (`SDL_WINDOWS_RAW_KEYBOARD`), stamped as each key
+  arrives. Only while the game has the focus. Turn the setting off if a key remapping
+  program stops working in the game.
+- Controllers SDL reads (XInput, DirectInput, dance pads without raw HID):
+  `backend/poller.rs` makes SDL read them every millisecond while one is connected.
+- Pads read by raw HID (`settings.input.raw_hid`) are stamped as each report arrives, as
+  before.
+- Linux: controllers have the kernel's time; keys are stamped when the frame reads them.
+
+Before (and with the setting off): SDL stamps keys with Windows' message time, which moves
+in steps of 15.6 ms, so 0 to 16 ms early; the judge moves a press up to the last frame at
+least, so what it judges is at most a frame early. Controllers were read once a frame and
+so up to a frame late.
+
+Measured with SDL 3.4.22 and a virtual controller pressed 150 times at known times, on
+Windows 11 at 144 frames a second: 3.4 ms late on average before (95% under 6.5), 0.7 ms
+after (95% under 1.5). `tests/sdl_own_thread.rs` runs the same test at 60 frames a second in
+Linux: about 8.5 ms before, 0.5 ms after. The keyboard is still to be measured the same way.
+
+`setup.devices[].stamp` in the play log says how each device was timed (`arrival`, `polled`,
+`system`, `message`, `frame`). Saved plays aren't rewritten, and lines before v10 have no
+`stamp`: on Windows their keyboard was `message` and their controllers `frame`. Compare the
+offsets of old and new plays with that in mind. The skill rating takes each song's own
+steady offset out, so a few ms between old and new plays don't look like a change of skill.
 
 For screenshots and tests, `STEPCRAFT_AUTOPLAY_SLOP=<sigma ms>[,<bias ms>]` makes
 autoplay miss its timing on a repeatable bell curve. Showcase recordings in a

@@ -434,7 +434,7 @@ impl LauncherSettings {
 
 /// Input settings beyond the binding table: mice mapped as wheel spinners,
 /// the raw HID reader.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct InputSettings {
     /// Mice / trackballs (by USB VID/PID) whose motion spins the song wheel
@@ -446,11 +446,25 @@ pub struct InputSettings {
     /// USB port, timestamps at receipt). XInput controllers and gamepads SDL
     /// maps stay with SDL. Off by default; ignored on other systems.
     pub raw_hid: bool,
+    /// Windows: read the keyboard and controllers on threads of their own,
+    /// so presses are timed when they happen and not once a frame.
+    pub own_thread: bool,
     /// Per-device player overrides (Settings > Controls > Players). Devices
     /// without one follow the automatic rules: dance pads take P1, P2, ...;
     /// PactoTech encoders keep their XInput order and share players with
     /// pads; other gamepads take the first player no pad or encoder holds.
     pub devices: Vec<DeviceRule>,
+}
+
+impl Default for InputSettings {
+    fn default() -> Self {
+        InputSettings {
+            spin_devices: Vec::new(),
+            raw_hid: false,
+            own_thread: true,
+            devices: Vec::new(),
+        }
+    }
 }
 
 /// How a controller claims a player (see [`InputSettings::devices`]).

@@ -17,7 +17,7 @@ use stepcraft_gameplay::DifficultyRange;
 use stepcraft_input::backend::sdl::SdlBackend;
 use stepcraft_input::{
     control_name, footer_hint, spin_rows, ActionEvent, DeviceInfo, InputBackend, InputPipeline,
-    MouseInfo, MouseMotion, RawEvent, Spinner, Timestamp, WheelAccel,
+    MouseInfo, MouseMotion, RawEvent, Spinner, Stamp, Timestamp, WheelAccel,
 };
 use stepcraft_render::{Color, RenderConfig, Renderer};
 
@@ -256,6 +256,8 @@ pub struct RawPress {
     pub control: Control,
     /// Friendly name, e.g. "Keyboard  Left" or "L-TEK Dance Pad PRO  Start".
     pub label: String,
+    /// How its time was taken.
+    pub stamp: Stamp,
 }
 
 /// Something a screen needs the app loop to do.
@@ -1428,6 +1430,8 @@ pub fn run(args: PlayArgs) -> Result<()> {
     // `settings.input.raw_hid` as last applied (checked every frame, so the
     // Settings screen and MCP both take effect at once).
     let mut raw_hid_applied: Option<bool> = None;
+    // The same for `settings.input.own_thread`.
+    let mut own_thread_applied = false;
     let mut last_frame = sdl_seconds();
     let mut actions: Vec<ActionEvent> = Vec::new();
     let mut inputs: Vec<Input> = Vec::new();
@@ -1657,6 +1661,14 @@ pub fn run(args: PlayArgs) -> Result<()> {
             raw_hid_applied = Some(want_raw_hid);
             set_raw_hid(&mut input, want_raw_hid);
         }
+        let want_own_thread = cfg!(windows) && ctx.store.settings().input.own_thread;
+        if own_thread_applied != want_own_thread {
+            own_thread_applied = want_own_thread;
+            match input.set_own_thread(want_own_thread) {
+                Ok(()) => log::info!("input on its own thread: {want_own_thread}"),
+                Err(e) => log::warn!("input on its own thread: {e}"),
+            }
+        }
         actions.clear();
         raw_events.clear();
         if input
@@ -1681,6 +1693,7 @@ pub fn run(args: PlayArgs) -> Result<()> {
                 device: key,
                 control: ev.control.clone(),
                 label,
+                stamp: input.stamp(&ev.device),
             });
         }
         pipeline.push(&raw_events, &mut actions);

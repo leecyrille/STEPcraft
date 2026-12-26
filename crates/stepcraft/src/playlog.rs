@@ -40,7 +40,8 @@ use stepcraft_sync::check::Fix;
 /// `game`, and in `setup` `devices`, `windows`, `debounce_ms`, `noteskin` and
 /// `background_brightness`. Songs left before their end are logged however
 /// little was played.
-pub const VERSION: u32 = 9;
+/// v10 (Dec 26: presses timed on their own thread): `setup.devices` adds `stamp`.
+pub const VERSION: u32 = 10;
 
 /// One judged event in a song.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -223,6 +224,11 @@ pub struct DeviceLog {
     pub id: String,
     /// Buttons pressed on it, also those that aren't arrows.
     pub presses: u32,
+    /// How its presses were timed: `arrival`, `polled` (every ms), `system`,
+    /// `message` (Windows' message time, up to 16 ms early) or `frame` (up to
+    /// a frame late). Logs before v10 don't say: on Windows the keyboard was
+    /// `message`, and a controller `frame` unless raw HID read it.
+    pub stamp: String,
 }
 
 /// How it was played.

@@ -31,13 +31,17 @@ impl PressedOn {
             };
             *n += 1;
             match self.devices.iter_mut().find(|(key, _)| *key == p.device) {
-                Some((_, d)) => d.presses += 1,
+                Some((_, d)) => {
+                    d.presses += 1;
+                    d.stamp = p.stamp.key().into();
+                }
                 None => {
                     let log = DeviceLog {
                         kind: kind.into(),
                         name: info.map(|d| d.name.clone()).unwrap_or_default(),
                         id: info.map_or(String::new(), |d| format!("{:04X}:{:04X}", d.vid, d.pid)),
                         presses: 1,
+                        stamp: p.stamp.key().into(),
                     };
                     self.devices.push((p.device.clone(), log));
                 }
@@ -104,6 +108,7 @@ mod tests {
             device,
             control: stepcraft_config::bindings::Control::Key("Left".into()),
             label: String::new(),
+            stamp: stepcraft_input::Stamp::Arrival,
         };
         let mut on = PressedOn::default();
         on.count(
@@ -112,8 +117,13 @@ mod tests {
         );
         let d = on.devices();
         assert_eq!(
-            (d.len(), d[0].kind.as_str(), d[0].presses),
-            (1, "keyboard", 2)
+            (
+                d.len(),
+                d[0].kind.as_str(),
+                d[0].presses,
+                d[0].stamp.as_str()
+            ),
+            (1, "keyboard", 2, "arrival")
         );
     }
 

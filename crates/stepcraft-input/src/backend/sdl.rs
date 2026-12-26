@@ -29,6 +29,9 @@
 //!
 //! Timestamps are SDL event timestamps (nanoseconds of `SDL_GetTicksNS`)
 //! converted to microseconds; [`SdlBackend::now`] reads the same clock.
+//! [`SdlBackend::set_own_thread`] makes them exact on Windows: SDL reads the
+//! keyboard through Raw Input on a thread of its own, and [`super::poller`]
+//! reads the controllers between frames.
 //! Joystick axes and hats are ignored for now (pads are buttons-only).
 //! TODO: map hats of non-gamepad joysticks once `Control` has a hat variant.
 
@@ -38,12 +41,13 @@ use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button, Gamepad};
 use sdl3::joystick::{Joystick, JoystickId};
 use sdl3::{GamepadSubsystem, JoystickSubsystem, Sdl};
-use stepcraft_config::bindings::{Control, PadButton};
+use stepcraft_config::bindings::{Control, DeviceKey, PadButton};
 
+use super::poller::Poller;
 #[cfg(feature = "rawhid")]
 use super::rawhid::{ForeignDevice, HidMessage, HidSource, RawHidCore, Sink};
 use super::{looks_like_xinput, HeldControls, InputBackend};
-use crate::event::RawEvent;
+use crate::event::{RawEvent, Stamp};
 use crate::known::known_device;
 use crate::registry::{BackendId, DescriptorKind, DeviceDescriptor, DeviceRegistry};
 use crate::time::Timestamp;
@@ -63,6 +67,11 @@ enum Opened {
 
 /// SDL3 input backend. See the module docs.
 pub struct SdlBackend {
+    /// Reads the controllers between frames. First, so that it ends before
+    /// they are closed.
+    poller: Option<Poller>,
+    /// The last key came from SDL's Raw Input thread.
+    raw_key: bool,
     joystick: JoystickSubsystem,
     gamepad: GamepadSubsystem,
     registry: DeviceRegistry,
@@ -95,6 +104,8 @@ impl SdlBackend {
         let joystick = sdl.joystick().map_err(|e| e.to_string())?;
         let gamepad = sdl.gamepad().map_err(|e| e.to_string())?;
         let mut b = SdlBackend {
+            poller: None,
+            raw_key: false,
             joystick,
             gamepad,
             registry: DeviceRegistry::new(),
@@ -126,6 +137,50 @@ impl SdlBackend {
         // SAFETY: SDL_GetTicksNS takes no arguments, has no preconditions and
         // may be called at any time, even before SDL_Init.
         Timestamp::from_nanos(unsafe { sdl3::sys::timer::SDL_GetTicksNS() })
+    }
+
+    /// Reads the keyboard and the controllers on threads of their own
+    /// (`settings.input.own_thread`), so presses are stamped when they
+    /// happen. The keyboard part is Windows-only.
+    pub fn set_own_thread(&mut self, enabled: bool) -> Result<(), String> {
+        #[cfg(windows)]
+        sdl3::hint::set("SDL_WINDOWS_RAW_KEYBOARD", if enabled { "1" } else { "0" });
+        if !enabled {
+            self.poller = None;
+        } else if self.poller.is_none() {
+            self.poller = Some(Poller::start()?);
+            self.update_poller();
+        }
+        Ok(())
+    }
+
+    fn update_poller(&self) {
+        if let Some(p) = &self.poller {
+            p.set_active(!self.open.is_empty());
+        }
+    }
+
+    /// How the presses of a device get their time (for the keyboard, how
+    /// its last one did).
+    pub fn stamp(&self, device: &DeviceKey) -> Stamp {
+        if *device == DeviceKey::Keyboard {
+            return match (cfg!(windows), self.raw_key) {
+                (true, true) => Stamp::Arrival,
+                (true, false) => Stamp::Message,
+                _ => Stamp::Frame,
+            };
+        }
+        let by_sdl = self
+            .registry
+            .get(device)
+            .and_then(|d| u32::try_from(d.backend_id).ok())
+            .is_some_and(|id| self.open.contains_key(&id));
+        match (by_sdl, self.poller.is_some()) {
+            (false, _) => Stamp::Arrival,
+            (true, _) if cfg!(target_os = "linux") => Stamp::System,
+            (true, true) => Stamp::Polled,
+            (true, false) => Stamp::Frame,
+        }
     }
 
     /// Feeds one SDL event. Returns true if it was an input event this
@@ -170,8 +225,11 @@ impl SdlBackend {
                 keycode: Some(k),
                 repeat: false,
                 timestamp,
+                which,
                 ..
             } => {
+                // Raw Input names the keyboard; window messages don't.
+                self.raw_key = *which != 0;
                 self.key(k.name(), true, *timestamp);
                 true
             }
@@ -278,6 +336,7 @@ impl SdlBackend {
         );
         self.registry.connect(desc);
         self.open.insert(raw, opened);
+        self.update_poller();
     }
 
     fn remove_device(&mut self, id: JoystickId, ts: Timestamp) {
@@ -287,6 +346,7 @@ impl SdlBackend {
         }
         self.registry.disconnect(backend_id);
         self.open.remove(&id.raw());
+        self.update_poller();
         #[cfg(feature = "rawhid")]
         {
             self.facts.remove(&id.raw());
