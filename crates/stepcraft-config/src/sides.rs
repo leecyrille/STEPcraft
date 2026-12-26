@@ -40,13 +40,15 @@ const DENIED: u32 = 3;
 pub struct SideAnswers {
     /// How often in a row a device turned out to be a dance pad.
     pub pads: BTreeMap<String, u32>,
+    /// Devices someone said are no dance pad: not asked about again.
+    pub keyboards: BTreeSet<String>,
     /// Pairs of profiles (dance pad, keyboard) not to offer to join again.
     pub apart: BTreeSet<(String, String)>,
 }
 
 impl SideAnswers {
-    /// Whether this device has been a dance pad so often that how it is
-    /// played has to tell.
+    /// Whether this device has been a dance pad so often that it no longer
+    /// counts as a keyboard by itself.
     pub fn may_be_pad(&self, device: &str) -> bool {
         self.pads.get(device).is_some_and(|n| *n >= DENIED)
     }
@@ -54,9 +56,13 @@ impl SideAnswers {
     /// Someone said what this device was.
     pub fn told(&mut self, device: &str, side: PlayStyle) {
         match side {
-            PlayStyle::Pad => *self.pads.entry(device.to_string()).or_default() += 1,
+            PlayStyle::Pad => {
+                *self.pads.entry(device.to_string()).or_default() += 1;
+                self.keyboards.remove(device);
+            }
             PlayStyle::Keyboard => {
                 self.pads.remove(device);
+                self.keyboards.insert(device.to_string());
             }
         }
     }

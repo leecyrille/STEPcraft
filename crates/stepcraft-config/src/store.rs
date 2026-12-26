@@ -507,7 +507,7 @@ impl ConfigStore {
                 .or_insert_with(|| Value::Object(Map::new()));
             if let Some(m) = machine.as_object_mut() {
                 m.entry(p.clone())
-                    .or_insert_with(|| to_json(&MachineSettings::default_for(p)));
+                    .or_insert_with(|| to_json(&MachineSettings::default_here(p)));
             }
             pointer.extend(["machine".to_string(), p.clone()]);
         }

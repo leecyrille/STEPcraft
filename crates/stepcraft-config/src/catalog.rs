@@ -281,12 +281,13 @@ pub(crate) const SHARED: &[Desc] = &[
             values: vec![
                 "display".into(),
                 "60".into(),
+                "75".into(),
                 "90".into(),
                 "120".into(),
                 "144".into(),
             ],
         },
-        "Target frame rate: \"display\" (the display's refresh rate; default) or 60, 90, 120 or 144. The visualizer's automatic quality keeps its cost well inside this frame budget, and the low frame rate warning uses it.",
+        "Target frame rate: \"display\" (the display's refresh rate; default) or 60, 75, 90, 120 or 144. The visualizer's automatic quality keeps its cost well inside this frame budget, and the low frame rate warning uses it.",
     ),
     d(
         "video.visualizer_resolution",
@@ -313,6 +314,11 @@ pub(crate) const SHARED: &[Desc] = &[
         "video.fps_warning",
         bool_k,
         "Show a small warning in the corner during a song when the frame rate drops below the target (default true).",
+    ),
+    d(
+        "video.auto_detail",
+        bool_k,
+        "Lower a song's background by itself when the frame rate can't be held: first a softer visualizer, then a still picture. Notes and timing are never touched (default true).",
     ),
     d(
         "gameplay.timing",

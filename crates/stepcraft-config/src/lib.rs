@@ -68,11 +68,11 @@ pub use profile::{
     SpeedTier, SKILL_PLAYS,
 };
 pub use settings::{
-    AccuracyPosition, CoachVoice, DeviceRole, DeviceRule, HeavyPresets, InputSettings, JudgeTiming,
-    LauncherSettings, MachineSettings, MachineVisualizerApp, MenuStyle, OptimizerSettings,
-    OptimizerVideo, Quality, Resolution, Settings, SongBackground, SpinAxis, SpinDevice, TargetFps,
-    UpdateMode, UpdateSettings, VideoSettings, VisualizerKind, VisualizerPresets,
-    VisualizerResolution,
+    on_small_board, AccuracyPosition, CoachVoice, DeviceRole, DeviceRule, HeavyPresets,
+    InputSettings, JudgeTiming, LauncherSettings, MachineSettings, MachineVisualizerApp, MenuStyle,
+    OptimizerSettings, OptimizerVideo, Quality, Resolution, Settings, SongBackground, SpinAxis,
+    SpinDevice, TargetFps, UpdateMode, UpdateSettings, VideoSettings, VisualizerKind,
+    VisualizerPresets, VisualizerResolution,
 };
 pub use sides::{Filed, Pair, SideAnswers, SideSettings};
 pub use speed::SpeedMod;

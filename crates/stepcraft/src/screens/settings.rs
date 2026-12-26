@@ -34,6 +34,7 @@ use stepcraft_render::{
 
 use super::Next;
 use crate::app::{Ctx, Input, Request, TextKey};
+use crate::pace::Detail;
 use crate::theme::{self, pal, H, W};
 use crate::ui::{self, hit, Dir};
 
@@ -163,6 +164,8 @@ enum RowId {
     HeavyPresets,
     /// `video.fps_warning`.
     FpsWarning,
+    /// `video.auto_detail`.
+    AutoDetail,
     /// Run the visualizer benchmark.
     VisBench,
     AccuracyPosition,
@@ -617,6 +620,7 @@ impl SettingsScreen {
                             None => "Display".into(),
                         },
                         TargetFps::Fps60 => "60 fps".into(),
+                        TargetFps::Fps75 => "75 fps".into(),
                         TargetFps::Fps90 => "90 fps".into(),
                         TargetFps::Fps120 => "120 fps".into(),
                         TargetFps::Fps144 => "144 fps".into(),
@@ -643,6 +647,17 @@ impl SettingsScreen {
                         HeavyPresets::Auto => "Auto: lighter version, else skip".into(),
                         HeavyPresets::Skip => "Skip them".into(),
                         HeavyPresets::Keep => "Keep them all".into(),
+                    }),
+                ),
+                row(
+                    RowId::AutoDetail,
+                    "Hold the frame rate",
+                    v(match (s.video.auto_detail, ctx.pace.detail()) {
+                        (false, _) => "Off".into(),
+                        (true, Detail::Full) if !ctx.pace.videos() => "On: no videos".into(),
+                        (true, Detail::Full) => "On: lighter backgrounds if needed".into(),
+                        (true, Detail::Light) => "On: softer visualizer".into(),
+                        (true, Detail::Still) => "On: still backgrounds".into(),
                     }),
                 ),
                 row(
@@ -2102,7 +2117,10 @@ impl SettingsScreen {
                     Quality::High => "low",
                     Quality::Low => "high",
                 };
-                self.set(ctx, "settings.video.quality", json!(q));
+                if self.set(ctx, "settings.video.quality", json!(q)) {
+                    let r = m.video.resolution;
+                    ctx.requests.push(Request::Resolution(r.width, r.height));
+                }
             }
             RowId::SongBackground => {
                 const ALL: [&str; 3] = [
@@ -2137,15 +2155,16 @@ impl SettingsScreen {
                 self.set(ctx, "settings.video.visualizer_shuffle", json!(on));
             }
             RowId::TargetFps => {
-                const ALL: [&str; 5] = ["display", "60", "90", "120", "144"];
+                const ALL: [&str; 6] = ["display", "60", "75", "90", "120", "144"];
                 let i = match s.video.target_fps {
                     TargetFps::Display => 0,
                     TargetFps::Fps60 => 1,
-                    TargetFps::Fps90 => 2,
-                    TargetFps::Fps120 => 3,
-                    TargetFps::Fps144 => 4,
+                    TargetFps::Fps75 => 2,
+                    TargetFps::Fps90 => 3,
+                    TargetFps::Fps120 => 4,
+                    TargetFps::Fps144 => 5,
                 };
-                let next = ALL[(i + dir).rem_euclid(5) as usize];
+                let next = ALL[(i + dir).rem_euclid(6) as usize];
                 self.set(ctx, "settings.video.target_fps", json!(next));
             }
             RowId::VisResolution => {
@@ -2170,6 +2189,10 @@ impl SettingsScreen {
                 };
                 let next = ALL[(i + dir).rem_euclid(3) as usize];
                 self.set(ctx, "settings.video.visualizer_heavy", json!(next));
+            }
+            RowId::AutoDetail => {
+                let on = !s.video.auto_detail;
+                self.set(ctx, "settings.video.auto_detail", json!(on));
             }
             RowId::FpsWarning => {
                 let on = !s.video.fps_warning;
