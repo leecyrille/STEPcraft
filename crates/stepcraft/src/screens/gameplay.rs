@@ -30,6 +30,7 @@ pub(super) use panel::{ComboRun, Graphs, Plot};
 mod pause;
 mod practice;
 pub use practice::PracticeRequest;
+mod replay;
 mod rewind;
 mod tempo;
 mod versus;
@@ -154,6 +155,8 @@ struct Player {
     fail_sample: Option<usize>,
     /// Every judged step, hold and mine hit, for the play log.
     events: Vec<crate::playlog::StepLog>,
+    /// Every press and release, for the play log.
+    replay: crate::playlog::ReplayLog,
     /// The chart picked (results and scores go to it, even after a drop).
     picked: (stepcraft_chart::Difficulty, i32),
     /// The picked chart's (Overall, Fitness, Technical) for the skill
@@ -211,6 +214,8 @@ struct Player {
 /// "Drop level" one or one picked on the pause card.
 struct ReadyChart {
     index: usize,
+    /// What the shuffles were made with.
+    seed: u64,
     chart: Chart,
     /// As [`Player::rating`] and [`Player::rating_inputs`] (as written,
     /// before any mods).
@@ -235,6 +240,7 @@ impl ReadyChart {
         let notes = notes::prepare(&chart.notes, &timing, columns);
         Some(ReadyChart {
             index,
+            seed,
             chart,
             rating,
             rating_inputs,
@@ -328,6 +334,7 @@ impl Player {
     /// Plays `c` from song time `at` on; the score carries on.
     fn play_chart(&mut self, c: ReadyChart, at: f64, columns: u8, rate: f64) {
         self.session.switch_to(&c.chart.notes, &c.timing, at);
+        self.log_chart(Some(at), c.index, c.seed);
         if self.auto.is_some() {
             let mut a = AutoPlayer::new(autoplay::script_sloppy(
                 &c.chart.notes,
@@ -370,6 +377,8 @@ pub struct GameplayScreen {
     recorded: bool,
     /// ms the song timing correction moved the steps, mid-song (0: none).
     song_fix_ms: f64,
+    /// The charts as they are in the simfile, for the play log.
+    originals: replay::Originals,
     /// What the arrows were pressed on (keyboard and pad skill are learned
     /// apart).
     pressed_on: crate::pressed::PressedOn,
@@ -378,6 +387,8 @@ pub struct GameplayScreen {
     /// Resumed after a pause: the song went back a little and is on its way
     /// to this song time, where it was paused.
     rewind: Option<f64>,
+    /// App time of the pause.
+    paused_at: f64,
     /// Changes of the song's speed, on their way and done.
     tempo: tempo::Tempo,
     /// A section of the song on a loop instead of all of it.
@@ -789,7 +800,9 @@ impl GameplayScreen {
         };
         let mut song: Song = load_song_file(&meta.file)
             .with_context(|| format!("loading {}", meta.file.display()))?;
-        let song_fix_ms = crate::timing::correct(&ctx.timing, &meta, &mut song);
+        let correction = crate::timing::correct(&ctx.timing, &meta, &mut song);
+        let originals = replay::Originals::new(&meta, correction.map(|c| c.0));
+        let song_fix_ms = correction.map_or(0.0, |c| c.1);
         let session = ctx.session.clone().unwrap_or_else(|| {
             crate::app::Session::new(
                 PlayMode::Solo,
@@ -866,6 +879,7 @@ impl GameplayScreen {
                 steps: 0,
                 fail_sample: None,
                 events: Vec::new(),
+                replay: crate::playlog::ReplayLog::default(),
                 picked: (chart.difficulty, chart.meter),
                 rating,
                 playing_rating: rating,
@@ -899,6 +913,7 @@ impl GameplayScreen {
                 timing,
                 notes,
             });
+            players[f].log_chart(None, index, seed);
         }
         let last_time = players
             .iter()
@@ -1004,6 +1019,7 @@ impl GameplayScreen {
             idle: IdleWatch::default(),
             recorded: false,
             song_fix_ms,
+            originals,
             pressed_on: Default::default(),
             tempo: tempo::Tempo::new(music_rate),
             practice: None,
@@ -1011,6 +1027,7 @@ impl GameplayScreen {
             busiest: Default::default(),
             idle_pause: false,
             rewind: None,
+            paused_at: 0.0,
             request,
             mode,
             columns,
@@ -1453,14 +1470,12 @@ impl GameplayScreen {
         let mut results = self.player_results(ctx);
         let now = stepcraft_config::now_unix() as f64;
         let seconds = crate::moments::real_time(&rates, self.song_time.max(0.0));
-        let mut any = false;
         for (k, (r, p)) in results.iter_mut().zip(&self.players).enumerate() {
             r.unsaved = true;
             let (steps, up_close) = crate::moments::of_events(&p.events, &rates, &windows, style);
             if up_close.moments.len() < crate::moments::LEFT_EARLY_MOMENTS {
                 continue;
             }
-            any = true;
             let rested = ctx
                 .nonstop
                 .as_ref()
@@ -1480,7 +1495,8 @@ impl GameplayScreen {
                 Err(e) => log::warn!("skill play: {e}"),
             }
         }
-        if !any {
+        let nothing = |p: &Player| p.events.is_empty() && p.replay.presses.is_empty();
+        if self.players.iter().all(nothing) {
             return;
         }
         log::info!("left at {:.0} s: skill and play log only", self.song_time);
@@ -1782,6 +1798,7 @@ impl GameplayScreen {
         let r2 = |x: f64| (x * 100.0).round() / 100.0;
         let style = style_name(ChartStyle::for_mode(self.mode));
         let audio = ctx.store.machine().audio;
+        let settings = &ctx.store.settings().gameplay;
         let now = stepcraft_config::now_unix();
         let n = self.players.len();
         let records: Vec<PlayRecord> = self
@@ -1790,10 +1807,14 @@ impl GameplayScreen {
             .zip(results)
             .enumerate()
             .map(|(i, (p, r))| {
-                let chart = self.request.charts.get(i).copied().unwrap_or(0);
+                // The request may name one chart for everyone.
+                let charts = &self.request.charts;
+                let chart = charts.get(i).or(charts.first()).copied().unwrap_or(0);
+                let hashes = self.originals.hashes(chart);
                 let c = &r.counts;
                 PlayRecord {
                     v: crate::playlog::VERSION,
+                    game: stepcraft_config::version_label().into(),
                     time: now,
                     day: day.to_string(),
                     profile: p.preset.name.clone(),
@@ -1804,6 +1825,8 @@ impl GameplayScreen {
                         artist: self.meta.summary.artist.clone(),
                         pack: self.meta.summary.pack.clone(),
                         hash: self.meta.hash.clone(),
+                        steps: hashes.steps,
+                        groovestats: hashes.groovestats,
                         length: self.meta.length,
                         style: style.into(),
                         difficulty: p.picked.0.as_str().into(),
@@ -1827,9 +1850,14 @@ impl GameplayScreen {
                         }
                         .into(),
                         input: self.pressed_on.name().into(),
+                        devices: self.pressed_on.devices(),
                         song_fix_ms: self.song_fix_ms,
                         audio_device: ctx.audio.device_name().to_string(),
                         audio_latency_ms: r2(ctx.audio.output_latency() * 1000.0),
+                        windows: windows_from(&settings.judge_windows),
+                        debounce_ms: settings.debounce_release_ms,
+                        noteskin: self.skin_name(ctx, i),
+                        background_brightness: p.preset.background_brightness,
                     },
                     result: ResultLog {
                         percent: (r.percent * 10000.0).round() / 100.0,
@@ -1883,6 +1911,7 @@ impl GameplayScreen {
                     }),
                     life: r.life.clone(),
                     events: p.events.clone(),
+                    replay: self.replay_log(p),
                 }
             })
             .collect();
@@ -2174,6 +2203,7 @@ impl GameplayScreen {
                 if let (Some(pl), Some(col)) = (self.players.get_mut(pl), column(i.action, i.side))
                 {
                     pl.session.judge.set_held(col, i.pressed);
+                    pl.log_paused_press(self.song_time, col, i.pressed);
                 }
             }
             // Paused for want of steps: any button continues.
@@ -2209,6 +2239,7 @@ impl GameplayScreen {
             } else {
                 self.players[p].session.release(col, t)
             };
+            self.players[p].log_press(t, col, i.pressed);
             self.apply_events(p, ev);
         }
         if let Some(cmd) = self.flow.update(self.flow_screen(), ctx.now) {
@@ -2243,6 +2274,7 @@ impl GameplayScreen {
                     } else {
                         self.players[p].session.release(a.column, a.time)
                     };
+                    self.players[p].log_press(a.time, a.column, a.pressed);
                     self.apply_events(p, ev);
                 }
                 let ev = self.players[p].session.update(now);
@@ -2406,6 +2438,7 @@ impl GameplayScreen {
                 if matches!(self.state, State::Playing) {
                     ctx.audio.pause();
                     self.pick_from_now();
+                    self.paused_at = ctx.now;
                     self.state = State::Paused;
                 }
                 Next::Stay

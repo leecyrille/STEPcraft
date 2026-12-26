@@ -83,9 +83,12 @@ pub fn parse_note_data(data: &str, columns: u8) -> Vec<Note> {
             .collect();
         let n = lines.len() as i64;
         for (i, line) in lines.iter().enumerate() {
-            let row = measure as i64 * i64::from(ROWS_PER_MEASURE)
-                + (i as i64 * i64::from(ROWS_PER_MEASURE) + n / 2) / n.max(1);
-            let row = row as i32;
+            // The nearest row; a tie (128th notes) goes to the even one, as in
+            // StepMania.
+            let rows = i64::from(ROWS_PER_MEASURE);
+            let (down, rest) = (i as i64 * rows / n, i as i64 * rows % n);
+            let up = 2 * rest > n || (2 * rest == n && down % 2 == 1);
+            let row = (measure as i64 * rows + down + i64::from(up)) as i32;
             for (col, ch) in note_chars(line).take(usize::from(columns)).enumerate() {
                 let column = col as u8;
                 let kind = match ch.to_ascii_uppercase() {
@@ -217,6 +220,14 @@ mod tests {
         let n = parse_note_data(data, 4);
         let rows: Vec<i32> = n.iter().map(|x| x.row).collect();
         assert_eq!(rows, vec![0, 64, 128, 192, 192 + 176, 384, 384 + 165]);
+    }
+
+    #[test]
+    fn a_tie_between_rows_goes_to_the_even_one() {
+        let line = |i: usize| if i < 6 { "1000\n" } else { "0000\n" };
+        let data: String = (0..128).map(line).collect();
+        let rows: Vec<i32> = parse_note_data(&data, 4).iter().map(|n| n.row).collect();
+        assert_eq!(rows, [0, 2, 3, 4, 6, 8]);
     }
 
     #[test]

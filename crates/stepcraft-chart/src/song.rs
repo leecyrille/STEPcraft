@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::hash::ChartHashes;
 use crate::msd::{parse_msd, MsdValue};
 use crate::notes::{parse_note_data, Note};
 use crate::timing::{BeatValue, TimingData, TimingSegments};
@@ -251,12 +252,18 @@ impl Song {
 /// `#NOTES` with 6 parameters, and vice versa a `.sm` containing `#NOTEDATA`
 /// is read as `.ssc`.
 pub fn parse_simfile(text: &str, format: SimfileFormat) -> Result<Song, ChartError> {
+    let (values, is_ssc) = read_values(text, format)?;
+    Ok(load(&values, is_ssc))
+}
+
+/// The file's tags and whether they are read as `.ssc`.
+fn read_values(text: &str, format: SimfileFormat) -> Result<(Vec<MsdValue>, bool), ChartError> {
     let values = parse_msd(text);
     if values.is_empty() {
         return Err(ChartError::NotSimfile);
     }
     let is_ssc = format == SimfileFormat::Ssc || values.iter().any(|v| v.tag() == "NOTEDATA");
-    Ok(load(&values, is_ssc))
+    Ok((values, is_ssc))
 }
 
 /// Parses `.sm` text.
@@ -433,7 +440,44 @@ fn build_chart(p: PendingChart, notes: &str, timing: Option<TimingData>, ssc: bo
     }
 }
 
+/// What identifies each chart's steps, in the order of [`Song::charts`]. See
+/// [`ChartHashes`].
+pub fn chart_hashes(text: &str, format: SimfileFormat) -> Result<Vec<ChartHashes>, ChartError> {
+    let (values, is_ssc) = read_values(text, format)?;
+    let (_, timing, charts) = read(&values, is_ssc);
+    Ok(charts
+        .into_iter()
+        .map(|(mut p, data)| {
+            let own = std::mem::take(&mut p.timing);
+            let segments = if own.any() {
+                own.into_segments(Some(&timing))
+            } else {
+                timing.clone()
+            };
+            let chart = build_chart(p, &data, None, is_ssc);
+            ChartHashes::new(&chart.steps_type, &chart.notes, &data, &segments)
+        })
+        .collect())
+}
+
 fn load(values: &[MsdValue], ssc: bool) -> Song {
+    let (mut song, song_segments, raw_charts) = read(values, ssc);
+    song.timing = TimingData::new(song_segments.clone());
+    song.charts = raw_charts
+        .into_iter()
+        .map(|(mut p, data)| {
+            let tags = std::mem::take(&mut p.timing);
+            let timing = tags
+                .any()
+                .then(|| TimingData::new(tags.into_segments(Some(&song_segments))));
+            build_chart(p, &data, timing, ssc)
+        })
+        .collect();
+    song
+}
+
+/// The song without its charts, its timing, and every chart as written.
+fn read(values: &[MsdValue], ssc: bool) -> (Song, TimingSegments, Vec<(PendingChart, String)>) {
     let mut song = Song::default();
     let mut song_timing = TimingTags::default();
     let mut pending: Option<PendingChart> = None;
@@ -514,20 +558,7 @@ fn load(values: &[MsdValue], ssc: bool) -> Song {
         }
     }
 
-    let song_segments = song_timing.into_segments(None);
-    song.timing = TimingData::new(song_segments.clone());
-    song.charts = raw_charts
-        .into_iter()
-        .map(|(p, data)| {
-            let mut p = p;
-            let tags = std::mem::take(&mut p.timing);
-            let timing = tags
-                .any()
-                .then(|| TimingData::new(tags.into_segments(Some(&song_segments))));
-            build_chart(p, &data, timing, ssc)
-        })
-        .collect();
-    song
+    (song, song_timing.into_segments(None), raw_charts)
 }
 
 #[cfg(test)]

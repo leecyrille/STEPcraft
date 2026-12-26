@@ -6,6 +6,7 @@ use stepcraft_config::bindings::DeviceKey;
 use stepcraft_input::{DeviceInfo, Role};
 
 use crate::app::RawPress;
+use crate::playlog::DeviceLog;
 
 /// Counts what the arrows are pressed on during a song.
 #[derive(Debug, Clone, Default)]
@@ -14,21 +15,39 @@ pub struct PressedOn {
     pad: usize,
     encoder: usize,
     gamepad: usize,
+    /// Every device used and how often, for the play log.
+    devices: Vec<(DeviceKey, DeviceLog)>,
 }
 
 impl PressedOn {
     pub fn count(&mut self, presses: &[RawPress], devices: &[DeviceInfo]) {
         for p in presses {
-            if p.device == DeviceKey::Keyboard {
-                self.keyboard += 1;
-                continue;
-            }
-            match devices.iter().find(|d| d.key == p.device).map(|d| d.role) {
-                Some(Role::Pad) => self.pad += 1,
-                Some(Role::Encoder) => self.encoder += 1,
-                _ => self.gamepad += 1,
+            let info = devices.iter().find(|d| d.key == p.device);
+            let (kind, n) = match (&p.device, info.map(|d| d.role)) {
+                (DeviceKey::Keyboard, _) => ("keyboard", &mut self.keyboard),
+                (_, Some(Role::Pad)) => ("pad", &mut self.pad),
+                (_, Some(Role::Encoder)) => ("encoder", &mut self.encoder),
+                _ => ("gamepad", &mut self.gamepad),
+            };
+            *n += 1;
+            match self.devices.iter_mut().find(|(key, _)| *key == p.device) {
+                Some((_, d)) => d.presses += 1,
+                None => {
+                    let log = DeviceLog {
+                        kind: kind.into(),
+                        name: info.map(|d| d.name.clone()).unwrap_or_default(),
+                        id: info.map_or(String::new(), |d| format!("{:04X}:{:04X}", d.vid, d.pid)),
+                        presses: 1,
+                    };
+                    self.devices.push((p.device.clone(), log));
+                }
             }
         }
+    }
+
+    /// Every device used.
+    pub fn devices(&self) -> Vec<DeviceLog> {
+        self.devices.iter().map(|(_, d)| d.clone()).collect()
     }
 
     /// The kind with nearly all presses (a stray Start on another device
@@ -77,6 +96,25 @@ mod tests {
         assert_eq!(on(1, 300).name(), "pad");
         assert_eq!(on(300, 0).name(), "keyboard");
         assert_eq!(on(150, 150).name(), "mixed");
+    }
+
+    #[test]
+    fn every_device_is_listed_once() {
+        let press = |device| RawPress {
+            device,
+            control: stepcraft_config::bindings::Control::Key("Left".into()),
+            label: String::new(),
+        };
+        let mut on = PressedOn::default();
+        on.count(
+            &[press(DeviceKey::Keyboard), press(DeviceKey::Keyboard)],
+            &[],
+        );
+        let d = on.devices();
+        assert_eq!(
+            (d.len(), d[0].kind.as_str(), d[0].presses),
+            (1, "keyboard", 2)
+        );
     }
 
     #[test]
