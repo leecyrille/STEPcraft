@@ -1,13 +1,14 @@
 //! Quiet music on the pickers (`settings.audio.launcher_music_volume`): the
-//! last song played, from its preview part to its end, then random ones. The
-//! visualizer behind the pickers reacts to it.
+//! last song played, from its preview part to its end, then random ones, all
+//! of them marked as having no lyrics (docs/SPEC.md "Lyrics and menu music"):
+//! with none in the library it stays quiet. The visualizer behind the pickers reacts to it.
 
 use std::path::PathBuf;
 
 use stepcraft_audio::{PreviewConfig, PreviewLoad, PreviewStatus};
 
 use crate::app::Ctx;
-use crate::library::SongMeta;
+use crate::library::{MenuPick, SongMeta};
 
 /// At most this much of a song is decoded, seconds.
 const MAX: f64 = 300.0;
@@ -88,10 +89,15 @@ impl Music {
         ));
     }
 
-    /// The last song played, else (and from then on) any song.
+    /// The last song played, else (and from then on) any song; never one that
+    /// has lyrics or might.
     fn pick(&self, ctx: &mut Ctx) -> Option<(PathBuf, Part)> {
         let random = ctx.random();
-        let usable = |s: &&SongMeta| s.music.is_some() && !ctx.broken_audio.contains(&s.summary.id);
+        let usable = |s: &&SongMeta| {
+            MenuPick::Instrumental.allows(s.lyrics)
+                && s.music.is_some()
+                && !ctx.broken_audio.contains(&s.summary.id)
+        };
         let songs = &ctx.library.songs;
         let last = || {
             ctx.store
@@ -112,6 +118,7 @@ impl Music {
                 .flatten()
         };
         let song = if self.begun { None } else { last() }.or_else(any)?;
+        log::debug!("menu music: {}", song.summary.id);
         Some((song.music.clone()?, part(song.sample_start, song.length)))
     }
 
